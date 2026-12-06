@@ -187,13 +187,14 @@ void main() {
   test('failed background resume retains reading and can recover', () async {
     await controller.refreshHistory(chat);
     final visit = recentVisit([chat]);
-    host.resumeFailures = 1;
+    host.resumeError = const FormatException('Invalid resume response');
     expect(await visit.select(RecentConversationKey.chat(chat.key)), isTrue);
     await refreshed(chat);
     expect(chat.reading.messages.single['content'], 'a completed');
     expect(chat.refreshingConversation, isFalse);
     expect(chat.runtime.openingError, 'Could not refresh this conversation.');
     expect(visit.error, isNull);
+    host.resumeError = null;
     await controller.resumeConnection();
     expect(chat.runtime.openingError, isNull);
     expect(chat.runtime.opening, isFalse);

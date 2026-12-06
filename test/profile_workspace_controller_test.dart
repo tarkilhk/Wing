@@ -263,6 +263,8 @@ class Host {
   Completer<void>? heldVoiceSession;
   final voiceEndpoints = <String>[];
   Completer<void>? heldTimingLog;
+  Completer<void>? projectTreeStarted;
+  Completer<void>? projectTreeDelay;
   Completer<void>? projectDelay;
   final projectPaths = <String, String?>{};
   bool wrongProjectOwner = false;
@@ -710,6 +712,11 @@ class Host {
           return clarifyResult;
         }
         if (method == 'projects.tree') {
+          if (projectTreeDelay case final delay?) {
+            projectTreeDelay = null;
+            projectTreeStarted!.complete();
+            await delay.future;
+          }
           return {
             'projects': [
               {
@@ -4438,6 +4445,48 @@ void main() {
       expect(chat.refreshingConversation, isFalse);
     },
   );
+
+  testWidgets('retained reading retries a temporary resume refusal', (
+    tester,
+  ) async {
+    host.running = false;
+    final chat = await controller.createChat(canDispatch: () => true);
+    await controller.updateDraft(chat, 'Keep this draft');
+    final resume = host.resumeDelay = Completer<void>();
+    final started = host.resumeStarted = Completer<void>();
+    final opening = controller.openSessionForReading(
+      chat.key,
+      isCurrentRequest: () => true,
+      onReadingAvailable: (_) {},
+    );
+    await started.future;
+    resume.completeError(
+      JsonRpcError(
+        'session.resume',
+        'session disconnect interrupt settling',
+        code: 4009,
+      ),
+    );
+    await tester.pump();
+    expect(await opening, same(chat));
+    expect(chat.runtime.openingError, isNull);
+    expect(controller.current!.reconnectScheduled, isTrue);
+    expect(chat.reading.messages, isNotEmpty);
+    expect(chat.composer.observation.text, 'Keep this draft');
+
+    await tester.pump(const Duration(seconds: 1));
+    await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+    await tester.pump();
+    expect(controller.recovering, isFalse);
+    expect(chat.runtime.openingError, isNull);
+    expect(chat.refreshingConversation, isFalse);
+    expect(chat.attachmentBlocked, isFalse);
+    expect(
+      host.calls.where((call) => call.$2 == 'session.resume'),
+      hasLength(2),
+    );
+    expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+  });
 
   test(
     'notification reads history despite refused runtime attachment',

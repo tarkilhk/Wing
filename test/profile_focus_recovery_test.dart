@@ -21,6 +21,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/recent_identity_card.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
+import 'helpers/pump_markdown_widget.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'profile_workspace_controller_test.dart' show Host;
 
@@ -243,6 +244,80 @@ void main() {
     if (drawer is! AppDrawer) throw StateError('Workspace drawer missing');
     drawer.onSelected(destination);
   }
+
+  testWidgets('Refresh workspace survives a reply completing during refresh', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await render(tester);
+    host.event('a', 'message.start');
+    await tester.pump();
+    final tree = host.projectTreeDelay = Completer<void>();
+    final treeStarted = host.projectTreeStarted = Completer<void>();
+    addTearDown(() {
+      if (!tree.isCompleted) tree.complete();
+    });
+
+    await tester.tap(find.byTooltip('Chat actions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 300));
+    final refreshAction = find.text('Refresh workspace').hitTestable();
+    expect(refreshAction, findsOneWidget);
+    await tester.tap(refreshAction);
+    await tester.pump();
+    await treeStarted.future;
+    await tester.pump(const Duration(milliseconds: 100));
+    final refreshProgress = find.byWidgetPredicate(
+      (widget) =>
+          widget is StudioLoading && widget.label == 'Refreshing workspace',
+    );
+    expect(refreshProgress, findsOneWidget);
+    final refresh = controller.refresh();
+    final listGeneration = controller.current!.sessionGeneration;
+    host.indexedSessions = [
+      {
+        'id': chat.key.sessionId,
+        'profile': 'a',
+        'title': 'Updated chat',
+        'source': 'desktop',
+      },
+    ];
+    host.historyMessages = [
+      ...chat.reading.messages,
+      {'id': 2, 'role': 'assistant', 'content': 'Reply arrived during refresh'},
+    ];
+    host.event('a', 'message.complete', {
+      'text': 'Reply arrived during refresh',
+    });
+    await settleRecovery(tester);
+    expect(controller.current!.sessionGeneration, greaterThan(listGeneration));
+    tree.complete();
+    await refresh;
+    await tester.pump();
+    await tester.settleMarkdown();
+
+    expect(
+      find.text('Chats changed while loading. Refresh to reload.'),
+      findsNothing,
+    );
+    expect(controller.error, isNull);
+    expect(refreshProgress, findsNothing);
+    expect(controller.current!.sessions.single['title'], 'Updated chat');
+    expect(controller.current!.chat, same(chat));
+    expect(
+      chat.reading.messages.map((row) => row['content']),
+      contains('Reply arrived during refresh'),
+    );
+    expect(
+      find.textContaining('Reply arrived during refresh', findRichText: true),
+      findsOneWidget,
+    );
+    expect(chat.composer.observation.text, 'Keep my draft');
+    expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {

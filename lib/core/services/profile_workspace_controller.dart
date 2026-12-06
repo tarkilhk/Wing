@@ -2821,7 +2821,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (_current != null) _invalidateSessionLoad(_current!);
     final target = _resource(name);
     if (target != _current) _invalidateSessionLoad(target);
-    final sessionReadGeneration = target._sessionGeneration;
     _pendingProfile = navigating ? name : null;
     _error = null;
     _failedSwitchProfile = null;
@@ -2834,10 +2833,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       await target.gateway.connect();
       final archivedOnly = resetNavigation ? false : target._archivedOnly;
-      final sessions = await target.gateway.sessions(
-        visibility: _requiredSessionVisibility(),
-        archivedOnly: archivedOnly,
+      Future<(int, ProfileSessionPage)> readSessions() async => (
+        target._sessionGeneration,
+        await target.gateway.sessions(
+          visibility: _requiredSessionVisibility(),
+          archivedOnly: archivedOnly,
+        ),
       );
+      var (sessionReadGeneration, sessions) = await readSessions();
       List<Map<String, dynamic>>? projects;
       String? projectError;
       try {
@@ -2846,8 +2849,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         projectError = 'Projects are unavailable for $name.';
       }
       if (_closed || generation != _generation) return false;
-      if (sessionReadGeneration != target._sessionGeneration) {
-        throw StateError('Chats changed while loading. Refresh to reload.');
+      // Turn completion and chat edits can supersede the catalog independently
+      // of profile navigation. Read the current catalog before committing.
+      while (sessionReadGeneration != target._sessionGeneration) {
+        (sessionReadGeneration, sessions) = await readSessions();
+        if (_closed || generation != _generation) return false;
       }
       target._archivedOnly = archivedOnly;
       _replaceSessions(target, sessions);
@@ -4763,7 +4769,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
     } catch (failure) {
       if (reading == null) rethrow;
-      if (ownsReading()) {
+      if (ownsReading() && isCurrentRequest()) {
+        if (isTemporaryWorkspaceFailure(failure)) {
+          // Let profile recovery reattach the selected chat. The failed RPC
+          // may already have scheduled it when retiring the transport.
+          _scheduleReconnect(_resources[key.workspace]!);
+          return reading;
+        }
         if (isConversationAttachmentRefused(failure)) {
           reading!._attachmentRefused = true;
         }

@@ -7,6 +7,9 @@ Feature ID: `conversation`.
 ## Sub-features
 
 - `conversation.read` — Reconcile live and saved messages. Steering becomes a normal user bubble when it appears in saved history, including on reopen and cached reading; see the [steering recipe](chat-inputs.md#gotchas). Saved history opens independently of runtime attachment; an attachment refusal keeps messages and drafts visible, with Retry to enable sending.
+  Wing retries temporary reopen failures while the conversation remains visible.
+  Refresh workspace can finish while a reply updates the chat list, with the
+  transcript and draft still in place.
   A known project's name and icon remain in the conversation header during
   reopening, offline reading and failed workspace refreshes. An incomplete
   membership read retains that project; confirmed reassignment or removal
@@ -51,10 +54,15 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   ```sh
   flutter test --no-pub test/profile_workspace_browser_test.dart --name 'conversation keeps known project|chat project appearance'
   flutter test --no-pub test/profile_recents_test.dart --plain-name 'incomplete project membership keeps the known conversation project'
+  flutter test --no-pub test/profile_focus_recovery_test.dart --plain-name 'Refresh workspace survives a reply completing during refresh'
+  flutter test --no-pub test/profile_workspace_controller_test.dart --plain-name 'retained reading retries a temporary resume refusal'
   ```
 
   The header tests hold reopening and drive Refresh workspace through held
   project reads, failure and retry in both themes at normal and doubled text.
+  A reply completing during Refresh workspace leaves its answer visible and
+  lets the refresh finish with the updated chat list. A temporary resume
+  refusal keeps reading and the draft available until sending is restored.
   The membership test also verifies that a later confirmed removal clears the
   earlier lookup failure and displays Unassigned.
 
