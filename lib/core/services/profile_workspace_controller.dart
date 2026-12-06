@@ -8369,15 +8369,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
           : null;
       final text = expanded ?? draftText;
       final displayText = display ?? (text == draftText ? null : draftText);
-      final authoredPrompt = [
-        refs.join('\n'),
-        text,
-      ].where((v) => v.isNotEmpty).join('\n\n');
-      final promptText = await _prepareReferences(
+      final preparedText = await _prepareReferences(
         chat,
-        authoredPrompt,
+        text,
         selected: ticket.references,
       );
+      // Hermes consumes file.attach receipts as native file directives.
+      final promptText = [
+        refs.join('\n'),
+        preparedText,
+      ].where((v) => v.isNotEmpty).join('\n\n');
       final uploaded = chat.composer.submittedAttachments(ticket);
       final images = <Map<String, dynamic>>[
         for (var index = 0; index < uploaded.length; index++)

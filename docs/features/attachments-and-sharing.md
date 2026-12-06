@@ -72,8 +72,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 A file picker, external share and clipboard grant are separate OS entry points. A missing staged file must stop dispatch without discarding the newer draft. Its failed-file card remains actionable at the restored reading point; use Latest to inspect the transcript warning. Real camera/OEM behaviour needs its own device evidence.
 
 A single generic file can use the remaining space in the draft's 128 MiB
-total. The host tests cover staging a 21 MiB video through Add to draft and
-passing a file of that size to the upload callback.
+total. Send hands Hermes the native reference returned for an uploaded file.
+The inline context limits apply to references typed or selected in the message.
+`test/profile_attachment_parity_test.dart` covers Send and Resume queued
+messages for a 21 MiB video, reuse of an accepted upload, and saved display
+when a message also contains inline context.
 
 An image can exceed processing limits even when its compressed file is small.
 Dimensions, animation frames and transformed output also affect admission. A

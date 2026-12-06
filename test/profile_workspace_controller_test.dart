@@ -200,6 +200,9 @@ class Host {
   final runtimeForResume = <String, String>{};
   bool promptSubmitFails = false;
   bool fileAttachFails = false;
+  String Function(String name)? fileAttachReference;
+  Future<Map<String, dynamic>> Function(String, Map<String, String>)?
+  readComposerReference;
   Object? sessionTitle;
   List<Map<String, dynamic>>? indexedSessions;
   Completer<void>? fileAttachStarted;
@@ -410,6 +413,12 @@ class Host {
         }
 
         reads.add((path, query));
+        if (readComposerReference case final read?
+            when path == 'profiles' ||
+                path == 'files' ||
+                path == 'files/read') {
+          return read(path, query);
+        }
         if (RegExp(r'^sessions/[^/]+/mutation-snapshot$').hasMatch(path)) {
           return {
             'session_id': Uri.decodeComponent(path.split('/')[1]),
@@ -491,6 +500,14 @@ class Host {
       },
       rpc: (method, params) async {
         calls.add((name, method, params));
+        if (method == 'session.context_breakdown' &&
+            readComposerReference != null) {
+          return {
+            'context_used': 0,
+            'context_max': 32768,
+            'context_percent': 0,
+          };
+        }
         if (method == 'process.list') return {'processes': <Object>[]};
         if (method == 'config.set') return {'value': params['value']};
         if (method == 'subagent.roster') {
@@ -516,7 +533,11 @@ class Host {
           }
           await fileAttachDelay?.future;
           if (fileAttachFails) throw StateError('Synthetic upload failure');
-          return {'attached': true, 'ref_text': 'attached:${params['name']}'};
+          final name = params['name'] as String;
+          return {
+            'attached': true,
+            'ref_text': fileAttachReference?.call(name) ?? 'attached:$name',
+          };
         }
         if (method == 'image.attach_bytes') return imageAttachResult;
         if (method == 'prompt.submit') {

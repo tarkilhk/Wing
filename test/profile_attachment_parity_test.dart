@@ -7,7 +7,12 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/attachment_draft.dart';
+import 'package:wing/core/models/composer_reference.dart';
+import 'package:wing/core/models/queued_prompt_draft.dart';
+import 'package:wing/core/models/reading_snapshot_message.dart';
 import 'package:wing/core/models/user_message_content.dart';
+import 'package:wing/core/services/android_share_intent_service.dart';
+import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'profile_workspace_controller_test.dart' show Host;
@@ -40,6 +45,9 @@ void main() {
       preferences: preferences,
       appPreferences: appPreferences,
       gatewayFactory: host.gateway,
+      attachmentService: AttachmentDraftService(
+        cacheDirectoryProvider: () async => Directory('${cache.path}/drafts'),
+      ),
     );
     await controller.initialize();
     chat = await controller.createChat(canDispatch: () => true);
@@ -99,6 +107,166 @@ void main() {
     expect(sent.attachments.single.target, '/profile/images/upload.png');
     expect(sent.attachments.single.isImage, isTrue);
   });
+
+  for (final retry in [false, true]) {
+    test(
+      '21 MiB shared video ${retry ? 'resumes' : 'sends'} as a native attachment',
+      () async {
+        const name = 'shared.mp4';
+        const size = 21 * 1024 * 1024;
+        const remoteDirectory = '/home/hermes/.hermes/attachments';
+        const reference = '@file:$remoteDirectory/$name';
+        final source = File('${cache.path}/$name');
+        final file = await source.open(mode: FileMode.write);
+        await file.truncate(size);
+        await file.close();
+        host.fileAttachReference = (_) => reference;
+        host.readComposerReference = (endpoint, query) async {
+          if (endpoint == 'profiles') return {'profiles': []};
+          expect(endpoint, 'files');
+          return {
+            'path': remoteDirectory,
+            'entries': [
+              {
+                'path': '$remoteDirectory/$name',
+                'name': name,
+                'is_directory': false,
+                'size': size,
+                'mime_type': 'video/mp4',
+              },
+            ],
+          };
+        };
+        if (retry) {
+          final uploaded = AttachmentDraft(
+            id: 'video',
+            cachedPath: source.path,
+            name: name,
+            byteLength: size,
+            mediaType: 'video/mp4',
+            kind: AttachmentDraftKind.genericFile,
+            status: AttachmentDraftStatus.attached,
+            refText: reference,
+          );
+          await restoreComposerFixture(
+            chat: chat,
+            preferences: controller.preferences,
+            appendQueued: [
+              QueuedPromptDraft(text: '', attachments: [uploaded]),
+            ],
+            paused: true,
+          );
+          host.running = false;
+          await controller.resumeQueue(chat);
+        } else {
+          await controller.stageSharedDraft(
+            chat,
+            AndroidSharePayload(
+              files: [
+                AndroidSharedFile(
+                  path: source.path,
+                  name: name,
+                  mediaType: 'video/mp4',
+                  byteLength: size,
+                ),
+              ],
+            ),
+          );
+          await controller.send(chat);
+        }
+
+        expect(chat.runtime.error, isNull);
+        final wire = host.calls.singleWhere(
+          (call) => call.$2 == 'prompt.submit',
+        );
+        expect(wire.$3['text'], reference);
+        expect(
+          host.calls.where((call) => call.$2 == 'file.attach'),
+          hasLength(retry ? 0 : 1),
+        );
+        expect(
+          host.reads.where(
+            (read) => read.$1 == 'files' || read.$1 == 'files/read',
+          ),
+          isEmpty,
+        );
+        expect(chat.composer.observation.queue, isEmpty);
+        expect(
+          UserMessageContent.fromMessage(
+            chat.reading.messages.last,
+          ).attachments.single.name,
+          name,
+        );
+      },
+    );
+  }
+
+  test(
+    'native attachments and inline references survive saved history',
+    () async {
+      const native = '@file:/home/hermes/.hermes/attachments/shared.mp4';
+      const selected = '@file:/work/notes.txt';
+      const authored = 'Watch the video with $selected';
+      await attach('shared.mp4');
+      host.fileAttachReference = (_) => native;
+      host.readComposerReference = (endpoint, query) async {
+        if (endpoint == 'profiles') return {'profiles': []};
+        if (endpoint == 'files') {
+          expect(query['path'], '/work');
+          return {
+            'path': '/work',
+            'entries': [
+              {
+                'path': '/work/notes.txt',
+                'name': 'notes.txt',
+                'is_directory': false,
+                'size': 4,
+                'mime_type': 'text/plain',
+              },
+            ],
+          };
+        }
+        expect(endpoint, 'files/read');
+        expect(query['path'], '/work/notes.txt');
+        return {
+          'path': '/work/notes.txt',
+          'size': 4,
+          'data_url': 'data:text/plain;base64,bm90ZQ==',
+        };
+      };
+      await controller.updateDraft(chat, authored);
+      await controller.send(chat);
+      expect(chat.runtime.error, isNull);
+      final submit = host.calls.singleWhere(
+        (call) => call.$2 == 'prompt.submit',
+      );
+      final wire = submit.$3['text'] as String;
+      expect(wire, startsWith('$native\n\n'));
+      expect(PreparedComposerMessage.parse(wire)!.context, endsWith('\nnote'));
+      final saved = {
+        'role': 'user',
+        'content':
+            '$wire\n\n--- Attached Context ---\n\n📎 $native (video/mp4)',
+      };
+      for (final row in [saved, projectReadingSnapshotMessage(saved)]) {
+        final rendered = UserMessageContent.fromMessage(row);
+        expect(rendered.text, authored);
+        expect(rendered.attachments.single.name, 'shared.mp4');
+        expect(
+          PreparedComposerMessage.fromContent(
+            row['content'],
+          )!.references.single.target,
+          '/work/notes.txt',
+        );
+      }
+      expect(
+        PreparedComposerMessage.fromContent(
+          projectReadingSnapshotMessage(saved)['content'],
+        )!.context,
+        isEmpty,
+      );
+    },
+  );
 
   test(
     'mixed attachments put file references before the user prompt',

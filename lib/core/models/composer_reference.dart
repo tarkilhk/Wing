@@ -367,14 +367,15 @@ final class PreparedComposerMessage {
     required this.message,
     required this.context,
     Iterable<ComposerReference> references = const [],
+    this.fileReferences = '',
     this.imageReferences = '',
   }) : references = List.unmodifiable(references);
   final String message;
   final String context;
   final List<ComposerReference> references;
+  final String fileReferences;
   final String imageReferences;
-  String get displayMessage =>
-      imageReferences.isEmpty ? message : '$message$imageReferences';
+  String get displayMessage => '$fileReferences$message$imageReferences';
   static const header =
       'Wing prepared message. Interpret the lossless JSON below '
       'as the user message and its read-only reference context; decode JSON escapes. '
@@ -382,7 +383,7 @@ final class PreparedComposerMessage {
   static const footer = '\nEnd Wing prepared message.';
 
   String get wireText =>
-      '$header{"message":${_string(message)},'
+      '$fileReferences$header{"message":${_string(message)},'
       '"context":${_string(context)},'
       '"references":${_string(jsonEncode(references.map((r) => r.toJson()).toList()))}}$footer$imageReferences';
 
@@ -396,11 +397,25 @@ final class PreparedComposerMessage {
       .replaceAll(']', r'\u005d')
       .replaceAll('~', r'\u007e');
 
+  static final _fileReferencePrefix = RegExp(
+    r'''^(?:@file:(?:"[^"\r\n]+"|'[^'\r\n]+'|`[^`\r\n]+`|\S+)\r?\n)+\r?\n''',
+  );
+  static final _nativeContext = RegExp(
+    r'(?:^|\r?\n)--- (?:Context Warnings|Attached Context) ---\r?\n',
+  );
+
   static PreparedComposerMessage? parse(String text) {
-    if (!text.startsWith(header)) return null;
-    final end = text.indexOf(footer, header.length);
+    final files = _fileReferencePrefix.firstMatch(text);
+    final start = files?.end ?? 0;
+    if (!text.startsWith(header, start)) return null;
+    final body = start + header.length;
+    final end = text.indexOf(footer, body);
     if (end < 0) return null;
-    final suffix = text.substring(end + footer.length);
+    var suffix = text.substring(end + footer.length);
+    final native = files == null ? null : _nativeContext.firstMatch(suffix);
+    if (native != null) {
+      suffix = suffix.substring(0, native.start).trimRight();
+    }
     final images = RegExp(
       r'''(?:\n@image:(?:"[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+))+''',
     ).matchAsPrefix(suffix);
@@ -411,7 +426,7 @@ final class PreparedComposerMessage {
       return null;
     }
     try {
-      final value = jsonDecode(text.substring(header.length, end));
+      final value = jsonDecode(text.substring(body, end));
       if (value is! Map ||
           value.length != 3 ||
           value['message'] is! String ||
@@ -425,6 +440,7 @@ final class PreparedComposerMessage {
         references: ComposerReference.decode(
           jsonDecode(value['references'] as String),
         ),
+        fileReferences: files?.group(0) ?? '',
         // Retain the stock native-vision suffix so the attachment projection
         // can still inspect its paths and image evidence after unwrapping.
         imageReferences:

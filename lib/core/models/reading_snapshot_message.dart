@@ -98,8 +98,13 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
         ? PreparedComposerMessage.fromContent(value)
         : null;
     if (prepared != null) {
-      final display =
-          '${PreparedComposerMessage(message: prepared.message, context: '', references: prepared.references).wireText}${prepared.imageReferences}';
+      final display = PreparedComposerMessage(
+        message: prepared.message,
+        context: '',
+        references: prepared.references,
+        fileReferences: prepared.fileReferences,
+        imageReferences: prepared.imageReferences,
+      ).wireText;
       result[key] = value is List
           ? [
               {'type': 'text', 'text': display},
