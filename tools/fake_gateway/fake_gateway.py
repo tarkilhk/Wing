@@ -21,7 +21,9 @@ from aiohttp import WSMsgType, web
 FIXTURE_SESSION_ID = "fixture-copy"
 DASHBOARD_TOKEN = "fixture-dashboard-token"
 DASHBOARD_COOKIE = "fixture-dashboard-cookie"
-MAX_ATTACHMENT_BYTES = 16 * 1024 * 1024
+# Hermes file.attach accepts an inline data URL over the desktop WebSocket.
+MAX_ATTACHMENT_BYTES = 256 * 1024 * 1024
+MAX_WEBSOCKET_MESSAGE_BYTES = 384 * 1024 * 1024
 DISCONNECT_BEFORE_ACK = "before_ack"
 DISCONNECT_AFTER_ACK = "after_ack_before_first_delta"
 DISCONNECT_MID_STREAM = "mid_stream_after_2_deltas"
@@ -742,7 +744,7 @@ async def handle_rpc(
                     "accepted": False,
                 }
             )
-            await ws.send_str(rpc_error(request_id, "Attachment exceeds 16 MiB"))
+            await ws.send_str(rpc_error(request_id, "Attachment exceeds 256 MiB"))
             return
         digest = hashlib.sha256(attachment_bytes).hexdigest()
         remote_path = (
@@ -1492,7 +1494,7 @@ async def websocket_gateway(request: web.Request) -> web.StreamResponse:
         )
         return web.json_response({"error": "invalid WebSocket ticket"}, status=401)
 
-    ws = web.WebSocketResponse(max_msg_size=20 * 1024 * 1024)
+    ws = web.WebSocketResponse(max_msg_size=MAX_WEBSOCKET_MESSAGE_BYTES)
     await ws.prepare(request)
     state.log(
         {

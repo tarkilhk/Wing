@@ -15,9 +15,6 @@ const maxRemoteAttachmentDrafts = 40;
 /// Aggregate Remote Gateway draft budget: exactly 128 MiB (134,217,728 bytes).
 const maxRemoteAttachmentDraftBytes = 128 * 1024 * 1024;
 
-/// Existing per-item limit for generic files: exactly 16 MiB.
-const maxGenericAttachmentBytes = 16 * 1024 * 1024;
-
 final _mediaTypePattern = RegExp(
   r'^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$',
 );
@@ -308,11 +305,6 @@ class AttachmentDraftService {
         'The selected file is empty or unreadable.',
       );
     }
-    if (stat.size > maxGenericAttachmentBytes) {
-      throw const AttachmentDraftException(
-        'Generic files are limited to 16 MiB each.',
-      );
-    }
     _ensureRemoteAggregate(existingDrafts, stat.size);
 
     final destination = await _newCacheFile('bin');
@@ -352,12 +344,6 @@ class AttachmentDraftService {
       );
     }
     for (final draft in snapshot) {
-      if (draft.kind == AttachmentDraftKind.genericFile &&
-          draft.byteLength > maxGenericAttachmentBytes) {
-        throw const AttachmentDraftException(
-          'Generic files are limited to 16 MiB each.',
-        );
-      }
       if (draft.isImage && !draft.sanitized) {
         throw const AttachmentDraftException(
           'Remote images must be sanitized before upload.',

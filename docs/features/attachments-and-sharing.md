@@ -27,7 +27,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/attachment_draft_service_test.dart test/profile_attachment_parity_test.dart test/home_share_review_test.dart
+  flutter test --no-pub test/attachment_draft_service_test.dart test/profile_attachment_parity_test.dart test/home_share_review_test.dart test/shared_draft_review_test.dart
   ```
 
 - **Image preparation:** exercise codec allocation refusal, JPEG restart,
@@ -70,6 +70,10 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 ## Gotchas
 
 A file picker, external share and clipboard grant are separate OS entry points. A missing staged file must stop dispatch without discarding the newer draft. Its failed-file card remains actionable at the restored reading point; use Latest to inspect the transcript warning. Real camera/OEM behaviour needs its own device evidence.
+
+A single generic file can use the remaining space in the draft's 128 MiB
+total. The host tests cover staging a 21 MiB video through Add to draft and
+passing a file of that size to the upload callback.
 
 An image can exceed processing limits even when its compressed file is small.
 Dimensions, animation frames and transformed output also affect admission. A

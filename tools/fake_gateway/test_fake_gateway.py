@@ -307,7 +307,7 @@ async def probe(base_url: str) -> None:
             )
             assert reasoning["value"] == "xhigh"
 
-            fixture_bytes = b"Wing fixture attachment\n"
+            fixture_bytes = b"Wing fixture attachment\n".ljust(21 * 1024 * 1024)
             attachment = await rpc(
                 ws,
                 3,

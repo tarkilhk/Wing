@@ -151,14 +151,11 @@ void main() {
     });
 
     test('accepts exactly 128 MiB total and rejects one additional byte', () {
-      final exact = List.generate(
-        8,
-        (index) => fakeDraft(name: '$index.bin', byteLength: 16 * 1024 * 1024),
-      );
-      expect(() => service.validateRemoteDrafts(exact), returnsNormally);
+      final exact = fakeDraft(name: 'exact.bin', byteLength: 128 * 1024 * 1024);
+      expect(() => service.validateRemoteDrafts([exact]), returnsNormally);
       expect(
         () => service.validateRemoteDrafts([
-          ...exact,
+          exact,
           fakeDraft(name: 'overflow.bin', byteLength: 1),
         ]),
         throwsA(
@@ -201,19 +198,36 @@ void main() {
       );
     });
 
-    test('keeps the generic per-file limit at 16 MiB', () {
-      expect(
-        () => service.validateRemoteDrafts([
-          fakeDraft(name: 'exact.bin', byteLength: 16 * 1024 * 1024),
-        ]),
-        returnsNormally,
+    test('stages and uploads a 21 MiB video as a generic file', () async {
+      const size = 21 * 1024 * 1024;
+      const name = 'shared.mp4';
+      final source = File('${sandbox.path}/$name');
+      final file = await source.open(mode: FileMode.write);
+      await file.truncate(size);
+      await file.close();
+
+      final draft = await service.prepareGenericFile(
+        sourcePath: source.path,
+        displayName: name,
+        mediaType: 'video/mp4',
+        existingDrafts: const [],
       );
-      expect(
-        () => service.validateRemoteDrafts([
-          fakeDraft(name: 'large.bin', byteLength: 16 * 1024 * 1024 + 1),
-        ]),
-        throwsA(isA<AttachmentDraftException>()),
+      expect(draft.byteLength, size);
+      expect(draft.kind, AttachmentDraftKind.genericFile);
+
+      await service.uploadSequential(
+        drafts: [draft],
+        upload: ({required draft, required dataUrl}) async {
+          const prefix = 'data:video/mp4;base64,';
+          expect(dataUrl, startsWith(prefix));
+          expect(
+            base64Decode(dataUrl.substring(prefix.length)),
+            hasLength(size),
+          );
+          return const AttachmentUploadReceipt(refText: '@file:shared.mp4');
+        },
       );
+      expect(draft.refText, '@file:shared.mp4');
     });
 
     test(

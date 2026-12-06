@@ -99,6 +99,18 @@ class _FailingAttachments extends AttachmentDraftService {
   }
 }
 
+class _HeldFilePreparation extends AttachmentDraftService {
+  final prepared = Completer<AttachmentDraft>();
+
+  @override
+  Future<AttachmentDraft> prepareGenericFile({
+    required String sourcePath,
+    required String displayName,
+    String mediaType = 'application/octet-stream',
+    required Iterable<AttachmentDraft> existingDrafts,
+  }) => prepared.future;
+}
+
 // Hold the actual platform write, not the draft owner's pending projection.
 class _HeldGroupDraftStore extends InMemorySharedPreferencesStore {
   _HeldGroupDraftStore(this.key) : super.empty();
@@ -228,6 +240,69 @@ void main() {
     appPreferences = AppPreferences(await SharedPreferences.getInstance());
   });
   tearDown(() => appPreferences.dispose());
+
+  testWidgets('Add to draft stages a shared 21 MiB video', (tester) async {
+    const size = 21 * 1024 * 1024;
+    final attachments = _HeldFilePreparation();
+    final fixture = ProfileBrowserFixture();
+    final controller = await _controller(
+      fixture,
+      appPreferences: appPreferences,
+      attachments: attachments,
+    );
+    final result = await _openReview(
+      tester,
+      controller,
+      const AndroidSharePayload(
+        files: [
+          AndroidSharedFile(
+            path: '/shared/shared.mp4',
+            name: 'shared.mp4',
+            mediaType: 'video/mp4',
+            byteLength: size,
+          ),
+        ],
+      ),
+    );
+    expect(find.text('shared.mp4'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('share-destination-newest')));
+    await tester.pump();
+    await tester.tap(find.byKey(const Key('share-add-to-draft')));
+    await tester.pump();
+    expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    expect(find.text('shared.mp4'), findsOneWidget);
+
+    attachments.prepared.complete(
+      AttachmentDraft(
+        id: 'shared-video',
+        cachedPath: '/cache/shared-video.bin',
+        name: 'shared.mp4',
+        byteLength: size,
+        mediaType: 'video/mp4',
+        kind: AttachmentDraftKind.genericFile,
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.byKey(const Key('share-review-error')), findsNothing);
+    expect(find.text('Add shared content'), findsNothing);
+    expect(await result, isTrue);
+    final chat = controller.current!.chat!;
+    final drafts = ComposerDraftStore(
+      controller.preferences,
+      connectionIdentity: controller.connectionIdentity,
+    ).summaries(profileName: chat.key.workspace.profileName);
+    expect(
+      drafts
+          .singleWhere((draft) => draft.sessionId == chat.key.sessionId)
+          .attachmentCount,
+      1,
+    );
+    expect(chat.composer.observation.attachments.single.name, 'shared.mp4');
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(fixture.calls.where((call) => call.$2 == 'file.attach'), isEmpty);
+  });
 
   testWidgets(
     'incoming share can choose an exact group and keeps text in its draft',
