@@ -105,7 +105,7 @@ class _DeliverableAttachmentState extends State<DeliverableAttachment> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    if (widget.output.kind == ChatOutputKind.image) {
+    if (widget.output.kind == ChatOutputKind.image && !widget.output.isSvg) {
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: WingSpacing.xs),
         child: Column(

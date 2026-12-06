@@ -36,7 +36,8 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   These checks preserve literal API request suffixes in messages, exact message
   copying, cached/worker parsing and Outputs discovery. Image paths in inline
   code stay readable without loading image bytes; explicit image references
-  still render previews. The message test also
+  still offer previews. SVG attachments open their dedicated viewer from the
+  file card. The message test also
   opens an explicit Markdown file link through the production HTTP client,
   holds the read to check visible progress and then verifies rendered content.
 

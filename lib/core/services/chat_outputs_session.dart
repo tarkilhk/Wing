@@ -195,7 +195,7 @@ final class ChatOutputsSession extends ChangeNotifier {
       Uri? uri;
       if (path == null &&
           !output.url!.startsWith('data:image/') &&
-          _isSvgName(output.label, output.url!)) {
+          (output.isSvg || isSvgFilename(output.label))) {
         return OutputPreview(kind: OutputPreviewKind.external);
       }
       if (path != null) {
@@ -223,7 +223,7 @@ final class ChatOutputsSession extends ChangeNotifier {
       if (file != null && file.bytes.length > maxFilePreviewBytes) {
         throw const FormatException('Image attachment too large');
       }
-      if (file != null && _isSvgName(file.filename, path ?? output.url ?? '')) {
+      if (file != null && (output.isSvg || isSvgFilename(file.filename))) {
         return OutputPreview(
           kind: OutputPreviewKind.svg,
           file: file,
@@ -306,7 +306,3 @@ bool _hasHtmlExtension(String name) {
   final lower = name.toLowerCase();
   return lower.endsWith('.html') || lower.endsWith('.htm');
 }
-
-bool _isSvgName(String filename, String target) =>
-    filename.toLowerCase().endsWith('.svg') ||
-    Uri.tryParse(target)?.path.toLowerCase().endsWith('.svg') == true;

@@ -13,6 +13,7 @@ Feature ID: `outputs-and-viewers`.
 ## How to get to it (user POV)
 
 Choose Outputs in the conversation menu, use a file card preview eye, or tap an inline image. Copy, save or share supported results through their icon actions.
+SVG attachments use a file card with separate icons to open the SVG viewer and download the original.
 Web-link rows in Outputs follow the destination saved under **App settings →
 Open links in**. An image viewer's **Open in browser** action opens the external browser.
 The same resource actions work inside Subagent activity, including nested child
@@ -64,6 +65,9 @@ The isolated Mermaid renderer handles line-break and nonbreaking-space labels;
 configuration overrides, script execution, external assets and HTML isolation.
 Inline images retain their phone-width envelope; video content opens through
 explicit viewer navigation rather than eager transcript loading.
+`test/chat_inline_image_test.dart` opens an SVG from the same reply as a PNG,
+checks the viewer's loading state and verifies that preview and download target
+the original SVG path. The PNG renders inline while the SVG waits for a tap.
 
 Image, diagram, SVG and HTML preview failures use the shared error appearance.
 The embedded viewer also keeps that treatment when its rendering script cannot

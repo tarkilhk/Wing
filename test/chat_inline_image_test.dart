@@ -9,11 +9,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:wing/core/models/chat_output.dart';
+import 'package:wing/core/screens/chat_outputs_screen.dart';
+import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/remote_files_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_image_preview.dart';
 import 'package:wing/core/widgets/chat_inline_image.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/web_output_preview.dart';
 
 import 'helpers/pump_markdown_widget.dart';
 
@@ -73,7 +78,9 @@ void main() {
     Future<Uint8List> Function(String)? load,
     Future<void> Function(ChatOutput)? open,
     Future<bool> Function(ChatOutput)? download,
+    GlobalKey<NavigatorState>? navigatorKey,
   }) => MaterialApp(
+    navigatorKey: navigatorKey,
     home: Scaffold(
       body: SingleChildScrollView(
         child: ProfileMessage(
@@ -114,6 +121,114 @@ void main() {
       expect(tester.takeException(), isNull);
     });
   }
+
+  testWidgets('PNG and SVG deliverables use their supported viewers', (
+    tester,
+  ) async {
+    const png = '/srv/drawing.png';
+    const svg = '/srv/drawing.SVG';
+    const vector =
+        '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10">'
+        '<rect width="10" height="10" fill="blue"/></svg>';
+    final vectorBytes = Uint8List.fromList(vector.codeUnits);
+    final read = Completer<RemoteFileDownload>();
+    final navigator = GlobalKey<NavigatorState>();
+    final inlineReads = <String>[];
+    final viewerReads = <String>[];
+    final saves = <String>[];
+    tester.view.physicalSize = const Size(320, 760);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final messenger = tester.binding.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(SystemChannels.platform_views, (
+      call,
+    ) async {
+      if (call.method == 'create') return 1;
+      if (call.method == 'resize') {
+        final args = call.arguments as Map;
+        return {'width': args['width'], 'height': args['height']};
+      }
+      return null;
+    });
+    addTearDown(
+      () => messenger.setMockMethodCallHandler(
+        SystemChannels.platform_views,
+        null,
+      ),
+    );
+    await tester.pumpMarkdownWidget(
+      message(
+        'Here is the drawing.\n\nMEDIA:$png\n\nThe editable file follows.\n\nMEDIA:$svg',
+        navigatorKey: navigator,
+        load: (path) async {
+          inlineReads.add(path);
+          return path == png ? bytes : vectorBytes;
+        },
+        open: (output) => navigator.currentState!.push<void>(
+          MaterialPageRoute(
+            builder: (_) => ChatOutputsScreen(
+              chatTitle: 'Original chat',
+              initialOutput: output,
+              createSession: () => ChatOutputsSession(
+                loadHistory: (_) async => fail('Unexpected history read'),
+                readText: (_) async => fail('Unexpected text read'),
+                download: (path) {
+                  viewerReads.add(path);
+                  return read.future;
+                },
+              ),
+            ),
+          ),
+        ),
+        download: (output) async {
+          saves.add(output.target);
+          return true;
+        },
+      ),
+    );
+    await settleImages(tester);
+    expect(find.text('This image could not be previewed.'), findsNothing);
+    expect(inlineImage(), findsOneWidget);
+    expect(inlineReads, [png]);
+    expect(viewerReads, isEmpty);
+    expect(find.text('drawing.SVG'), findsOneWidget);
+
+    final preview = find.byTooltip('Open preview');
+    await tester.ensureVisible(preview);
+    await tester.pump();
+    expect(preview.hitTestable(), findsOneWidget);
+    await tester.tap(preview);
+    expect(navigator.currentState!.canPop(), isTrue);
+    await tester.pump();
+    expect(find.byType(ChatOutputsScreen, skipOffstage: false), findsOneWidget);
+    await tester.pump(const Duration(milliseconds: 350));
+    expect(find.byType(StudioLoading), findsOneWidget);
+    expect(viewerReads, [svg]);
+    expect(find.byType(WebOutputPreview), findsNothing);
+
+    read.complete(
+      RemoteFileDownload(filename: 'drawing.SVG', bytes: vectorBytes),
+    );
+    await tester.pumpAndSettle();
+    final viewer = tester.widget<WebOutputPreview>(
+      find.byType(WebOutputPreview),
+    );
+    expect(viewer.format, WebOutputFormat.svg);
+    expect(viewer.resourceTarget, svg);
+    expect(viewer.source, vector);
+    expect(find.byType(AndroidView), findsOneWidget);
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.byType(ChatOutputsScreen), findsNothing);
+
+    final download = find.byTooltip('Download');
+    await tester.ensureVisible(download);
+    await tester.tap(download);
+    await tester.pumpAndSettle();
+    expect(saves, [svg]);
+    expect(find.text('File saved'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
 
   testWidgets('inline-code image paths remain literal text', (tester) async {
     final requests = <String>[];

@@ -22,7 +22,11 @@ class ChatOutput {
   });
 
   String get target => path ?? url!;
+
+  bool get isSvg => isSvgFilename(path ?? Uri.tryParse(url ?? '')?.path ?? '');
 }
+
+bool isSvgFilename(String filename) => filename.toLowerCase().endsWith('.svg');
 
 /// Returns a file output for an explicit Markdown target that Hermes can read.
 /// Web URLs and other URI schemes are left to their dedicated handlers.
