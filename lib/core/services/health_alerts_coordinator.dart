@@ -162,10 +162,17 @@ class HealthAlertsCoordinator extends ChangeNotifier {
         (_foreground && owner.hasMountedRoutes ||
             background && owner.hasActiveChats);
     _sessions[owner]?.setActive(active);
-    final resumed = active ? _activeOwners.add(owner) : false;
-    if (!active) _activeOwners.remove(owner);
-    if (resumed && settings.settings.profile) {
-      unawaited(_sessions[owner]!.refreshConnectorInventories());
+    final profileMonitoring = active && settings.settings.profile;
+    final resumed = profileMonitoring && _activeOwners.add(owner);
+    if (!profileMonitoring) _activeOwners.remove(owner);
+    if (resumed) {
+      unawaited(
+        _sessions[owner]!.refreshConnectorInventories(
+          discoveredProfiles:
+              owner.discovery?.profiles.map((profile) => profile.name) ??
+              const [],
+        ),
+      );
       // Acknowledged incidents still need recovery checks. Use their captured
       // profiles, including those that are not selected in the workspace.
       final profiles = _sessions[owner]!.alerts

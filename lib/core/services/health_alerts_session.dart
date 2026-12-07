@@ -62,18 +62,29 @@ class HealthAlertsSession extends ChangeNotifier {
   late final HostResourcesWatch _watch;
   bool _active = false;
   Timer? _connectorRecheck;
-  bool _checkingConnectors = false;
+  Set<String>? _checkingConnectorProfiles;
+  final _pendingConnectorDiscovery = <String>{};
 
-  /// Recovery checks read configuration membership only, never connection probes.
-  Future<void> refreshConnectorInventories() async {
-    if (_closed || !_active || _checkingConnectors) return;
-    final profiles = alerts
-        .where((alert) => alert.destination == 'MCP connectors')
-        .map((alert) => alert.profileName)
-        .whereType<String>()
-        .toSet();
+  /// Activation discovers cached problems even for profiles without an alert.
+  /// Periodic recovery checks only revisit profiles with unresolved findings.
+  Future<void> refreshConnectorInventories({
+    Iterable<String> discoveredProfiles = const [],
+  }) async {
+    if (_closed || !_active || !settings.settings.profile) return;
+    _pendingConnectorDiscovery.addAll(
+      discoveredProfiles.where(
+        (profile) => _checkingConnectorProfiles?.contains(profile) != true,
+      ),
+    );
+    if (_checkingConnectorProfiles != null) return;
+    final profiles = {
+      ..._pendingConnectorDiscovery,
+      for (final alert in alerts)
+        if (alert.destination == 'MCP connectors') ?alert.profileName,
+    };
     if (profiles.isEmpty) return;
-    _checkingConnectors = true;
+    _pendingConnectorDiscovery.clear();
+    _checkingConnectorProfiles = profiles;
     _connectorRecheck?.cancel();
     _connectorRecheck = null;
     health.server.retain();
@@ -90,8 +101,13 @@ class HealthAlertsSession extends ChangeNotifier {
       ]);
     } finally {
       health.server.release();
-      _checkingConnectors = false;
-      if (!_closed) _publish();
+      _checkingConnectorProfiles = null;
+      if (!_closed) {
+        _publish();
+        if (_pendingConnectorDiscovery.isNotEmpty) {
+          unawaited(refreshConnectorInventories());
+        }
+      }
     }
   }
 
@@ -101,7 +117,8 @@ class HealthAlertsSession extends ChangeNotifier {
     if (!needed) {
       _connectorRecheck?.cancel();
       _connectorRecheck = null;
-    } else if (!_checkingConnectors && _connectorRecheck == null) {
+    } else if (_checkingConnectorProfiles == null &&
+        _connectorRecheck == null) {
       _connectorRecheck = Timer(const Duration(seconds: 15), () {
         _connectorRecheck = null;
         unawaited(refreshConnectorInventories());
@@ -133,6 +150,7 @@ class HealthAlertsSession extends ChangeNotifier {
       if (_wantsHost) unawaited(host.refresh());
       _changed();
     } else {
+      _pendingConnectorDiscovery.clear();
       _evaluator.pause();
       _publish();
     }
@@ -142,6 +160,7 @@ class HealthAlertsSession extends ChangeNotifier {
     if (identical(_lastSettings, settings.settings)) return;
     final previous = _lastSettings;
     _lastSettings = settings.settings;
+    if (!settings.settings.profile) _pendingConnectorDiscovery.clear();
     for (final metric in hostAlertMetrics) {
       final old = previous?.rules[metric];
       final rule = settings.settings.rules[metric]!;

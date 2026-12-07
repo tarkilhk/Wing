@@ -114,6 +114,10 @@ issues. Unavailable or incomplete reads retain the issue; deleting one of severa
 failed connectors retains the others. Recovery persists across restart. These
 checks never run connection probes or launch connector programs.
 
+On activation, Wing also reads cached connector status for the connection's
+discovered profiles. A warning can appear for an unselected profile without a
+previous alert. Subsequent periodic checks focus on unresolved findings.
+
 The host suites above cover the real alert → connector → Remove connector path
 in both themes and text scales, automatic cross-profile checks, unavailable
 reads, resume, saved-incident recovery and late inventory completions.

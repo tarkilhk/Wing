@@ -1,11 +1,13 @@
 import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/models/health_finding.dart';
+import 'package:wing/core/models/hermes_profile.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/administration_health.dart';
 import 'package:wing/core/services/administration_overview.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
+import 'package:wing/core/services/profiles_repository.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'support/health_alerts_fixture.dart';
 import 'support/host_resources_fixture.dart';
@@ -67,6 +69,118 @@ void main() {
       overview.refresh(keys: {'connectors'}, testConnectors: true);
   AdministrationHealthFinding finding() => health.profileFindings.singleWhere(
     (f) => f.title == 'Connector settings',
+  );
+
+  testWidgets(
+    'foreground discovers runtime alerts before any profile has a group',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      const member = {
+        'name': 'aspire',
+        'enabled': true,
+        'transport': 'http',
+        'auth': 'oauth',
+        'source': 'config',
+        'plugin': null,
+      };
+      fixture.override = (method, path, query, body) async {
+        if (method != 'GET') throw StateError('Unexpected write $path');
+        if (path == 'system/stats') return hostStatsPayload();
+        if (path == 'status') return hostPressurePayload();
+        if (path != 'mcp/servers') throw StateError('Unexpected read $path');
+        return {
+          'servers': [if (query['profile'] == 'work') member],
+        };
+      };
+      fixture.rpcOverride = (method, params) async {
+        if (method != 'mcp.servers.status') {
+          throw StateError('Unexpected RPC $method');
+        }
+        return {
+          'checked_at': DateTime.now().millisecondsSinceEpoch,
+          'servers': [
+            if (params['profile'] == 'work')
+              {
+                ...member,
+                'status': 'failed',
+                'tools': 0,
+                'connected': false,
+                'disabled': false,
+                'needs_auth': true,
+              },
+          ],
+        };
+      };
+      final prefs = await SharedPreferences.getInstance();
+      final store = HealthAlertIncidentStore(prefs);
+      await store.write(fixture.server.connectionIdentity, [
+        HealthAlert(
+          id: 'before-grouping',
+          connectionIdentity: fixture.server.connectionIdentity,
+          connectionLabel: fixture.server.connectionLabel,
+          scope: HealthAlertScope.profile,
+          title: HealthAlert.connectorRuntimeTitle,
+          detail: '1 needs sign-in',
+          severity: HealthAlertSeverity.warning,
+          observedAt: DateTime.now(),
+          occurrence: 1,
+          destination: 'MCP connectors',
+          profileName: 'work',
+          connectorNames: const ['aspire'],
+        ),
+      ]);
+      final alerts = HealthAlertsFixture(
+        prefs,
+        repository: fixture.server,
+        incidentStore: store,
+        discovery: const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'default', isDefault: true),
+            HermesProfile(name: 'work'),
+          ],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+      );
+      final selected = AdministrationOverview(
+        fixture.server.profile('default'),
+      );
+      try {
+        alerts.owner.healthSession().health.selectProfile(selected);
+        await tester.pump();
+        expect(alerts.coordinator.attentionGroups, hasLength(1));
+        final finding = alerts.coordinator.attentionGroups.single.lead;
+        expect(finding.profileName, 'work');
+        expect(finding.connectorNames, ['aspire']);
+        expect(finding.connectorRuntimeProblem?.needsSignIn, isTrue);
+        expect(alerts.owner.healthSession().health.profileName, 'default');
+        expect(
+          fixture.requests.map((request) => request.$1),
+          everyElement('GET'),
+        );
+        expect(
+          fixture.requests
+              .where((request) => request.$2 == 'mcp/servers')
+              .map((request) => request.$3['profile']),
+          unorderedEquals(['default', 'work']),
+        );
+
+        fixture.requests.clear();
+        alerts.owner.publishActivity();
+        await tester.pump();
+        expect(fixture.requests, isEmpty);
+        await tester.pump(const Duration(seconds: 15));
+        expect(
+          fixture.requests
+              .where((request) => request.$2 == 'mcp/servers')
+              .map((request) => request.$3['profile']),
+          ['work'],
+        );
+      } finally {
+        alerts.dispose();
+        selected.dispose();
+      }
+    },
   );
 
   testWidgets('connector inventory refresh retires a removed connector alert', (

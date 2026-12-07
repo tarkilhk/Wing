@@ -7,6 +7,7 @@ import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_connection_identity.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profile_workspace_registry.dart';
+import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/background_monitoring_service.dart';
 import 'package:wing/core/services/health_alert_settings_session.dart';
 import 'package:wing/core/services/health_alert_settings_store.dart';
@@ -20,6 +21,7 @@ class AlertWorkspaceFixture extends ProfileWorkspaceController {
     AppPreferences preferences, {
     super.connectionIdentity = 'endpoint',
     this.initialized = true,
+    this.discovery,
   }) : super(
          access: ConnectionAccess(
            connection: SavedConnection(
@@ -37,6 +39,8 @@ class AlertWorkspaceFixture extends ProfileWorkspaceController {
   bool mountedRoute = true, working = false;
   @override
   final bool initialized;
+  @override
+  final ProfileDiscovery? discovery;
   @override
   bool get hasMountedRoutes => mountedRoute;
   @override
@@ -63,6 +67,7 @@ class HealthAlertsFixture {
     AdministrationRepository? repository,
     HealthAlertIncidentStore? incidentStore,
     bool initialized = true,
+    ProfileDiscovery? discovery,
   }) {
     appPreferences = AppPreferences(preferences);
     owner = AlertWorkspaceFixture(
@@ -70,6 +75,7 @@ class HealthAlertsFixture {
       appPreferences,
       connectionIdentity: repository?.connectionIdentity ?? host.identity,
       initialized: initialized,
+      discovery: discovery,
     );
     owner.hostResources(repository: repository ?? host.server);
     registry = AlertRegistryFixture(owner);
