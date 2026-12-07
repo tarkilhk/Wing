@@ -26,7 +26,9 @@ when the list is empty. Tap a row to review that issue, acknowledge or snooze
 it, undo a choice, or open its recovery destination when available. The header
 warning triangle opens a Quick view anchored beneath it, with issues that need
 attention. Both views show a tick for acknowledged issues and a snooze icon with
-the expiry time. Opening either view dismisses any brief alert announcement. Tap the sliders beside **Alerts** to open
+the expiry time. Opening a connector issue shows the affected connector names
+with the reported status. Opening either view dismisses any brief alert
+announcement. Tap the sliders beside **Alerts** to open
 **Alert settings** and edit this device's monitoring rules.
 
 ## Driving it with Wing harnesses
@@ -44,6 +46,9 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   saves and recovery while the selected issue is open. They also cover
   profile, connection and operational alerts with host monitoring off and
   independent host-read recovery after the shared refresh settles.
+  The connector runtime case opens Quick view from **Versions & updates** and
+  checks the names beside the sign-in and connection failures in both themes
+  at normal and enlarged text.
 
   Run `flutter test --no-pub test/app_notification_routing_test.dart --plain-name 'removing the last instance'`
   to remove the last instance through its menu. The welcome screen has no alert

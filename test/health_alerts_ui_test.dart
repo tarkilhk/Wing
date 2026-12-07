@@ -13,6 +13,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/screens/health_alert_settings_screen.dart';
+import 'package:wing/core/screens/versions_updates_screen.dart';
 import 'package:wing/core/screens/administration/admin_health_page.dart';
 import 'package:wing/core/services/background_monitoring_service.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -1184,6 +1185,112 @@ void main() {
   );
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'connector runtime alert names its affected connectors ${brightness.name}/$scale',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 393 : 320, 852);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          SharedPreferences.setMockInitialValues({});
+          final admin = AdministrationFixture();
+          const names = ['docs', 'team calendar'];
+          var calendarFailed = false;
+          admin.override = (method, path, query, body) async => switch (path) {
+            'system/stats' => hostStatsPayload(),
+            'status' => hostPressurePayload(),
+            'mcp/servers' => {
+              'servers': [
+                for (final name in names)
+                  {
+                    'name': name,
+                    'enabled': true,
+                    'transport': 'http',
+                    'auth': 'oauth',
+                    'source': 'config',
+                    'plugin': null,
+                  },
+              ],
+            },
+            _ => throw StateError('Unexpected $method $path'),
+          };
+          admin.rpcOverride = (method, params) async {
+            expect(method, 'mcp.servers.status');
+            expect(params['profile'], 'work');
+            return {
+              'checked_at': DateTime.now().millisecondsSinceEpoch,
+              'servers': [
+                for (final name in names)
+                  {
+                    'name': name,
+                    'transport': 'http',
+                    'tools': 0,
+                    'connected': name != 'docs' && !calendarFailed,
+                    'disabled': false,
+                    'status': name == 'docs' || calendarFailed
+                        ? 'failed'
+                        : 'connected',
+                    'needs_auth': name == 'docs',
+                    'source': 'config',
+                    'plugin': null,
+                  },
+              ],
+            };
+          };
+          final fixture = HealthAlertsFixture(
+            await SharedPreferences.getInstance(),
+            repository: admin.server,
+          );
+          final overview = AdministrationOverview(admin.server.profile('work'));
+          fixture.owner.healthSession().health.selectProfile(overview);
+          await overview.refresh(keys: {'connectors'});
+          await tester.pumpWidget(
+            HealthAlertsScope(
+              alerts: fixture.coordinator,
+              openAlert: (_) async {},
+              child: MaterialApp(
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: RepaintBoundary(
+                    key: const ValueKey('capture-alerts'),
+                    child: child!,
+                  ),
+                ),
+                home: const VersionsUpdatesScreen(),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('health-alert-bell')));
+          await tester.pumpAndSettle();
+          expect(find.text('Connector runtime'), findsOneWidget);
+          expect(find.text('docs\n1 needs sign-in'), findsOneWidget);
+          await shot(tester, 'connector-runtime-${brightness.name}-$scale');
+
+          calendarFailed = true;
+          await overview.refresh(keys: {'connectors'});
+          await tester.pumpAndSettle();
+          expect(
+            find.text(
+              'docs, team calendar\n1 needs sign-in · 1 runtime connection failed',
+            ),
+            findsOneWidget,
+          );
+          expect(find.byTooltip('Open MCP connectors'), findsOneWidget);
+          await shot(
+            tester,
+            'connector-runtime-multiple-${brightness.name}-$scale',
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+          fixture.dispose();
+          overview.dispose();
+          admin.server.close();
+        },
+      );
+
       for (final failedCount in [1, 2]) {
         testWidgets(
           'connector alert opens captured recovery $failedCount ${brightness.name}/$scale',

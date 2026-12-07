@@ -461,7 +461,7 @@ class _AlertObservation extends StatelessWidget {
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
-              Text(alert.detail),
+              Text(healthAlertDetail(alert)),
               if (healthAlertTriggerSummary(alert) case final summary?) ...[
                 const SizedBox(height: 8),
                 Text('At alert: $summary'),

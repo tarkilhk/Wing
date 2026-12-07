@@ -41,6 +41,11 @@ String healthAlertActionLabel(HealthAlert alert) => switch (alert.destination) {
   _ => 'Open Hermes health',
 };
 
+String healthAlertDetail(HealthAlert alert) => [
+  if (alert.connectorNames.isNotEmpty) alert.connectorNames.join(', '),
+  alert.detail,
+].join('\n');
+
 String? healthAlertTriggerSummary(HealthAlert alert) {
   final trigger = alert.trigger;
   if (trigger == null) return null;
