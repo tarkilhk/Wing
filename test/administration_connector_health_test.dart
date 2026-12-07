@@ -1,3 +1,4 @@
+import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/models/health_finding.dart';
 import 'dart:async';
 
@@ -125,7 +126,7 @@ void main() {
           probe = (path) async => {'ok': !path.contains('/grokbot/')};
           await refresh();
           final issue = alerts.coordinator.alerts.single;
-          await alerts.coordinator.acknowledge(issue);
+          await alerts.coordinator.acknowledge(HealthAlertGroup([issue]));
           alerts.owner.healthSession().health.selectProfile(other);
           fixture.requests.clear();
 
@@ -192,7 +193,7 @@ void main() {
       probe = (_) async => {'ok': false};
       await refresh();
       final issue = alerts.coordinator.alerts.single;
-      await alerts.coordinator.snooze(issue);
+      await alerts.coordinator.snooze(HealthAlertGroup([issue]));
       alerts.dispose();
       inventoryOffline = true;
       alerts = HealthAlertsFixture(preferences, repository: fixture.server);
@@ -296,10 +297,65 @@ void main() {
     },
   );
 
+  testWidgets('a same-name replacement owns a different connector group', (
+    tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final alerts = HealthAlertsFixture(prefs, repository: fixture.server);
+    try {
+      alerts.owner.healthSession().health.selectProfile(overview);
+      servers = [
+        {'name': 'aspire', 'enabled': true},
+      ];
+      probe = (_) async => {'ok': false};
+      await refresh();
+      final original = alerts.coordinator.attentionGroups.single;
+      final recovery = ProfileConnectorsSession.openStandaloneDetail(
+        fixture.server.profile('work'),
+        'aspire',
+        owner: (plugin: null),
+      );
+      addTearDown(recovery.dispose);
+      await recovery.session.refresh();
+      expect(recovery.session.connector(recovery), isNotNull);
+
+      final pending = Completer<Map<String, dynamic>>();
+      final started = Completer<void>();
+      probe = (_) {
+        started.complete();
+        return pending.future;
+      };
+      final earlier = refresh();
+      await started.future;
+      servers = [
+        {
+          'name': 'aspire',
+          'enabled': true,
+          'source': 'plugin',
+          'plugin': 'new-owner',
+        },
+      ];
+      await recovery.session.refresh();
+      expect(recovery.session.connector(recovery), isNull);
+      pending.complete({'ok': false});
+      await earlier;
+      expect(alerts.coordinator.attentionGroups, isEmpty);
+
+      probe = (_) async => {'ok': false};
+      await refresh();
+      final replacement = alerts.coordinator.attentionGroups.single;
+      expect(replacement.id, isNot(original.id));
+      expect(replacement.lead.connectorPlugin, 'new-owner');
+    } finally {
+      alerts.dispose();
+    }
+  });
+
   test('empty and disabled connector lists need no probes', () async {
     await refresh();
     expect(finding().detail, 'No connectors configured');
-    expect(health.failedConnectorNames, isEmpty);
+    expect(overview.connectorChecks, isEmpty);
     expect(finding().destination, 'MCP connectors');
     servers = [
       {'name': 'disabled', 'enabled': false},
@@ -334,7 +390,6 @@ void main() {
     expect(finding().detail, '0 passed · 1 failed · 1 couldn’t be checked');
     expect(finding().status, AdministrationHealthStatus.warning);
     expect(overview.connectorChecks, {'first': false, 'second': null});
-    expect(health.failedConnectorNames, ['first']);
     probe = (_) async => {'ok': 'invalid'};
     await refresh();
     expect(finding().status, AdministrationHealthStatus.unknown);
@@ -342,7 +397,6 @@ void main() {
     probe = (_) async => {'ok': true};
     await refresh();
     expect(finding().detail, '2 of 2 connection checks passed');
-    expect(health.failedConnectorNames, isEmpty);
   });
 
   test('late connector checks cannot overwrite a newer refresh', () async {

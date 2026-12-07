@@ -36,7 +36,7 @@ class HealthAlertsSession extends ChangeNotifier {
       _error =
           'Saved health alerts could not be read. Acknowledge again to save.';
     }
-    _durableState = _incidentState(alerts);
+    _durableState = _incidentState(_evaluator.records);
     _watch = host.watch(interval: const Duration(seconds: 15), active: false);
     _lastSettings = settings.settings;
     host.addListener(_changed);
@@ -53,7 +53,7 @@ class HealthAlertsSession extends ChangeNotifier {
   final HealthAlertIncidentStore incidents;
   bool _closed = false, _saving = false;
   String? _error;
-  HealthAlert? _pendingChoice;
+  Map<String, HealthAlert> _pendingChoices = const {};
   bool get saving => _saving;
   String? get error => _error;
   List<Object>? _durableState;
@@ -115,6 +115,8 @@ class HealthAlertsSession extends ChangeNotifier {
   (HostReading<HostSystemStats>, HostReading<HostPressureStatus>)?
   _observedHostReads;
   List<HealthAlert> get alerts => _evaluator.alerts;
+  Iterable<HealthAlert> get resolvedConnectorTests =>
+      _evaluator.records.where((alert) => alert.resolvedAt != null);
   List<Object> _published = const [];
   bool get _wantsHost =>
       settings.settings.enabled &&
@@ -260,26 +262,31 @@ class HealthAlertsSession extends ChangeNotifier {
           currentRuntime ? runtime : null,
           currentInventories[profile],
         );
+        if (currentInventories.containsKey(profile)) {
+          for (final test in health.server.connectorInventory.testsFor(
+            profile,
+          )) {
+            if (now.isBefore(test.checkedAt)) continue;
+            final current = now.difference(test.checkedAt) < health.maxAge;
+            _evaluator.connectorTest(
+              profile,
+              test,
+              current: current,
+              lastKnown: !current || profile != health.profileName,
+            );
+          }
+        }
       }
       final findings = [
         for (final entry in health.scheduledTaskFindings.entries)
-          (entry.key, entry.value, const <String>[]),
+          (entry.key, entry.value),
         if (health.profileName case final name?)
-          for (final finding in [
-            for (final value in health.profileFindings)
-              if (value.title != 'Connector settings') value,
-            ?health.connectorProbeFinding,
-          ])
-            if (finding.destination != 'Scheduled tasks')
-              (
-                name,
-                finding,
-                finding.destination == 'MCP connectors'
-                    ? health.failedConnectorNames
-                    : const <String>[],
-              ),
+          for (final finding in health.profileFindings)
+            if (finding.destination != 'Scheduled tasks' &&
+                finding.destination != 'MCP connectors')
+              (name, finding),
       ];
-      for (final (name, finding, connectors) in findings) {
+      for (final (name, finding) in findings) {
         final at = finding.checkedAt;
         final current =
             at != null &&
@@ -294,8 +301,6 @@ class HealthAlertsSession extends ChangeNotifier {
           scope: HealthAlertScope.profile,
           profileName: name,
           destination: finding.destination,
-          connectorNames: connectors,
-          connectorInventory: currentInventories[name],
           at: at,
           failed:
               taskUnknown ||
@@ -355,6 +360,7 @@ class HealthAlertsSession extends ChangeNotifier {
         detail: 'Open Hermes health to try again.',
         failed: failed,
         destination: 'Host resources',
+        groupId: '${host.connectionIdentity}:operational:host-resource-read',
       );
     }
   }
@@ -388,6 +394,7 @@ class HealthAlertsSession extends ChangeNotifier {
     required bool failed,
     String? destination,
     String? profileName,
+    String? groupId,
   }) {
     if (!_active &&
         !failed &&
@@ -409,29 +416,76 @@ class HealthAlertsSession extends ChangeNotifier {
         scope: HealthAlertScope.operational,
         destination: destination,
         profileName: profileName,
+        groupId: groupId,
         at: _now(),
         failed: failed,
       );
     }
   }
 
-  Future<void> acknowledge(HealthAlert alert) =>
-      _saveChoice(alert, _AlertChoice.acknowledge);
+  Future<void> acknowledge(Iterable<HealthAlert> alerts) =>
+      _saveChoice(alerts, _AlertChoice.acknowledge);
 
-  Future<void> snooze(HealthAlert alert) =>
-      _saveChoice(alert, _AlertChoice.snooze);
+  Future<void> snooze(Iterable<HealthAlert> alerts) =>
+      _saveChoice(alerts, _AlertChoice.snooze);
 
-  Future<void> unacknowledge(HealthAlert alert) =>
-      _saveChoice(alert, _AlertChoice.unacknowledge);
+  Future<void> unacknowledge(Iterable<HealthAlert> alerts) =>
+      _saveChoice(alerts, _AlertChoice.unacknowledge);
 
-  Future<void> unsnooze(HealthAlert alert) =>
-      _saveChoice(alert, _AlertChoice.unsnooze);
+  Future<void> unsnooze(Iterable<HealthAlert> alerts) =>
+      _saveChoice(alerts, _AlertChoice.unsnooze);
 
-  Future<void> _saveChoice(HealthAlert alert, _AlertChoice choice) async {
+  Future<void> _saveChoice(
+    Iterable<HealthAlert> captured,
+    _AlertChoice choice,
+  ) async {
     if (_closed || _saving) return;
-    final current = alerts.where((a) => a.id == alert.id).firstOrNull;
-    if (current == null || current.occurrence != alert.occurrence) return;
     final now = _now();
+    final occurrences = {
+      for (final alert in captured) alert.id: alert.occurrence,
+    };
+    final targets = {
+      for (final current in alerts)
+        if (occurrences[current.id] == current.occurrence)
+          if (_choiceFor(current, choice, now) case final silencing?)
+            current.id: current.copyWith(silencing: silencing),
+    };
+    if (targets.isEmpty) return;
+    _saving = true;
+    _pendingChoices = targets;
+    _error = null;
+    notifyListeners();
+    final snapshot = [for (final a in _evaluator.records) targets[a.id] ?? a];
+    // Submit before yielding so later recovery/escalation writes follow it.
+    _durableState = _incidentState(snapshot);
+    try {
+      await incidents.write(host.connectionIdentity, snapshot);
+      if (!_closed) {
+        _error = null;
+        for (final target in targets.values) {
+          _evaluator.applySilencing(target);
+        }
+      }
+    } catch (_) {
+      if (!_closed) {
+        _durableState = null;
+        _error = 'Could not save this choice. Please try again.';
+      }
+    } finally {
+      _saving = false;
+      _pendingChoices = const {};
+      if (!_closed) {
+        _publish();
+        notifyListeners();
+      }
+    }
+  }
+
+  HealthAlertSilencing? _choiceFor(
+    HealthAlert current,
+    _AlertChoice choice,
+    DateTime now,
+  ) {
     final HealthAlertSilencing? silencing = switch (choice) {
       _AlertChoice.acknowledge when !current.acknowledged => (
         acknowledged: true,
@@ -450,40 +504,20 @@ class HealthAlertsSession extends ChangeNotifier {
         (acknowledged: false, snoozedUntil: null),
       _ => null,
     };
-    if (silencing == null) return;
-    final target = current.copyWith(silencing: silencing);
-    _saving = true;
-    _pendingChoice = target;
-    _error = null;
-    notifyListeners();
-    final snapshot = [for (final a in alerts) a.id == alert.id ? target : a];
-    // Submit before yielding so later recovery/escalation writes follow it.
-    _durableState = _incidentState(snapshot);
-    try {
-      await incidents.write(host.connectionIdentity, snapshot);
-      if (!_closed) {
-        _error = null;
-        _evaluator.applySilencing(target);
-      }
-    } catch (_) {
-      if (!_closed) {
-        _durableState = null;
-        _error = 'Could not save this choice. Please try again.';
-      }
-    } finally {
-      _saving = false;
-      _pendingChoice = null;
-      if (!_closed) {
-        // A recovered/escalated occurrence must win over a held user save.
-        _publish();
-        notifyListeners();
-      }
-    }
+    return silencing;
   }
 
   List<Object> _incidentState(List<HealthAlert> values) => [
     for (final a in values) ...<Object>[
-      (a.id, a.occurrence, a.severity, a.acknowledged, a.snoozedUntil),
+      (
+        a.id,
+        a.occurrence,
+        a.severity,
+        a.acknowledged,
+        a.snoozedUntil,
+        a.resolvedAt,
+        a.connectorRuntimeProblem,
+      ),
       ...a.connectorNames,
     ],
   ];
@@ -491,14 +525,13 @@ class HealthAlertsSession extends ChangeNotifier {
   void _persistIncidents() {
     // Fresh detail notifications must not queue an unsilenced snapshot behind
     // a pending user choice. A replacement occurrence never inherits that choice.
-    final pending = _pendingChoice;
     final snapshot = [
-      for (final a in alerts)
-        pending != null &&
-                a.id == pending.id &&
-                a.occurrence == pending.occurrence
-            ? a.copyWith(silencing: pending.silencing)
-            : a,
+      for (final a in _evaluator.records)
+        if (_pendingChoices[a.id] case final pending?
+            when a.resolvedAt == null && a.occurrence == pending.occurrence)
+          a.copyWith(silencing: pending.silencing)
+        else
+          a,
     ];
     final state = _incidentState(snapshot);
     if (listEquals(state, _durableState)) return;
@@ -517,7 +550,7 @@ class HealthAlertsSession extends ChangeNotifier {
   void _publish() {
     _scheduleConnectorRecheck();
     _persistIncidents();
-    final next = alerts
+    final next = _evaluator.records
         .expand(
           (a) => <Object>[
             (
@@ -535,6 +568,8 @@ class HealthAlertsSession extends ChangeNotifier {
               a.lastKnown,
               a.acknowledged,
               a.snoozedUntil,
+              a.resolvedAt,
+              a.connectorRuntimeProblem,
             ),
             ...a.connectorNames,
           ],

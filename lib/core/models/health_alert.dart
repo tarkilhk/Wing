@@ -2,6 +2,8 @@ import 'host_thresholds.dart';
 
 enum HealthAlertSeverity { warning, critical }
 
+typedef ConnectorRuntimeProblem = ({bool needsSignIn, bool canSignIn});
+
 typedef HealthAlertSilencing = ({bool acknowledged, DateTime? snoozedUntil});
 
 enum HealthAlertScope {
@@ -41,12 +43,19 @@ class HealthAlert {
     required this.occurrence,
     required this.destination,
     this.connectorNames = const [],
+    this.groupId,
+    this.connectorPlugin,
+    this.connectorRuntimeProblem,
+    this.resolvedAt,
     this.profileName,
     this.trigger,
     this.lastKnown = false,
     this.acknowledged = false,
     this.snoozedUntil,
   });
+  static const connectorRuntimeTitle = 'Connector runtime';
+  static const connectorTestTitle = 'Connector settings';
+
   final String id, connectionIdentity, connectionLabel, title, detail;
   final String? profileName;
 
@@ -54,6 +63,9 @@ class HealthAlert {
   /// the display title or looked up in a later profile's observations.
   final String? destination;
   final List<String> connectorNames;
+  final String? groupId, connectorPlugin;
+  final ConnectorRuntimeProblem? connectorRuntimeProblem;
+  final DateTime? resolvedAt;
   final HealthAlertTrigger? trigger;
   final HealthAlertScope scope;
   final HealthAlertSeverity severity;
@@ -69,9 +81,9 @@ class HealthAlert {
   HealthAlertSilencing get silencing =>
       (acknowledged: acknowledged, snoozedUntil: snoozedUntil);
   HealthAlert copyWith({
-    List<String>? connectorNames,
     bool? lastKnown,
     HealthAlertSilencing? silencing,
+    DateTime? resolvedAt,
   }) => HealthAlert(
     id: id,
     connectionIdentity: connectionIdentity,
@@ -83,13 +95,49 @@ class HealthAlert {
     observedAt: observedAt,
     occurrence: occurrence,
     destination: destination,
-    connectorNames: connectorNames ?? this.connectorNames,
+    connectorNames: connectorNames,
+    groupId: groupId,
+    connectorPlugin: connectorPlugin,
+    connectorRuntimeProblem: connectorRuntimeProblem,
+    resolvedAt: resolvedAt ?? this.resolvedAt,
     profileName: profileName,
     trigger: trigger,
     lastKnown: lastKnown ?? this.lastKnown,
     acknowledged: (silencing ?? this.silencing).acknowledged,
     snoozedUntil: (silencing ?? this.silencing).snoozedUntil,
   );
+}
+
+/// One recovery destination with independent finding occurrences.
+class HealthAlertGroup {
+  HealthAlertGroup(Iterable<HealthAlert> alerts)
+    : findings = List.unmodifiable(alerts);
+
+  final List<HealthAlert> findings;
+  HealthAlert get lead => findings.first;
+  String get id => lead.groupId ?? lead.id;
+  bool remindsAt(DateTime now) => findings.any((alert) => alert.remindsAt(now));
+  HealthAlertSeverity attentionSeverity(DateTime now) =>
+      findings.firstWhere((alert) => alert.remindsAt(now)).severity;
+  bool announcesAfter(HealthAlertGroup? previous, DateTime now) {
+    if (previous == null) return true;
+    if (attentionSeverity(now).index > previous.lead.severity.index) {
+      return true;
+    }
+    return previous.findings.any(
+      (alert) => alert.id == lead.id && alert.occurrence != lead.occurrence,
+    );
+  }
+
+  bool get acknowledged => findings.every((alert) => alert.acknowledged);
+  DateTime? snoozedUntil(DateTime now) {
+    if (remindsAt(now)) return null;
+    final deadlines = [
+      for (final alert in findings)
+        if (!alert.acknowledged) ?alert.snoozedUntil,
+    ]..sort();
+    return deadlines.firstOrNull;
+  }
 }
 
 class HealthAlertRule {

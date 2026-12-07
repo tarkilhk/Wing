@@ -16,12 +16,6 @@ final class ConnectorInventoryObservation {
     }),
     checkedAt,
   );
-
-  /// Null means this inventory cannot retire targets from that observation.
-  List<String>? remainingFailures(List<String> names, DateTime? observedAt) =>
-      names.isEmpty || observedAt == null || checkedAt.isBefore(observedAt)
-      ? null
-      : List.unmodifiable(names.where((name) => enabled[name] == true));
 }
 
 enum ConnectorRuntimeStatus {
@@ -224,6 +218,12 @@ final class ConnectorTool {
   const ConnectorTool(this.name, this.description);
   final String name, description;
 }
+
+typedef ConnectorTestObservation = ({
+  ProfileConnector connector,
+  DateTime checkedAt,
+  bool? passed,
+});
 
 final class ConnectorProbe {
   ConnectorProbe({

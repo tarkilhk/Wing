@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'health_alert.dart';
 import 'host_thresholds.dart';
 import 'profile_connectors.dart';
@@ -14,7 +16,10 @@ class HealthAlertEvaluator {
   final _alerts = <String, HealthAlert>{};
   final _periods = <String, _Period>{};
   int _occurrence = 0;
-  List<HealthAlert> get alerts => List.unmodifiable(_alerts.values);
+  List<HealthAlert> get records => List.unmodifiable(_alerts.values);
+  List<HealthAlert> get alerts => List.unmodifiable(
+    _alerts.values.where((alert) => alert.resolvedAt == null),
+  );
 
   /// Restart from retained incidents, never from stale hysteresis progress.
   void restore(List<HealthAlert> incidents) {
@@ -187,16 +192,8 @@ class HealthAlertEvaluator {
     List<String> connectorNames = const [],
     HealthAlertSeverity severity = HealthAlertSeverity.warning,
     String? profileName,
-    ConnectorInventoryObservation? connectorInventory,
+    String? groupId,
   }) {
-    final remaining = connectorInventory?.remainingFailures(connectorNames, at);
-    if (destination == 'MCP connectors' && remaining != null) {
-      if (remaining.isEmpty) {
-        remove(key);
-        return;
-      }
-      connectorNames = remaining;
-    }
     if (failed == null || at == null) {
       unknown(key);
       return;
@@ -215,30 +212,66 @@ class HealthAlertEvaluator {
       profileName: profileName,
       destination: destination,
       connectorNames: connectorNames,
+      groupId: groupId,
     );
   }
 
   /// Retire absent failure sources even when their profile is not selected or
   /// its last probe is stale. Membership never proves a surviving probe passed.
   void reconcileConnectors(String profile, ConnectorInventoryObservation data) {
-    for (final alert in alerts) {
+    for (final alert in records) {
       if (alert.profileName != profile ||
-          alert.destination != 'MCP connectors') {
+          alert.destination != 'MCP connectors' ||
+          data.checkedAt.isBefore(alert.observedAt)) {
         continue;
       }
-      final remaining = data.remainingFailures(
-        alert.connectorNames,
-        alert.observedAt,
-      );
-      if (remaining == null) continue;
-      if (remaining.isEmpty) {
+      final member = data.connectors[alert.connectorNames.single];
+      if (member?.enabled != true || member?.plugin != alert.connectorPlugin) {
         remove(alert.id);
-      } else if (remaining.length != alert.connectorNames.length) {
-        _alerts[alert.id] = alert.copyWith(
-          connectorNames: remaining,
-          lastKnown: true,
-        );
       }
+    }
+  }
+
+  String _connectorGroup(String profile, ProfileConnector connector) =>
+      'connector:${jsonEncode([connectionIdentity, profile, connector.name, connector.plugin])}';
+
+  void connectorTest(
+    String profile,
+    ConnectorTestObservation test, {
+    required bool current,
+    required bool lastKnown,
+  }) {
+    final connector = test.connector;
+    final group = _connectorGroup(profile, connector);
+    final key = '$group:test';
+    final previous = _alerts[key];
+    final at = test.checkedAt;
+    if (previous != null &&
+        (at.isBefore(previous.observedAt) ||
+            previous.resolvedAt?.isAfter(at) == true)) {
+      return;
+    }
+    if (test.passed == null) {
+      unknown(key);
+    } else if (test.passed == true) {
+      if (previous != null && previous.resolvedAt == null) {
+        _alerts[key] = previous.copyWith(resolvedAt: at);
+      }
+    } else if (current || previous != null && previous.resolvedAt == null) {
+      _put(
+        key,
+        HealthAlert.connectorTestTitle,
+        'Connection test failed.',
+        HealthAlertScope.profile,
+        HealthAlertSeverity.warning,
+        at,
+        profileName: profile,
+        destination: 'MCP connectors',
+        connectorNames: [connector.name],
+        groupId: group,
+        connectorPlugin: connector.plugin,
+        lastKnown: lastKnown,
+      );
     }
   }
 
@@ -249,45 +282,51 @@ class HealthAlertEvaluator {
     ConnectorRuntimeObservation? runtime,
     ConnectorInventoryObservation? inventory,
   ) {
-    final key = '$connectionIdentity:profile:$profile:Connector runtime';
+    const title = HealthAlert.connectorRuntimeTitle;
+    final previous = alerts
+        .where((alert) => alert.profileName == profile && alert.title == title)
+        .toList();
     if (runtime == null || inventory == null) {
-      unknown(key);
-      return;
-    }
-    final previous = _alerts[key];
-    if (previous != null && runtime.receivedAt.isBefore(previous.observedAt)) {
-      return;
-    }
-    final issues = runtime.issuesFor(inventory.connectors.values);
-    final remaining = <String>{
-      if (previous != null)
-        for (final name in previous.connectorNames)
-          if (inventory.enabled[name] == true &&
-              runtime.forConnector(inventory.connectors[name])?.recovered !=
-                  true)
-            name,
-      ...issues.keys,
-    };
-    if (remaining.isEmpty) {
-      remove(key);
-    } else if (issues.isEmpty) {
-      if (previous != null) {
-        _alerts[key] = previous.copyWith(
-          connectorNames: remaining.toList(),
-          lastKnown: true,
-        );
+      for (final alert in previous) {
+        unknown(alert.id);
       }
-    } else {
+      return;
+    }
+    for (final alert in previous) {
+      if (runtime.receivedAt.isBefore(alert.observedAt)) continue;
+      final connector = inventory.connectors[alert.connectorNames.single];
+      final row = connector?.plugin == alert.connectorPlugin
+          ? runtime.forConnector(connector)
+          : null;
+      if (row?.recovered == true) {
+        remove(alert.id);
+      } else if (row?.needsAttention != true) {
+        unknown(alert.id);
+      }
+    }
+    for (final issue
+        in runtime.issuesFor(inventory.connectors.values).entries) {
+      final connector = inventory.connectors[issue.key]!;
+      final group = _connectorGroup(profile, connector);
+      final key = '$group:runtime';
+      final old = _alerts[key];
+      if (old != null && runtime.receivedAt.isBefore(old.observedAt)) continue;
       _put(
         key,
-        'Connector runtime',
-        '${ConnectorRuntimeObservation.describeIssues(issues.values)}${remaining.length > issues.length ? ' · Earlier failures still unconfirmed' : ''}',
+        title,
+        issue.value.label,
         HealthAlertScope.profile,
         HealthAlertSeverity.warning,
         runtime.receivedAt,
         profileName: profile,
         destination: 'MCP connectors',
-        connectorNames: remaining.toList(),
+        connectorNames: [connector.name],
+        groupId: group,
+        connectorPlugin: connector.plugin,
+        connectorRuntimeProblem: (
+          needsSignIn: issue.value.needsAuth,
+          canSignIn: connector.canSignIn,
+        ),
       );
     }
   }
@@ -310,9 +349,18 @@ class HealthAlertEvaluator {
     HealthAlertTrigger? trigger,
     String? destination,
     List<String> connectorNames = const [],
+    String? groupId,
+    String? connectorPlugin,
+    ConnectorRuntimeProblem? connectorRuntimeProblem,
+    bool lastKnown = false,
   }) {
     final old = _alerts[key];
-    final escalated = old == null || severity.index > old.severity.index;
+    final escalated =
+        old == null ||
+        old.resolvedAt != null ||
+        severity.index > old.severity.index ||
+        connectorRuntimeProblem?.needsSignIn == true &&
+            old.connectorRuntimeProblem?.needsSignIn == false;
     _alerts[key] = HealthAlert(
       id: key,
       connectionIdentity: connectionIdentity,
@@ -325,6 +373,10 @@ class HealthAlertEvaluator {
       profileName: profileName,
       destination: destination,
       connectorNames: List.unmodifiable(connectorNames),
+      groupId: groupId,
+      connectorPlugin: connectorPlugin,
+      connectorRuntimeProblem: connectorRuntimeProblem,
+      lastKnown: lastKnown,
       trigger: escalated ? trigger : old.trigger,
       occurrence: escalated ? ++_occurrence : old.occurrence,
       acknowledged: !escalated && old.acknowledged,
@@ -334,7 +386,8 @@ class HealthAlertEvaluator {
 
   void applySilencing(HealthAlert choice) {
     if (_alerts[choice.id] case final alert?
-        when alert.occurrence == choice.occurrence) {
+        when alert.resolvedAt == null &&
+            alert.occurrence == choice.occurrence) {
       _alerts[choice.id] = alert.copyWith(silencing: choice.silencing);
     }
   }

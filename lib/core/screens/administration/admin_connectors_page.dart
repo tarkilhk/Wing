@@ -21,10 +21,8 @@ class AdminConnectorsPage extends StatefulWidget {
     required this.createSession,
     required this.pushDetail,
     required this.pushSetup,
-    this.failedConnectorNames = const {},
   });
   final ProfileConnectorsSession Function() createSession;
-  final Set<String> failedConnectorNames;
   final Future<void> Function(
     BuildContext,
     String,
@@ -205,28 +203,19 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
   );
 
   Widget _connectorRow(ProfileConnector row, ProfileConnectorsState state) {
-    final failed = widget.failedConnectorNames.contains(row.name);
-    final tile = StudioButtonPress(
+    return StudioButtonPress(
       child: ListTile(
         minTileHeight: 56,
-        minVerticalPadding: failed ? 12 : 4,
+        minVerticalPadding: 4,
         horizontalTitleGap: 12,
-        title: failed
-            ? StudioError(
-                row.name,
-                detail: 'Failed health check · ${row.transport}',
-                framed: false,
-              )
-            : Text(row.name),
-        subtitle: failed
-            ? null
-            : Text(
-                [
-                  row.transport,
-                  if (state.runtime?.forConnector(row) case final runtime?)
-                    'Cached: ${runtime.label}',
-                ].join(' · '),
-              ),
+        title: Text(row.name),
+        subtitle: Text(
+          [
+            row.transport,
+            if (state.runtime?.forConnector(row) case final runtime?)
+              'Cached: ${runtime.label}',
+          ].join(' · '),
+        ),
         trailing: CompactSwitch(
           semanticLabel: 'Enable ${row.name}',
           value: row.enabled,
@@ -243,7 +232,6 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
             : null,
       ),
     );
-    return failed ? StudioErrorFrame(child: tile) : tile;
   }
 }
 

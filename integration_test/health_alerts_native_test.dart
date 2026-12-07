@@ -889,9 +889,9 @@ void main() {
         );
       }
       final scope = HealthAlertsScope.maybeOf(tester.element(diskRow))!;
-      final attention = scope.alerts.attentionAlerts;
+      final attention = scope.alerts.attentionGroups;
       expect(
-        attention.map((alert) => alert.title),
+        attention.map((group) => group.lead.title),
         isNot(
           anyOf(
             contains('Critical memory pressure'),

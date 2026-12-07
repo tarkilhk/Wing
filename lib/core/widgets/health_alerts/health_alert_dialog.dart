@@ -13,7 +13,7 @@ import 'health_alerts_scope.dart';
 Future<void> showHealthAlertDetails(
   BuildContext context,
   HealthAlertsScope scope,
-  HealthAlert issue,
+  HealthAlertGroup issue,
 ) {
   HealthAlertNotice.dismiss(context);
   return showDialog<void>(
@@ -200,7 +200,7 @@ class _HealthAlertCard extends StatefulWidget {
   const _HealthAlertCard({required this.scope, this.issue});
 
   final HealthAlertsScope scope;
-  final HealthAlert? issue;
+  final HealthAlertGroup? issue;
 
   @override
   State<_HealthAlertCard> createState() => _HealthAlertCardState();
@@ -208,11 +208,12 @@ class _HealthAlertCard extends StatefulWidget {
 
 class _HealthAlertCardState extends State<_HealthAlertCard> {
   String? _selected;
+  bool _detailsRetired = false;
 
   @override
   void initState() {
     super.initState();
-    _selected = widget.scope.alerts.attentionAlerts.firstOrNull?.id;
+    _selected = widget.scope.alerts.attentionGroups.firstOrNull?.id;
   }
 
   void _close() => Navigator.of(context).pop();
@@ -223,12 +224,12 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
   }
 
   Future<void> _restore(
-    HealthAlert alert,
-    Future<void> Function(HealthAlert) restore,
+    HealthAlertGroup group,
+    Future<void> Function(HealthAlertGroup) restore,
   ) async {
-    final release = HealthAlertNotice.quietRestoration(context, alert);
+    final release = HealthAlertNotice.quietRestoration(context, group);
     try {
-      await restore(alert);
+      await restore(group);
     } finally {
       release();
     }
@@ -241,15 +242,17 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
       final owner = widget.scope.alerts;
       final issue = widget.issue;
       final now = owner.now;
-      final alerts = [
-        for (final alert in owner.alerts)
+      final groups = [
+        for (final group in owner.groups)
           if (issue == null
-              ? alert.id == _selected || alert.remindsAt(now)
-              : alert.id == issue.id && alert.occurrence == issue.occurrence)
-            alert,
+              ? group.id == _selected || group.remindsAt(now)
+              : !_detailsRetired && group.id == issue.id)
+            group,
       ];
-      final index = math.max(0, alerts.indexWhere((a) => a.id == _selected));
-      final alert = alerts.isEmpty ? null : alerts[index];
+      if (issue != null && groups.isEmpty) _detailsRetired = true;
+      final index = math.max(0, groups.indexWhere((a) => a.id == _selected));
+      final group = groups.isEmpty ? null : groups[index];
+      final alert = group?.lead;
       final error = alert == null ? null : owner.error(alert);
       return StudioPageLoading(
         active: owner.saving,
@@ -284,7 +287,7 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
                             StudioError(error),
                             const SizedBox(height: 8),
                           ],
-                          if (alerts.length > 1)
+                          if (groups.length > 1)
                             Row(
                               children: [
                                 _action(
@@ -292,12 +295,12 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
                                   Icons.chevron_left,
                                   () => setState(
                                     () => _selected =
-                                        alerts[(index - 1) % alerts.length].id,
+                                        groups[(index - 1) % groups.length].id,
                                   ),
                                 ),
                                 Expanded(
                                   child: Text(
-                                    '${index + 1} of ${alerts.length}',
+                                    '${index + 1} of ${groups.length}',
                                     textAlign: TextAlign.center,
                                   ),
                                 ),
@@ -306,13 +309,13 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
                                   Icons.chevron_right,
                                   () => setState(
                                     () => _selected =
-                                        alerts[(index + 1) % alerts.length].id,
+                                        groups[(index + 1) % groups.length].id,
                                   ),
                                 ),
                               ],
                             ),
                           _AlertObservation(
-                            alert: alert,
+                            group: group!,
                             now: now,
                             onOpen: alert.canOpen ? () => _open(alert) : null,
                           ),
@@ -320,7 +323,7 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
                       ),
               ),
             ),
-            if (alert != null) ...[
+            if (alert != null && group != null) ...[
               const Divider(height: 1),
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
@@ -328,41 +331,41 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
                   mainAxisAlignment: MainAxisAlignment.end,
                   children: [
                     _action(
-                      alert.acknowledged
+                      group.acknowledged
                           ? 'Unacknowledge issue'
                           : 'Acknowledge issue',
-                      alert.acknowledged ? Icons.undo : Icons.done,
+                      group.acknowledged ? Icons.undo : Icons.done,
                       owner.saving
                           ? null
-                          : () => alert.acknowledged
-                                ? _restore(alert, owner.unacknowledge)
-                                : owner.acknowledge(alert),
+                          : () => group.acknowledged
+                                ? _restore(group, owner.unacknowledge)
+                                : owner.acknowledge(group),
                     ),
                     _action(
-                      !alert.acknowledged && !alert.remindsAt(now)
+                      group.snoozedUntil(now) != null
                           ? 'Unsnooze issue'
                           : 'Snooze for 30 minutes',
-                      !alert.acknowledged && !alert.remindsAt(now)
+                      group.snoozedUntil(now) != null
                           ? Icons.history
                           : Icons.snooze_outlined,
-                      owner.saving || alert.acknowledged
+                      owner.saving || group.acknowledged
                           ? null
-                          : () => alert.remindsAt(now)
-                                ? owner.snooze(alert)
-                                : _restore(alert, owner.unsnooze),
+                          : () => group.remindsAt(now)
+                                ? owner.snooze(group)
+                                : _restore(group, owner.unsnooze),
                     ),
                     if (alert.canOpen)
-                      _action(
-                        healthAlertActionLabel(alert),
-                        switch (alert.scope) {
-                          HealthAlertScope.host =>
-                            Icons.health_and_safety_outlined,
-                          HealthAlertScope.profile => Icons.tune,
-                          HealthAlertScope.connection => Icons.dns_outlined,
-                          HealthAlertScope.operational => Icons.open_in_new,
-                        },
-                        () => _open(alert),
-                      ),
+                      _action(healthAlertActionLabel(alert), switch ((
+                        alert.scope,
+                        alert.destination,
+                      )) {
+                        (_, 'MCP connectors') => Icons.chevron_right,
+                        (HealthAlertScope.host, _) =>
+                          Icons.health_and_safety_outlined,
+                        (HealthAlertScope.profile, _) => Icons.tune,
+                        (HealthAlertScope.connection, _) => Icons.dns_outlined,
+                        (HealthAlertScope.operational, _) => Icons.open_in_new,
+                      }, () => _open(alert)),
                   ],
                 ),
               ),
@@ -385,19 +388,20 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
 
 class _AlertObservation extends StatelessWidget {
   const _AlertObservation({
-    required this.alert,
+    required this.group,
     required this.now,
     this.onOpen,
   });
 
-  final HealthAlert alert;
+  final HealthAlertGroup group;
   final DateTime now;
   final VoidCallback? onOpen;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final observed = TimeOfDay.fromDateTime(alert.observedAt.toLocal());
+    final alert = group.lead;
+    final copy = healthAlertCopy(alert);
     return Semantics(
       button: onOpen != null,
       label: onOpen == null ? null : healthAlertActionLabel(alert),
@@ -412,13 +416,13 @@ class _AlertObservation extends StatelessWidget {
                 builder: (context, constraints) {
                   final scale = MediaQuery.textScalerOf(context);
                   final title = Text(
-                    alert.title,
+                    copy.headline,
                     style: theme.textTheme.titleMedium,
                   );
                   final compact =
                       constraints.maxWidth < 260 || scale.scale(14) > 20;
                   final status = _AlertStatus(
-                    alert: alert,
+                    group: group,
                     now: now,
                     alignment: compact
                         ? MainAxisAlignment.start
@@ -461,17 +465,35 @@ class _AlertObservation extends StatelessWidget {
                 style: theme.textTheme.bodySmall,
               ),
               const SizedBox(height: 12),
-              Text(healthAlertDetail(alert)),
+              if (copy.detail case final detail?) Text(detail),
+              if (copy.nextStep case final step?) ...[
+                if (copy.detail != null) const SizedBox(height: 6),
+                Text(step),
+              ],
               if (healthAlertTriggerSummary(alert) case final summary?) ...[
                 const SizedBox(height: 8),
                 Text('At alert: $summary'),
               ],
               const SizedBox(height: 8),
               Text(
-                '${alert.lastKnown ? 'Last known' : 'Observed'} ${observed.format(context)}',
+                healthAlertObservedLabel(context, alert),
                 style: theme.textTheme.bodySmall,
               ),
-              if (alert.lastKnown)
+              for (final finding in group.findings.skip(1)) ...[
+                const SizedBox(height: 12),
+                Text(
+                  healthAlertSecondaryHeadline(finding),
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurface,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+                Text(
+                  healthAlertObservedLabel(context, finding),
+                  style: theme.textTheme.bodySmall,
+                ),
+              ],
+              if (alert.lastKnown && alert.connectorNames.isEmpty)
                 const Text('A fresh reading is needed to confirm recovery.'),
             ],
           ),
@@ -483,19 +505,19 @@ class _AlertObservation extends StatelessWidget {
 
 class _AlertStatus extends StatelessWidget {
   const _AlertStatus({
-    required this.alert,
+    required this.group,
     required this.now,
     required this.alignment,
   });
 
-  final HealthAlert alert;
+  final HealthAlertGroup group;
   final DateTime now;
   final MainAxisAlignment alignment;
 
   @override
   Widget build(BuildContext context) {
-    final label = healthAlertSilencedLabel(context, alert, now);
-    final time = alert.snoozedUntil?.toLocal();
+    final label = healthAlertSilencedLabel(context, group, now);
+    final time = group.snoozedUntil(now)?.toLocal();
     final theme = Theme.of(context);
     final color = theme.colorScheme.onSurfaceVariant;
     return SizedBox(
@@ -512,11 +534,11 @@ class _AlertStatus extends StatelessWidget {
                     mainAxisAlignment: alignment,
                     children: [
                       Icon(
-                        alert.acknowledged ? Icons.done : Icons.snooze_outlined,
+                        group.acknowledged ? Icons.done : Icons.snooze_outlined,
                         size: 16,
                         color: color,
                       ),
-                      if (!alert.acknowledged && time != null) ...[
+                      if (time != null) ...[
                         const SizedBox(width: 4),
                         Text(
                           MaterialLocalizations.of(context).formatTimeOfDay(

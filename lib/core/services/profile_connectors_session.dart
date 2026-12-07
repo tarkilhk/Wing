@@ -105,10 +105,17 @@ class ProfileConnectorsSession extends ChangeNotifier {
   /// An alert can open a detail without mounting an inventory underneath it.
   static ConnectorDetailRoute openStandaloneDetail(
     ProfileAdministration profile,
-    String name,
-  ) {
+    String name, {
+    ({String? plugin})? owner,
+  }) {
     final session = ProfileConnectorsSession(profile);
-    final route = ConnectorDetailRoute._(session, name, false, true);
+    final route = ConnectorDetailRoute._(
+      session,
+      name,
+      false,
+      true,
+      owner: owner,
+    );
     session._detail = route;
     return route;
   }
@@ -149,7 +156,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
   }
 
   ProfileConnector? connector(ConnectorDetailRoute route) =>
-      _connectors.where((row) => row.name == route.name).firstOrNull;
+      _connectors.where(route.matches).firstOrNull;
   bool canViewToolAccess(ConnectorDetailRoute route) =>
       !_disposed &&
       identical(route, _detail) &&
@@ -252,7 +259,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
       'mcp/servers/${Uri.encodeComponent(route.name)}/test',
       const {},
       preflight: (rows) {
-        if (!rows.any((row) => row.name == route.name)) {
+        if (!rows.any(route.matches)) {
           throw const AdministrationFailure(
             'This connector is no longer available.',
           );
@@ -275,11 +282,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
       'mcp/servers/${Uri.encodeComponent(route.name)}',
       const {},
       preflight: (rows) {
-        if (rows
-                .where((row) => row.name == route.name)
-                .firstOrNull
-                ?.canConfigure !=
-            true) {
+        if (rows.where(route.matches).firstOrNull?.canConfigure != true) {
           throw const AdministrationFailure(
             'This connector cannot be removed.',
           );
@@ -310,6 +313,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
     bool live() => _live(generation);
     bool active() => live() && (child == null || identical(_detail, child));
     var dispatched = false, acknowledged = false;
+    void Function(bool?)? settleTest;
     _phase = confirm == null ? phase : ConnectorPhase.confirming;
     _error = null;
     _notice = null;
@@ -324,7 +328,8 @@ class ProfileConnectorsSession extends ChangeNotifier {
       _phase = phase;
       _emit();
       if (!active()) return false;
-      preflight(await _read());
+      final preflightRows = await _read();
+      preflight(preflightRows);
       if (!active()) return false;
       await _profile.requireProfile();
       if (!active()) return false;
@@ -336,7 +341,12 @@ class ProfileConnectorsSession extends ChangeNotifier {
         active,
         () {
           dispatched = true;
-          if (!probe) {
+          if (probe) {
+            settleTest = _profile.server.connectorInventory.beginTest(
+              profileName,
+              preflightRows.firstWhere(child!.matches),
+            );
+          } else {
             _profile.server.connectorInventory.invalidate(profileName);
           }
         },
@@ -346,6 +356,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
           result,
           (error) => mcpErrorMessage(error, summary: 'Connection test failed.'),
         );
+        settleTest?.call(observation.connected);
         if (!live()) return false;
         _probe = observation;
         return observation.connected;
@@ -391,6 +402,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
       if (reconcileAfterSave) _notice = 'Saved. MCP tools reloaded.';
       return true;
     } catch (failure) {
+      settleTest?.call(null);
       if (live()) {
         _verified = false;
         _failureScope = acknowledged
@@ -509,12 +521,17 @@ final class ConnectorDetailRoute {
     this.session,
     this.name,
     this.signInOnOpen,
-    this._ownsSession,
-  );
+    this._ownsSession, {
+    this._owner,
+  });
   final ProfileConnectorsSession session;
   final String name;
   final bool signInOnOpen;
   final bool _ownsSession;
+  final ({String? plugin})? _owner;
+  bool matches(ProfileConnector connector) =>
+      connector.name == name &&
+      (_owner == null || connector.plugin == _owner.plugin);
   bool _disposed = false;
   void dispose() {
     if (_disposed) return;

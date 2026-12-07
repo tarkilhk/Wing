@@ -19,12 +19,12 @@ String healthAlertScopeLabel(HealthAlert alert) => [
 
 String? healthAlertSilencedLabel(
   BuildContext context,
-  HealthAlert alert,
+  HealthAlertGroup group,
   DateTime now,
 ) {
-  if (alert.remindsAt(now)) return null;
-  if (alert.acknowledged) return 'Acknowledged';
-  final until = TimeOfDay.fromDateTime(alert.snoozedUntil!.toLocal());
+  if (group.remindsAt(now)) return null;
+  if (group.acknowledged) return 'Acknowledged';
+  final until = TimeOfDay.fromDateTime(group.snoozedUntil(now)!.toLocal());
   return 'Snoozed until ${until.format(context)}';
 }
 
@@ -41,10 +41,73 @@ String healthAlertActionLabel(HealthAlert alert) => switch (alert.destination) {
   _ => 'Open Hermes health',
 };
 
-String healthAlertDetail(HealthAlert alert) => [
-  if (alert.connectorNames.isNotEmpty) alert.connectorNames.join(', '),
-  alert.detail,
-].join('\n');
+({String headline, String? detail, String? nextStep, String timeLabel})
+healthAlertCopy(HealthAlert alert) {
+  final names = alert.connectorNames;
+  if (names.isEmpty) {
+    return (
+      headline: alert.title,
+      detail: alert.detail,
+      nextStep: null,
+      timeLabel: alert.lastKnown ? 'Last known' : 'Observed',
+    );
+  }
+  if (alert.title != HealthAlert.connectorRuntimeTitle) {
+    return (
+      headline: '${names.single}’s last connection test failed',
+      detail: null,
+      nextStep: 'Open the connector to retest.',
+      timeLabel: 'Last tested',
+    );
+  }
+
+  final name = names.single;
+  final problem = alert.connectorRuntimeProblem;
+  final headline = switch ((problem?.needsSignIn, alert.lastKnown)) {
+    (true, false) => '$name needs sign-in',
+    (true, true) => '$name reported a sign-in problem',
+    (false, _) => '$name couldn’t connect',
+    (null, _) => 'Check $name’s connection',
+  };
+
+  return (
+    headline: headline,
+    detail: null,
+    nextStep: switch ((problem, alert.lastKnown)) {
+      ((needsSignIn: true, canSignIn: true), false) =>
+        'Open the connector and choose Sign in.',
+      ((needsSignIn: true, canSignIn: false), false) =>
+        'Open the connector to review its sign-in options.',
+      ((needsSignIn: false, canSignIn: _), false) =>
+        'Open the connector to test it.',
+      _ => 'Open the connector to check its current status.',
+    },
+    timeLabel: alert.lastKnown ? 'Last reported' : 'Observed',
+  );
+}
+
+String healthAlertObservedLabel(BuildContext context, HealthAlert alert) {
+  final observed = alert.observedAt.toLocal();
+  final time = TimeOfDay.fromDateTime(observed).format(context);
+  final date = DateUtils.isSameDay(observed, DateTime.now())
+      ? ''
+      : '${MaterialLocalizations.of(context).formatMediumDate(observed)} · ';
+  return '${healthAlertCopy(alert).timeLabel} $date$time';
+}
+
+String healthAlertSecondaryHeadline(HealthAlert alert) {
+  if (alert.title == HealthAlert.connectorTestTitle) {
+    return 'Connection test failed';
+  }
+  if (alert.connectorRuntimeProblem case final runtime?) {
+    return switch ((runtime.needsSignIn, alert.lastKnown)) {
+      (true, true) => 'Sign-in was required',
+      (true, false) => 'Needs sign-in',
+      (false, _) => 'Connector couldn’t connect',
+    };
+  }
+  return healthAlertCopy(alert).headline;
+}
 
 String? healthAlertTriggerSummary(HealthAlert alert) {
   final trigger = alert.trigger;

@@ -692,7 +692,7 @@ void main() {
       ];
       await select(session, 'work');
       final issue = taskAlerts().single;
-      await fixture.coordinator.acknowledge(issue);
+      await fixture.coordinator.acknowledge(HealthAlertGroup([issue]));
       expect(taskAlerts().single.acknowledged, isTrue);
       fixture.dispose();
       await session.saved;
@@ -741,7 +741,7 @@ void main() {
       final issue = fixture.coordinator.alerts.singleWhere(
         (alert) => alert.title == 'Scheduled tasks',
       );
-      await fixture.coordinator.acknowledge(issue);
+      await fixture.coordinator.acknowledge(HealthAlertGroup([issue]));
       fixture.dispose();
       await session.saved;
 

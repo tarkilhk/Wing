@@ -50,12 +50,48 @@ class HealthAlertsCoordinator extends ChangeNotifier {
     return List.unmodifiable(result);
   }
 
-  /// Unresolved occurrences that currently need the user's attention, in the
-  /// same severity order as [alerts]. Silenced issues remain available to review.
-  List<HealthAlert> get attentionAlerts {
-    final time = now;
-    return List.unmodifiable(alerts.where((alert) => alert.remindsAt(time)));
+  List<HealthAlertGroup> get groups {
+    final byGroup = <String, List<HealthAlert>>{};
+    for (final alert in alerts) {
+      byGroup.putIfAbsent(alert.groupId ?? alert.id, () => []).add(alert);
+    }
+    return List.unmodifiable(
+      byGroup.values.map((findings) {
+        if (findings.length > 1) {
+          findings.sort((a, b) {
+            final severity = b.severity.index.compareTo(a.severity.index);
+            if (severity != 0) return severity;
+            final priority = _findingPriority(a).compareTo(_findingPriority(b));
+            return priority == 0 ? a.id.compareTo(b.id) : priority;
+          });
+        }
+        return HealthAlertGroup(findings);
+      }),
+    );
   }
+
+  int _findingPriority(HealthAlert alert) =>
+      alert.title == HealthAlert.connectorRuntimeTitle
+      ? (alert.lastKnown ? 2 : 0)
+      : 1;
+
+  List<HealthAlertGroup> get attentionGroups {
+    final time = now;
+    return groups.where((group) => group.remindsAt(time)).toList()
+      ..sort((a, b) {
+        final severity = b
+            .attentionSeverity(time)
+            .index
+            .compareTo(a.attentionSeverity(time).index);
+        return severity == 0 ? a.id.compareTo(b.id) : severity;
+      });
+  }
+
+  List<HealthAlert> get resolvedConnectorTests =>
+      _sessions.values
+          .expand((session) => session.resolvedConnectorTests)
+          .toList()
+        ..sort((a, b) => b.resolvedAt!.compareTo(a.resolvedAt!));
 
   void setForeground(bool value) {
     if (value && !_foreground) _activeOwners.clear();
@@ -211,14 +247,14 @@ class HealthAlertsCoordinator extends ChangeNotifier {
 
   bool get saving => _sessions.values.any((session) => session.saving);
   String? error(HealthAlert alert) => _sessions[ownerFor(alert)]?.error;
-  Future<void> acknowledge(HealthAlert alert) async =>
-      _sessions[ownerFor(alert)]?.acknowledge(alert);
-  Future<void> snooze(HealthAlert alert) async =>
-      _sessions[ownerFor(alert)]?.snooze(alert);
-  Future<void> unacknowledge(HealthAlert alert) async =>
-      _sessions[ownerFor(alert)]?.unacknowledge(alert);
-  Future<void> unsnooze(HealthAlert alert) async =>
-      _sessions[ownerFor(alert)]?.unsnooze(alert);
+  Future<void> acknowledge(HealthAlertGroup group) async =>
+      _sessions[ownerFor(group.lead)]?.acknowledge(group.findings);
+  Future<void> snooze(HealthAlertGroup group) async =>
+      _sessions[ownerFor(group.lead)]?.snooze(group.findings);
+  Future<void> unacknowledge(HealthAlertGroup group) async =>
+      _sessions[ownerFor(group.lead)]?.unacknowledge(group.findings);
+  Future<void> unsnooze(HealthAlertGroup group) async =>
+      _sessions[ownerFor(group.lead)]?.unsnooze(group.findings);
   @override
   void dispose() {
     _closed = true;

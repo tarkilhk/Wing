@@ -62,7 +62,11 @@ class _HealthAlertHealthScreenState extends State<HealthAlertHealthScreen> {
       final profile = widget.controller.administration().profile(name);
       switch (alert.destination) {
         case 'MCP connectors':
-          return profileConnectorIssuePage(profile, alert.connectorNames);
+          return profileConnectorIssuePage(
+            profile,
+            alert.connectorNames.single,
+            plugin: alert.connectorPlugin,
+          );
         case 'Access and connectors':
           return AdminProvidersPage(profile: profile);
         case 'Models and reasoning':

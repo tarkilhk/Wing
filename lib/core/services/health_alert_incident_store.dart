@@ -20,7 +20,13 @@ class HealthAlertIncidentStore {
     final raw = preferences.getString(key);
     if (raw == null) return const [];
     final alerts = (jsonDecode(raw) as List)
-        .map((value) => _decode(value as Map))
+        .cast<Map>()
+        .where(
+          (value) =>
+              value['destination'] != 'MCP connectors' ||
+              value['groupId'] is String,
+        )
+        .map(_decode)
         .toList();
     if (alerts.any((alert) => alert.connectionIdentity != connection)) {
       throw const FormatException('Incident connection does not match');
@@ -83,6 +89,16 @@ class HealthAlertIncidentStore {
     'occurrence': alert.occurrence,
     'destination': alert.destination,
     'connectorNames': alert.connectorNames,
+    'groupId': ?alert.groupId,
+    if (alert.destination == 'MCP connectors')
+      'connectorPlugin': alert.connectorPlugin,
+    if (alert.connectorRuntimeProblem case final problem?)
+      'connectorRuntimeProblem': {
+        'needsSignIn': problem.needsSignIn,
+        'canSignIn': problem.canSignIn,
+      },
+    if (alert.resolvedAt case final at?)
+      'resolvedAt': at.toUtc().toIso8601String(),
     'profileName': alert.profileName,
     'trigger': alert.trigger == null
         ? null
@@ -98,6 +114,7 @@ class HealthAlertIncidentStore {
 
   HealthAlert _decode(Map value) {
     final trigger = value['trigger'] as Map?;
+    final problem = value['connectorRuntimeProblem'] as Map?;
     return HealthAlert(
       id: value['id'] as String,
       connectionIdentity: value['connectionIdentity'] as String,
@@ -112,6 +129,17 @@ class HealthAlertIncidentStore {
       connectorNames: List.unmodifiable(
         List<String>.from(value['connectorNames'] as List),
       ),
+      groupId: value['groupId'] as String?,
+      connectorPlugin: value['connectorPlugin'] as String?,
+      connectorRuntimeProblem: problem == null
+          ? null
+          : (
+              needsSignIn: problem['needsSignIn'] as bool,
+              canSignIn: problem['canSignIn'] as bool,
+            ),
+      resolvedAt: value['resolvedAt'] == null
+          ? null
+          : DateTime.parse(value['resolvedAt'] as String),
       profileName: value['profileName'] as String?,
       trigger: trigger == null
           ? null

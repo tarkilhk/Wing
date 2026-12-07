@@ -593,7 +593,8 @@ void main() {
               ),
               home: profileConnectorIssuePage(
                 fixture.server.profile('personal'),
-                ['aspire'],
+                'aspire',
+                plugin: null,
               ),
             ),
           );

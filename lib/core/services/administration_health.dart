@@ -125,19 +125,6 @@ class AdministrationHealth extends ChangeNotifier {
   ModelAccessObservation get modelAccess =>
       _overview?.modelAccess ?? const ModelAccessObservation();
   String? get profileName => _overview?.profile.name;
-  List<String> get failedConnectorNames {
-    final rows = _overview?.observations['connectors']?.data?['servers'];
-    if (rows is! List) return const [];
-    return List.unmodifiable([
-      for (final row in rows)
-        if (row is Map &&
-            row['enabled'] == true &&
-            row['name'] is String &&
-            _overview?.connectorChecks[row['name']] == false)
-          row['name'] as String,
-    ]);
-  }
-
   Map<String, AdminDiagnosticObservation> get diagnostics => Map.unmodifiable({
     for (final entry in _operations.entries)
       entry.key: entry.value.state.observation,
@@ -619,24 +606,6 @@ class AdministrationHealth extends ChangeNotifier {
       if (value is String && value.trim().isNotEmpty) return value.trim();
     }
     return null;
-  }
-
-  /// Explicit probe findings keep their own identity in Health alerts. The
-  /// displayed row also includes independently observed cached runtime issues.
-  AdministrationHealthFinding? get connectorProbeFinding {
-    final observation = _overview?.observations['connectors'];
-    final data = observation?.data;
-    if (data == null) return null;
-    final (status, detail) = _connectorProbes(data);
-    return _finding(
-      'Connector settings',
-      status,
-      detail,
-      at: observation?.checkedAt,
-      loading: observation?.loading == true,
-      error: observation?.error,
-      destination: 'MCP connectors',
-    );
   }
 
   (AdministrationHealthStatus, String) _connectors(Map<String, dynamic> data) {

@@ -110,6 +110,9 @@ Confirmed connector inventories are shared with Health alerts. Removing or
 disabling a failed connector clears its alert target on successful readback;
 other failed connectors remain actionable. An unavailable readback retains the
 last known issue until a subsequent inventory check confirms removal.
+**Test connection** on the connector detail page updates the same failed-test
+finding as the Health check. A passing retest leaves the earlier failure
+available under **Resolved connector tests** in Hermes health.
 
 Cached runtime state is scoped by the gateway's available profile runtime. Not
 loaded does not mean failed, and ready-on-first-use does not mean a connection

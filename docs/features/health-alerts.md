@@ -14,6 +14,9 @@ Feature ID: `health-alerts`.
   failure on healthy transports does not create a connection alert.
 - `health-alerts.operational` — Review failed background reads and service
   updates. A fresh success for the same operation clears its issue.
+- `health-alerts.grouping` — Review one card per affected target and recovery
+  path. The badge counts cards that need attention. Each finding retains its
+  own recovery status.
 - `health-alerts.configure` — Save valid local threshold rules.
 - `health-alerts.respond` — Acknowledge or snooze the intended occurrence, or undo either choice.
 - `health-alerts.recover` — Clear an issue on confirmed recovery or when its instance is removed. Removing the last instance clears the header badge.
@@ -21,14 +24,20 @@ Feature ID: `health-alerts`.
 ## How to get to it (user POV)
 
 Choose **Hermes health** in the main menu. The **Alerts** section lists current
-issues, including acknowledged and snoozed ones, and shows **No current alerts**
-when the list is empty. Tap a row to review that issue, acknowledge or snooze
-it, undo a choice, or open its recovery destination when available. The header
-warning triangle opens a Quick view anchored beneath it, with issues that need
-attention. Both views show a tick for acknowledged issues and a snooze icon with
-the expiry time. Opening a connector issue shows the affected connector names
-with the reported status. Opening either view dismisses any brief alert
-announcement. Tap the sliders beside **Alerts** to open
+alert groups, including acknowledged and snoozed ones, and shows **No current
+alerts** when the list is empty. Tap a row to review its findings, acknowledge
+or snooze them, undo a choice, or open the recovery destination when available.
+The header warning triangle opens Quick view with one card per group that needs
+attention, anchored beneath the icon. Both views show a tick for acknowledged
+groups and a snooze icon with the earliest expiry. A new finding can bring an
+acknowledged or snoozed group back to the badge.
+
+If a connector needs sign-in and its last test failed, its card leads with the
+sign-in warning and shows when the test failed. Recovery of the sign-in warning
+leaves the same card available for **Test connection**. A passing retest clears
+the failed-test finding. Expand **Resolved connector tests** in Hermes health to
+see the saved failure after it clears. Opening either alert view dismisses any
+brief announcement. Tap the sliders beside **Alerts** to open
 **Alert settings** and edit this device's monitoring rules.
 
 ## Driving it with Wing harnesses
@@ -46,9 +55,12 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   saves and recovery while the selected issue is open. They also cover
   profile, connection and operational alerts with host monitoring off and
   independent host-read recovery after the shared refresh settles.
-  The connector runtime case opens Quick view from **Versions & updates** and
-  checks the names beside the sign-in and connection failures in both themes
-  at normal and enlarged text.
+  The connector alert case opens Quick view from **Versions & updates** and
+  checks that sign-in and failed-test findings share a card while a second
+  connector counts separately. It checks group acknowledgement, the recovery
+  sequence and saved test history in both themes at normal and enlarged text.
+  The host resource refresh tests also check that two failed reads share one
+  card while each read still clears independently.
 
   Run `flutter test --no-pub test/app_notification_routing_test.dart --plain-name 'removing the last instance'`
   to remove the last instance through its menu. The welcome screen has no alert
@@ -106,10 +118,15 @@ The host suites above cover the real alert → connector → Remove connector pa
 in both themes and text scales, automatic cross-profile checks, unavailable
 reads, resume, saved-incident recovery and late inventory completions.
 
-Cached authentication/runtime problems use a distinct Connector runtime incident
-inside the same alert owner. Fresh connected, disabled or ready-on-first-use
-runtime can clear that incident; it cannot clear an explicit probe failure.
-Configured, connecting, missing or unavailable runtime retains an earlier issue
-as last known. Confirmed membership removal/disable still retires the appropriate
-target, including when another profile is selected. An older pending read cannot
-revive the target after a configuration mutation.
+Connector cards share a group only for the same saved connection, profile,
+connector name and configuration or plugin owner. Each card opens that connector.
+A connected, disabled or ready-on-first-use runtime observation can clear a
+runtime finding. A completed connection test clears or updates the test finding.
+Configured, connecting, missing or unavailable runtime retains the last known
+finding. Confirmed inventory removal, disablement or an owner change retires
+the target, including when another profile is selected.
+
+The statistics and pressure reads from a Host resources refresh have one card.
+The memory, disk and CPU threshold groups each retain their metric. Profile
+summaries and other operations use their own alert groups unless their producer
+identifies a shared recovery path.

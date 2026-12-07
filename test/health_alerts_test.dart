@@ -144,7 +144,7 @@ void main() {
       connection.liveChanged('chat', false);
       final initial = fixture.coordinator.alerts.single;
       expect(initial.scope, HealthAlertScope.connection);
-      await fixture.coordinator.snooze(initial);
+      await fixture.coordinator.snooze(HealthAlertGroup([initial]));
       final deadline = fixture.coordinator.alerts.single.snoozedUntil!.toUtc();
       final saved = {for (final key in prefs.getKeys()) key: prefs.get(key)!};
       fixture.dispose();
@@ -154,7 +154,7 @@ void main() {
       connection = fixture.owner.connectionStatus;
       expect(fixture.coordinator.alerts.single.lastKnown, isTrue);
       expect(fixture.coordinator.alerts.single.snoozedUntil!.toUtc(), deadline);
-      expect(fixture.coordinator.attentionAlerts, isEmpty);
+      expect(fixture.coordinator.attentionGroups, isEmpty);
       connection.accessAvailable();
       connection.beginRecovery('chat');
       expect(fixture.coordinator.alerts.single.lastKnown, isTrue);
@@ -228,7 +228,7 @@ void main() {
       final initial = fixture.coordinator.alerts.singleWhere(
         (alert) => alert.scope == HealthAlertScope.operational,
       );
-      await fixture.coordinator.acknowledge(initial);
+      await fixture.coordinator.acknowledge(HealthAlertGroup([initial]));
       await fixture.settings.update(
         (current) => current.copyWith(enabled: false),
       );
@@ -238,13 +238,13 @@ void main() {
       expect(retained.id, initial.id);
       expect(retained.occurrence, initial.occurrence);
       expect(retained.acknowledged, isTrue);
-      expect(fixture.coordinator.attentionAlerts, isEmpty);
+      expect(fixture.coordinator.attentionGroups, isEmpty);
 
       observe('group:one', false);
       expect(fixture.coordinator.alerts, isEmpty);
       observe('group:one', true);
       expect(
-        fixture.coordinator.attentionAlerts.single.occurrence,
+        fixture.coordinator.attentionGroups.single.lead.occurrence,
         isNot(initial.occurrence),
       );
 
@@ -287,6 +287,8 @@ void main() {
       held.complete();
       await refresh;
       expect(fixture.coordinator.alerts, hasLength(2));
+      final group = fixture.coordinator.attentionGroups.single;
+      expect(group.findings, hasLength(2));
       expect(
         fixture.coordinator.alerts.map((alert) => alert.scope),
         everyElement(HealthAlertScope.operational),
@@ -299,10 +301,63 @@ void main() {
       await host.refresh();
       expect(fixture.coordinator.alerts.single.id, pressure.id);
       expect(fixture.coordinator.alerts.single.occurrence, pressure.occurrence);
+      expect(fixture.coordinator.attentionGroups.single.id, group.id);
       fixture.host.pressureError = null;
       await host.refresh();
       expect(fixture.coordinator.alerts, isEmpty);
+      expect(fixture.coordinator.attentionGroups, isEmpty);
       fixture.dispose();
+    },
+  );
+
+  test(
+    'a group save captures the findings present when the user taps',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = _HeldIncidentStore(prefs);
+      final fixture = HealthAlertsFixture(prefs, incidentStore: store);
+      addTearDown(fixture.dispose);
+      final host = fixture.owner.hostResources();
+      await host.refresh();
+      fixture.host.statsError = StateError('stats unavailable');
+      await host.refresh();
+      final captured = fixture.coordinator.attentionGroups.single;
+
+      store.gate = Completer<void>();
+      final save = fixture.coordinator.acknowledge(captured);
+      fixture.host.pressureError = StateError('pressure unavailable');
+      await host.refresh();
+      expect(fixture.coordinator.attentionGroups.single.findings, hasLength(2));
+      store.gate!.complete();
+      await save;
+      final group = fixture.coordinator.attentionGroups.single;
+      expect(group.id, captured.id);
+      expect(
+        group.findings
+            .singleWhere((a) => a.id == captured.lead.id)
+            .acknowledged,
+        isTrue,
+      );
+      expect(
+        group.findings
+            .singleWhere((a) => a.id != captured.lead.id)
+            .acknowledged,
+        isFalse,
+      );
+
+      await fixture.coordinator.acknowledge(group);
+      expect(fixture.coordinator.attentionGroups, isEmpty);
+      expect(
+        store.read(group.lead.connectionIdentity),
+        everyElement(
+          isA<HealthAlert>().having(
+            (a) => a.acknowledged,
+            'acknowledged',
+            isTrue,
+          ),
+        ),
+      );
     },
   );
 
@@ -368,9 +423,11 @@ void main() {
     var fixture = HealthAlertsFixture(prefs);
     await fixture.owner.hostResources().refresh();
     await fixture.critical();
-    await fixture.coordinator.acknowledge(fixture.coordinator.alerts.single);
+    await fixture.coordinator.acknowledge(
+      HealthAlertGroup([fixture.coordinator.alerts.single]),
+    );
     await Future<void>.delayed(Duration.zero);
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     fixture.dispose();
     final saved = {for (final key in prefs.getKeys()) key: prefs.get(key)!};
     SharedPreferences.setMockInitialValues(saved);
@@ -379,11 +436,11 @@ void main() {
     await fixture.owner.hostResources().refresh();
     await fixture.critical();
     expect(fixture.coordinator.alerts.single.acknowledged, isTrue);
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     final restored = fixture.coordinator.alerts.single;
-    await fixture.coordinator.unacknowledge(restored);
+    await fixture.coordinator.unacknowledge(HealthAlertGroup([restored]));
     expect(
-      fixture.coordinator.attentionAlerts.single.occurrence,
+      fixture.coordinator.attentionGroups.single.lead.occurrence,
       restored.occurrence,
     );
     expect(
@@ -403,7 +460,9 @@ void main() {
       var fixture = HealthAlertsFixture(prefs);
       await fixture.owner.hostResources().refresh();
       await fixture.critical();
-      await fixture.coordinator.snooze(fixture.coordinator.alerts.single);
+      await fixture.coordinator.snooze(
+        HealthAlertGroup([fixture.coordinator.alerts.single]),
+      );
       final until = fixture.coordinator.alerts.single.snoozedUntil!;
       final saved = {for (final key in prefs.getKeys()) key: prefs.get(key)!};
       fixture.dispose();
@@ -416,7 +475,7 @@ void main() {
         isTrue,
       );
       expect(fixture.coordinator.alerts.single.remindsAt(until), isTrue);
-      expect(fixture.coordinator.attentionAlerts, isEmpty);
+      expect(fixture.coordinator.attentionGroups, isEmpty);
       await fixture.owner.hostResources().refresh();
       await fixture.critical();
       expect(
@@ -424,9 +483,9 @@ void main() {
         isTrue,
       );
       final restored = fixture.coordinator.alerts.single;
-      await fixture.coordinator.unsnooze(restored);
+      await fixture.coordinator.unsnooze(HealthAlertGroup([restored]));
       expect(
-        fixture.coordinator.attentionAlerts.single.occurrence,
+        fixture.coordinator.attentionGroups.single.lead.occurrence,
         restored.occurrence,
       );
       expect(
@@ -512,7 +571,9 @@ void main() {
       await fixture.critical();
       store.gate = Completer<void>();
       final original = fixture.coordinator.alerts.single;
-      final action = fixture.coordinator.acknowledge(original);
+      final action = fixture.coordinator.acknowledge(
+        HealthAlertGroup([original]),
+      );
       expect(fixture.coordinator.saving, isTrue);
       expect(fixture.coordinator.alerts.single.acknowledged, isFalse);
       await fixture.critical();
@@ -537,14 +598,14 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     store.fail = true;
     final alert = fixture.coordinator.alerts.single;
-    await fixture.coordinator.acknowledge(alert);
+    await fixture.coordinator.acknowledge(HealthAlertGroup([alert]));
     expect(fixture.coordinator.saving, isFalse);
-    expect(fixture.coordinator.attentionAlerts, hasLength(1));
+    expect(fixture.coordinator.attentionGroups, hasLength(1));
     expect(fixture.coordinator.error(alert), contains('Could not save'));
     store.fail = false;
-    await fixture.coordinator.acknowledge(alert);
+    await fixture.coordinator.acknowledge(HealthAlertGroup([alert]));
     expect(fixture.coordinator.error(alert), isNull);
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     expect(store.read(alert.connectionIdentity).single.acknowledged, isTrue);
     fixture.dispose();
   });
@@ -574,7 +635,7 @@ void main() {
     await host.refresh();
     store.gate = Completer<void>();
     final original = session.alerts.single;
-    final action = session.acknowledge(original);
+    final action = session.acknowledge([original]);
     fixture.pressure = hostPressurePayload(now: now);
     await host.refresh();
     now = now.add(const Duration(minutes: 2));

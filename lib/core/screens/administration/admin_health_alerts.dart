@@ -49,24 +49,51 @@ class AdminHealthAlerts extends StatelessWidget {
           ListenableBuilder(
             listenable: scope.alerts,
             builder: (context, _) {
-              final alerts = scope.alerts.alerts;
+              final groups = scope.alerts.groups;
+              final history = scope.alerts.resolvedConnectorTests;
               final now = scope.alerts.now;
-              return AdminGroup(
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  if (alerts.isEmpty)
-                    ListTile(
-                      contentPadding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                      ),
-                      leading: Icon(
-                        Icons.check_circle_outline,
-                        color: WingTokens.of(context).success,
-                        size: 22,
-                      ),
-                      title: const Text('No current alerts'),
+                  AdminGroup(
+                    children: [
+                      if (groups.isEmpty)
+                        ListTile(
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                          ),
+                          leading: Icon(
+                            Icons.check_circle_outline,
+                            color: WingTokens.of(context).success,
+                            size: 22,
+                          ),
+                          title: const Text('No current alerts'),
+                        ),
+                      for (final group in groups)
+                        _alertRow(context, scope, group, now),
+                    ],
+                  ),
+                  if (history.isNotEmpty) ...[
+                    const SizedBox(height: 8),
+                    ExpansionTile(
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
+                      title: const Text('Resolved connector tests'),
+                      children: [
+                        for (final test in history)
+                          AdminRow(
+                            title:
+                                '${test.connectorNames.single} passed a retest',
+                            subtitle:
+                                '${healthAlertScopeLabel(test)}\n'
+                                'Failed ${MaterialLocalizations.of(context).formatMediumDate(test.observedAt.toLocal())} '
+                                'at ${TimeOfDay.fromDateTime(test.observedAt.toLocal()).format(context)}',
+                            icon: Icons.check_circle_outline,
+                            iconColor: WingTokens.of(context).success,
+                            onTap: () => scope.openAlert(test),
+                          ),
+                      ],
                     ),
-                  for (final alert in alerts)
-                    _alertRow(context, scope, alert, now),
+                  ],
                 ],
               );
             },
@@ -79,20 +106,21 @@ class AdminHealthAlerts extends StatelessWidget {
   Widget _alertRow(
     BuildContext context,
     HealthAlertsScope scope,
-    HealthAlert alert,
+    HealthAlertGroup group,
     DateTime now,
   ) {
-    final silenced = healthAlertSilencedLabel(context, alert, now);
+    final alert = group.lead;
+    final silenced = healthAlertSilencedLabel(context, group, now);
     final critical = alert.severity == HealthAlertSeverity.critical;
     final tokens = WingTokens.of(context);
     return AdminRow(
-      key: ValueKey((alert.id, alert.occurrence)),
-      title: alert.title,
+      key: ValueKey(group.id),
+      title: healthAlertCopy(alert).headline,
       subtitle:
           '${silenced ?? (critical ? 'Critical' : 'Warning')} · ${healthAlertScopeLabel(alert)}',
       icon: switch (silenced) {
         null => Icons.warning_amber_rounded,
-        _ when alert.acknowledged => Icons.check_circle_outline,
+        _ when group.acknowledged => Icons.check_circle_outline,
         _ => Icons.snooze_outlined,
       },
       iconColor: silenced != null
@@ -100,7 +128,7 @@ class AdminHealthAlerts extends StatelessWidget {
           : critical
           ? tokens.danger
           : tokens.warning,
-      onTap: () => showHealthAlertDetails(context, scope, alert),
+      onTap: () => showHealthAlertDetails(context, scope, group),
     );
   }
 }

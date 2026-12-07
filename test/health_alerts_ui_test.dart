@@ -1,4 +1,3 @@
-import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/services/health_alert_incident_store.dart';
 import 'package:wing/core/screens/health_alert_health_screen.dart';
 import 'package:wing/core/widgets/health_alerts/health_alert_notice.dart';
@@ -196,10 +195,10 @@ void main() {
     report('group:one', 'Group updates failed', failed: true);
     report('host-resources', 'Host resources could not refresh', failed: true);
     final alerts = fixture.coordinator.alerts;
-    await fixture.coordinator.acknowledge(alerts.first);
-    await fixture.coordinator.snooze(alerts.last);
+    await fixture.coordinator.acknowledge(HealthAlertGroup([alerts.first]));
+    await fixture.coordinator.snooze(HealthAlertGroup([alerts.last]));
     await tester.pumpAndSettle();
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     expect(find.text('No current alerts'), findsNothing);
     final acknowledged = find.widgetWithText(ListTile, 'Group updates failed');
     final snoozed = find.widgetWithText(
@@ -500,7 +499,7 @@ void main() {
             find.textContaining('Could not save').hitTestable(),
             findsOneWidget,
           );
-          expect(fixture.coordinator.attentionAlerts, hasLength(1));
+          expect(fixture.coordinator.attentionGroups, hasLength(1));
           await shot(
             tester,
             'choice-failed-${brightness.name}-$scale-${action.startsWith('Acknowledge') ? 'ack' : 'snooze'}',
@@ -520,7 +519,7 @@ void main() {
                 : snoozedStatus,
             findsOneWidget,
           );
-          expect(fixture.coordinator.attentionAlerts, isEmpty);
+          expect(fixture.coordinator.attentionGroups, isEmpty);
           await shot(
             tester,
             'choice-saved-${brightness.name}-$scale-${action.startsWith('Acknowledge') ? 'ack' : 'snooze'}',
@@ -573,7 +572,7 @@ void main() {
     store.gate!.complete();
     await tester.pumpAndSettle();
     expect(fixture.coordinator.saving, isFalse);
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     final row = find.widgetWithText(ListTile, 'Critical memory pressure');
     expect(
       find.descendant(of: row, matching: find.textContaining('Snoozed until')),
@@ -613,9 +612,9 @@ void main() {
     expect(fixture.coordinator.alerts, hasLength(2));
     expect(find.text('2'), findsOneWidget);
     final acknowledged = fixture.coordinator.alerts.first;
-    await fixture.coordinator.acknowledge(acknowledged);
+    await fixture.coordinator.acknowledge(HealthAlertGroup([acknowledged]));
     await tester.pumpAndSettle();
-    expect(fixture.coordinator.attentionAlerts, hasLength(1));
+    expect(fixture.coordinator.attentionGroups, hasLength(1));
     expect(find.text('1'), findsOneWidget);
     expect(find.byIcon(Icons.warning_amber_rounded), findsOneWidget);
     expect(
@@ -628,17 +627,17 @@ void main() {
     expect(find.byTooltip('Next issue'), findsNothing);
     await tester.tap(find.byTooltip('Close alerts'));
     await tester.pumpAndSettle();
-    final remaining = fixture.coordinator.attentionAlerts.single;
-    await fixture.coordinator.snooze(remaining);
+    final remaining = fixture.coordinator.attentionGroups.single.lead;
+    await fixture.coordinator.snooze(HealthAlertGroup([remaining]));
     await tester.pumpAndSettle();
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     expect(find.byIcon(Icons.warning_amber_rounded), findsNothing);
     expect(find.byKey(const ValueKey('health-alert-bell')), findsNothing);
     expect(find.byType(Badge), findsNothing);
     await fixture.owner.hostResources().refresh();
     await tester.pumpAndSettle();
     expect(fixture.coordinator.alerts, hasLength(2));
-    expect(fixture.coordinator.attentionAlerts, isEmpty);
+    expect(fixture.coordinator.attentionGroups, isEmpty);
     await tester.pumpWidget(
       MaterialApp(
         theme: wingTheme(Brightness.dark),
@@ -1186,18 +1185,22 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'connector runtime alert names its affected connectors ${brightness.name}/$scale',
+        'connector groups follow sign-in and test recovery ${brightness.name}/$scale',
         (tester) async {
           tester.view.physicalSize = Size(scale == 1 ? 393 : 320, 852);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
           SharedPreferences.setMockInitialValues({});
           final admin = AdministrationFixture();
-          const names = ['docs', 'team calendar'];
+          const names = ['aspire', 'team calendar'];
           var calendarFailed = false;
+          var aspireConnected = false;
+          var aspirePassed = false;
           admin.override = (method, path, query, body) async => switch (path) {
             'system/stats' => hostStatsPayload(),
             'status' => hostPressurePayload(),
+            'mcp/servers/aspire/test' => {'ok': aspirePassed},
+            'mcp/servers/team%20calendar/test' => {'ok': true},
             'mcp/servers' => {
               'servers': [
                 for (final name in names)
@@ -1224,30 +1227,42 @@ void main() {
                     'name': name,
                     'transport': 'http',
                     'tools': 0,
-                    'connected': name != 'docs' && !calendarFailed,
+                    'connected': name == 'aspire'
+                        ? aspireConnected
+                        : !calendarFailed,
                     'disabled': false,
-                    'status': name == 'docs' || calendarFailed
-                        ? 'failed'
-                        : 'connected',
-                    'needs_auth': name == 'docs',
+                    'status': name == 'aspire'
+                        ? (aspireConnected ? 'connected' : 'failed')
+                        : (calendarFailed ? 'failed' : 'connected'),
+                    'needs_auth': name == 'aspire' && !aspireConnected,
                     'source': 'config',
                     'plugin': null,
                   },
               ],
             };
           };
+          final prefs = await SharedPreferences.getInstance();
+          final store = _DelayedIncidentStore(prefs);
           final fixture = HealthAlertsFixture(
-            await SharedPreferences.getInstance(),
+            prefs,
             repository: admin.server,
+            incidentStore: store,
           );
           final overview = AdministrationOverview(admin.server.profile('work'));
-          fixture.owner.healthSession().health.selectProfile(overview);
-          await overview.refresh(keys: {'connectors'});
+          final other = AdministrationOverview(
+            admin.server.profile('personal'),
+          );
+          final health = fixture.owner.healthSession().health;
+          health.selectProfile(overview);
+          await overview.refresh(keys: {'connectors'}, testConnectors: true);
+          health.selectProfile(other);
+          final navigator = GlobalKey<NavigatorState>();
           await tester.pumpWidget(
             HealthAlertsScope(
               alerts: fixture.coordinator,
               openAlert: (_) async {},
               child: MaterialApp(
+                navigatorKey: navigator,
                 theme: wingTheme(brightness),
                 builder: (context, child) => MediaQuery(
                   data: MediaQuery.of(
@@ -1265,308 +1280,334 @@ void main() {
           await tester.pumpAndSettle();
           await tester.tap(find.byKey(const ValueKey('health-alert-bell')));
           await tester.pumpAndSettle();
-          expect(find.text('Connector runtime'), findsOneWidget);
-          expect(find.text('docs\n1 needs sign-in'), findsOneWidget);
+          expect(find.text('aspire needs sign-in'), findsOneWidget);
+          expect(
+            find.text('Open the connector and choose Sign in.'),
+            findsOneWidget,
+          );
+          expect(find.byTooltip('Open connector aspire'), findsOneWidget);
+          expect(find.byTooltip('Next issue'), findsNothing);
+          expect(find.text('Connection test failed'), findsOneWidget);
+          expect(
+            tester.getBottomLeft(find.textContaining('Last tested ')).dy,
+            lessThan(
+              tester.getTopLeft(find.byTooltip('Open connector aspire')).dy,
+            ),
+          );
+          expect(
+            fixture.coordinator.attentionGroups.single.findings,
+            hasLength(2),
+          );
           await shot(tester, 'connector-runtime-${brightness.name}-$scale');
+
+          store.gate = Completer<void>();
+          await tester.tap(find.byTooltip('Acknowledge issue'));
+          await tester.pump();
+          await tester.pump();
+          expectSavingFeedback(tester);
+          expect(fixture.coordinator.attentionGroups, hasLength(1));
+          expect(
+            fixture.coordinator.alerts.every((a) => !a.acknowledged),
+            isTrue,
+          );
+          store.gate!.complete();
+          await tester.pumpAndSettle();
+          expect(fixture.coordinator.attentionGroups, isEmpty);
+          expect(
+            store
+                .read(admin.server.connectionIdentity)
+                .every((a) => a.acknowledged),
+            isTrue,
+          );
+          await tester.tap(find.byTooltip('Unacknowledge issue'));
+          await tester.pumpAndSettle();
+          expect(fixture.coordinator.attentionGroups, hasLength(1));
 
           calendarFailed = true;
           await overview.refresh(keys: {'connectors'});
           await tester.pumpAndSettle();
+          expect(fixture.coordinator.attentionGroups, hasLength(2));
+          await tester.tap(find.byTooltip('Next issue'));
+          await tester.pumpAndSettle();
+          expect(find.text('2 of 2'), findsOneWidget);
+          expect(find.text('team calendar couldn’t connect'), findsOneWidget);
+          await tester.tap(find.byTooltip('Previous issue'));
+          await tester.pumpAndSettle();
+
+          aspireConnected = true;
+          await overview.refresh(keys: {'connectors'});
+          await tester.pumpAndSettle();
           expect(
-            find.text(
-              'docs, team calendar\n1 needs sign-in · 1 runtime connection failed',
-            ),
+            find.text('aspire’s last connection test failed'),
             findsOneWidget,
           );
-          expect(find.byTooltip('Open MCP connectors'), findsOneWidget);
-          await shot(
-            tester,
-            'connector-runtime-multiple-${brightness.name}-$scale',
+          expect(find.text('Open the connector to retest.'), findsOneWidget);
+          expect(fixture.coordinator.attentionGroups, hasLength(2));
+          await shot(tester, 'connector-test-${brightness.name}-$scale');
+
+          aspirePassed = true;
+          await overview.refresh(keys: {'connectors'}, testConnectors: true);
+          await tester.pumpAndSettle();
+          expect(
+            fixture.coordinator.attentionGroups.single.lead.connectorNames,
+            ['team calendar'],
           );
+          final history = fixture.coordinator.resolvedConnectorTests.single;
+          expect(history.connectorNames, ['aspire']);
+          expect(history.resolvedAt!.isAfter(history.observedAt), isTrue);
+          final saved = store
+              .read(admin.server.connectionIdentity)
+              .singleWhere((record) => record.resolvedAt != null);
+          expect(saved.groupId, history.groupId);
+          expect(saved.observedAt, history.observedAt.toUtc());
+          expect(saved.resolvedAt, history.resolvedAt!.toUtc());
+          await tester.tap(find.byTooltip('Close alerts'));
+          await tester.pumpAndSettle();
+          navigator.currentState!.push<void>(
+            MaterialPageRoute(
+              builder: (_) => Scaffold(body: healthContent(fixture)),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final resolvedTests = find.text('Resolved connector tests');
+          await tester.ensureVisible(resolvedTests);
+          await tester.tap(resolvedTests);
+          await tester.pumpAndSettle();
+          expect(find.text('aspire passed a retest'), findsOneWidget);
+          await shot(tester, 'connector-history-${brightness.name}-$scale');
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox());
           fixture.dispose();
           overview.dispose();
+          other.dispose();
           admin.server.close();
         },
       );
 
-      for (final failedCount in [1, 2]) {
-        testWidgets(
-          'connector alert opens captured recovery $failedCount ${brightness.name}/$scale',
-          (tester) async {
-            tester.view.physicalSize = Size(scale == 1 ? 393 : 320, 852);
-            tester.view.devicePixelRatio = 1;
-            addTearDown(tester.view.resetPhysicalSize);
-            addTearDown(tester.view.resetDevicePixelRatio);
-            SharedPreferences.setMockInitialValues({});
-            final admin = AdministrationFixture();
-            var failProbe = true;
-            final removedNames = <String>{};
-            final names = [
-              'broken / docs',
-              if (failedCount == 2) 'broken calendar',
-            ];
-            admin.override = (method, path, query, body) async {
-              if (path == 'system/stats') {
-                return hostStatsPayload();
-              }
-              if (path == 'status') {
-                return hostPressurePayload();
-              }
-              if (path == 'profiles') {
-                return {
-                  'profiles': [
-                    {'name': 'work', 'is_default': false},
-                    {'name': 'personal', 'is_default': false},
-                    {'name': 'default', 'is_default': true},
-                  ],
-                };
-              }
-              if (path == 'profiles/active') {
-                return {'current': 'default', 'active': 'work'};
-              }
-              expect(query['profile'], 'work');
-              if (path == 'mcp/servers') {
-                return {
-                  'servers': [
-                    for (final name in [...names, 'healthy'])
-                      if (!removedNames.contains(name))
-                        {
-                          'name': name,
-                          'enabled': true,
-                          'transport': 'http',
-                          'auth': 'oauth',
-                          'source': 'config',
-                          'plugin': null,
-                        },
-                  ],
-                };
-              }
-              if (method == 'DELETE') {
-                removedNames.add(Uri.decodeComponent(path.split('/').last));
-                return {'ok': true};
-              }
-              expect(method, 'POST');
+      testWidgets(
+        'connector alert opens captured recovery ${brightness.name}/$scale',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 393 : 320, 852);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          SharedPreferences.setMockInitialValues({});
+          final admin = AdministrationFixture();
+          var failProbe = true;
+          final removedNames = <String>{};
+          const names = ['broken / docs'];
+          final headline = '${names.single}’s last connection test failed';
+          admin.override = (method, path, query, body) async {
+            if (path == 'system/stats') {
+              return hostStatsPayload();
+            }
+            if (path == 'status') {
+              return hostPressurePayload();
+            }
+            if (path == 'profiles') {
               return {
-                'ok': !failProbe || path.contains('/healthy/'),
-                'tools': [],
-                'error': 'Sign-in expired',
+                'profiles': [
+                  {'name': 'work', 'is_default': false},
+                  {'name': 'personal', 'is_default': false},
+                  {'name': 'default', 'is_default': true},
+                ],
               };
+            }
+            if (path == 'profiles/active') {
+              return {'current': 'default', 'active': 'work'};
+            }
+            expect(query['profile'], 'work');
+            if (path == 'mcp/servers') {
+              return {
+                'servers': [
+                  for (final name in [...names, 'healthy'])
+                    if (!removedNames.contains(name))
+                      {
+                        'name': name,
+                        'enabled': true,
+                        'transport': 'http',
+                        'auth': 'oauth',
+                        'source': 'config',
+                        'plugin': null,
+                      },
+                ],
+              };
+            }
+            if (method == 'DELETE') {
+              removedNames.add(Uri.decodeComponent(path.split('/').last));
+              return {'ok': true};
+            }
+            expect(method, 'POST');
+            return {
+              'ok': !failProbe || path.contains('/healthy/'),
+              'tools': [],
+              'error': 'Sign-in expired',
             };
-            final fixture = HealthAlertsFixture(
-              await SharedPreferences.getInstance(),
-              repository: admin.server,
-            );
-            fixture.owner.connectionStatus.accessAvailable();
-            fixture.owner.connectionStatus.liveChanged('fixture', true);
-            final overview = AdministrationOverview(
-              admin.server.profile('work'),
-            );
-            fixture.owner.healthSession().health.selectProfile(overview);
-            await overview.refresh(keys: {'connectors'}, testConnectors: true);
-            final captured = fixture.coordinator.alerts.single;
-            expect(fixture.coordinator.ownerFor(captured), fixture.owner);
-            expect(captured.destination, 'MCP connectors');
-            expect(captured.connectorNames, names);
-            final other = AdministrationOverview(
-              admin.server.profile('personal'),
-            );
-            fixture.owner.healthSession().health.selectProfile(other);
-            expect(fixture.coordinator.alerts.single.lastKnown, isTrue);
-            expect(fixture.coordinator.alerts.single.connectorNames, names);
-            admin.requests.clear();
-            final navigatorKey = GlobalKey<NavigatorState>();
-            final draft = TextEditingController(
-              text: 'Unsent connector question',
-            );
-            final opened = <HealthAlert>[];
-            await tester.pumpWidget(
-              MaterialApp(
-                navigatorKey: navigatorKey,
-                theme: wingTheme(brightness),
-                builder: (context, child) => HealthAlertsScope(
-                  alerts: fixture.coordinator,
-                  openAlert: (alert) async {
-                    opened.add(alert);
-                    await navigatorKey.currentState!.push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => HealthAlertHealthScreen(
-                          controller: fixture.owner,
-                          alert: alert,
-                          onConnections: () {},
-                          onOpenSession: (_) async {},
-                        ),
-                      ),
-                    );
-                  },
-                  child: MediaQuery(
-                    data: MediaQuery.of(
-                      context,
-                    ).copyWith(textScaler: TextScaler.linear(scale)),
-                    child: RepaintBoundary(
-                      key: const ValueKey('capture-alerts'),
-                      child: HealthAlertNotice(
-                        navigatorKey: navigatorKey,
-                        child: child!,
+          };
+          final fixture = HealthAlertsFixture(
+            await SharedPreferences.getInstance(),
+            repository: admin.server,
+          );
+          fixture.owner.connectionStatus.accessAvailable();
+          fixture.owner.connectionStatus.liveChanged('fixture', true);
+          final overview = AdministrationOverview(admin.server.profile('work'));
+          fixture.owner.healthSession().health.selectProfile(overview);
+          await overview.refresh(keys: {'connectors'}, testConnectors: true);
+          final captured = fixture.coordinator.alerts.single;
+          expect(fixture.coordinator.ownerFor(captured), fixture.owner);
+          expect(captured.destination, 'MCP connectors');
+          expect(captured.connectorNames, names);
+          final other = AdministrationOverview(
+            admin.server.profile('personal'),
+          );
+          fixture.owner.healthSession().health.selectProfile(other);
+          expect(fixture.coordinator.alerts.single.lastKnown, isTrue);
+          expect(fixture.coordinator.alerts.single.connectorNames, names);
+          admin.requests.clear();
+          final navigatorKey = GlobalKey<NavigatorState>();
+          final draft = TextEditingController(
+            text: 'Unsent connector question',
+          );
+          final opened = <HealthAlert>[];
+          await tester.pumpWidget(
+            MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: wingTheme(brightness),
+              builder: (context, child) => HealthAlertsScope(
+                alerts: fixture.coordinator,
+                openAlert: (alert) async {
+                  opened.add(alert);
+                  await navigatorKey.currentState!.push<void>(
+                    MaterialPageRoute(
+                      builder: (_) => HealthAlertHealthScreen(
+                        controller: fixture.owner,
+                        alert: alert,
+                        onConnections: () {},
+                        onOpenSession: (_) async {},
                       ),
                     ),
-                  ),
-                ),
-                home: Builder(
-                  builder: (context) => Scaffold(
-                    appBar: WingAppBar(
-                      context: context,
-                      title: const Text('Conversation'),
+                  );
+                },
+                child: MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: RepaintBoundary(
+                    key: const ValueKey('capture-alerts'),
+                    child: HealthAlertNotice(
+                      navigatorKey: navigatorKey,
+                      child: child!,
                     ),
-                    body: TextField(controller: draft),
                   ),
                 ),
               ),
-            );
-            await tester.pumpAndSettle();
-            await tester.tap(find.byKey(const ValueKey('health-alert-bell')));
-            await tester.pumpAndSettle();
-            final action = failedCount == 1
-                ? 'Open connector ${names.single}'
-                : 'Open MCP connectors';
-            expect(find.byTooltip(action), findsOneWidget);
-            expect(
-              tester.getSize(find.byTooltip(action)).height,
-              greaterThanOrEqualTo(48),
-            );
-            await shot(
-              tester,
-              'connector-dialog-$failedCount-${brightness.name}-$scale',
-            );
-            await tester.tap(find.byTooltip('Acknowledge issue'));
-            await tester.pumpAndSettle();
-            expect(find.byTooltip('Acknowledged'), findsOneWidget);
-            expect(
-              find.byKey(const ValueKey('health-alert-bell')),
-              findsNothing,
-            );
-            await tester.tap(find.text('Connector settings'));
-            await tester.pumpAndSettle();
-            expect(opened.single.profileName, 'work');
-            expect(find.byType(Dialog), findsNothing);
-            if (failedCount == 2) {
-              expect(find.byType(AdminConnectorsPage), findsOneWidget);
-              expect(
-                find.widgetWithText(StudioError, 'Failed health check · http'),
-                findsNWidgets(2),
-              );
-              await shot(tester, 'connector-list-${brightness.name}-$scale');
-              await tester.tap(find.text(names.first));
-              await tester.pumpAndSettle();
-            }
-            expect(find.byType(AdminConnectorDetail), findsOneWidget);
-            expect(find.text(names.first), findsOneWidget);
-            expect(find.text('Test connection'), findsOneWidget);
-            expect(find.text('Sign in'), findsOneWidget);
-            expect(admin.requests.where((r) => r.$1 != 'GET'), isEmpty);
-            expect(
-              admin.requests.where((r) => r.$2 == 'mcp/servers'),
-              isNotEmpty,
-            );
-            expect(
-              admin.requests
-                  .where((r) => r.$2 == 'mcp/servers')
-                  .every((r) => r.$3['profile'] == 'work'),
-              isTrue,
-            );
-            expect(tester.takeException(), isNull);
-            await shot(
-              tester,
-              'connector-detail-$failedCount-${brightness.name}-$scale',
-            );
-            await tester.tap(find.text('Test connection'));
-            await tester.pumpAndSettle();
-            await tester.tap(find.byTooltip('Test'));
-            await tester.pumpAndSettle();
-            expect(
-              admin.requests.last.$2,
-              'mcp/servers/broken%20%2F%20docs/test',
-            );
-            expect(admin.requests.last.$3['profile'], 'work');
-            expect(find.text('Connection failed'), findsOneWidget);
-            await tester.pageBack();
-            await tester.pumpAndSettle();
-            if (failedCount == 2) {
-              await tester.pageBack();
-              await tester.pumpAndSettle();
-            }
-            expect(find.text('Unsent connector question'), findsOneWidget);
-            expect(draft.text, 'Unsent connector question');
-            fixture.owner.healthSession().health.selectProfile(overview);
-            failProbe = false;
-            await overview.refresh(keys: {'connectors'}, testConnectors: true);
-            await tester.pumpAndSettle();
-            expect(fixture.coordinator.alerts, isEmpty);
-            failProbe = true;
-            await overview.refresh(keys: {'connectors'}, testConnectors: true);
-            await tester.pump();
-            await tester.pump(WingMotion.standard);
-            expect(
-              find.byKey(const ValueKey('health-alert-notice-card')),
-              findsOneWidget,
-            );
-            await tester.tap(find.text('Connector settings'));
-            await tester.pumpAndSettle();
-            expect(opened, hasLength(2));
-            expect(opened.last.connectorNames, names);
-            expect(find.byType(Dialog), findsNothing);
-            expect(
-              find.byKey(const ValueKey('health-alert-notice-card')),
-              findsNothing,
-            );
-            expect(
-              failedCount == 1
-                  ? find.byType(AdminConnectorDetail)
-                  : find.byType(AdminConnectorsPage),
-              findsOneWidget,
-            );
-            for (final name in names) {
-              if (failedCount == 2) {
-                await tester.tap(find.text(name));
-                await tester.pumpAndSettle();
-              }
-              await tester.ensureVisible(find.text('Remove connector'));
-              await tester.tap(find.text('Remove connector'));
-              await tester.pumpAndSettle();
-              await tester.tap(find.byTooltip('Remove'));
-              await tester.pumpAndSettle();
-              expect(removedNames, contains(name));
-              if (removedNames.length < names.length) {
-                expect(fixture.coordinator.alerts.single.connectorNames, [
-                  names.last,
-                ]);
-                expect(
-                  HealthAlertIncidentStore(
-                    fixture.preferences,
-                  ).read(admin.server.connectionIdentity).single.connectorNames,
-                  [names.last],
-                );
-              }
-            }
-            expect(fixture.coordinator.alerts, isEmpty);
-            expect(
-              find.byKey(const ValueKey('health-alert-bell')),
-              findsNothing,
-            );
-            await shot(
-              tester,
-              'connector-removed-$failedCount-${brightness.name}-$scale',
-            );
-            await tester.pumpWidget(const SizedBox());
-            draft.dispose();
-            fixture.dispose();
-            overview.dispose();
-            other.dispose();
-            admin.server.close();
-          },
-        );
-      }
+              home: Builder(
+                builder: (context) => Scaffold(
+                  appBar: WingAppBar(
+                    context: context,
+                    title: const Text('Conversation'),
+                  ),
+                  body: TextField(controller: draft),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byKey(const ValueKey('health-alert-bell')));
+          await tester.pumpAndSettle();
+          final action = 'Open connector ${names.single}';
+          expect(find.byTooltip(action), findsOneWidget);
+          expect(
+            tester.getSize(find.byTooltip(action)).height,
+            greaterThanOrEqualTo(48),
+          );
+          await shot(tester, 'connector-dialog-${brightness.name}-$scale');
+          await tester.tap(find.byTooltip('Acknowledge issue'));
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('Acknowledged'), findsOneWidget);
+          expect(find.byKey(const ValueKey('health-alert-bell')), findsNothing);
+          await tester.tap(find.text(headline));
+          await tester.pumpAndSettle();
+          expect(opened.single.profileName, 'work');
+          expect(find.byType(Dialog), findsNothing);
+          expect(find.byType(AdminConnectorDetail), findsOneWidget);
+          expect(find.text(names.first), findsOneWidget);
+          expect(find.text('Test connection'), findsOneWidget);
+          expect(find.text('Sign in'), findsOneWidget);
+          expect(admin.requests.where((r) => r.$1 != 'GET'), isEmpty);
+          expect(
+            admin.requests.where((r) => r.$2 == 'mcp/servers'),
+            isNotEmpty,
+          );
+          expect(
+            admin.requests
+                .where((r) => r.$2 == 'mcp/servers')
+                .every((r) => r.$3['profile'] == 'work'),
+            isTrue,
+          );
+          expect(tester.takeException(), isNull);
+          await shot(tester, 'connector-detail-${brightness.name}-$scale');
+          await tester.tap(find.text('Test connection'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Test'));
+          await tester.pumpAndSettle();
+          expect(
+            admin.requests.last.$2,
+            'mcp/servers/broken%20%2F%20docs/test',
+          );
+          expect(admin.requests.last.$3['profile'], 'work');
+          expect(find.text('Connection failed'), findsOneWidget);
+          failProbe = false;
+          await tester.tap(find.text('Test connection'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Test'));
+          await tester.pumpAndSettle();
+          expect(find.text('Connected'), findsOneWidget);
+          expect(fixture.coordinator.alerts, isEmpty);
+          expect(
+            fixture.coordinator.resolvedConnectorTests.single.connectorNames,
+            names,
+          );
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.text('Unsent connector question'), findsOneWidget);
+          expect(draft.text, 'Unsent connector question');
+          fixture.owner.healthSession().health.selectProfile(overview);
+          failProbe = true;
+          await overview.refresh(keys: {'connectors'}, testConnectors: true);
+          await tester.pump();
+          await tester.pump(WingMotion.standard);
+          expect(
+            find.byKey(const ValueKey('health-alert-notice-card')),
+            findsOneWidget,
+          );
+          await tester.tap(find.text(headline));
+          await tester.pumpAndSettle();
+          expect(opened, hasLength(2));
+          expect(opened.last.connectorNames, names);
+          expect(find.byType(Dialog), findsNothing);
+          expect(
+            find.byKey(const ValueKey('health-alert-notice-card')),
+            findsNothing,
+          );
+          expect(find.byType(AdminConnectorDetail), findsOneWidget);
+          await tester.ensureVisible(find.text('Remove connector'));
+          await tester.tap(find.text('Remove connector'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Remove'));
+          await tester.pumpAndSettle();
+          expect(removedNames, contains(names.single));
+          expect(fixture.coordinator.alerts, isEmpty);
+          expect(find.byKey(const ValueKey('health-alert-bell')), findsNothing);
+          await shot(tester, 'connector-removed-${brightness.name}-$scale');
+          await tester.pumpWidget(const SizedBox());
+          draft.dispose();
+          fixture.dispose();
+          overview.dispose();
+          other.dispose();
+          admin.server.close();
+        },
+      );
       testWidgets(
         'floating notice respects safe areas, text and intent ${brightness.name}/$scale',
         (tester) async {
@@ -1795,7 +1836,7 @@ void main() {
           await shot(tester, '${brightness.name}-$scale-snoozed');
           await tester.tap(find.byTooltip('Unsnooze issue'));
           await tester.pumpAndSettle();
-          expect(fixture.coordinator.attentionAlerts, hasLength(1));
+          expect(fixture.coordinator.attentionGroups, hasLength(1));
           expect(tester.getRect(alertCard), bounds);
           await tester.tap(find.byTooltip('Acknowledge issue'));
           await tester.pumpAndSettle();
@@ -1812,7 +1853,7 @@ void main() {
           );
           await tester.tap(find.byTooltip('Unacknowledge issue'));
           await tester.pumpAndSettle();
-          expect(fixture.coordinator.attentionAlerts, hasLength(1));
+          expect(fixture.coordinator.attentionGroups, hasLength(1));
           expect(tester.getRect(alertCard), bounds);
           await tester.tap(find.byTooltip('Acknowledge issue'));
           await tester.pumpAndSettle();

@@ -26,12 +26,11 @@ class HealthAlertNotice extends StatefulWidget {
   /// The open card already provides feedback when the user restores attention.
   static VoidCallback quietRestoration(
     BuildContext context,
-    HealthAlert alert,
+    HealthAlertGroup group,
   ) {
     final notice = context.findAncestorStateOfType<_HealthAlertNoticeState>();
-    final occurrence = (alert.id, alert.occurrence);
-    notice?._quietRestorations.add(occurrence);
-    return () => notice?._quietRestorations.remove(occurrence);
+    notice?._quietRestorations.add(group.id);
+    return () => notice?._quietRestorations.remove(group.id);
   }
 
   final Widget child;
@@ -41,10 +40,10 @@ class HealthAlertNotice extends StatefulWidget {
 }
 
 class _HealthAlertNoticeState extends State<HealthAlertNotice> {
-  final _quietRestorations = <(String, int)>{};
+  final _quietRestorations = <String>{};
   HealthAlertsScope? _scope;
-  final _seen = <String, int>{};
-  HealthAlert? _notice;
+  final _seen = <String, HealthAlertGroup>{};
+  HealthAlertGroup? _notice;
   Timer? _expiry;
   OverlayEntry? _entry;
   @override
@@ -55,27 +54,28 @@ class _HealthAlertNoticeState extends State<HealthAlertNotice> {
       _scope?.alerts.removeListener(_changed);
       _scope = next;
       _scope?.alerts.addListener(_changed);
-      for (final a in _scope?.alerts.alerts ?? <HealthAlert>[]) {
-        if (a.remindsAt(_scope!.alerts.now)) _seen[a.id] = a.occurrence;
+      _seen.clear();
+      for (final group
+          in _scope?.alerts.attentionGroups ?? <HealthAlertGroup>[]) {
+        _seen[group.id] = group;
       }
     }
   }
 
   void _changed() {
     if (!mounted || _scope == null) return;
-    final alerts = _scope!.alerts.alerts
-        .where((a) => a.remindsAt(_scope!.alerts.now))
-        .toList();
-    final fresh = alerts
+    final groups = _scope!.alerts.attentionGroups;
+    final now = _scope!.alerts.now;
+    final fresh = groups
         .where(
-          (a) =>
-              _seen[a.id] != a.occurrence &&
-              !_quietRestorations.contains((a.id, a.occurrence)),
+          (group) =>
+              group.announcesAfter(_seen[group.id], now) &&
+              !_quietRestorations.contains(group.id),
         )
         .firstOrNull;
     _seen
       ..clear()
-      ..addEntries(alerts.map((a) => MapEntry(a.id, a.occurrence)));
+      ..addEntries(groups.map((group) => MapEntry(group.id, group)));
     final visible =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
@@ -88,10 +88,17 @@ class _HealthAlertNoticeState extends State<HealthAlertNotice> {
       _expiry = Timer(const Duration(milliseconds: 5500), () {
         if (mounted) _hide();
       });
-    } else if (_notice != null &&
-        (!visible || !alerts.any((a) => a.id == _notice!.id))) {
-      _expiry?.cancel();
-      _hide();
+    } else if (_notice != null) {
+      final current = groups
+          .where((group) => group.id == _notice!.id)
+          .firstOrNull;
+      if (!visible || current == null) {
+        _expiry?.cancel();
+        _hide();
+      } else {
+        _notice = current;
+        _show();
+      }
     }
   }
 
@@ -123,8 +130,9 @@ class _HealthAlertNoticeState extends State<HealthAlertNotice> {
   @override
   Widget build(BuildContext context) => widget.child;
   Widget _renderNotice(BuildContext context) {
-    final tokens = WingTokens.of(context), notice = _notice;
-    if (notice == null) return const SizedBox.shrink();
+    final tokens = WingTokens.of(context), group = _notice;
+    if (group == null) return const SizedBox.shrink();
+    final notice = group.lead;
     final media = MediaQuery.of(context);
     final severity = healthAlertErrorSeverity(notice);
     final content = Padding(
@@ -134,7 +142,7 @@ class _HealthAlertNoticeState extends State<HealthAlertNotice> {
         mainAxisSize: MainAxisSize.min,
         children: [
           StudioError(
-            notice.title,
+            healthAlertCopy(notice).headline,
             severity: severity,
             framed: false,
             announce: false,
@@ -189,7 +197,7 @@ class _HealthAlertNoticeState extends State<HealthAlertNotice> {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 360),
           child: TweenAnimationBuilder<double>(
-            key: ValueKey((notice.id, notice.occurrence)),
+            key: ValueKey((group.id, notice.occurrence)),
             tween: Tween(begin: 0, end: 1),
             duration: media.disableAnimations || media.accessibleNavigation
                 ? Duration.zero

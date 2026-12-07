@@ -15,11 +15,43 @@ class ConnectorInventory extends ChangeNotifier {
   String? runtimeError(String profile) => _runtimeErrors[profile];
   final _observations = <String, ConnectorInventoryObservation>{};
   final _generations = <String, int>{};
+  final _tests = <String, Map<String, ConnectorTestObservation>>{};
+  final _testTickets = <String, Map<String, (ProfileConnector, Object)>>{};
   final _pending = <String, Future<Map<String, dynamic>>>{};
   bool _disposed = false;
 
   Map<String, ConnectorInventoryObservation> get observations =>
       Map.unmodifiable(_observations);
+
+  Iterable<ConnectorTestObservation> testsFor(String profile) =>
+      _tests[profile]?.values ?? const [];
+
+  /// Both test entry points publish here. Only a settled test on the same
+  /// enabled connector and the latest dispatch can update its finding.
+  void Function(bool?) beginTest(String profile, ProfileConnector connector) {
+    final tickets = _testTickets.putIfAbsent(profile, () => {});
+    final ticket = Object();
+    tickets[connector.name] = (connector, ticket);
+    return (passed) {
+      if (_disposed || tickets[connector.name]?.$2 != ticket) return;
+      tickets.remove(connector.name);
+      if (!_contains(_observations[profile], connector)) return;
+      _tests.putIfAbsent(profile, () => {})[connector.name] = (
+        connector: connector,
+        checkedAt: DateTime.now(),
+        passed: passed,
+      );
+      notifyListeners();
+    };
+  }
+
+  bool _contains(
+    ConnectorInventoryObservation? inventory,
+    ProfileConnector connector,
+  ) {
+    final current = inventory?.connectors[connector.name];
+    return current?.enabled == true && current?.plugin == connector.plugin;
+  }
 
   /// Dispatching a mutation revokes reads begun before the write. Its readback
   /// must start a new read rather than joining an obsolete monitoring request.
@@ -29,6 +61,7 @@ class ConnectorInventory extends ChangeNotifier {
     _observations.remove(profile);
     _runtime.remove(profile);
     _runtimeErrors.remove(profile);
+    _testTickets.remove(profile)?.clear();
     if (!_disposed) notifyListeners();
   }
 
@@ -63,6 +96,12 @@ class ConnectorInventory extends ChangeNotifier {
             _runtimeErrors[profile] = 'Cached connector status is unavailable.';
           }
           _observations[profile] = observation;
+          _tests[profile]?.removeWhere(
+            (_, test) => !_contains(observation, test.connector),
+          );
+          _testTickets[profile]?.removeWhere(
+            (_, test) => !_contains(observation, test.$1),
+          );
           notifyListeners();
         }
         return response;

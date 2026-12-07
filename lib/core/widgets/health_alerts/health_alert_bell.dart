@@ -26,7 +26,7 @@ class _HealthAlertBellState extends State<HealthAlertBell>
   }
 
   HealthAlertsScope? _scope;
-  final _seen = <String, int>{};
+  final _seen = <String, HealthAlertGroup>{};
   bool _updateScheduled = false;
   bool _quickViewOpen = false;
   @override
@@ -38,8 +38,9 @@ class _HealthAlertBellState extends State<HealthAlertBell>
       _scope = next;
       _scope?.alerts.addListener(_changed);
       _seen.clear();
-      for (final a in _scope?.alerts.alerts ?? <HealthAlert>[]) {
-        if (a.remindsAt(_scope!.alerts.now)) _seen[a.id] = a.occurrence;
+      for (final group
+          in _scope?.alerts.attentionGroups ?? <HealthAlertGroup>[]) {
+        _seen[group.id] = group;
       }
     }
     if (MediaQuery.disableAnimationsOf(context)) _motion.stop();
@@ -58,16 +59,14 @@ class _HealthAlertBellState extends State<HealthAlertBell>
     }
     final scope = _scope;
     if (!mounted || scope == null) return;
-    final current = <String, int>{};
-    var arrived = false;
-    for (final a in scope.alerts.attentionAlerts) {
-      current[a.id] = a.occurrence;
-      if (_seen[a.id] != a.occurrence) arrived = true;
-    }
+    final groups = scope.alerts.attentionGroups;
+    final arrived = groups.any(
+      (group) => group.announcesAfter(_seen[group.id], scope.alerts.now),
+    );
     _seen
       ..clear()
-      ..addAll(current);
-    if (current.isEmpty) _motion.stop();
+      ..addEntries(groups.map((group) => MapEntry(group.id, group)));
+    if (groups.isEmpty) _motion.stop();
     if (arrived &&
         scope.alerts.settings.settings.animateBell &&
         !MediaQuery.disableAnimationsOf(context)) {
@@ -91,12 +90,13 @@ class _HealthAlertBellState extends State<HealthAlertBell>
 
   Widget? _button(BuildContext context) {
     final scope = _scope;
-    final alerts = scope?.alerts.attentionAlerts ?? <HealthAlert>[];
+    final alerts = scope?.alerts.attentionGroups ?? <HealthAlertGroup>[];
     if (scope == null || (alerts.isEmpty && !_quickViewOpen)) return null;
     final tokens = WingTokens.of(context);
     final color = alerts.isEmpty
         ? tokens.muted
-        : alerts.first.severity == HealthAlertSeverity.critical
+        : alerts.first.attentionSeverity(scope.alerts.now) ==
+              HealthAlertSeverity.critical
         ? tokens.danger
         : tokens.warning;
     return StudioButtonPress(

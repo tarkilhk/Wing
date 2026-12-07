@@ -135,17 +135,29 @@ class AdministrationOverview extends ChangeNotifier {
   bool _disposed = false;
   void _inventoryChanged() {
     if (_disposed) return;
-    final inventory =
-        profile.server.connectorInventory.observations[profile.name];
+    final owner = profile.server.connectorInventory;
+    final inventory = owner.observations[profile.name];
     if (inventory == null) {
       notifyListeners();
       return;
     }
-    final retained = <String, bool?>{
-      for (final entry in _connectorChecks.entries)
-        if (inventory.enabled[entry.key] == true) entry.key: entry.value,
+    final previous = _observations['connectors']?.data;
+    final former = {
+      if (previous != null)
+        for (final row in administrationRows(previous['servers']))
+          row['name']: row,
     };
-    _connectorChecks = Map.unmodifiable(retained);
+    _connectorChecks = Map.unmodifiable({
+      for (final entry in _connectorChecks.entries)
+        if (inventory.connectors[entry.key] case final member?
+            when member.enabled &&
+                former[entry.key]?['source'] ==
+                    (member.plugin == null ? 'config' : 'plugin') &&
+                former[entry.key]?['plugin'] == member.plugin)
+          entry.key: entry.value,
+      for (final test in owner.testsFor(profile.name))
+        test.connector.name: test.passed,
+    });
     notifyListeners();
   }
 
@@ -211,6 +223,7 @@ class AdministrationOverview extends ChangeNotifier {
               'flow',
               'enabled',
               'configured',
+              if (key == 'connectors') ...['source', 'plugin'],
             ])
               if (row.containsKey(field)) field: row[field],
             if (key == 'access' && row['status'] is Map)
@@ -276,28 +289,27 @@ class AdministrationOverview extends ChangeNotifier {
       }
       if (_disposed || generation != _generations[key]) return;
       if (key == 'connectors') {
-        final results = <String, bool?>{};
         if (testConnectors) {
-          for (final row in administrationRows(data['servers'])) {
+          for (final connector in ProfileConnector.decodeList(data)) {
             if (_disposed || generation != _generations[key]) return;
-            final name = row['name'];
-            if (row['enabled'] != true || name is! String || name.isEmpty) {
-              continue;
-            }
+            if (!connector.enabled) continue;
+            final name = connector.name;
+            final settle = profile.server.connectorInventory.beginTest(
+              profile.name,
+              connector,
+            );
+            bool? passed;
             try {
               // Stock Hermes 783f854b0fb2bb224cedf972b40adfc77e9c818f:
               // connect, inspect capabilities and disconnect in this profile.
               final result = await profile.testConnector(name);
-              results[name] = result['ok'] is bool
-                  ? result['ok'] as bool
-                  : null;
-            } catch (_) {
-              results[name] = null;
-            }
+              passed = result['ok'] is bool ? result['ok'] as bool : null;
+            } catch (_) {}
+            if (_disposed || generation != _generations[key]) return;
+            settle(passed);
           }
         }
         if (_disposed || generation != _generations[key]) return;
-        if (testConnectors) _connectorChecks = Map.unmodifiable(results);
         _inventoryChanged();
       }
       _observations[key] = AdministrationObservation._retained(
