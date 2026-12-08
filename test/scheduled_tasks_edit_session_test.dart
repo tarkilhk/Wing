@@ -760,7 +760,7 @@ void main() {
     );
   }
 
-  for (final edit in ['prompt', 'model']) {
+  for (final edit in ['prompt', 'model', 'inbox']) {
     test(
       'script-only conversion requires a decision over dirty $edit',
       () async {
@@ -772,12 +772,14 @@ void main() {
         session.setText(TaskEditText.name, 'My name');
         if (edit == 'prompt') {
           session.setText(TaskEditText.prompt, 'My retained instructions');
-        } else {
+        } else if (edit == 'model') {
           session.setModel(
             const ModelSelection.model(
               ModelChoice(provider: 'anthropic', model: 'claude-sonnet-4-5'),
             ),
           );
+        } else {
+          session.setDestination('inbox', true);
         }
         fixture.jobs['morning']!.addAll({
           'name': 'Remote name',
@@ -788,9 +790,11 @@ void main() {
         expect(session.state.dirty, true);
         expect(fixture.mutations, 0);
         final review = (await session.reviewConflicts())!;
-        final affected = edit == 'prompt'
-            ? TaskConflictField.prompt
-            : TaskConflictField.modelRouting;
+        final affected = switch (edit) {
+          'prompt' => TaskConflictField.prompt,
+          'model' => TaskConflictField.modelRouting,
+          _ => TaskConflictField.delivery,
+        };
         expect(review.fields.map((field) => field.field), [
           TaskConflictField.name,
           affected,
@@ -824,6 +828,11 @@ void main() {
           TaskReviewOutcome.applied,
         );
         expect(session.state.scriptOnly, true);
+        session.setDestination('inbox', true);
+        expect(
+          session.state.deliveryChoices.where((choice) => choice.id == 'inbox'),
+          isEmpty,
+        );
         expect(session.state.dirty, false);
         expect(session.state.prompt, fixture.jobs['morning']!['prompt']);
         expect(session.state.selection.choice, isNull);

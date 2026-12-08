@@ -75,6 +75,10 @@ class TaskEditIntent {
           !conflicts.contains('provider')) {
         conflicts.add('model');
       }
+      if (TaskDeliveryTarget.includesInbox(desired['deliver'] as String?) &&
+          !conflicts.contains('deliver')) {
+        conflicts.add('deliver');
+      }
     }
     final updates = current.changes(desired);
     if (routeChanged &&
@@ -162,6 +166,13 @@ class TaskEditReview {
   late final List<TaskConflictObservation> fields;
 
   String? _keepMineUnavailableReason(TaskConflictField field) {
+    if (current.scriptOnly &&
+        field == TaskConflictField.delivery &&
+        TaskDeliveryTarget.includesInbox(
+          _intent.values['deliver'] as String?,
+        )) {
+      return 'Hermes Inbox requires an agent run. Use server to discard your delivery edit and keep your other edits.';
+    }
     if (current.scriptOnly &&
         (field == TaskConflictField.prompt ||
             field == TaskConflictField.modelRouting)) {

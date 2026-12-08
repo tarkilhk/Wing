@@ -24,6 +24,7 @@ void main() {
   late List<(String, String, String?)> requests;
   late Map<String, ProfileWorkspaceData> workspaces;
   Completer<Map<String, dynamic>>? accessGate;
+  Future<Map<String, dynamic>> Function(String profile)? readConfiguration;
   var diagnosticRunning = false;
   var tasksOffline = false;
   var taskRows = <Map<String, dynamic>>[];
@@ -37,6 +38,7 @@ void main() {
     requests = [];
     workspaces = {};
     accessGate = null;
+    readConfiguration = null;
     diagnosticRunning = false;
     tasksOffline = false;
     taskRows = [];
@@ -116,6 +118,10 @@ void main() {
             'api_key': 'must-not-save',
           },
           'providers/oauth' => {'providers': []},
+          'config/issues' =>
+            readConfiguration == null
+                ? {'issues': []}
+                : await readConfiguration!(name!),
           'tools/toolsets' => {
             'data': [
               {
@@ -164,7 +170,7 @@ void main() {
       AdministrationHealthSession(server, preferences, now: () => now);
   Future<void> select(AdministrationHealthSession session, String name) async {
     session.select(workspaces[name]?.gateway);
-    await session.refresh(workspaces[name]!.gateway);
+    await session.refresh(workspaces[name]!.gateway, checkConfiguration: true);
     await session.saved;
   }
 
@@ -188,6 +194,115 @@ void main() {
       ),
     );
   }
+
+  testWidgets(
+    'configuration stays with its profile and a failed refresh retains issues',
+    (tester) async {
+      final pending = Completer<Map<String, dynamic>>();
+      readConfiguration = (profile) async =>
+          profile == 'default' ? pending.future : {'issues': []};
+      var session = create();
+      session.select(workspaces['default']!.gateway);
+      await tester.pump();
+      expect(requests.where((event) => event.$2 == 'config/issues'), isEmpty);
+      final older = session.refresh(
+        workspaces['default']!.gateway,
+        checkConfiguration: true,
+      );
+      await tester.pump();
+      expect(session.health.configurationIssues, isNull);
+      expect(session.health.configurationReadError, isNull);
+      expect(session.health.configurationRefresh('default'), isNotNull);
+      await select(session, 'work');
+      expect(session.health.configurationIssues, isEmpty);
+      pending.complete({
+        'issues': [
+          {
+            'severity': 'error',
+            'message': 'Could not read private config path',
+            'hint': 'Set base_url in custom_providers',
+            'unexpected': 'must-not-save',
+          },
+        ],
+      });
+      await older;
+      expect(session.health.configurationIssues, isEmpty);
+      session.select(workspaces['default']!.gateway);
+      expect(
+        session.health.configurationIssues!.single.message,
+        'Could not read private config path',
+      );
+      readConfiguration = (_) async => {
+        'issues': [
+          {'severity': 'error'},
+        ],
+      };
+      await session.refresh(
+        workspaces['default']!.gateway,
+        checkConfiguration: true,
+      );
+      expect(session.health.configurationReadError, isNotNull);
+      expect(session.health.profileCheckIncomplete, isTrue);
+      expect(
+        session.health.configurationIssues!.single.hint,
+        'Set base_url in custom_providers',
+      );
+      readConfiguration = (_) async => {'issues': []};
+      await session.refresh(
+        workspaces['default']!.gateway,
+        checkConfiguration: true,
+      );
+      expect(session.health.configurationReadError, isNull);
+      expect(session.health.configurationIssues, isEmpty);
+      readConfiguration = (_) async => pending.future;
+      await session.refresh(
+        workspaces['default']!.gateway,
+        checkConfiguration: true,
+      );
+      session.dispose();
+      await session.saved;
+      final savedKey = preferences.getKeys().singleWhere(
+        (key) => key.startsWith('health-results:'),
+      );
+      expect(
+        preferences.getString(savedKey),
+        isNot(contains('private config path')),
+      );
+      expect(preferences.getString(savedKey), isNot(contains('must-not-save')));
+      expect(requests.where((event) => event.$2 == 'config/issues'), [
+        ('GET', 'config/issues', 'default'),
+        ('GET', 'config/issues', 'work'),
+        ('GET', 'config/issues', 'default'),
+        ('GET', 'config/issues', 'default'),
+        ('GET', 'config/issues', 'default'),
+      ]);
+      final afterRestart = Completer<Map<String, dynamic>>();
+      readConfiguration = (_) => afterRestart.future;
+      requests.clear();
+      session = create();
+      session.select(workspaces['default']!.gateway, checkConfiguration: true);
+      expect(session.health.configurationIssues, isNull);
+      await tester.pump();
+      expect(requests, [('GET', 'config/issues', 'default')]);
+      final afterEditor = session.reviewAccess(workspaces['default']!.gateway, (
+        profile,
+      ) async {
+        expect(profile.name, 'default');
+        readConfiguration = (_) async => {'issues': []};
+      });
+      await tester.pump();
+      expect(requests, [('GET', 'config/issues', 'default')]);
+      afterRestart.complete(await pending.future);
+      await afterEditor;
+      expect(session.health.configurationIssues, isEmpty);
+      expect(requests.where((event) => event.$2 == 'config/issues'), [
+        ('GET', 'config/issues', 'default'),
+        ('GET', 'config/issues', 'default'),
+      ]);
+      session.dispose();
+      await session.saved;
+    },
+  );
 
   testWidgets(
     'profile results survive restart, stay separate, and expire independently',
@@ -216,9 +331,10 @@ void main() {
       preferences = await SharedPreferences.getInstance();
       requests.clear();
       session = create();
-      session.select(workspaces['default']?.gateway);
+      session.select(workspaces['default']?.gateway, checkConfiguration: true);
       await tester.pump();
-      expect(requests, isEmpty);
+      expect(requests, [('GET', 'config/issues', 'default')]);
+      requests.clear();
       expect(
         session.health.profileFindings.any(
           (f) => f.detail == '1 enabled · All set up',
@@ -233,9 +349,10 @@ void main() {
             ?.detail,
         'Access is set up',
       );
-      session.select(workspaces['work']?.gateway);
+      session.select(workspaces['work']?.gateway, checkConfiguration: true);
       await tester.pump();
-      expect(requests, isEmpty);
+      expect(requests, [('GET', 'config/issues', 'work')]);
+      requests.clear();
       expect(
         session.health.profileFindings.any(
           (f) => f.detail == '1 enabled · 1 needs setup',
@@ -988,7 +1105,10 @@ void main() {
     );
     tasksOffline = false;
     taskRows.removeLast();
-    await session.refresh(workspaces['default']!.gateway);
+    await session.refresh(
+      workspaces['default']!.gateway,
+      checkConfiguration: true,
+    );
     expect(
       session.health.profileFindings
           .singleWhere((f) => f.title == 'Scheduled tasks')

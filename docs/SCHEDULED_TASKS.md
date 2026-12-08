@@ -37,9 +37,11 @@ refresh and review the result before issuing another request.
 
 ## Delivering results
 
-Choose server storage, configured platform destinations, or a discovered group
-chat under Results. Wing retains the group's hosting profile independently of
-the task's profile. Existing targets remain selected if discovery is unavailable.
+Under **Results**, select **Hermes Inbox** to open the agent’s finished run in
+[Recents](features/chat-browser.md). You can select it alongside other destinations.
+Script-only tasks offer server storage, configured platforms and discovered
+group chats. Wing keeps the group's hosting profile separate from the task's
+profile. Existing targets remain selected if discovery is unavailable.
 
 **Output wrapping** controls the task header and footer in delivered results.
 Choose **Hermes default** to follow the profile's setting, **On** to include them,

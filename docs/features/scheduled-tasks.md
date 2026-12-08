@@ -7,8 +7,8 @@ Feature ID: `scheduled-tasks`.
 ## Sub-features
 
 - `scheduled-tasks.create` — Create or edit a typed schedule, its timezone,
-  missed-run policy, late-run window and delivery, including discovered groups
-  and inherited/on/off output wrapping.
+  missed-run policy, late-run window and delivery, including Hermes Inbox,
+  discovered groups and inherited/on/off output wrapping.
 - `scheduled-tasks.inspect` — Read task details and recent runs.
 - `scheduled-tasks.control` — Pause future runs, resume, run now, or stop the
   current execution without changing its schedule.
@@ -19,8 +19,9 @@ Open Hermes administration → Profile → Scheduled tasks, or use the selected 
 
 See the [scheduled-task guide](../SCHEDULED_TASKS.md) for timing and delivery semantics.
 
-Results Hermes files to its Inbox appear in [Recents](chat-browser.md), labeled
-**Hermes Inbox**. Open the scheduled result to read the original run.
+Choose **Hermes Inbox** under **Results** for a task that runs an agent. Open
+the result in [Recents](chat-browser.md) to read the original run. You can use
+this destination on its own or alongside other destinations.
 
 In the ordinary editor, Schedule timezone accepts an IANA name; empty inherits
 the Hermes profile timezone. Missed runs can inherit, run one catch-up or skip.

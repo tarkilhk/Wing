@@ -238,6 +238,82 @@ void main() {
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
+      testWidgets('Connected-app refusal guides recovery $brightness $scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var modelPickerOpens = 0;
+        for (final freeModel in [false, true]) {
+          final runtime = ChatRuntime(runtimeId: 'policy');
+          runtime.installResume({
+            'session_id': 'policy',
+            'running': false,
+            'inflight': {
+              'status': 'error',
+              'text': 'Provider refusal detail',
+              'error_surface': {
+                'layer': 'provider',
+                'code': 'data_policy_denied',
+                'retryable': false,
+                if (freeModel) 'free_model': true,
+              },
+            },
+          });
+          final failure = runtime.observation.failure!;
+          runtime.dispose();
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: formFamilyCapture,
+              child: MaterialApp(
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: SingleChildScrollView(
+                    padding: const EdgeInsets.all(16),
+                    child: TurnFailureView(
+                      failure: failure,
+                      onChooseModel: () async => modelPickerOpens++,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          expect(find.text('Connected-app data restricted'), findsOneWidget);
+          expect(
+            find.textContaining('doesn’t train on your data'),
+            findsOneWidget,
+          );
+          expect(find.textContaining('start a new chat'), findsOneWidget);
+          expect(
+            find.textContaining('Upgrade your Nous plan'),
+            freeModel ? findsOneWidget : findsNothing,
+          );
+          final chooseModel = find.byTooltip('Choose model');
+          expect(chooseModel, freeModel ? findsNothing : findsOneWidget);
+          await captureFormFamily(
+            tester,
+            'failure-connected-app-${brightness.name}-$scale-$freeModel',
+          );
+          if (!freeModel) {
+            await tester.ensureVisible(chooseModel);
+            await tester.pumpAndSettle();
+            expect(chooseModel.hitTestable(), findsOneWidget);
+            await tester.tap(chooseModel);
+            await tester.pumpAndSettle();
+          }
+          expect(tester.takeException(), isNull);
+        }
+        expect(modelPickerOpens, 1);
+      });
       testWidgets('Continue failure holds feedback $brightness $scale', (
         tester,
       ) async {

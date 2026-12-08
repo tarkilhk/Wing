@@ -122,6 +122,7 @@ class _HermesAdministrationContentState
     if (!widget.healthOnly) return;
     _healthSession.select(
       _profile == null ? null : widget.controller.current?.gateway,
+      checkConfiguration: true,
     );
   }
 
@@ -129,7 +130,7 @@ class _HermesAdministrationContentState
     final workspace = widget.controller.current;
     return workspace == null
         ? Future.value()
-        : _healthSession.refresh(workspace.gateway);
+        : _healthSession.refresh(workspace.gateway, checkConfiguration: true);
   }
 
   Future<void> _checkProfile() => _refreshHealthProfile();

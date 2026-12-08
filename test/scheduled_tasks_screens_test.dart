@@ -177,6 +177,19 @@ void main() {
     await tester.pumpAndSettle();
   }
 
+  Future<void> selectInbox(WidgetTester tester) async {
+    final inbox = find.text('Hermes Inbox');
+    await tester.scrollUntilVisible(
+      inbox,
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await Scrollable.ensureVisible(tester.element(inbox), alignment: .5);
+    await tester.pumpAndSettle();
+    await tester.tap(inbox.hitTestable());
+    await tester.pumpAndSettle();
+  }
+
   Future<void> openWrapping(WidgetTester tester) async {
     await revealWrapping(tester);
     await tester.tap(
@@ -653,7 +666,7 @@ void main() {
         expect(find.byTooltip('Stop run'), findsNothing);
         expect(tester.takeException(), isNull);
       });
-      testWidgets('task policy and room controls ${brightness.name} $scale', (
+      testWidgets('task policy and delivery ${brightness.name} $scale', (
         tester,
       ) async {
         fixture.rooms.add({
@@ -713,6 +726,8 @@ void main() {
         tester.testTextInput.hide();
         await tester.pumpAndSettle();
         await screenshot(tester, 'policy-${brightness.name}-$scale');
+        await selectInbox(tester);
+        await screenshot(tester, 'inbox-delivery-${brightness.name}-$scale');
         await tester.scrollUntilVisible(
           find.text('Release team'),
           220,
@@ -733,7 +748,7 @@ void main() {
         expect(fixture.jobs['morning']!['catch_up'], true);
         expect(
           fixture.jobs['morning']!['deliver'],
-          'local,room:release@default',
+          'local,inbox,room:release@default',
         );
         expect(tester.takeException(), isNull);
       });
@@ -849,6 +864,46 @@ void main() {
     expect(request.$4!['deliver'], 'local');
     expect(find.text('Scheduled tasks'), findsOneWidget);
     expect(tester.takeException(), null);
+  });
+  testWidgets('manual creation saves Inbox delivery and labels it in details', (
+    tester,
+  ) async {
+    await show(tester, list());
+    await tester.tap(find.text('New task'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Instructions'),
+      'Summarize my calendar.',
+    );
+    tester.testTextInput.hide();
+    await selectInbox(tester);
+    final local = find.text('Save on server');
+    await tester.ensureVisible(local);
+    await tester.tap(local.hitTestable());
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Create task'));
+    await tester.pumpAndSettle();
+    final request = fixture.admin.requests.singleWhere(
+      (r) => r.$1 == 'POST' && r.$2 == 'cron/jobs',
+    );
+    expect(request.$4!['deliver'], 'inbox');
+    final c = await controller();
+    await show(
+      tester,
+      AdminScheduledTaskDetailPage(
+        controller: c,
+        initial: c.task('new-3')!,
+        onOpenSession: (_) async {},
+      ),
+    );
+    final savedDestination = find.text('Hermes Inbox');
+    await tester.scrollUntilVisible(
+      savedDestination,
+      180,
+      scrollable: find.byType(Scrollable).first,
+    );
+    expect(savedDestination.hitTestable(), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
   testWidgets('task model choice stays in the draft until task Save', (
     tester,
@@ -1405,25 +1460,27 @@ void main() {
     expect(find.text('No recorded runs yet.'), findsNothing);
     expect(find.text('Refresh runs'), findsOneWidget);
   });
-  testWidgets(
-    'template creation uses typed values and local server destination',
-    (tester) async {
-      await show(tester, list());
-      await tester.tap(find.text('New task'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Start from a template'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Morning briefing').last);
-      await tester.pumpAndSettle();
-      await tester.enterText(find.byType(TextFormField).first, '09:00');
-      await tester.tap(find.byTooltip('Create task'));
-      await tester.pumpAndSettle();
-      final request = fixture.admin.requests.firstWhere(
-        (r) => r.$2 == 'cron/blueprints/instantiate',
-      );
-      expect(request.$4!['values'], {'time': '09:00', 'deliver': 'local'});
-    },
-  );
+  testWidgets('template creation uses typed values and stock Inbox delivery', (
+    tester,
+  ) async {
+    await show(tester, list());
+    await tester.tap(find.text('New task'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Start from a template'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Morning briefing').last);
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField).first, '09:00');
+    tester.testTextInput.hide();
+    await selectInbox(tester);
+    await tester.tap(find.byTooltip('Create task'));
+    await tester.pumpAndSettle();
+    final request = fixture.admin.requests.firstWhere(
+      (r) => r.$2 == 'cron/blueprints/instantiate',
+    );
+    expect(request.$4!['values'], {'time': '09:00', 'deliver': 'local,inbox'});
+    expect(fixture.jobs['new-3']!['deliver'], 'local,inbox');
+  });
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(

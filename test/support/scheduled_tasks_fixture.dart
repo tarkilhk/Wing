@@ -174,6 +174,7 @@ class ScheduledTasksFixture {
     }
     if (path == 'cron/jobs' && method == 'POST' ||
         path == 'cron/blueprints/instantiate') {
+      String? templateDelivery;
       if (path == 'cron/blueprints/instantiate') {
         final matching = stockTaskBlueprints.where(
           (blueprint) => blueprint['key'] == body?['blueprint'],
@@ -196,9 +197,11 @@ class ScheduledTasksFixture {
                   !(field['options'] as List).contains(value.toString())) {
             throw CronHttpException(422, path, null);
           }
+          if (field['name'] == 'deliver') templateDelivery = value as String?;
         }
       }
       final job = taskJson(id: 'new-${jobs.length}')..addAll(body ?? {});
+      if (templateDelivery != null) job['deliver'] = templateDelivery;
       // Stock persists the optional create override only for real booleans.
       if (job['wrap_response'] == null) job.remove('wrap_response');
       final expression = path == 'cron/blueprints/instantiate'

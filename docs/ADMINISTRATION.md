@@ -106,6 +106,9 @@ Doctor findings can offer **Ask Hermes**, which opens an editable draft containi
 
 Profile checks cover model access, tool setup, connectors and scheduled tasks. Saved results are reused for up to 24 hours; refresh runs them again. These checks do not send a model prompt, execute tools or run jobs. A connector test can start its configured program. Resolved credentials do not prove available quota or successful model inference. **What's checked?** explains each result's limits.
 
+**Profile → Configuration** shows the errors, warnings and hints that Hermes
+reports for the selected profile. **Refresh profile status** checks it again.
+
 MCP connector pages also show Hermes' cached runtime observation. Reading or
 refreshing it does not run a connector test. Runtime recovery clears its own
 runtime finding while preserving separate explicit probe results and timestamps.

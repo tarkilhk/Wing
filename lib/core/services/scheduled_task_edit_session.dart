@@ -158,7 +158,20 @@ class ScheduledTaskEditSession extends ChangeNotifier {
   ModelSelection _selection;
   List<TaskDeliveryTarget>? _targets;
   List<TaskDeliveryTarget>? _rooms;
-  Iterable<TaskDeliveryTarget> get _allTargets => [...?_targets, ...?_rooms];
+  Set<String> get _deliveryIds => _template?.acceptsInbox == false
+      ? _selected.where((id) => !TaskDeliveryTarget.isInbox(id)).toSet()
+      : _selected;
+  // Stock discovery lists gateway destinations. Inbox is built into cron.
+  Iterable<TaskDeliveryTarget> get _allTargets => [
+    if (_baseline?.scriptOnly != true && _template?.acceptsInbox != false)
+      TaskDeliveryTarget.inbox(
+        id:
+            _selected.where(TaskDeliveryTarget.isInbox).firstOrNull ??
+            TaskDeliveryTarget.inboxId,
+      ),
+    ...?_targets?.where((target) => !TaskDeliveryTarget.isInbox(target.id)),
+    ...?_rooms,
+  ];
   List<ModelChoice>? _models;
   List<TaskTemplate>? _templates;
   TaskTemplate? _template;
@@ -228,18 +241,22 @@ class ScheduledTaskEditSession extends ChangeNotifier {
               ? 'Group chat · Output @mentions wake those bots; no mention posts information only.'
               : target.id == 'local'
               ? 'Saved by Hermes; not downloaded to this phone.'
+              : TaskDeliveryTarget.isInbox(target.id)
+              ? 'Open the run in Recents.'
               : target.configured
               ? 'Connected server destination'
               : 'Set a home channel on the server first.',
-          selected: _selected.contains(target.id),
+          selected: _deliveryIds.contains(target.id),
           discovered: true,
           enabled:
               !_saving &&
-              (target.configured || _selected.contains(target.id)) &&
-              (!_selected.contains(target.id) || _selected.length > 1),
+              (target.configured || _deliveryIds.contains(target.id)) &&
+              (!_deliveryIds.contains(target.id) || _deliveryIds.length > 1),
         ),
-      for (final id in _selected.where(
-        (id) => !_allTargets.any((target) => target.id == id),
+      for (final id in _deliveryIds.where(
+        (id) =>
+            !TaskDeliveryTarget.isInbox(id) &&
+            !_allTargets.any((target) => target.id == id),
       ))
         TaskDestinationChoice(
           id: id,
@@ -249,7 +266,7 @@ class ScheduledTaskEditSession extends ChangeNotifier {
               : 'Current selection unavailable in discovery',
           selected: true,
           discovered: false,
-          enabled: !_saving && _targets != null && _selected.length > 1,
+          enabled: !_saving && _targets != null && _deliveryIds.length > 1,
         ),
     ]),
     models: _models,
@@ -609,7 +626,7 @@ class ScheduledTaskEditSession extends ChangeNotifier {
         if (problem != null) break;
       }
     }
-    problem ??= _selected.isEmpty
+    problem ??= _deliveryIds.isEmpty
         ? 'Choose at least one result destination.'
         : null;
     if (problem != null) {
@@ -628,7 +645,7 @@ class ScheduledTaskEditSession extends ChangeNotifier {
       if (_template != null) {
         result = await controller.instantiate(
           _template!,
-          _template!.submission(_templateValues, _selected.join(',')),
+          _template!.submission(_templateValues, _deliveryIds.join(',')),
         );
       } else {
         result = await controller.save(_values(), original: _baseline);

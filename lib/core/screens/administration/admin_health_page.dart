@@ -133,6 +133,7 @@ class AdminHealthContent extends StatelessWidget {
                   const AdminNotice(
                     'Model access is unavailable for this profile.',
                   ),
+                _configuration(context),
                 for (final (title, source, icon) in [
                   ('Tool setup', 'Tool setup', Icons.handyman_outlined),
                   (
@@ -162,6 +163,69 @@ class AdminHealthContent extends StatelessWidget {
               ),
             ),
           ],
+        ],
+      ),
+    );
+  }
+
+  Widget _configuration(BuildContext context) {
+    final issues = health.configurationIssues;
+    final error = health.configurationReadError;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          const Text(
+            'Configuration',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          const SizedBox(height: WingSpacing.xs),
+          if (health.configurationRefresh(profile?.name) != null ||
+              (checkingProfile && issues == null && error == null))
+            Semantics(
+              liveRegion: true,
+              child: Text(
+                'Checking configuration…',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            )
+          else if (error != null)
+            StudioError(
+              'Could not check configuration',
+              detail: error,
+              framed: false,
+            )
+          else if (issues == null || issues.isEmpty)
+            Text(
+              issues == null
+                  ? 'Not checked yet'
+                  : 'No configuration issues reported',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          for (final issue
+              in issues ?? const <AdministrationConfigurationIssue>[])
+            Padding(
+              padding: const EdgeInsets.only(top: WingSpacing.xs),
+              child: Semantics(
+                label: switch (issue.severity) {
+                  AdministrationConfigurationSeverity.warning => 'Warning',
+                  AdministrationConfigurationSeverity.error => 'Error',
+                },
+                child: StudioError(
+                  issue.message,
+                  detail: issue.hint.isEmpty ? null : issue.hint,
+                  framed: false,
+                  announce: false,
+                  severity: switch (issue.severity) {
+                    AdministrationConfigurationSeverity.warning =>
+                      StudioErrorSeverity.noResult,
+                    AdministrationConfigurationSeverity.error =>
+                      StudioErrorSeverity.error,
+                  },
+                ),
+              ),
+            ),
         ],
       ),
     );

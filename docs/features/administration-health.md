@@ -16,6 +16,12 @@ Choose **Hermes health**. Review current issues in the [Alerts section](health-a
 or inspect Host, Server and Profile. Open Doctor, Security audit or Logs, and use the
 relevant refresh or retry action. Findings can offer Ask Hermes.
 
+Under **Profile → Configuration**, review the errors, warnings and repair hints
+Hermes reports for the selected profile. Use **Refresh profile status** to check
+again. If the check fails, the previous report stays visible beside the error.
+Configuration reports stay in memory because Hermes can include values from
+`config.yaml` in its messages. Opening Health after a restart reads a fresh report.
+
 ## Driving it with Wing harnesses
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.

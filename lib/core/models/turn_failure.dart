@@ -3,12 +3,15 @@ import 'transcript_notice.dart';
 /// Immutable facts from stock message.complete.error_surface. Recovery remains
 /// a user action; a descriptor never authorizes a resend or credit purchase.
 final class TurnFailure {
+  static const _dataPolicyDenied = 'data_policy_denied';
+
   TurnFailure._({
     required this.message,
     required this.layer,
     required this.code,
     required this.retryable,
     required this.contentRefused,
+    required this._freeModel,
     this.provider,
     this.providerLabel,
     this.description,
@@ -22,6 +25,7 @@ final class TurnFailure {
   final String message, layer, code;
   final bool? retryable;
   final bool contentRefused;
+  final bool _freeModel;
   final String? provider,
       providerLabel,
       description,
@@ -44,6 +48,7 @@ final class TurnFailure {
       layer: _text(data['layer']) ?? '',
       code: _text(data['code']) ?? '',
       retryable: data['retryable'] is bool ? data['retryable'] as bool : null,
+      freeModel: data['free_model'] == true,
       provider: _text(data['provider']),
       providerLabel: _text(data['provider_label']),
       description: _text(data['message']),
@@ -66,6 +71,7 @@ final class TurnFailure {
           'context_overflow' => 'Context limit reached',
           'truncated' => 'Reply cut short',
           'local_runtime_unavailable' => 'Local model unavailable',
+          _dataPolicyDenied => 'Connected-app data restricted',
           _ => switch (layer) {
             'auth' => 'Provider access needs attention',
             'billing' => 'Provider allowance needs attention',
@@ -90,6 +96,9 @@ final class TurnFailure {
             'Start the local model server or choose another model.',
           'context_overflow' =>
             'Compact the conversation or choose a model with a larger context window.',
+          _dataPolicyDenied =>
+            'Connected-app data in this chat requires a model that doesn’t train on your data. '
+                '${_freeModel ? 'Upgrade your Nous plan or start a new chat.' : 'Choose an eligible model or start a new chat.'}',
           _ => switch (layer) {
             'auth' =>
               authKind == 'oauth'
@@ -119,9 +128,16 @@ final class TurnFailure {
 
   bool get canChooseModel =>
       !contentRefused &&
-      (code == 'local_runtime_unavailable' ||
-          usageLimit != null ||
-          const {'provider', 'auth', 'billing', 'endpoint'}.contains(layer));
+      (code == _dataPolicyDenied
+          ? !_freeModel
+          : code == 'local_runtime_unavailable' ||
+                usageLimit != null ||
+                const {
+                  'provider',
+                  'auth',
+                  'billing',
+                  'endpoint',
+                }.contains(layer));
   bool get canReviewProvider =>
       !contentRefused &&
       const {'auth', 'billing'}.contains(layer) &&

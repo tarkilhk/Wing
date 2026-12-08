@@ -77,6 +77,10 @@ Future<void> showHealthCheckExplanation(
                 'No test message is sent, and remaining credits aren’t checked.',
           ),
           (
+            'Configuration',
+            'Shows errors and warnings Hermes reports for this profile’s config.yaml.',
+          ),
+          (
             'Tool setup',
             'Checks that every enabled tool group has the setup it requires. '
                 'Groups include web search and image generation. We don’t run the tools to test them.',

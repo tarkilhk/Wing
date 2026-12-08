@@ -22,7 +22,7 @@ Feature ID: `conversation`.
 - Async delegation completion flags keep model-facing wake text out of conversation bubbles and Find. Useful completion results remain in Activity and searchable; quoted examples stay readable.
 - `conversation.position` — Page and return without losing reading position. Leaving for another thread or app keeps the current reading location, including at Latest. After sending and leaving before the reply, return to the sent message and the beginning of the reply. Opening a popup or changing a chat's decoration keeps the current viewport without starting another history restoration.
 - Child activity uses this same reading viewport. Its bounded saved window preserves a surviving reading point; automatic replacement waits when that point would disappear. Explicit Refresh can return to Latest. See [child reading and recovery](chat-activity.md#gotchas).
-- `conversation.recovery` — Read the structured reason for a failed turn, inspect its details and use a supplied model or provider recovery action. Selecting a model preserves the draft and never resends the failed turn.
+- `conversation.recovery` — Read the structured reason for a failed turn, inspect its details and use a supplied model or provider recovery action. When Hermes blocks a turn over connected-app data, the error explains which kind of model the chat requires and how to recover. Selecting a model preserves the draft and never resends the failed turn.
 - `conversation.context` — Tap the composer context ring to inspect occupancy and separately reported prompt-cache timing. Opening and Retry show local progress; failed reads retain the previous report. The popover preserves the draft and keyboard and closes when leaving the chat. See [cache details and their focused recipe](model-selection.md#driving-it-with-wing-harnesses).
 - `conversation.git-review` — Open Chat actions → Git review for a reported local terminal workspace. Read changed files, All changes (working tree versus HEAD) and Staged (index versus HEAD), then copy an exact changed-line or hunk reference.
 
@@ -67,6 +67,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   refusal keeps reading and the draft available until sending is restored.
   The membership test also verifies that a later confirmed removal clears the
   earlier lookup failure and displays Unassigned.
+
+  `flutter test --no-pub test/turn_failure_test.dart` checks the connected-app
+  refusal card in both themes at normal and doubled text size. A resumed
+  failure explains the model requirement and offers model selection or
+  upgrade guidance according to the server’s free-model flag.
 
   Internal-message visibility, saved-history refresh, Find and unchanged raw
   history identities are covered by:

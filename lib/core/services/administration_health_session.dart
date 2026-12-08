@@ -67,7 +67,8 @@ class AdministrationHealthSession extends ChangeNotifier {
   String get _key =>
       'health-results:v2:${server.profile('default').scope.storageNamespace}';
   Future<void> get saved => _saveQueue;
-  bool checking(String? name) => _refreshes.containsKey(name);
+  bool checking(String? name) =>
+      _refreshes.containsKey(name) || health.configurationRefresh(name) != null;
   DateTime? checkedAt(String? name) => _refreshedAt[name];
 
   void _requireConnection(ProfileGateway gateway) {
@@ -99,7 +100,7 @@ class AdministrationHealthSession extends ChangeNotifier {
     return checks;
   }
 
-  void select(ProfileGateway? gateway) {
+  void select(ProfileGateway? gateway, {bool checkConfiguration = false}) {
     if (_disposed) return;
     if (gateway == null) {
       health.selectProfile(null);
@@ -118,7 +119,11 @@ class AdministrationHealthSession extends ChangeNotifier {
     health.updateProfileChecks(checks.healthObservation);
     if (healthSnapshotExpired(_refreshedAt[name], _now()) ||
         checks.healthObservation.finding == null) {
-      unawaited(refresh(gateway));
+      unawaited(refresh(gateway, checkConfiguration: checkConfiguration));
+    } else if (checkConfiguration &&
+        health.configurationIssues == null &&
+        health.configurationReadError == null) {
+      unawaited(health.refreshConfigurationIssues(overview.profile));
     }
   }
 
@@ -174,13 +179,23 @@ class AdministrationHealthSession extends ChangeNotifier {
     return source.loading ? Future.value() : source.refresh();
   }
 
-  Future<void> refresh(ProfileGateway gateway) {
-    if (_disposed) return Future.value();
+  Future<void> refresh(
+    ProfileGateway gateway, {
+    bool checkConfiguration = false,
+  }) async {
+    if (_disposed) return;
     _requireConnection(gateway);
     final name = gateway.scope.profileName;
     final overview = _overviews[name];
-    if (overview == null) return Future.value();
-    if (_refreshes[name] case final pending?) return pending;
+    if (overview == null) return;
+    if (_refreshes[name] case final pending?) {
+      await Future.wait([
+        pending,
+        if (checkConfiguration)
+          health.refreshConfigurationIssues(overview.profile),
+      ]);
+      return;
+    }
     final checks = checksFor(gateway);
     final tasks = _tasksFor(overview.profile);
     // Schedule after registering the future so synchronous notifications cannot
@@ -196,6 +211,8 @@ class AdministrationHealthSession extends ChangeNotifier {
             overview.refresh(keys: {'connectors'}, testConnectors: true),
             tasks.refresh(),
             health.refreshReadiness(profile: overview.profile),
+            if (checkConfiguration)
+              health.refreshConfigurationIssues(overview.profile),
           ]);
           if (!_disposed) {
             _refreshedAt[name] = _now();
@@ -225,11 +242,12 @@ class AdministrationHealthSession extends ChangeNotifier {
     checks.invalidate();
     final pending = _refreshes[name];
     if (pending != null) await pending;
+    if (health.configurationRefresh(name) case final pending?) await pending;
     if (_disposed) return;
     // The older pass may have still been reading its model when invalidated.
     // Clear any observation it started later before the fresh captured pass.
     checks.invalidate();
-    await refresh(gateway);
+    await refresh(gateway, checkConfiguration: true);
   }
 
   void _changed() {

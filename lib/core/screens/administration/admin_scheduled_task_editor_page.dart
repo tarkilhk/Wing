@@ -470,8 +470,6 @@ class _AdminScheduledTaskEditorPageState
             ],
             TaskSection(
               'Results',
-              description:
-                  'Keep the result on your server or send it to a configured server destination.',
               child: StudioLoadingRegion(
                 available: true,
                 busy: session.loadingDestinations || session.loadingRooms,

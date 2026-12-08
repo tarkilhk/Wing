@@ -112,6 +112,8 @@ class AdministrationHealth extends ChangeNotifier {
         _overview?.observations['tools']?.error != null ||
         _overview?.observations['connectors']?.error != null ||
         _profileState.taskError != null ||
+        configurationIssues == null ||
+        configurationReadError != null ||
         (tools is List &&
             tools.any(
               (row) =>
@@ -121,6 +123,15 @@ class AdministrationHealth extends ChangeNotifier {
             )) ||
         _overview!.connectorChecks.values.any((value) => value == null);
   }
+
+  List<AdministrationConfigurationIssue>? get configurationIssues =>
+      profileName == null ? null : _profileState.configurationIssues;
+
+  String? get configurationReadError =>
+      profileName == null ? null : _profileState.configurationReadError;
+
+  Future<void>? configurationRefresh(String? name) =>
+      _profiles[name]?.configurationRefresh;
 
   ModelAccessObservation get modelAccess =>
       _overview?.modelAccess ?? const ModelAccessObservation();
@@ -316,6 +327,33 @@ class AdministrationHealth extends ChangeNotifier {
         _changed();
       }
     }
+  }
+
+  /// Hermes can echo configuration values in its warnings. These results stay
+  /// in memory and are omitted from the Health snapshot.
+  Future<void> refreshConfigurationIssues(ProfileAdministration profile) {
+    if (_disposed) return Future.value();
+    final state = _profiles.putIfAbsent(profile.name, _ProfileHealthState.new);
+    if (state.configurationRefresh case final pending?) return pending;
+    final refresh = Future<void>.microtask(() async {
+      try {
+        final response = await profile.read('config/issues');
+        if (_disposed) return;
+        state.configurationIssues = AdministrationConfigurationIssue.readList(
+          response['issues'],
+        );
+        state.configurationReadError = null;
+      } on Object catch (error) {
+        if (_disposed) return;
+        state.configurationReadError = administrationError(error);
+      } finally {
+        state.configurationRefresh = null;
+        _changed();
+      }
+    });
+    state.configurationRefresh = refresh;
+    _changed();
+    return refresh;
   }
 
   void updateTasks(ScheduledTasksController source) {
@@ -852,6 +890,9 @@ class AdministrationHealth extends ChangeNotifier {
 
 class _ProfileHealthState {
   AdministrationObservation readiness = AdministrationObservation();
+  List<AdministrationConfigurationIssue>? configurationIssues;
+  String? configurationReadError;
+  Future<void>? configurationRefresh;
   AdministrationHealthFinding? tasks;
   bool taskLoading = false;
   String? taskError;

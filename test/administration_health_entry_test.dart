@@ -153,6 +153,23 @@ class _Fixture {
           'approvals': {'mode': 'smart'},
           'compression': {'enabled': true},
         },
+        'config/issues' => {
+          'issues': [
+            if (status == 'problems') ...[
+              {
+                'severity': 'warning',
+                'message': 'Hermes did not recognize the configured timezone.',
+                'hint':
+                    'Set timezone to a valid IANA name such as Asia/Singapore.',
+              },
+              {
+                'severity': 'error',
+                'message': 'A custom provider is missing its base URL.',
+                'hint': 'Set base_url in the custom_providers entry.',
+              },
+            ],
+          ],
+        },
         'model/info' => modelInfo(query['profile']!),
         'skills' => {
           'data': List.generate(
@@ -497,6 +514,7 @@ void main({
           'GET tools/toolsets',
           'GET mcp/servers',
           'GET cron/jobs',
+          'GET config/issues',
         ]),
       );
       expect(
@@ -531,9 +549,10 @@ void main({
               'tools/toolsets',
               'mcp/servers',
               'cron/jobs',
+              'config/issues',
             ].contains(r.$2),
           );
-      expect(switched, hasLength(5));
+      expect(switched, hasLength(6));
       expect(switched.every((r) => r.$3['profile'] == 'client-work'), isTrue);
       expect(
         fixture.explicitCalls,
@@ -805,6 +824,7 @@ void main({
                 'GET providers/oauth',
                 'GET tools/toolsets',
                 'GET mcp/servers',
+                'GET config/issues',
               ]),
             );
             expect(find.byType(TabBar), findsNothing);
@@ -879,6 +899,32 @@ void main({
             );
             await tester.pumpAndSettle();
             await snapshot(tester, '$name-model-access');
+            if (status == 'problems') {
+              final warning = find.text(
+                'Hermes did not recognize the configured timezone.',
+              );
+              await tester.ensureVisible(warning);
+              await tester.pumpAndSettle();
+              expect(
+                find.text(
+                  'Set timezone to a valid IANA name such as Asia/Singapore.',
+                ),
+                findsOneWidget,
+              );
+              expect(
+                find.text('A custom provider is missing its base URL.'),
+                findsOneWidget,
+              );
+              final issue = find.ancestor(
+                of: warning,
+                matching: find.byType(StudioError),
+              );
+              expect(
+                tester.widget<StudioError>(issue).severity,
+                StudioErrorSeverity.noResult,
+              );
+              await snapshot(tester, '$name-configuration-warning');
+            }
             if (status == 'missing' || status == 'problems') {
               await tester.ensureVisible(find.text('Fix access'));
               await tester.pumpAndSettle();

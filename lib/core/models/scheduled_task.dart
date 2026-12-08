@@ -173,7 +173,14 @@ class ScheduledTask {
       ? 'Runs a server script without an agent.'
       : 'Uses the task’s server-side execution settings.';
   String get destinationsDisplay => destinations
-      .map((id) => id == 'local' ? 'Saved on server' : id)
+      .map(
+        (id) => switch (id) {
+          'local' => 'Saved on server',
+          _ when TaskDeliveryTarget.isInbox(id) =>
+            TaskDeliveryTarget.inboxLabel,
+          _ => id,
+        },
+      )
       .join(' · ');
   String get modelDisplay => scriptOnly
       ? 'No agent'
@@ -386,6 +393,9 @@ Object? _immutableTaskValue(Object? value) => switch (value) {
 };
 
 class TaskDeliveryTarget {
+  const TaskDeliveryTarget.inbox({this.id = inboxId})
+    : name = inboxLabel,
+      configured = true;
   const TaskDeliveryTarget.room({required this.id, required this.name})
     : configured = true;
   TaskDeliveryTarget.fromJson(Map<String, dynamic> json)
@@ -394,6 +404,11 @@ class TaskDeliveryTarget {
       configured = json['home_target_set'] == true;
   final String id, name;
   final bool configured;
+  static const inboxId = 'inbox';
+  static const inboxLabel = 'Hermes Inbox';
+  static bool isInbox(String id) => id.trim().toLowerCase() == inboxId;
+  static bool includesInbox(String? delivery) =>
+      delivery?.split(',').any(isInbox) ?? false;
   bool get isRoom => id.startsWith('room:');
   String get label => id == 'local' ? 'Save on server' : name;
 }
@@ -483,6 +498,8 @@ class TaskTemplate {
   final List<TaskTemplateField> fields;
   bool get supported =>
       fields.every((field) => field.kind != TaskTemplateFieldKind.unsupported);
+  bool get acceptsInbox =>
+      fields.any((field) => field.name == 'deliver' && !field.strict);
   Map<String, String> get initialValues => Map.unmodifiable({
     for (final field in fields)
       field.name: field.name == 'deliver' ? 'local' : field.defaultValue ?? '',
