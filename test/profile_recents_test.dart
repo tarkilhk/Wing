@@ -11,7 +11,7 @@ import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:flutter/foundation.dart';
+import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:wing/core/models/recent_conversation.dart';
 import 'package:wing/core/models/session_visibility.dart';
@@ -21,13 +21,24 @@ import 'package:wing/core/services/workspace_recents_session.dart';
 import 'package:wing/core/services/recent_conversation_session.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/ws_client.dart';
+import 'package:wing/core/screens/profile_workspace_screen.dart';
+import 'package:wing/core/widgets/app_drawer.dart';
+import 'package:wing/core/widgets/chat_notice_activity_scope.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_browser_fixture.dart';
 import 'support/bots_fixture.dart';
+import 'helpers/pump_markdown_widget.dart';
 
 class _RecentsFixture extends ProfileBrowserFixture {
   final messageRows = <(String, String), List<Map<String, dynamic>>>{};
+  final inboxRows = <String, List<Map<String, dynamic>>>{};
+  final inboxFailures = <String>{};
+  final inboxReads = <(String, String)>[];
+  bool failInboxRead = false;
+  Completer<void>? inboxListStarted, heldInboxList;
   String? recentProject;
   Completer<void>? heldProjects;
   Completer<void>? projectsStarted;
@@ -66,6 +77,37 @@ class _RecentsFixture extends ProfileBrowserFixture {
         return delegate.read(path, query);
       },
       rpc: (method, params) async {
+        if (method == 'inbox.list') {
+          expect(params['profile'], scope.profileName);
+          expect(params['limit'], 200);
+          if (inboxFailures.contains(scope.profileName)) {
+            throw StateError('Inbox interrupted');
+          }
+          final items = <Map<String, dynamic>>[
+            for (final row in inboxRows[scope.profileName] ?? []) {...row},
+          ];
+          if (scope.profileName == 'personal' && heldInboxList != null) {
+            if (inboxListStarted?.isCompleted == false) {
+              inboxListStarted!.complete();
+            }
+            await heldInboxList!.future;
+          }
+          return {
+            'items': items,
+            'unread_count': items.where((row) => row['unread'] == true).length,
+          };
+        }
+        if (method == 'inbox.read') {
+          expect(params['profile'], scope.profileName);
+          expect(params['read'], true);
+          final id = params['session_id'] as String;
+          inboxReads.add((scope.profileName, id));
+          if (failInboxRead) throw StateError('Inbox read interrupted');
+          inboxRows[scope.profileName]!.singleWhere(
+            (row) => row['session_id'] == id,
+          )['unread'] = false;
+          return {'session_id': id, 'unread': false};
+        }
         if (method == 'projects.tree' && heldProjects != null) {
           if (projectsStarted?.isCompleted == false) {
             projectsStarted!.complete();
@@ -220,6 +262,217 @@ void main() {
   tearDown(() {
     controller.dispose();
     appPreferences.dispose();
+  });
+
+  Map<String, dynamic> inboxItem(
+    String id, {
+    bool unread = false,
+    bool running = false,
+    int age = 0,
+  }) => {
+    'session_id': id,
+    'job_id': 'daily',
+    'job_name': 'Scheduled $id',
+    'delivered_at': fixture.now - age,
+    'preview': 'Run result for $id',
+    'unread': unread,
+    'running': running,
+  };
+
+  test(
+    'Inbox membership comes from each profile and survives a partial failure',
+    () async {
+      fixture.inboxRows['personal'] = [
+        inboxItem('shared-id', unread: true, age: 90000),
+        inboxItem('old-read', age: 90000),
+        inboxItem('old-working', running: true, age: 90001),
+        inboxItem('fresh-read', age: 60),
+      ];
+      fixture.inboxRows['work'] = [
+        inboxItem('shared-id', unread: true, age: 91000),
+      ];
+      await controller.refreshRecents();
+      final items = controller.recentChats().where((row) => row.inbox != null);
+      expect(items.map((row) => row.key.sessionId), [
+        'fresh-read',
+        'shared-id',
+        'old-working',
+        'shared-id',
+      ]);
+      expect(
+        items
+            .where((row) => row.unread)
+            .map((row) => row.key.workspace.profileName),
+        ['personal', 'work'],
+      );
+      expect(
+        controller.recentChats().where(
+          (row) => row.key.sessionId == 'shared-id',
+        ),
+        hasLength(2),
+      );
+      fixture.inboxFailures.add('personal');
+      fixture.inboxRows['work'] = [];
+      await controller.refreshRecents();
+      expect(controller.recentsProfileErrors, contains('inbox:personal'));
+      expect(
+        controller.recentChats().where((row) => row.inbox != null),
+        hasLength(3),
+      );
+      expect(controller.recentChats().any((row) => row.inbox == null), isTrue);
+      fixture.inboxFailures.clear();
+      fixture.inboxRows['personal'] = [];
+      await controller.refreshRecents();
+      expect(controller.recentsProfileErrors, isEmpty);
+      expect(
+        controller.recentChats().where((row) => row.inbox != null),
+        isEmpty,
+      );
+    },
+  );
+
+  test(
+    'Inbox reads the exact viewed run and ignores a stale list receipt',
+    () async {
+      fixture.inboxRows['personal'] = [inboxItem('shared-id', unread: true)];
+      fixture.inboxRows['work'] = [inboxItem('shared-id', unread: true)];
+      final recents = emptyRecents();
+      await recents.refresh(force: true);
+      final key = ProfileSessionKey(controller.current!.scope, 'shared-id');
+      final activity = ValueNotifier<ChatNoticeActivity?>(null);
+      addTearDown(activity.dispose);
+      final visit = controller.recentConversationSession(
+        entries: recents.catalog.entries,
+        recents: recents,
+        onOpenGroup: (_) async {},
+        activity: activity,
+      );
+      addTearDown(visit.dispose);
+      final opened = await visit.select(RecentConversationKey.chat(key));
+      expect(
+        opened,
+        isTrue,
+        reason: '${visit.error} · ${visit.entries.length} entries',
+      );
+      await Future<void>.delayed(Duration.zero);
+      final chat = controller.current!.chat!;
+      expect(chat.key, key);
+      expect(chat.readingInboxResult, isTrue);
+      expect(chat.readOnlyReason, isNotNull);
+      bool unread(String profile) => controller
+          .recentChats()
+          .singleWhere(
+            (row) =>
+                row.key.sessionId == 'shared-id' &&
+                row.key.workspace.profileName == profile,
+          )
+          .unread;
+      expect(fixture.inboxReads, isEmpty);
+      controller.setRouteVisibility(controller, true);
+      fixture.failInboxRead = true;
+      await controller.acknowledgeVisibleReading(chat, 1);
+      expect(unread('personal'), isTrue);
+      expect(chat.markReadFailed, isTrue);
+      fixture.failInboxRead = false;
+      fixture.heldInboxList = Completer<void>();
+      fixture.inboxListStarted = Completer<void>();
+      final refresh = controller.refreshRecents();
+      await fixture.inboxListStarted!.future;
+      await controller.acknowledgeVisibleReading(chat, 1);
+      expect(unread('personal'), isFalse);
+      expect(chat.markReadFailed, isFalse);
+      fixture.heldInboxList!.complete();
+      await refresh;
+      expect(unread('personal'), isFalse);
+      expect(unread('work'), isTrue);
+      expect(fixture.inboxReads, [
+        ('personal', 'shared-id'),
+        ('personal', 'shared-id'),
+      ]);
+      expect(fixture.readWrites, 0);
+    },
+  );
+
+  testWidgets('operator opens a filed result from the real Recents route', (
+    tester,
+  ) async {
+    const runId = 'mailbox-run';
+    final savedAt = fixture.now - 30;
+    fixture.inboxRows['personal'] = [inboxItem(runId, unread: true, age: 30)];
+    fixture.hiddenSessions['personal'] = [
+      {
+        'id': runId,
+        'profile': 'personal',
+        'source': 'cron',
+        'title': 'Morning report',
+        'last_active': savedAt,
+        'hidden': true,
+      },
+    ];
+    fixture.messageRows[('personal', runId)] = [
+      {
+        'id': 21,
+        'role': 'assistant',
+        'content': 'The scheduled report is ready.',
+        'timestamp': savedAt,
+      },
+    ];
+    final activity = ValueNotifier<ChatNoticeActivity?>(null);
+    addTearDown(activity.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ChatNoticeActivityScope(
+          activity: activity,
+          child: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => BotsSession((_) async => const []),
+            initialDestination: AppDestination.activity,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final card = find.byKey(const ValueKey('activity-personal-$runId'));
+    // Earlier ordinary messages may sort above this result.
+    await tester.ensureVisible(card);
+    expect(
+      find.descendant(of: card, matching: find.text('Hermes Inbox')),
+      findsOneWidget,
+    );
+    expect(fixture.inboxReads, isEmpty);
+    final history = fixture.historyDelays[(runId, 0)] = Completer<void>();
+    await tester.tap(card);
+    await tester.pump();
+    expect(find.byType(WingConversationTitle), findsOneWidget);
+    for (var frame = 0; frame < 3; frame++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(
+      fixture.reads.any((read) => read.$1 == 'sessions/$runId/messages'),
+      isTrue,
+    );
+    expect(find.byType(StudioLoading), findsWidgets);
+    expect(fixture.inboxReads, isEmpty);
+    history.complete();
+    await tester.pumpAndSettle();
+    await tester.settleMarkdown();
+    expect(controller.current!.chat?.key.sessionId, runId);
+    expect(
+      fixture.calls.where(
+        (call) => call.$2 == 'session.resume' && call.$3['session_id'] == runId,
+      ),
+      isEmpty,
+    );
+    expect(find.text('Scheduled result · Read only'), findsOneWidget);
+    expect(find.byKey(const Key('profile-message-composer')), findsNothing);
+    expect(find.text('The scheduled report is ready.'), findsOneWidget);
+    expect(fixture.inboxReads, [('personal', runId)]);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(of: card, matching: find.text('New result')),
+      findsNothing,
+    );
   });
 
   test('Recents retains project identity across session invalidation', () async {

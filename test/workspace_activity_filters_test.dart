@@ -29,6 +29,7 @@ const _capture = bool.fromEnvironment('CAPTURE_RECENTS');
 
 class _ActivityHost {
   final live = <String, List<Map<String, dynamic>>>{};
+  List<Map<String, dynamic>> inbox = [];
   final failed = <String>{};
   bool includeHistory = false;
 
@@ -124,6 +125,12 @@ class _ActivityHost {
             },
           },
     rpc: (method, params) async {
+      if (method == 'inbox.list') {
+        return {
+          'items': inbox,
+          'unread_count': inbox.where((row) => row['unread'] == true).length,
+        };
+      }
       if (method == 'subagent.roster') return {'sessions': <Object>[]};
       if (method == 'session.active_list') {
         if (failed.contains(scope.profileName)) throw StateError('offline');
@@ -255,6 +262,88 @@ void main() {
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
+      testWidgets('Hermes Inbox card in ${brightness.name} at $scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        host.inbox = [
+          {
+            'session_id': 'daily-run',
+            'job_id': 'daily',
+            'job_name': 'Daily report',
+            'delivered_at': DateTime.now().millisecondsSinceEpoch / 1000 + 1,
+            'preview': 'Two reports are ready to review.',
+            'unread': true,
+            'running': true,
+          },
+        ];
+        await recents.refresh(force: true);
+        final frame = GlobalKey();
+        ProfileRecentChat? opened;
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: wingTheme(brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(scale),
+                disableAnimations: true,
+              ),
+              child: RepaintBoundary(key: frame, child: child),
+            ),
+            home: Scaffold(
+              appBar: AppBar(title: const Text('Recents')),
+              body: WorkspaceActivityContent(
+                recents: recents,
+                visible: false,
+                onOpen: (item, _) => opened = item,
+                onOpenGroup: (_) async {},
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        final card = find.byKey(const ValueKey('activity-main-daily-run'));
+        expect(card.hitTestable(), findsOneWidget);
+        for (final label in [
+          'Hermes Inbox',
+          'Daily report',
+          'Running',
+          'New result',
+        ]) {
+          expect(
+            find.descendant(of: card, matching: find.text(label)),
+            findsOneWidget,
+          );
+        }
+        if (_capture) {
+          final boundary =
+              frame.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          await tester.runAsync(() async {
+            final image = await boundary.toImage();
+            try {
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final file = File(
+                'build/recents-review/${brightness.name}-$scale-inbox.png',
+              );
+              await file.parent.create(recursive: true);
+              await file.writeAsBytes(bytes!.buffer.asUint8List());
+            } finally {
+              image.dispose();
+            }
+          });
+        }
+        await tester.tap(card);
+        expect(opened?.key.sessionId, 'daily-run');
+        expect(opened?.key.workspace.profileName, 'main');
+        expect(tester.takeException(), isNull);
+      });
+
       testWidgets('approved identity cards in ${brightness.name} at $scale', (
         tester,
       ) async {

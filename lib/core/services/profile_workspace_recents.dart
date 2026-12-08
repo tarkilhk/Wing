@@ -423,6 +423,7 @@ final class _WorkspaceRecentConversationSource
       return;
     }
     final key = target.chat!;
+    final inbox = controller._recentInbox[key];
     final previous = controller._current;
     final previousSession = previous?._selectedSession;
     final navigation = controller._navigationGeneration + 1;
@@ -430,10 +431,20 @@ final class _WorkspaceRecentConversationSource
     try {
       if (controller._resources[key.workspace]?.offlineSnapshot == true ||
           controller.recovering) {
-        await controller.openBrowserSession(key, isCurrentRequest: isCurrent);
+        await controller.openBrowserSession(
+          key,
+          title: inbox?.title,
+          isCurrentRequest: isCurrent,
+          inboxReading: inbox != null,
+        );
       } else {
         final revealed = Completer<void>();
-        final refresh = _openAndRefresh(key, isCurrent, revealed);
+        final refresh = _openAndRefresh(
+          key,
+          isCurrent,
+          revealed,
+          inboxReading: inbox != null,
+        );
         // Cached reading releases the route transition while this owned
         // operation keeps checking the runtime and authoritative history.
         await Future.any([revealed.future, refresh]);
@@ -478,10 +489,12 @@ final class _WorkspaceRecentConversationSource
   Future<void> _openAndRefresh(
     ProfileSessionKey key,
     bool Function() isCurrent,
-    Completer<void> revealed,
-  ) async {
+    Completer<void> revealed, {
+    required bool inboxReading,
+  }) async {
     await controller.openSessionForReading(
       key,
+      inboxReading: inboxReading,
       isCurrentRequest: isCurrent,
       onReadingAvailable: (_) {
         if (!revealed.isCompleted) revealed.complete();

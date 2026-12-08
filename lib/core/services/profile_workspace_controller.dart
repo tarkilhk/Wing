@@ -134,6 +134,7 @@ class ProfileChat {
   CurrentPlanGauge? _planGauge;
   CurrentPlanGauge? get planGauge => _planGauge;
   String? _readOnlyReason;
+  bool _inboxReading = false;
   bool _attachmentRefused = false;
 
   /// Foreground attachment and explicit refusal cannot admit composer work.
@@ -218,7 +219,9 @@ class ProfileChat {
   bool? get yolo => _yolo;
   bool get changingIntelligence => _changingIntelligence;
   ChatIntelligenceSelection? get pendingIntelligence => _pendingIntelligence;
-  String? get readOnlyReason => _readOnlyReason;
+  String? get readOnlyReason =>
+      _inboxReading ? 'hermes_inbox' : _readOnlyReason;
+  bool get readingInboxResult => _inboxReading;
   HostedConnectionOperation? get connectionOperation => _connectionOperation;
   bool get connectionOperationWorking => _connectionOperationAction != null;
   bool get answeringQuestion => _answeringQuestion;
@@ -439,6 +442,7 @@ class ProfileRecentChat {
   final bool unread;
   final BrowserProject? project;
   final String messagePreview;
+  final ProfileInboxItem? inbox;
 
   const ProfileRecentChat({
     required this.key,
@@ -449,6 +453,7 @@ class ProfileRecentChat {
     this.unread = false,
     this.project,
     this.messagePreview = '',
+    this.inbox,
   });
 
   ProfileLiveActivityState? get state => activity?.state;
@@ -1212,6 +1217,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   List<ProfileRecentChat> _savedRecents = const [];
+  final _recentInbox = <ProfileSessionKey, ProfileInboxItem>{};
+  final _inboxReadVersions = <ProfileSessionKey, int>{};
+  int _inboxReadVersion = 0;
   final _recentSessionRows = <ProfileSessionKey, Map<String, dynamic>>{};
   final _recentMessageTimes = <ProfileSessionKey, double>{};
   final _recentMessagePreviews = <ProfileSessionKey, String>{};
@@ -1301,7 +1309,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat.reading.historyError == null;
     if (!admitted() ||
         _readingAcknowledgementsPending.contains(chat) ||
-        (_readAcknowledgements[chat] ?? -1) >= messageId) {
+        (!chat._inboxReading &&
+            (_readAcknowledgements[chat] ?? -1) >= messageId)) {
       return;
     }
     final latestAnswer = chat.reading.messages.reversed.where((row) {
@@ -1319,16 +1328,39 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final key = chat.key;
     _readingAcknowledgementsPending.add(chat);
     try {
-      await mutateSession(
-        key,
-        changes: const {'unread': false},
-        observedReadThrough: messageId,
-        canDispatch: () =>
-            admitted() &&
-            chat.key == key &&
-            chat.reading.historyGeneration == generation,
-      );
-      if (!_closed) _readAcknowledgements[chat] = messageId;
+      bool current() =>
+          admitted() &&
+          chat.key == key &&
+          chat.reading.historyGeneration == generation;
+      if (chat._inboxReading) {
+        if (_recentInbox[key]?.unread == true) {
+          await _owned(chat).gateway.acknowledgeInbox(
+            key.sessionId,
+            canDispatch: () => current() && _recentInbox[key]?.unread == true,
+          );
+          if (_recentInbox[key] case final item? when !_closed) {
+            _recentInbox[key] = (
+              sessionId: item.sessionId,
+              title: item.title,
+              deliveredAt: item.deliveredAt,
+              preview: item.preview,
+              unread: false,
+              running: item.running,
+            );
+            _inboxReadVersions[key] = ++_inboxReadVersion;
+            chat._markReadFailed = false;
+            _changed();
+          }
+        }
+      } else {
+        await mutateSession(
+          key,
+          changes: const {'unread': false},
+          observedReadThrough: messageId,
+          canDispatch: current,
+        );
+        if (!_closed) _readAcknowledgements[chat] = messageId;
+      }
     } catch (failure, stack) {
       logConnectionDiagnostic(
         'reading.acknowledgement_failed',
@@ -1486,11 +1518,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
             previous?.messagePreview ?? _recentMessagePreviews[key] ?? '',
       );
     }
+    for (final MapEntry(key: key, value: inbox) in _recentInbox.entries) {
+      if (_resources[key.workspace]?.blocksSession(key.sessionId) == true ||
+          (!inbox.unread && !inbox.running && inbox.deliveredAt < cutoff)) {
+        continue;
+      }
+      items[key] = ProfileRecentChat(
+        key: key,
+        title: inbox.title,
+        source: items[key]?.source ?? 'cron',
+        lastActive: inbox.deliveredAt,
+        unread: inbox.unread,
+        messagePreview: recentMessageExcerpt(inbox.preview),
+        inbox: inbox,
+      );
+    }
     return [
       for (final item in items.values)
         ProfileRecentChat(
           key: item.key,
           title:
+              item.inbox?.title ??
               _resources[item.key.workspace]
                   ?._chats[item.key.sessionId]
                   ?.title ??
@@ -1498,9 +1546,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           source: item.source,
           lastActive: item.lastActive,
           activity: item.activity,
-          unread: _recentChatUnread(item.key),
+          unread: item.inbox?.unread ?? _recentChatUnread(item.key),
           project: _recentProject(item.key),
           messagePreview: item.messagePreview,
+          inbox: item.inbox,
         ),
     ]..sort((a, b) => b.lastActive.compareTo(a.lastActive));
   }
@@ -1616,9 +1665,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     try {
       final profiles = await _resource('default').gateway.discover();
       final cutoff = DateTime.now().millisecondsSinceEpoch / 1000 - 86400;
+      final capturedInboxReadVersion = _inboxReadVersion;
       final results = await Future.wait(
         profiles.profiles.map((profile) async {
           final resource = _resource(profile.name);
+          final inbox = _readRecentsInbox(
+            resource.scope,
+            canRead: () => !_closed && generation == _recentsGeneration,
+          );
           final items = <ProfileSessionKey, ProfileRecentChat>{};
           final rows = <ProfileSessionKey, Map<String, dynamic>>{};
           final checkedSessions = <String>{};
@@ -1686,6 +1740,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     items: <ProfileRecentChat>[],
                     rows: <ProfileSessionKey, Map<String, dynamic>>{},
                     error: null as String?,
+                    inbox: await inbox,
                   );
                 }
                 for (final result in messages) {
@@ -1779,6 +1834,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             items: items.values.toList(),
             rows: rows,
             error: profileError,
+            inbox: await inbox,
           );
         }),
       );
@@ -1803,9 +1859,38 @@ class ProfileWorkspaceController extends ChangeNotifier {
         _recentSessionRows.addAll(result.rows);
       }
       _savedRecents = List.unmodifiable(retained.values);
+      _recentInbox.removeWhere(
+        (key, _) => profiles.named(key.workspace.profileName) == null,
+      );
+      for (final result in results) {
+        final inbox = result.inbox;
+        if (inbox == null) continue;
+        final scope = _resource(result.profile).scope;
+        final items = {
+          for (final item in inbox)
+            ProfileSessionKey(scope, item.sessionId): item,
+        };
+        _recentInbox.removeWhere(
+          (key, _) => key.workspace == scope && !items.containsKey(key),
+        );
+        for (final MapEntry(key: key, value: item) in items.entries) {
+          // The listing may predate a read receipt confirmed during refresh.
+          if ((_inboxReadVersions[key] ?? 0) > capturedInboxReadVersion) {
+            continue;
+          }
+          _recentInbox[key] = item;
+        }
+      }
+      _inboxReadVersions.removeWhere(
+        (key, _) => !_recentInbox.containsKey(key),
+      );
       _recentsProfileErrors = {
-        for (final result in results)
+        for (final result in results) ...{
           if (result.error != null) result.profile: result.error!,
+          if (result.inbox == null)
+            'inbox:${result.profile}':
+                'Hermes Inbox unavailable for ${result.profile}.',
+        },
       };
       _recentsAvailableProfiles = results
           .where((result) => result.error == null)
@@ -1845,6 +1930,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
         _recentsLoading = false;
         _changed();
       }
+    }
+  }
+
+  Future<List<ProfileInboxItem>?> _readRecentsInbox(
+    WorkspaceScope scope, {
+    required bool Function() canRead,
+  }) async {
+    final reader = _factory(scope);
+    try {
+      await reader.connect();
+      return canRead() ? await reader.inbox() : null;
+    } catch (_) {
+      return null;
+    } finally {
+      reader.close();
     }
   }
 
@@ -2197,6 +2297,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileSessionKey key, {
     String? title,
     bool Function()? isCurrent,
+    bool inboxReading = false,
   }) {
     if (!owns(key)) throw ArgumentError('Wrong connection settings or host');
     cancelNotificationOpen();
@@ -2223,6 +2324,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       ).._runtime.installOfflineReading(),
     );
     if (title != null) chat._title = title;
+    chat._inboxReading = inboxReading;
     chat._runtime.beginOpening();
     connectionStatus.beginRecovery('notification');
     _changed();
@@ -2289,8 +2391,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       await _resource(key.workspace.profileName).gateway.connect();
       if (!valid()) return;
-      final opened = await openSession(
+      final opened = await _openSession(
         key,
+        inboxReading: chat.readingInboxResult,
         propagateHistoryFailure: true,
         isCurrentRequest: valid,
       );
@@ -2298,7 +2401,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (opened == null) {
         throw _initializationFailure ?? TimeoutException('Connecting');
       }
-      chat._runtime.recovered();
+      if (!chat.readingInboxResult) chat._runtime.recovered();
       _resource(key.workspace.profileName)._offlineSnapshot = false;
       final row = _resource(
         key.workspace.profileName,
@@ -3350,7 +3453,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         !resource.blocksSession(key.sessionId);
     final refreshed = await chat.reading.refresh(
       sessionId: key.sessionId,
-      runtimeId: runtimeId,
+      runtimeId: chat.readingInboxResult ? null : runtimeId,
       canPublish: currentRead,
       onChanged: () {
         if (!currentRead()) return;
@@ -3365,11 +3468,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     if (refreshed && currentRead()) {
       chat._runtime.reconcileHistoricalActivity();
-      final contextRead = refreshContext(chat);
-      if (awaitContext) {
-        await contextRead;
-      } else {
-        unawaited(contextRead);
+      if (!chat.readingInboxResult) {
+        final contextRead = refreshContext(chat);
+        if (awaitContext) {
+          await contextRead;
+        } else {
+          unawaited(contextRead);
+        }
       }
       unawaited(_saveReadingSnapshot());
     }
@@ -4678,13 +4783,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileSessionKey key, {
     String? title,
     required bool Function() isCurrentRequest,
+    bool inboxReading = false,
   }) async {
     if (_closed || !isCurrentRequest()) return;
     if (!owns(key)) throw ArgumentError('Wrong connection settings or host');
     // Publish every explicit destination before I/O, including during profile
     // refresh. Browser disposal transfers authority to the opening generation;
     // Back or a newer destination can still cancel its connection/history reads.
-    await openNotification(key, title: title);
+    await openNotification(key, title: title, inboxReading: inboxReading);
   }
 
   /// A saved chat needs a validated profile and transport, not a list/tree.
@@ -4754,6 +4860,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileSessionKey key, {
     required bool Function() isCurrentRequest,
     required void Function(ProfileChat) onReadingAvailable,
+    bool inboxReading = false,
   }) => _retainWorkspaceOperation(() async {
     ProfileChat? reading;
     final token = Object();
@@ -4764,13 +4871,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     try {
       return await _openSession(
         key,
+        inboxReading: inboxReading,
         isCurrentRequest: isCurrentRequest,
         propagateHistoryFailure: true,
         onReadingAvailable: (chat) {
           if (reading != null || !isCurrentRequest()) return;
           reading = chat;
           chat._readingRefresh = token;
-          chat._runtime.beginOpening();
+          if (!inboxReading) chat._runtime.beginOpening();
           onReadingAvailable(chat);
           _changed();
         },
@@ -4832,6 +4940,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     await openSessionForReading(
       chat.key,
+      inboxReading: chat.readingInboxResult,
       isCurrentRequest: () => !_closed && identical(_current?.chat, chat),
       onReadingAvailable: (_) {},
     );
@@ -4862,6 +4971,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   Future<ProfileChat?> _openSession(
     ProfileSessionKey key, {
+    bool inboxReading = false,
     bool recoverExpiredDraft = false,
     bool propagateHistoryFailure = false,
     bool Function()? isCurrentRequest,
@@ -4901,6 +5011,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         unawaited(appPreferences.settleProfileSelection(connectionIdentity));
       }
       retainedResource._selectedSession = key.sessionId;
+      retained._inboxReading = inboxReading;
       onReadingAvailable(retained);
       _changed();
     }
@@ -4941,7 +5052,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (chat == null) {
       // A UI visit reads saved history independently of runtime attachment.
       // Non-view callers still require a canonical receipt before proceeding.
-      final response = onReadingAvailable == null
+      final response = !inboxReading && onReadingAvailable == null
           ? await resource.gateway.resume(key.sessionId)
           : null;
       if (_closed ||
@@ -4991,6 +5102,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           ),
         );
         resource._chats[key.sessionId] = chat;
+        chat._inboxReading = inboxReading;
         chat._hidden = sessionRow == null
             ? null
             : sessionRow['hidden'] == true || sessionRow['hidden'] == 1;
@@ -5014,6 +5126,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         await _restoreDraft(chat);
       }
+    }
+    chat._inboxReading = inboxReading;
+    if (inboxReading) {
+      bool current() =>
+          !_closed &&
+          isCurrentRequest?.call() != false &&
+          identical(_current, resource) &&
+          navigation == _navigationGeneration &&
+          identical(resource._chats[key.sessionId], chat);
+      if (!current()) return null;
+      resource._selectedSession = key.sessionId;
+      await refreshHistory(chat, propagateFailure: true);
+      if (!current()) return null;
+      chat._runtime.installSavedReading();
+      onReadingAvailable?.call(chat);
+      _changed();
+      return chat;
     }
     if (chat.runtime.offline) {
       if (_closed || isCurrentRequest?.call() == false) return null;
@@ -6145,7 +6274,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     await _drainQueuedPrompts(chat);
   }
 
-  Future<void> _restoreDraft(ProfileChat chat) => chat.composer.restore();
+  Future<void> _restoreDraft(ProfileChat chat) async {
+    if (!chat.readingInboxResult) await chat.composer.restore();
+  }
 
   Future<void> _restoreWaitingOutboxes() async {
     for (final profile in _discovery!.profiles) {
@@ -6332,6 +6463,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   ProfileWorkspaceData _commandOwner(ProfileChat chat) {
     final resource = _owned(chat);
+    if (chat.readingInboxResult) {
+      throw StateError('Scheduled results are read-only in Wing.');
+    }
     if (_recoveringStoredDrafts.contains(chat._key)) {
       throw StateError(
         'This saved draft is moving to its new chat. Local work is kept.',
@@ -8906,7 +9040,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat._key.workspace.profileName,
           chat._key.sessionId,
         ) ||
-        chat._replacingExpiredRuntime) {
+        chat._replacingExpiredRuntime ||
+        chat._inboxReading) {
       return Future.value();
     }
     return chat.composer.drain(

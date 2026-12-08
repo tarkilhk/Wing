@@ -196,6 +196,7 @@ class NotificationCoverageHost {
           return {'sessions': active};
         }
         if (method == 'projects.tree') return {'projects': []};
+        if (method == 'inbox.list') return {'items': [], 'unread_count': 0};
         if (method == 'approval.pending') {
           approvalReads.add(Map.of(params));
           return {'approvals': pendingApprovals};

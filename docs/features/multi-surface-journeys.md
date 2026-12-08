@@ -16,6 +16,10 @@ Use several features together and retain the exact connection, profile, conversa
 
 Start with [connection setup](connections.md), then [Chats](chat-browser.md), [conversation work](chat-inputs.md) and [Activity](chat-activity.md). For OS entry paths start from the notification shade, Android Home, share sheet or [voice controls](voice.md). [Profile administration](profiles.md) begins in the drawer or Bot settings.
 
+An Inbox result links [scheduled work](scheduled-tasks.md) to the saved run in
+[Recents](chat-browser.md). Reading its visible answer settles the shared Inbox
+receipt through the run's owning Hermes profile.
+
 The [Hub skill updates recipe](administration-skills-tools.md#driving-it-with-wing-harnesses)
 starts in Skills and tools → Manage capabilities → Discover skills. Its one
 named journey includes both themes, standard/extra-large text, actual search

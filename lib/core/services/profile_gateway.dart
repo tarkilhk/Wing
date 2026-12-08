@@ -56,6 +56,16 @@ typedef ScopedOwnedPost =
       void Function() onDispatched,
     );
 
+/// A result filed by Hermes for the profile that owns its saved conversation.
+typedef ProfileInboxItem = ({
+  String sessionId,
+  String title,
+  double deliveredAt,
+  String preview,
+  bool unread,
+  bool running,
+});
+
 /// The REST page may include extra pinned rows outside its offset window.
 class ProfileSessionPage {
   final List<Map<String, dynamic>> rows;
@@ -770,6 +780,69 @@ class ProfileGateway {
         ? await _prepareCreation(params)
         : params;
     return _callPrepared(method, prepared);
+  }
+
+  Future<List<ProfileInboxItem>> inbox() async {
+    const limit = 200;
+    final result = await call('inbox.list', {'limit': limit});
+    final rows = result['items'];
+    final unreadCount = result['unread_count'];
+    if (rows is! List ||
+        rows.length > limit ||
+        unreadCount is! int ||
+        unreadCount < 0 ||
+        unreadCount > rows.length) {
+      throw const FormatException('Invalid Hermes Inbox');
+    }
+    final seen = <String>{};
+    final items = <ProfileInboxItem>[];
+    for (final row in rows) {
+      if (row
+          case {
+            'session_id': final String sessionId,
+            'job_name': final String name,
+            'delivered_at': final num deliveredAt,
+            'preview': final String preview,
+            'unread': final bool unread,
+            'running': final bool running,
+          }
+          when sessionId.trim().isNotEmpty &&
+              deliveredAt.isFinite &&
+              deliveredAt >= 0 &&
+              seen.add(sessionId)) {
+        items.add((
+          sessionId: sessionId,
+          title: name.trim().isEmpty ? 'Scheduled result' : name.trim(),
+          deliveredAt: deliveredAt.toDouble(),
+          preview: preview,
+          unread: unread,
+          running: running,
+        ));
+      } else {
+        throw const FormatException('Invalid Hermes Inbox item');
+      }
+    }
+    if (items.where((item) => item.unread).length != unreadCount) {
+      throw const FormatException('Invalid Hermes Inbox unread count');
+    }
+    return List.unmodifiable(items);
+  }
+
+  Future<void> acknowledgeInbox(
+    String sessionId, {
+    required bool Function() canDispatch,
+  }) async {
+    await connect();
+    if (!canDispatch()) {
+      throw DashboardRequestNotSentException(StateError('Inbox read retired'));
+    }
+    final receipt = await call('inbox.read', {
+      'session_id': sessionId,
+      'read': true,
+    });
+    if (receipt['session_id'] != sessionId || receipt['unread'] != false) {
+      throw const FormatException('Invalid Hermes Inbox read receipt');
+    }
   }
 
   Future<Map<String, dynamic>> _prepareCreation(

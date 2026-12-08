@@ -271,6 +271,7 @@ class ProfileBrowserFixture {
       };
     },
     rpc: (method, params) async {
+      if (method == 'inbox.list') return {'items': [], 'unread_count': 0};
       if (method == 'bot_delivery.list') {
         return {'sender': scope.profileName, 'deliveries': <Object>[]};
       }

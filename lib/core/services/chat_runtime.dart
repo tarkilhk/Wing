@@ -808,6 +808,15 @@ class ChatRuntime {
     }
   }
 
+  /// A saved result is ready to read without attaching its execution runtime.
+  void installSavedReading() {
+    if (!_closed) {
+      _liveSessionConfirmed = false;
+      _recovery = ChatRecovery.ready;
+      _openingError = null;
+    }
+  }
+
   void beginOpening() {
     if (!_closed) {
       _recovery = ChatRecovery.opening;

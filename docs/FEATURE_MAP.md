@@ -56,7 +56,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="chat-browser"></a>
 
-- [Find and organize chats and projects](features/chat-browser.md) — `chat-browser`.
+- [Find chats, projects and Hermes Inbox results](features/chat-browser.md) — `chat-browser`.
 
 <a id="conversation"></a>
 

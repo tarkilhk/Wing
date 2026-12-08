@@ -36,12 +36,23 @@ Feature ID: `chat-browser`.
   Opening it reuses the shared catalog or joins preparation already underway;
   an early visit retains loading feedback until the initial read settles.
   Hidden Recents does not poll, and warm-up does not repeat on every app resume.
+- `chat-browser.inbox` — Find filed scheduled results in Recents. The Hermes
+  Inbox label identifies the run, its age reflects delivery time, and unread
+  results stay visible beyond 24 hours. Open the original run in read-only
+  mode. When its saved answer comes into view, Hermes confirms the shared read
+  state used by the app and Webapp.
 - `chat-browser.open` — Enter the captured row immediately.
 - `chat-browser.organize` — Change a chat or project and retain browser state. The current-project card in Move to project has an icon-only cross to remove a chat from its project. Confirmation moves it to the captured profile's default folder, keeping messages and drafts. New projects start in the captured profile's default folder and propose a kebab-case subfolder as the name changes; typing or choosing a location keeps that override.
 
 ## How to get to it (user POV)
 
 Choose Chats in the drawer. Search or filter by profile and project, tap a row to open it, use row actions to organize it, or long-press New chat to reveal New project.
+
+Choose **Recents** in the drawer to see **Hermes Inbox** results from the
+connected instance's profiles. New results use **New result**, and an active
+run can also say **Running**. The newest 200 filed runs per profile are checked.
+Once a finished result is read and is older than 24 hours, its run is still
+available from [Scheduled tasks](scheduled-tasks.md).
 
 Choosing a folder in Edit project and saving makes it the project's only folder association.
 Chats in other folders leave that project's group, keeping their working folders
@@ -87,6 +98,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   Startup ordering checks cover every initial snapshot and the production Chats
   route with another profile held, in both themes at normal and doubled text.
   Live-update checks preserve row stability after the initial read settles.
+  The Inbox cases check independent profile results, the preserved catalog after
+  a failed Inbox read, the exact run in Recents and its shared read receipt. An
+  older list response cannot restore unread after a confirmed acknowledgement.
+  The card cases in `test/workspace_activity_filters_test.dart` cover both themes
+  at standard and doubled text size.
   `chat_browser_mutations_test.dart` asserts zero catalog requests for confirmed
   titles and global signals, title retention through an older held read and
   suspension, and fresh catalog authority over an opened chat's cached preview.

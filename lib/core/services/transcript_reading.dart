@@ -1087,7 +1087,7 @@ final class TranscriptReading implements TranscriptReader {
 
   Future<bool> refresh({
     required String sessionId,
-    required String runtimeId,
+    required String? runtimeId,
     required bool Function() canPublish,
     required void Function() onChanged,
     bool propagateFailure = false,
@@ -1114,7 +1114,9 @@ final class TranscriptReading implements TranscriptReader {
       final historyRead = _transport.history(sessionId, runtimeId: runtimeId);
       // The REST transcript omits durations. Recover actual completion receipts
       // alongside the page, including calls completed while Wing was detached.
-      final toolRead = _readCompletedTools(runtimeId);
+      final toolRead = runtimeId == null
+          ? Future.value(const <GatewayToolActivity>[])
+          : _readCompletedTools(runtimeId);
       if (CompletionDiagnostics.enabled) {
         CompletionDiagnostics.finish(
           'controller.history_setup_sync',

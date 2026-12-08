@@ -2801,7 +2801,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       _failureView(chat),
                     )
                   : _failureView(chat),
-            if (chat.connectionOperation case final operation?)
+            if (chat.connectionOperation case final operation?
+                when !chat.readingInboxResult)
               HostedConnectionRequestPanel(
                 key: ValueKey((chat.key, chat.runtime.runtimeId, operation.id)),
                 operation: operation,
@@ -2861,7 +2862,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   );
                 },
               ),
-            if (chat.runtime.approval != null)
+            if (!chat.readingInboxResult && chat.runtime.approval != null)
               Builder(
                 builder: (context) {
                   final request = chat.runtime.approval!;
@@ -2912,7 +2913,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   );
                 },
               ),
-            if (chat.runtime.secureInput != null)
+            if (!chat.readingInboxResult && chat.runtime.secureInput != null)
               Builder(
                 builder: (context) {
                   final request = chat.runtime.secureInput!;
@@ -2956,7 +2957,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   delivery: delivery,
                 ),
               ),
-            if (chat.runtime.pendingQuestion != null)
+            if (!chat.readingInboxResult &&
+                chat.runtime.pendingQuestion != null)
               _notificationAnchor(
                 chat,
                 'question',
@@ -2965,8 +2967,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ),
           ],
         ),
-        footerBuilder: (context, constraints) =>
-            _composerPanel(chat, constraints),
+        footerBuilder: chat.readingInboxResult
+            ? (context, _) => Padding(
+                padding: const EdgeInsets.all(WingSpacing.sm),
+                child: Text(
+                  'Scheduled result · Read only',
+                  textAlign: TextAlign.center,
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+              )
+            : (context, constraints) => _composerPanel(chat, constraints),
       ),
     );
     return LiveVoiceChatLocation(

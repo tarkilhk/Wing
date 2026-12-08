@@ -19,6 +19,9 @@ Open Hermes administration → Profile → Scheduled tasks, or use the selected 
 
 See the [scheduled-task guide](../SCHEDULED_TASKS.md) for timing and delivery semantics.
 
+Results Hermes files to its Inbox appear in [Recents](chat-browser.md), labeled
+**Hermes Inbox**. Open the scheduled result to read the original run.
+
 In the ordinary editor, Schedule timezone accepts an IANA name; empty inherits
 the Hermes profile timezone. Missed runs can inherit, run one catch-up or skip.
 Late-run window applies to cron schedules and accepts 0–1440 minutes or empty

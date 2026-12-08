@@ -30,7 +30,9 @@ class RecentIdentityCard extends StatelessWidget {
       item.group?.blocked == true ||
           item.chat?.state == ProfileLiveActivityState.needsInput
       ? 'Needs your input'
-      : item.group?.working == true || item.chat?.activity != null
+      : item.group?.working == true ||
+            item.chat?.activity != null ||
+            item.chat?.inbox?.running == true
       ? 'Running'
       : '';
   Widget _profileMarker(BuildContext context, String profile) {
@@ -118,7 +120,7 @@ class RecentIdentityCard extends StatelessWidget {
         const SizedBox(width: 6),
         Flexible(
           child: Text(
-            'New answer',
+            row.chat?.inbox == null ? 'New answer' : 'New result',
             style: TextStyle(
               fontSize: 13,
               height: 1.3,
@@ -231,7 +233,14 @@ class RecentIdentityCard extends StatelessWidget {
                                 ),
                                 child: Row(
                                   children: [
-                                    if (row.chat!.project != null) ...[
+                                    if (row.chat!.inbox != null) ...[
+                                      Icon(
+                                        Icons.inbox_outlined,
+                                        size: 18,
+                                        color: t.muted,
+                                      ),
+                                      const SizedBox(width: 6),
+                                    ] else if (row.chat!.project != null) ...[
                                       projectAvatar(
                                         context,
                                         row.chat!.project!,
@@ -241,7 +250,10 @@ class RecentIdentityCard extends StatelessWidget {
                                     ],
                                     Flexible(
                                       child: Text(
-                                        row.chat!.project?.name ?? 'No project',
+                                        row.chat!.inbox != null
+                                            ? 'Hermes Inbox'
+                                            : row.chat!.project?.name ??
+                                                  'No project',
                                         style: TextStyle(
                                           fontSize: 12,
                                           height: 1.2,
