@@ -16,6 +16,7 @@ import '../models/user_message_content.dart';
 import '../models/bots.dart';
 import '../models/transcript_message.dart';
 import 'email_draft_card.dart';
+import 'interactive_answer_card.dart';
 import 'markdown_message_content.dart';
 import 'profile_tool_activity.dart';
 import 'profile_review_notice_card.dart';
@@ -574,6 +575,14 @@ class ProfileMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (message.kind == TranscriptMessageKind.hidden) {
       return const SizedBox.shrink();
+    }
+    if (message.interactiveAnswerId case final id?
+        when InteractiveAnswerScope.maybeOf(context) != null) {
+      return InteractiveAnswerCard(
+        key: ValueKey(id),
+        id: id,
+        summary: message.text,
+      );
     }
     if (message.emailDraft case final draft?
         when EmailDraftScope.maybeOf(context) != null) {

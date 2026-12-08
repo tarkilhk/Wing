@@ -1,6 +1,7 @@
 import '../widgets/activity/activity_detail_actions.dart';
 import '../widgets/tool_activity_details.dart';
 import '../widgets/email_draft_card.dart';
+import '../widgets/interactive_answer_card.dart';
 import '../widgets/live_voice_scope.dart';
 import '../widgets/anchored_expansion_tile.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -2989,7 +2990,15 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       child: EmailDraftScope(
         owner: chat.key,
         read: (reference) => controller.readEmailDraft(chat, reference),
-        child: content,
+        child: chat.readingInboxResult || !_hasChatFocus
+            ? content
+            : InteractiveAnswerScope(
+                owner: chat.key,
+                read: (id) => controller.readInteractiveAnswer(chat, id),
+                send: (id, event) =>
+                    controller.sendInteractiveAnswer(chat, id, event),
+                child: content,
+              ),
       ),
     );
   }

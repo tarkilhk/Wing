@@ -6,6 +6,8 @@ Feature ID: `chat-inputs`.
 
 ## Sub-features
 
+- `chat-inputs.interactive-answers` — Sending choices from an [interactive answer](conversation.md#interactive-answer-verification) preserves the composer draft and returns the selected labels to the originating private chat.
+
 - `chat-inputs.send` — Submit once and preserve newer unsent text. A sent message stays one bubble when Hermes begins processing it, including when processing starts before acknowledgement. Separate submissions with identical text remain separate. When leaving after Send, [conversation reading position](conversation.md) retains the sent-message boundary so the reply opens at its beginning.
 - `chat-inputs.landscape` — Normal chats, Bot Chats and group discussions use the same responsive composer. Read with a one-row composer on landscape phones. Send/Stop stays visible; expand the controls to reach attachments, context and model options. With the keyboard open, the field and Send/Stop stay on one row; expanding dismisses the keyboard.
 - `chat-inputs.identity` — Every writable conversation and its Recents preview uses the same message field and toolbar arrangement. Attachment controls start at the left and Send/Stop stays at the right, even when a discussion has fewer controls. Dictation stays inside the field. Attach file opens the same Camera/Photos/Files bottom sheet in normal chats, Bot Chats and discussions; Camera is disabled when capture is unavailable. Attached image thumbnails open the same viewer with visible loading and failure feedback.

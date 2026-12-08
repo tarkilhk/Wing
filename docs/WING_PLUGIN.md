@@ -60,6 +60,14 @@ operation Wing needs for external voice turns. Installing the plugin does not
 remove this limitation. Hermes saves its delegated task results normally.
 See the [upstream proposals and their status](VOICE.md#why-the-full-spoken-conversation-is-not-saved). See the [voice guide](VOICE.md) for details and controls.
 
+## Make a choice in chat
+
+With Wing 1.5 and plugin 0.5, enable the `wing_answers` toolset and grant
+`conversation.cards` in the selected Hermes profile. In a private chat, try
+“Let me choose a report cadence and the sections to include.” Select your
+preferences and tap the card’s send icon to continue the conversation.
+Asking for a fact or for Hermes’s recommendation normally produces a text reply.
+
 ## Draft an email
 
 Grant Wing **conversation.cards** when Hermes prompts for consent, enable the

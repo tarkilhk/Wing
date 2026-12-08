@@ -7,6 +7,7 @@ real isolated conversation/provider usage. Never changes shared plugin/config
 policy. Credentials enter the owned Dev package only at runtime and are removed.
 """
 import argparse
+from contextlib import contextmanager
 import hashlib
 import http.cookiejar
 import json
@@ -35,9 +36,10 @@ ADDITION_MANIFESTS = {
     'Production child transcript reads durable history through its parent authority': ('child-transcript', 'child-descendants'),
 }
 WRAPPING_CASE = 'Production task output wrapping persists inherit on off and reset'
-SINGLE_PROFILE_SUITES = frozenset({'admin', 'context', 'additions', 'wrapping'})
+SINGLE_PROFILE_SUITES = frozenset({'admin', 'context', 'additions', 'wrapping', 'a2ui'})
 
 EXPECTED = {
+    'a2ui': frozenset('Production A2UI ' + kind for kind in ('facts', 'prose', 'advice', 'rollout', 'report')),
     'additions': frozenset(ADDITION_MANIFESTS),
     'wrapping': frozenset({WRAPPING_CASE}),
     'processes': frozenset({
@@ -68,6 +70,7 @@ EXPECTED = {
 }
 
 TARGETS = {
+    'a2ui': 'interactive_answers_prod_test.dart',
     'additions': 'upstream_additions_prod_test.dart',
     'wrapping': 'task_wrapping_prod_test.dart',
     'processes': 'background_processes_prod_test.dart',
@@ -92,13 +95,17 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--suite', choices=EXPECTED, required=True)
     parser.add_argument('--case', action='append', help='Exact named case; repeat for focused recovery')
+    parser.add_argument('--plugin-ref', help='Full Wing plugin commit for the A2UI suite')
     args = parser.parse_args()
+    if args.suite == 'a2ui' and not re.fullmatch(r'[0-9a-f]{40}', args.plugin_ref or ''):
+        parser.error('A2UI requires a pinned --plugin-ref')
     expected = frozenset(args.case) if args.case else EXPECTED[args.suite]
     if not expected or not expected <= EXPECTED[args.suite]:
         parser.error('--case must name an exact case in the selected suite')
     address = urlsplit(args.url)
-    if address.scheme != 'http' or address.path not in ('', '/') or address.username or address.query:
-        raise ValueError('This TCP-forward recipe requires the canonical HTTP gateway origin')
+    if (address.scheme not in ('http', 'https') or not address.hostname or address.path not in ('', '/')
+            or address.username or address.password or address.fragment or address.query):
+        raise ValueError('Supply the canonical HTTP or HTTPS gateway origin')
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False, mode=0o700)
     nonce = 'wing-qa-' + uuid.uuid4().hex[:18]
@@ -161,6 +168,23 @@ def main():
         daemon_threads = True
         allow_reuse_address = True
 
+    @contextmanager
+    def device_origin():
+        if address.scheme == 'https':
+            # Preserve TLS, SNI and normal certificate checking on Android.
+            yield args.url.rstrip('/'), None
+            return
+        with Forward(('127.0.0.1', 0), Relay) as relay:
+            port = relay.server_address[1]
+            thread = threading.Thread(target=relay.serve_forever, daemon=True)
+            thread.start()
+            try:
+                yield 'http://127.0.0.1:' + str(port), port
+            finally:
+                relay_stopping.set()
+                relay.shutdown()
+                thread.join(timeout=5)
+
     android.OUTPUT = out
     try:
         if args.suite == 'admin':
@@ -178,7 +202,7 @@ def main():
                 'content': '---\nname: wing-qa-skill\ndescription: Isolated Wing skill lock acceptance.\n---\nThis skill is an inert QA fixture. Do not invoke tools or change files.\n'})
             rows = request('/api/mcp/servers?profile=' + nonce)['servers']
             assert len(rows) == 1 and rows[0]['name'] == 'wing-qa-disabled' and rows[0]['enabled'] is False
-        elif args.suite in ('groups', 'context', 'additions', 'wrapping'):
+        elif args.suite in ('groups', 'context', 'additions', 'wrapping', 'a2ui'):
             model = request('/api/model/info?profile=default')
             assert model.get('provider') and model.get('model'), 'Configured provider/model required'
             receipt['profile_cleanup'] = 'pending'
@@ -198,73 +222,70 @@ def main():
                     'profile': nonce, 'config': {'model': {'context_length': 65536}}})
                 pinned = request('/api/model/info?profile=' + nonce)
                 assert pinned['config_context_length'] == pinned['effective_context_length'] == 65536
-        with Forward(('127.0.0.1', 0), Relay) as relay:
-            port = relay.server_address[1]
-            thread = threading.Thread(target=relay.serve_forever, daemon=True)
-            thread.start()
-            try:
-                target = 'integration_test/' + TARGETS[args.suite]
-                device_login = '/data/user/0/' + DEV + '/cache/wing-prod-login.json'
-                defines = [
-                    '--dart-define=WING_HERMES_URL=http://127.0.0.1:' + str(port),
-                    '--dart-define=WING_HERMES_LOGIN_FILE=' + device_login,
-                    '--dart-define=WING_QA_PROFILE=' + (owned_profiles[0] if owned_profiles else nonce),
-                    '--dart-define=WING_QA_NONCE=' + nonce,
-                    '--dart-define=CAPTURE_JOURNEYS=true', '--dart-define=JOURNEY_THEME=dark',
-                ]
-                if args.suite == 'groups':
-                    defines.append('--dart-define=WING_QA_PROFILE_B=' + owned_profiles[1])
-                runner.build(target, defines=defines)
-                with android.owned_emulator() as serial:
-                    runner.device = serial
-                    receipt['device'] = serial
-                    runner.install(target, defines=defines)
+        with device_origin() as (device_url, port):
+            target = 'integration_test/' + TARGETS[args.suite]
+            device_login = '/data/user/0/' + DEV + '/cache/wing-prod-login.json'
+            defines = [
+                '--dart-define=WING_HERMES_URL=' + device_url,
+                '--dart-define=WING_HERMES_LOGIN_FILE=' + device_login,
+                '--dart-define=WING_QA_PROFILE=' + (owned_profiles[0] if owned_profiles else nonce),
+                '--dart-define=WING_QA_NONCE=' + nonce,
+                '--dart-define=CAPTURE_JOURNEYS=true', '--dart-define=JOURNEY_THEME=dark',
+            ]
+            if args.suite == 'a2ui':
+                defines.append('--dart-define=WING_QA_PLUGIN_REF=' + args.plugin_ref)
+                receipt['plugin_commit'] = args.plugin_ref
+            if args.suite == 'groups':
+                defines.append('--dart-define=WING_QA_PROFILE_B=' + owned_profiles[1])
+            runner.build(target, defines=defines)
+            with android.owned_emulator() as serial:
+                runner.device = serial
+                receipt['device'] = serial
+                runner.install(target, defines=defines)
+                if port is not None:
                     runner.adb('reverse', 'tcp:' + str(port), 'tcp:' + str(port))
-                    # Avoid printing tee's output: credentials never enter logs or arguments.
-                    subprocess.run([android.adb_path(), '-s', serial, 'shell', 'run-as', DEV,
-                        'tee', 'cache/wing-prod-login.json'], input=private_login,
-                        stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=15)
-                    runner.shell('run-as', DEV, 'chmod', '600', 'cache/wing-prod-login.json')
-                    last_pulls = {}
+                # Avoid printing tee's output: credentials never enter logs or arguments.
+                subprocess.run([android.adb_path(), '-s', serial, 'shell', 'run-as', DEV,
+                    'tee', 'cache/wing-prod-login.json'], input=private_login,
+                    stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, check=True, timeout=15)
+                runner.shell('run-as', DEV, 'chmod', '600', 'cache/wing-prod-login.json')
+                last_pulls = {}
 
-                    def capture():
-                        names = runner.shell('run-as', DEV, 'ls', 'code_cache').splitlines()
-                        for name in names:
-                            if not (name.startswith('wing-journey-') and name.endswith('.png') or
-                                    name.startswith('wing-prod-owned-') and name.endswith('.json')):
-                                continue
-                            size = runner.shell('run-as', DEV, 'stat', '-c', '%s', 'code_cache/' + name)
-                            if last_pulls.get(name) == size:
-                                continue
-                            data = subprocess.check_output([android.adb_path(), '-s', serial,
-                                'exec-out', 'run-as', DEV, 'cat', 'code_cache/' + name], timeout=20)
-                            (out / name).write_bytes(data)
-                            last_pulls[name] = size
+                def capture():
+                    names = runner.shell('run-as', DEV, 'ls', 'code_cache').splitlines()
+                    for name in names:
+                        if not (name.startswith('wing-journey-') and name.endswith('.png') or
+                                name.startswith('wing-prod-owned-') and name.endswith('.json')):
+                            continue
+                        size = runner.shell('run-as', DEV, 'stat', '-c', '%s', 'code_cache/' + name)
+                        if last_pulls.get(name) == size:
+                            continue
+                        data = subprocess.check_output([android.adb_path(), '-s', serial,
+                            'exec-out', 'run-as', DEV, 'cat', 'code_cache/' + name], timeout=20)
+                        (out / name).write_bytes(data)
+                        last_pulls[name] = size
 
-                    try:
-                        device_started = True
-                        selection = [] if not args.case else [
-                            '--name', '^(?:' + '|'.join(re.escape(name) for name in expected) + ')$']
-                        runner.run('production-' + args.suite, ['flutter', 'test', '--no-pub',
-                            '--no-uninstall', '-d', serial, '--reporter=json', target, *defines, *selection],
-                            expected=expected, checkpoint=capture, timeout=1800)
-                        last_pulls.clear()
-                        capture()
-                        final_capture_confirmed = True
-                    except Exception:
-                        last_pulls.clear()
-                        capture()
-                        final_capture_confirmed = True
-                        runner.capture_failure()
-                        raise
-                    finally:
-                        runner.shell('run-as', DEV, 'rm', '-f', 'cache/wing-prod-login.json')
+                try:
+                    device_started = True
+                    selection = [] if not args.case else [
+                        '--name', '^(?:' + '|'.join(re.escape(name) for name in expected) + ')$']
+                    runner.run('production-' + args.suite, ['flutter', 'test', '--no-pub',
+                        '--no-uninstall', '-d', serial, '--reporter=json', target, *defines, *selection],
+                        expected=expected, checkpoint=capture, timeout=1800)
+                    last_pulls.clear()
+                    capture()
+                    final_capture_confirmed = True
+                except Exception:
+                    last_pulls.clear()
+                    capture()
+                    final_capture_confirmed = True
+                    runner.capture_failure()
+                    raise
+                finally:
+                    runner.shell('run-as', DEV, 'rm', '-f', 'cache/wing-prod-login.json')
+                    if port is not None:
                         runner.adb('reverse', '--remove', 'tcp:' + str(port))
-                receipt['passed'] = True
-            finally:
-                relay_stopping.set()
-                relay.shutdown()
-                thread.join(timeout=5)
+            receipt['passed'] = True
     except Exception as error:
         failure = error
         receipt['error_type'] = type(error).__name__

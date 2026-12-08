@@ -6,6 +6,8 @@ Feature ID: `conversation`.
 
 ## Sub-features
 
+- `conversation.interactive-answers` — In a private Wing chat, Hermes can ask you to choose one or several options. Select an answer for each question and tap the send icon on the card. The card shows delivery progress, confirmation or a retry action. Reopening restores confirmed choices.
+
 - `conversation.read` — Reconcile live and saved messages. Steering becomes a normal user bubble when it appears in saved history, including on reopen and cached reading; see the [steering recipe](chat-inputs.md#gotchas). Saved history opens independently of runtime attachment; an attachment refusal keeps messages and drafts visible, with Retry to enable sending.
   Wing retries temporary reopen failures while the conversation remains visible.
   Refresh workspace can finish while a reply updates the chat list, with the
@@ -307,3 +309,24 @@ Replies to voice-submitted Hermes work are folded under “Hermes task details�
 while the original chat reading is retained. Expand to inspect the native result
 and its saved actions. GPT-Live’s spoken reply stays directly readable as a local
 voice entry. Correlation uses native IDs, never matching prose.
+
+### Interactive answer verification
+
+Run the focused Flutter test for incomplete selections and an uncertain receipt.
+The Android test renders the same catalog with Wing's native selection controls.
+
+```sh
+flutter test --no-pub test/interactive_answer_test.dart
+flutter test --no-pub -d EMULATOR integration_test/interactive_answer_android_test.dart
+```
+
+The production evaluation uses five independent private chats for a factual
+question, a recommendation, an explicit request for prose and two decisions.
+It checks stored card counts, taps the displayed options, reads the recorded
+A2UI event and checks the next Hermes reply. It requires permission to install
+the pinned plugin candidate, use the configured model and post conversation
+cards in the disposable profile.
+
+```sh
+python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite a2ui --plugin-ref FULL_COMMIT_SHA --output build/feature-verification/prod-a2ui-UNIQUE
+```

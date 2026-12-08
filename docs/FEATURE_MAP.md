@@ -60,7 +60,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="conversation"></a>
 
-- [Read and search conversation history](features/conversation.md) — `conversation`; includes refused prompts and their retained explanations.
+- [Read and search conversation history](features/conversation.md) — `conversation`; includes refused prompts, their explanations and interactive choices from Hermes.
 
 <a id="chat-activity"></a>
 
