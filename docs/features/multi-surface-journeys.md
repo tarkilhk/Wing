@@ -62,6 +62,7 @@ python3 scripts/test_vanilla_hermes.py --hermes-source "$WING_HERMES_SOURCE" --o
 ```
 
 `WING_HERMES_SOURCE` must point to the inspected stock checkout. The runner starts the canonical gateway with its Webapp listener, signs in with a disposable username and password, and exercises the profile/project production UI. Its backend home, profiles, credentials and process are retired after the run. Standalone `serve` cannot establish this session boundary. The recipe does not authorize a deployed-server upgrade or provider-charged generation.
+The disposable gateway starts with automatic plugin installation disabled so fixture profile creation depends only on stock profile services.
 
 The [nightly CI stock family](../../.github/workflows/nightly-tests.yml) prepares its own official checkout. If upstream advances during dependency preparation, CI retains that failed admission receipt and prepares another checkout once. Both attempt receipts bind the Wing source and record the Hermes revisions used for admission.
 

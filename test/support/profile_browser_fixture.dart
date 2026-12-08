@@ -208,8 +208,9 @@ class ProfileBrowserFixture {
         final end = cursor == null
             ? (all.length - offset).clamp(0, all.length)
             : all.indexWhere((row) => cursor == 'before-${row['id']}');
-        if (end < 0)
+        if (end < 0) {
           throw StateError('Invalid fixture history cursor: $cursor');
+        }
         final start = (end - limit).clamp(0, end);
         final rows = all.sublist(start, end);
         final pageOffset = all.length - end;

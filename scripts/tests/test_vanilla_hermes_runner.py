@@ -211,6 +211,7 @@ class VanillaEnvironmentAndVerdict(unittest.TestCase):
 FAKE_STOCK_CLI = '''
 import http.server, json, os, pathlib, sys
 assert sys.argv[1:] == ["gateway", "run"], "Must launch the canonical gateway"
+assert os.environ.get('HERMES_DISABLE_LAZY_INSTALLS') == '1'
 home = pathlib.Path(os.environ['HERMES_HOME'])
 config = json.loads((home / 'config.yaml').read_text())
 assert config['webapp']['host'] == '127.0.0.1'

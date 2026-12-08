@@ -188,6 +188,9 @@ def owned_backend(source: Path, output: Path, *, startup_timeout: float = 120):
     with tempfile.TemporaryDirectory(prefix='wing-vanilla-hermes-') as directory:
         temporary = Path(directory)
         env = backend_environment(source, temporary, os.environ)
+        # Profile creation otherwise waits for default plugin downloads that
+        # the built-in profile and project journeys do not use.
+        env['HERMES_DISABLE_LAZY_INSTALLS'] = '1'
         for key in ('HOME', 'HERMES_HOME', 'TMPDIR', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME'):
             Path(env[key]).mkdir(parents=True, exist_ok=True, mode=0o700)
         home = Path(env['HERMES_HOME'])
