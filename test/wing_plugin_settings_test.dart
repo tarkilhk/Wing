@@ -10,7 +10,6 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/wing_plugin.dart';
 import 'package:wing/core/services/administration_repository.dart';
-import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/wing_plugin_session.dart';
@@ -69,7 +68,6 @@ class Fixture {
   final cardWrites = <String>[];
   Completer<void>? cardWriteGate;
   bool loseCardReceipt = false;
-  bool missingCardsApi = false;
   bool updateNeedsRestart = false;
   int restarts = 0;
   Completer<void>? restartGate;
@@ -87,15 +85,6 @@ class Fixture {
     connectionLabel: 'Home Hermes',
     request: (_, endpoint, query, _) async {
       final name = query['profile'];
-      if (endpoint.startsWith('plugins/wing/answers/v1/wing-api-probe/')) {
-        throw DashboardHttpException(
-          404,
-          endpoint,
-          responseDetail: missingCardsApi
-              ? 'Not Found'
-              : 'Interactive answer unavailable in this chat.',
-        );
-      }
       if (endpoint == 'tools/toolsets') {
         return {
           'data': [
@@ -142,7 +131,6 @@ class Fixture {
       dispatched();
       restarts++;
       await restartGate?.future;
-      missingCardsApi = false;
       return {'ok': true, 'name': 'gateway-restart', 'pid': 1234};
     },
     close: () => closed = true,
@@ -589,16 +577,18 @@ void main() {
     (Brightness.dark, 1.6),
   ]) {
     testWidgets(
-      'installed plugin with stale API prompts for restart and verifies activation ${appearance.$1} ${appearance.$2}',
+      'plugin update offers one confirmed gateway restart ${appearance.$1} ${appearance.$2}',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final fixture = Fixture()..missingCardsApi = true;
-        fixture.rows['default'] = plugin('0.5.0');
+        final fixture = Fixture();
+        fixture.rows['default'] = plugin('0.2.3');
         fixture.answerTools['default'] = true;
         fixture.cardGrants.add('default');
         final session = fixture.session();
+        await session.refresh();
+        await session.requestApply(profileName: 'default');
         await frame(
           tester,
           session,
@@ -1187,6 +1177,9 @@ void main() {
       await flush(tester);
       expect(find.byType(StudioLoading), findsNothing);
       expect(session.profiles[1].plugin!.enabled, isTrue);
+      expect(find.text('Restart Hermes gateway?'), findsOneWidget);
+      await tester.tap(find.byTooltip('Cancel'));
+      await flush(tester);
       await captureFormFamily(tester, 'wing-plugin-partial-result');
       await tester.pageBack();
       await flush(tester);

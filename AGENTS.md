@@ -4,6 +4,16 @@ Before planning or editing Wing, read [the internal working instructions](intern
 and the [Wing feature map](docs/FEATURE_MAP.md), the golden product reference.
 Read the affected feature files and connected journeys before changing code.
 
+## Requested scope
+
+Implement only the requested user-facing behavior. Do not add runtime probes,
+polling, blocking prerequisites, follow-up actions or approval gates solely to
+validate that behavior. For a requested restart, offer confirmation, send the
+restart once and report acknowledgement or uncertainty. Keep development tests
+separate from the app's runtime workflow. Add runtime verification only when the
+user requests it or the existing operation contract requires it.
+
+
 Feature-map maintenance is part of every feature implementation, behaviour fix,
 refactor or removal by default. Follow the map’s
 [maintenance contract](docs/FEATURE_MAP.md#maintain-a-feature) in the same PR;

@@ -111,7 +111,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
           child: StudioError(
             'Gateway restart required',
             detail:
-                'Activate the updated Wing plugin, then Wing will check that cards can load.',
+                'Restart the Hermes gateway to activate the updated Wing plugin.',
           ),
         ),
         const SizedBox(width: 8),
@@ -500,6 +500,17 @@ class _WingPluginPageState extends State<WingPluginPage> {
                   icon: const Icon(Icons.refresh),
                 ),
               ),
+              if (!session.restartRequired &&
+                  session.profiles.any((row) => row.plugin != null)) ...[
+                const SizedBox(width: 8),
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Restart Hermes gateway',
+                    onPressed: session.canRestart ? _restartGateway : null,
+                    icon: const Icon(Icons.restart_alt),
+                  ),
+                ),
+              ],
               if (session.canApply || session.updating) ...[
                 const SizedBox(width: 8),
                 StudioButtonPress(

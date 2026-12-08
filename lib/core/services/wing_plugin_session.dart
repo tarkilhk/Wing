@@ -1,6 +1,4 @@
 import 'package:flutter/foundation.dart';
-import 'connection_manager.dart';
-import '../models/interactive_answer.dart';
 import '../models/hermes_profile.dart';
 import '../models/profile_plugins.dart';
 import '../models/wing_plugin.dart';
@@ -79,33 +77,10 @@ class WingPluginSession extends ChangeNotifier {
       !_busy &&
       _error == null &&
       _reviewRelease == null &&
-      restartRequired;
-  static const _cardsProbe =
-      'plugins/wing/answers/v1/wing-api-probe/ui_0000000000000000000000000000000000000000';
-
-  Future<bool> _cardsApiAvailable(ProfileAdministration profile) async {
-    try {
-      await profile.read(_cardsProbe);
-      throw const FormatException('Unexpected probe response');
-    } on DashboardHttpException catch (error) {
-      if (error.statusCode == 404 &&
-          error.responseDetail ==
-              'Interactive answer unavailable in this chat.') {
-        return true;
-      }
-      if (error.statusCode == 404 && error.responseDetail == 'Not Found') {
-        return false;
-      }
-      rethrow;
-    }
-  }
+      _profiles.any((row) => row.plugin != null);
 
   Future<void> restartGateway() async {
     if (!canRestart) return;
-    final targets = _profiles
-        .where((row) => row.restartRequired)
-        .map((row) => row.profile.name)
-        .toList();
     _busy = _explicit = _restarting = true;
     _error = null;
     server.retain();
@@ -113,53 +88,32 @@ class WingPluginSession extends ChangeNotifier {
     try {
       _notify();
       if (_disposed) return;
-      try {
-        final receipt = await server.ownedMutation(
-          'POST',
-          'gateway/restart',
-          const {},
-          const {},
-          () => !_disposed,
-          () => dispatched = true,
+      final receipt = await server.ownedMutation(
+        'POST',
+        'gateway/restart',
+        const {},
+        const {},
+        () => !_disposed,
+        () => dispatched = true,
+      );
+      if (receipt['ok'] != true ||
+          receipt['name'] != 'gateway-restart' ||
+          receipt['pid'] is! int) {
+        throw const FormatException('Restart was not acknowledged');
+      }
+      for (final row in _profiles.toList()) {
+        _put(
+          WingPluginProfile(
+            profile: row.profile,
+            plugin: row.plugin,
+            observed: row.observed,
+            cards: row.cards,
+            cardsGranted: row.cardsGranted,
+            cardsError: row.cardsError,
+            error: row.error,
+            result: 'Gateway restart requested.',
+          ),
         );
-        if (receipt['ok'] != true ||
-            receipt['name'] != 'gateway-restart' ||
-            receipt['pid'] is! int) {
-          throw const FormatException('Restart was not acknowledged');
-        }
-      } catch (_) {
-        if (!dispatched) rethrow;
-      }
-      for (var attempt = 0; attempt < 30 && !_disposed; attempt++) {
-        try {
-          var ready = true;
-          for (final name in targets) {
-            if (_disposed) return;
-            ready = await _cardsApiAvailable(server.profile(name)) && ready;
-          }
-          if (ready) {
-            await _refreshProfiles();
-            if (restartRequired ||
-                _error != null ||
-                _profiles.any(
-                  (row) =>
-                      targets.contains(row.profile.name) &&
-                      (row.error != null ||
-                          row.cardsError != null ||
-                          !row.observed),
-                )) {
-              throw const FormatException('Activation still pending');
-            }
-            return;
-          }
-        } catch (_) {
-          // A gateway restart temporarily drops its authenticated transports.
-        }
-        await Future<void>.delayed(const Duration(seconds: 2));
-      }
-      if (!_disposed) {
-        _error =
-            'Restart was requested, but cards activation is still unverified. Refresh to check.';
       }
     } catch (_) {
       if (!_disposed) {
@@ -270,10 +224,6 @@ class WingPluginSession extends ChangeNotifier {
             await owner.read('tools/toolsets'),
             config,
           );
-          if (!_disposed && !await _cardsApiAvailable(owner)) {
-            restartRequired = true;
-            cardsError = wingCardsRestartMessage;
-          }
         }
       } catch (_) {
         cardsError = 'Could not check interactive cards. Refresh to try again.';
@@ -450,7 +400,13 @@ class WingPluginSession extends ChangeNotifier {
         try {
           final plugin = await _read(profile);
           if (_disposed) return;
-          _put(await _observedProfile(profile, plugin));
+          _put(
+            await _observedProfile(
+              profile,
+              plugin,
+              restartRequired: old[profile.name]?.restartRequired ?? false,
+            ),
+          );
         } catch (error) {
           if (_disposed) return;
           _put(
@@ -619,7 +575,7 @@ class WingPluginSession extends ChangeNotifier {
         }
         acknowledged = true;
         changed = true;
-        restart = response['restart_required'] == true;
+        restart = true;
         readingBack = true;
         current = await _read(profile);
         readingBack = false;

@@ -3580,17 +3580,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String id,
   ) async {
     final resource = _owned(chat);
-    try {
-      final result = await resource.gateway.read(
-        _interactiveAnswerPath(chat, id),
-      );
-      return InteractiveAnswer.fromJson(id, result);
-    } on DashboardHttpException catch (error) {
-      if (error.statusCode == 404 && error.responseDetail == 'Not Found') {
-        throw const InteractiveAnswerLoadFailure(wingCardsRestartMessage);
-      }
-      rethrow;
-    }
+    final result = await resource.gateway.read(
+      _interactiveAnswerPath(chat, id),
+    );
+    return InteractiveAnswer.fromJson(id, result);
   }
 
   Future<void> sendInteractiveAnswer(

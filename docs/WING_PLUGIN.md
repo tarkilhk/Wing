@@ -21,8 +21,8 @@ The plugin's version is separate from Wing's Android version.
    Review any confirmation before continuing.
 4. Read the result for each profile. If Hermes needs to restart, Wing opens a
    confirmation naming the gateway and warning that active work will be interrupted.
-   Confirm to restart directly from Wing. Wing checks that the cards API is active
-   afterward. You can also use the restart icon beside **Gateway restart required**.
+   Confirm to restart directly from Wing. You can also use the restart icon beside
+   **Gateway restart required**.
    Open a new chat so newly enabled tools are available.
 
 Install and enable the plugin in every profile where you want these features.

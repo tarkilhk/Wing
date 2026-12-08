@@ -69,33 +69,6 @@ void main() {
     }
   });
 
-  testWidgets(
-    'inactive cards API explains activation instead of a generic load failure',
-    (tester) async {
-      await tester.pumpWidget(
-        MaterialApp(
-          home: Scaffold(
-            body: InteractiveAnswerScope(
-              owner: id,
-              enabled: true,
-              read: (_) async => throw const InteractiveAnswerLoadFailure(
-                wingCardsRestartMessage,
-              ),
-              send: (_, _) async {},
-              child: const InteractiveAnswerCard(
-                id: id,
-                summary: 'Weekend choices',
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text(wingCardsRestartMessage), findsOneWidget);
-      expect(find.text('Could not load this answer.'), findsNothing);
-    },
-  );
-
   testWidgets('Multiple choices submit exactly the options still selected', (
     tester,
   ) async {
