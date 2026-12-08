@@ -6,7 +6,7 @@ Feature ID: `app-preferences-backup`.
 
 ## Sub-features
 
-- `app-preferences-backup.wing-plugin` — See the latest GitHub release and each backend profile’s installed Wing plugin version. Install, update and enable Wing in one profile or across all profiles through Hermes. Check interactive-card setup and enable the answers toolset for an individual profile.
+- `app-preferences-backup.wing-plugin` — See the latest GitHub release and each backend profile’s installed Wing plugin version. Install, update and enable Wing in one profile or across all profiles through Hermes. See how many profiles grant conversation.cards, ask default to set up profiles with missing grants, and enable the answers toolset for an individual profile.
 - `app-preferences-backup.diagnostics` — Export recent local diagnostic events and device context as a ZIP through Android sharing, including while offline.
 - `app-preferences-backup.personalize` — Save and preview device preferences.
 - `app-preferences-backup.export` — Write the chosen backup through Android.
@@ -42,6 +42,8 @@ Under Hermes, tap the compact Wing plugin card to open its dedicated page. It
 explains the optional server plugin and links to its GitHub repository. Below
 that, it shows the connected server, installed versions, latest GitHub release
 and overall status. Open Profiles for individual versions, enablement and operation results.
+The Wing plugin overview shows how many profiles grant permission to post cards. Its chat icon opens a prepared request in **default** to install or update Wing, enable the answers toolset and grant cards permission in the profiles with verified missing grants. Unchecked profiles are shown separately and excluded. Review the named targets and send the request. Refresh or reopen the manager to read back the grants.
+
 For an enabled Wing plugin 0.5.0 or later, **Interactive cards** shows whether the answers toolset is on and whether the profile grants permission to post cards. Tap the power icon to enable the toolset. If consent is missing, tap the chat icon to open a prepared request in that profile. Sending it authorizes Hermes to run its local interactive CLI for the cards permission. Reopen Profiles to read back the grant. An unavailable check offers a refresh.
 
 Each profile row has its own install/update icon. It installs missing Wing copies,

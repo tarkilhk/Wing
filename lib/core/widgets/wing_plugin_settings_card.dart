@@ -1,7 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/wing_plugin_session.dart';
-import '../models/hermes_profile.dart';
+import '../models/wing_plugin.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'studio_loading.dart';
@@ -14,7 +14,7 @@ class WingPluginSettingsCard extends StatefulWidget {
     required this.createSession,
     this.openCardsChat,
   });
-  final ValueChanged<WorkspaceScope>? openCardsChat;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final WingPluginSession Function()? createSession;
   @override
   State<WingPluginSettingsCard> createState() => _WingPluginSettingsCardState();
@@ -30,6 +30,15 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
     unawaited(_session?.refresh(explicit: false));
   }
 
+  void _openCardsChat(WingCardsChatRequest request) {
+    final open = widget.openCardsChat;
+    if (open == null) return;
+    for (final page in _routes.reversed.toList()) {
+      if (page.isActive) page.navigator?.removeRoute(page);
+    }
+    open(request);
+  }
+
   Future<void> _open({bool profiles = false}) async {
     if (!mounted || _session == null) return;
     if (!profiles && _routes.isNotEmpty || profiles && _routes.length > 1) {
@@ -41,13 +50,15 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
         profiles: profiles,
         askForCards: widget.openCardsChat == null
             ? null
-            : (profile) {
-                final scope = _session.server.profile(profile.name).scope;
-                final open = widget.openCardsChat!;
-                for (final page in _routes.reversed.toList()) {
-                  if (page.isActive) page.navigator?.removeRoute(page);
-                }
-                open(scope);
+            : (profile) => _openCardsChat((
+                owner: _session.server.profile(profile.name).scope,
+                prompt: WingCardsSetup.permissionRequest(profile.name),
+              )),
+        askForAllCards: widget.openCardsChat == null
+            ? null
+            : () {
+                final request = _session.allCardsRequest;
+                if (request != null) _openCardsChat(request);
               },
         openProfiles: () => unawaited(_open(profiles: true)),
       ),

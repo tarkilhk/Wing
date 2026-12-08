@@ -255,7 +255,7 @@ Future<void> frame(
   double scale = 1,
   Object key = 'server',
   AppPreferences? preferences,
-  ValueChanged<WorkspaceScope>? openCardsChat,
+  ValueChanged<WingCardsChatRequest>? openCardsChat,
 }) async {
   await tester.pumpWidget(
     RepaintBoundary(
@@ -425,7 +425,7 @@ void main() {
       final fixture = Fixture();
       fixture.rows['work'] = plugin('0.5.0');
       fixture.answerTools['work'] = true;
-      WorkspaceScope? target;
+      WingCardsChatRequest? target;
       await frame(
         tester,
         fixture.session(),
@@ -439,11 +439,11 @@ void main() {
       await tester.ensureVisible(ask);
       await tester.tap(ask);
       await flush(tester);
-      expect(target, fixture.server.profile('work').scope);
+      expect(target!.owner, fixture.server.profile('work').scope);
       expect(find.text('App settings'), findsOneWidget);
       expect(find.byTooltip(refresh), findsNothing);
       expect(fixture.cardWrites, isEmpty);
-      final prompt = WingCardsSetup.permissionRequest(target!.profileName);
+      final prompt = target!.prompt;
       expect(prompt, contains('hermes --profile work plugins enable wing'));
       expect(
         prompt,
@@ -452,6 +452,113 @@ void main() {
       expect(prompt, contains('conversation.cards alone'));
     },
   );
+  testWidgets(
+    'overview counts grants and asks default for verified missing profiles',
+    (tester) async {
+      final fixture = Fixture();
+      fixture.cardGrants.add('work');
+      WingCardsChatRequest? request;
+      final session = fixture.session();
+      await frame(tester, session, openCardsChat: (value) => request = value);
+      await openManager(tester);
+      expect(find.text('1 of 3 profiles enabled'), findsOneWidget);
+      final ask = find.byTooltip(
+        'Ask default to enable cards in missing profiles',
+      );
+      await tester.ensureVisible(ask);
+      await captureFormFamily(tester, 'wing-cards-overview-partial');
+      await tester.tap(ask);
+      await flush(tester);
+      expect(request!.owner.profileName, 'default');
+      expect(request!.prompt, contains('["default","personal"]'));
+      expect(request!.prompt, isNot(contains('"work"')));
+      expect(request!.prompt, contains('enabling wing_answers'));
+      expect(fixture.writes, isEmpty);
+      expect(fixture.cardWrites, isEmpty);
+      expect(find.text('App settings'), findsOneWidget);
+    },
+  );
+  test(
+    'overview keeps unknown profiles out of bulk request and settles after refresh',
+    () async {
+      final fixture = Fixture();
+      fixture.failedReads.add('personal');
+      fixture.cardGrants.addAll(['default', 'work']);
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      await session.refresh();
+      expect(session.cardsGrantedCount, 2);
+      expect(session.cardsUncheckedCount, 1);
+      expect(session.allCardsRequest, isNull);
+      fixture.failedReads.clear();
+      await session.refresh();
+      expect(session.allCardsRequest!.prompt, contains('["personal"]'));
+      fixture.cardGrants.add('personal');
+      await session.refresh();
+      expect(session.cardsSummary, '3 of 3 profiles enabled');
+      expect(session.allCardsRequest, isNull);
+    },
+  );
+  for (final brightness in [Brightness.light, Brightness.dark]) {
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('cards overview layout ${brightness.name} $scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final fixture = Fixture();
+        fixture.names.replaceRange(0, 3, [
+          'default',
+          'personal',
+          'work',
+          'travel',
+          'research',
+          'coding',
+          'home',
+        ]);
+        for (final name in fixture.names) {
+          fixture.rows[name] = plugin('0.5.0');
+          fixture.answerTools[name] = true;
+        }
+        fixture.cardGrants.addAll(['default', 'work', 'coding']);
+        final session = WingPluginSession(
+          fixture.server,
+          readRelease: () async => release('0.5.0'),
+        );
+        await frame(
+          tester,
+          session,
+          brightness: brightness,
+          scale: scale,
+          openCardsChat: (_) {},
+        );
+        await openManager(tester);
+        await tester.ensureVisible(find.text('Interactive cards'));
+        await flush(tester);
+        expect(find.text('3 of 7 profiles enabled'), findsOneWidget);
+        await captureFormFamily(
+          tester,
+          'wing-cards-overview-${brightness.name}-$scale',
+        );
+        fixture.cardGrants.addAll(fixture.names);
+        await session.refresh();
+        await flush(tester);
+        expect(find.text('7 of 7 profiles enabled'), findsOneWidget);
+        expect(
+          find.byTooltip('Ask default to enable cards in missing profiles'),
+          findsNothing,
+        );
+        await tester.ensureVisible(find.text('Interactive cards'));
+        await flush(tester);
+        await captureFormFamily(
+          tester,
+          'wing-cards-all-enabled-${brightness.name}-$scale',
+        );
+        expect(tester.takeException(), isNull);
+      });
+    }
+  }
   test('cards distinguish missing tools and reject malformed grants', () {
     final inventory = {'data': <Object>[]};
     expect(WingCardsSetup.decode(inventory, {}).granted, isFalse);
@@ -1114,7 +1221,7 @@ void main() {
     await flush(tester);
     await openManager(tester);
     expect(
-      find.textContaining('This optional plugin runs on your Hermes server'),
+      find.textContaining('Add interactive cards, email drafts and live voice'),
       findsOneWidget,
     );
     final link = find.byTooltip('Open Wing plugin on GitHub');

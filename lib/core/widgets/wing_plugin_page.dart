@@ -18,11 +18,13 @@ class WingPluginPage extends StatefulWidget {
     required this.profiles,
     required this.openProfiles,
     required this.askForCards,
+    required this.askForAllCards,
   });
   final WingPluginSession session;
   final bool profiles;
   final VoidCallback openProfiles;
   final ValueChanged<HermesProfile>? askForCards;
+  final VoidCallback? askForAllCards;
 
   @override
   State<WingPluginPage> createState() => _WingPluginPageState();
@@ -54,8 +56,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
     crossAxisAlignment: CrossAxisAlignment.stretch,
     children: [
       const Text(
-        'This optional plugin runs on your Hermes server to enable extra features in Wing. '
-        'You can install or update it for individual profiles, or for all profiles at once.',
+        'Add interactive cards, email drafts and live voice to your Hermes profiles.',
       ),
       const SizedBox(height: 8),
       Row(
@@ -186,6 +187,49 @@ class _WingPluginPageState extends State<WingPluginPage> {
           child: StudioError(error),
         ),
       const Divider(height: 40),
+      Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Interactive cards',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+                const SizedBox(height: 4),
+                Text(session.cardsSummary),
+              ],
+            ),
+          ),
+          if (session.allCardsRequest != null)
+            StudioButtonPress(
+              child: IconButton.filledTonal(
+                tooltip: 'Ask default to enable cards in missing profiles',
+                onPressed: widget.askForAllCards,
+                icon: const Icon(Icons.chat_bubble_outline),
+              ),
+            ),
+          if (session.profiles.isNotEmpty &&
+              session.cardsUncheckedCount == 0 &&
+              session.cardsGrantedCount == session.profiles.length)
+            Icon(
+              Icons.check_circle_outline,
+              color: Theme.of(context).colorScheme.primary,
+            ),
+        ],
+      ),
+      if (session.cardsUncheckedCount > 0 ||
+          session.allCardsRequest != null) ...[
+        const SizedBox(height: 8),
+        Text(
+          session.cardsDetail,
+          style: Theme.of(context).textTheme.bodySmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ],
+      const SizedBox(height: 20),
       StudioButtonPress(
         child: ListTile(
           contentPadding: EdgeInsets.zero,

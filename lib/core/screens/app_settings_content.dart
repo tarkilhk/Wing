@@ -1,5 +1,5 @@
 import '../services/administration_repository.dart';
-import '../models/hermes_profile.dart';
+import '../models/wing_plugin.dart';
 import '../services/wing_plugin_session.dart';
 import '../widgets/wing_plugin_settings_card.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -42,7 +42,7 @@ class AppSettingsContent extends StatefulWidget {
 
   final AppPreferences preferences;
   final AdministrationRepository? pluginServer;
-  final ValueChanged<WorkspaceScope>? openCardsChat;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final VoicePreferencesSession Function() createVoiceSession;
   final VoidCallback onChanged;
   final Future<void> Function()? enableNotifications;

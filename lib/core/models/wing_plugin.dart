@@ -1,6 +1,9 @@
+import 'dart:convert';
 import 'hermes_profile.dart';
 import 'profile_plugins.dart';
 import 'profile_capabilities.dart';
+
+typedef WingCardsChatRequest = ({WorkspaceScope owner, String prompt});
 
 /// Wing publishes stable, three-component release versions.
 final class WingPluginVersion implements Comparable<WingPluginVersion> {
@@ -73,6 +76,29 @@ final class WingCardsSetup {
         'Keep other profiles and permissions unchanged.';
   }
 
+  static String allProfilesRequest(List<String> profiles) {
+    if (profiles.isEmpty ||
+        profiles.any(
+          (name) => !HermesProfile.isCanonicalName(name) || name == 'current',
+        )) {
+      throw ArgumentError.value(profiles, 'profiles');
+    }
+    return 'Enable Wing interactive cards for these Hermes profiles: ${jsonEncode(profiles)}. '
+        'I authorize installing or updating the official Wing plugin from '
+        '${WingPluginRelease.repository}, enabling wing_answers, and granting '
+        'conversation.cards in those profiles. '
+        'Use the local terminal on this Hermes host. Recheck each named profile first, '
+        'skip deleted profiles and profiles already set up, and preserve their other settings. '
+        'For each profile, install or update Wing to the current official release if needed, '
+        'run hermes --profile PROFILE plugins enable wing in an interactive terminal, '
+        'and approve only conversation.cards. If another capability is requested, stop and report it. '
+        'Run hermes --profile PROFILE tools enable wing_answers --platform cli for each target. '
+        'Verify each grant with hermes --profile PROFILE plugins capabilities wing '
+        'and verify that wing_answers is enabled. '
+        'Report success or failure for each profile and any restart requirement. '
+        'Use only the named profiles. If the local terminal points to another Hermes installation, stop.';
+  }
+
   static final minimum = WingPluginVersion.parse('0.5.0')!;
   final ProfileCapability? tool;
   final bool granted;
@@ -94,22 +120,25 @@ final class WingCardsSetup {
       inventory,
       ProfileCapabilityKind.tools,
     );
+    return WingCardsSetup(
+      tools.where((row) => row.name == toolset).firstOrNull,
+      grantedIn(config),
+    );
+  }
+
+  static bool grantedIn(Map<String, dynamic> config) {
     Object? value = config;
     for (final key in ['plugins', 'entries', 'wing', 'granted_capabilities']) {
       if (value is! Map) {
         throw const FormatException('Invalid Wing plugin settings');
       }
       value = value[key];
-      if (value == null) break;
+      if (value == null) return false;
     }
-    if (value != null &&
-        (value is! List || value.any((item) => item is! String))) {
+    if (value is! List || value.any((item) => item is! String)) {
       throw const FormatException('Invalid Wing plugin grants');
     }
-    return WingCardsSetup(
-      tools.where((row) => row.name == toolset).firstOrNull,
-      value is List && value.contains('conversation.cards'),
-    );
+    return value.contains('conversation.cards');
   }
 }
 
@@ -122,10 +151,12 @@ final class WingPluginProfile {
     this.result,
     this.cards,
     this.cardsError,
+    this.cardsGranted,
   });
   final HermesProfile profile;
   final ProfilePlugin? plugin;
   final WingCardsSetup? cards;
+  final bool? cardsGranted;
   final String? cardsError;
   final bool observed;
   final String? error, result;

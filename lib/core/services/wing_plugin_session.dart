@@ -151,15 +151,19 @@ class WingPluginSession extends ChangeNotifier {
     String? result,
   }) async {
     WingCardsSetup? cards;
+    bool? granted;
     String? cardsError;
-    if (!_disposed && WingCardsSetup.supported(plugin)) {
+    if (!_disposed) {
       final owner = server.profile(profile.name);
       try {
-        final responses = await Future.wait([
-          owner.read('tools/toolsets'),
-          owner.config(),
-        ]);
-        cards = WingCardsSetup.decode(responses.first, responses.last);
+        final config = await owner.config();
+        granted = WingCardsSetup.grantedIn(config);
+        if (!_disposed && WingCardsSetup.supported(plugin)) {
+          cards = WingCardsSetup.decode(
+            await owner.read('tools/toolsets'),
+            config,
+          );
+        }
       } catch (_) {
         cardsError = 'Could not check interactive cards. Refresh to try again.';
       }
@@ -170,7 +174,39 @@ class WingPluginSession extends ChangeNotifier {
       observed: true,
       result: result,
       cards: cards,
+      cardsGranted: granted,
       cardsError: cardsError,
+    );
+  }
+
+  int get cardsGrantedCount =>
+      _profiles.where((row) => row.cardsGranted == true).length;
+  int get cardsUncheckedCount =>
+      _profiles.where((row) => row.cardsGranted == null).length;
+  String get cardsSummary => _profiles.isEmpty
+      ? 'Profile permissions unavailable'
+      : '$cardsGrantedCount of ${_profiles.length} profiles enabled';
+  String get cardsDetail => cardsUncheckedCount > 0
+      ? '$cardsUncheckedCount unchecked. Refresh to check permissions.'
+      : 'Ask default to set up the remaining profiles.';
+  WingCardsChatRequest? get allCardsRequest {
+    if (_disposed ||
+        _busy ||
+        _error != null ||
+        _reviewRelease != null ||
+        !_profiles.any(
+          (row) => row.profile.name == 'default' && row.error == null,
+        )) {
+      return null;
+    }
+    final missing = _profiles
+        .where((row) => row.error == null && row.cardsGranted == false)
+        .map((row) => row.profile.name)
+        .toList();
+    if (missing.isEmpty) return null;
+    return (
+      owner: server.profile('default').scope,
+      prompt: WingCardsSetup.allProfilesRequest(missing),
     );
   }
 

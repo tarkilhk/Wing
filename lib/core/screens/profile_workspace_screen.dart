@@ -301,7 +301,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Future<void> _openCardsPermissionChat(WorkspaceScope owner) {
+  Future<void> _openCardsPermissionChat(WingCardsChatRequest request) {
+    final owner = request.owner;
     final workspace = controller;
     ProfileChat? prepared;
     return _openConversationDestination(
@@ -314,7 +315,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         }
         prepared ??= await workspace.createBrowserChat(
           profileName: owner.profileName,
-          initialDraft: WingCardsSetup.permissionRequest(owner.profileName),
+          initialDraft: request.prompt,
           canDispatch: current,
         );
         return prepared!.key;
