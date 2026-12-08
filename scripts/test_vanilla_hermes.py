@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Run two provider-free Android journeys against a fresh, current stock Hermes.
 
-Requires an unmodified upstream checkout with its web dependencies prepared in
-.venv. This runner owns the backend home, process group and emulator forwarding;
-it never accepts an existing server address or diagnostic credentials.
+Uses an unmodified upstream checkout with its web dependencies prepared in
+.venv. CI can prepare that checkout in disposable storage. The runner owns
+the backend home, process group and emulator forwarding.
 """
 from __future__ import annotations
 
@@ -44,6 +44,14 @@ class PreconditionError(ValueError):
     """A safe, actionable message containing no backend response or secret."""
 
 
+class UpstreamAdvanced(PreconditionError):
+    def __init__(self, checkout, upstream):
+        super().__init__(f'Hermes checkout {checkout} is not current official upstream main '
+                         f'{upstream}; prepare a current checkout')
+        self.checkout = checkout
+        self.upstream = upstream
+
+
 class RunInterrupted(RuntimeError):
     pass
 
@@ -78,7 +86,7 @@ def checkout_revision(source: Path) -> str:
     return git('rev-parse', 'HEAD')
 
 
-def current_upstream_revision() -> str:
+def upstream_git_environment():
     # No saved Git credentials, URL rewrites or caller-supplied remote are used.
     env = {key: value for key, value in os.environ.items() if key in {
         'PATH', 'LANG', 'LC_ALL', 'SSL_CERT_FILE', 'SSL_CERT_DIR',
@@ -87,9 +95,14 @@ def current_upstream_revision() -> str:
     }}
     env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull,
                GIT_TERMINAL_PROMPT='0')
+    return env
+
+
+def current_upstream_revision() -> str:
     result = subprocess.check_output(
         ['git', '-c', 'credential.helper=', 'ls-remote', UPSTREAM, 'refs/heads/main'],
-        text=True, stderr=subprocess.PIPE, timeout=60, env=env, cwd=tempfile.gettempdir(),
+        text=True, stderr=subprocess.PIPE, timeout=60, env=upstream_git_environment(),
+        cwd=tempfile.gettempdir(),
     ).strip().split()
     if len(result) != 2 or result[1] != 'refs/heads/main' or not re.fullmatch(r'[0-9a-f]{40}', result[0]):
         raise PreconditionError('Could not establish the current official upstream main revision')
@@ -100,8 +113,7 @@ def validate_source(source: Path) -> str:
     revision = checkout_revision(source)
     upstream = current_upstream_revision()
     if revision != upstream:
-        raise PreconditionError(f'Hermes checkout {revision} is not current official upstream main '
-                                f'{upstream}; prepare a current checkout')
+        raise UpstreamAdvanced(revision, upstream)
     return revision
 
 
@@ -130,6 +142,30 @@ def private_file(path: Path):
     descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
     os.fchmod(descriptor, 0o600)
     return os.fdopen(descriptor, 'w')
+
+
+def prepare_current_source(temporary: Path, log_path: Path) -> Path:
+    source = temporary / 'checkout'
+    env = backend_environment(source, temporary, os.environ)
+    for key in ('HOME', 'HERMES_HOME', 'HERMES_RUNTIME_DIR', 'TMPDIR'):
+        Path(env[key]).mkdir(parents=True, exist_ok=True)
+    commands = (
+        (['git', '-c', 'credential.helper=', 'clone', '--depth', '1', '--branch', 'main',
+          UPSTREAM, str(source)], temporary, upstream_git_environment(), 120),
+        ([sys.executable, '-m', 'pm.build_env', '--source', '.', '--out', '.venv',
+          '--extra', 'web'], source, env, 600),
+    )
+    with private_file(log_path) as log:
+        for command, cwd, environment, timeout in commands:
+            child = subprocess.Popen(command, cwd=cwd, env=environment, stdout=log,
+                                     stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                code = child.wait(timeout=timeout)
+                if code:
+                    raise subprocess.CalledProcessError(code, command)
+            finally:
+                stop_process_group(child)
+    return source
 
 
 class _NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -282,6 +318,8 @@ def run(source: Path, output: Path, device: str | None = None) -> dict:
         receipt.update(passed=False, error_type=type(error).__name__, failed_stage=stage,
                        error=str(error) if isinstance(error, PreconditionError) else
                        'Vanilla Hermes acceptance failed; inspect the private logs and prerequisites')
+        if isinstance(error, UpstreamAdvanced):
+            receipt.update(prepared_hermes_revision=error.checkout, upstream_revision=error.upstream)
     finally:
         android.OUTPUT = previous_output
         if 'backend' in receipt:
@@ -296,14 +334,62 @@ def run(source: Path, output: Path, device: str | None = None) -> dict:
     return receipt
 
 
+def run_current_in_ci(output: Path) -> dict:
+    output = output.resolve()
+    output.mkdir(parents=True, exist_ok=True, mode=0o700)
+    batch = Path(tempfile.mkdtemp(prefix='stock-attempts-', dir=output))
+    before = fingerprint()
+    attempts = []
+    for number in (1, 2):
+        attempt_output = batch / f'attempt-{number}'
+        attempt_output.mkdir(mode=0o700)
+        with tempfile.TemporaryDirectory(prefix='wing-stock-source-') as directory:
+            try:
+                source = prepare_current_source(Path(directory), attempt_output / 'prepare.log')
+                if fingerprint() != before:
+                    raise PreconditionError('Wing source changed during stock preparation')
+            except (OSError, ValueError, subprocess.SubprocessError) as error:
+                attempt = {'passed': False, 'failed_stage': 'stock preparation', 'source_before': before,
+                           'source_after': fingerprint(), 'error_type': type(error).__name__,
+                           'error': str(error) if isinstance(error, PreconditionError) else
+                           'Stock preparation failed; inspect prepare.log'}
+                with private_file(attempt_output / 'receipt.json') as result:
+                    result.write(json.dumps(attempt, indent=2) + '\n')
+            else:
+                attempt = run(source, attempt_output)
+        attempts.append({'receipt': str((attempt_output / 'receipt.json').relative_to(output)),
+                         'verdict': attempt})
+        after = fingerprint()
+        if {attempt['source_before'], attempt['source_after'], after} != {before}:
+            receipt = {**attempt, 'passed': False, 'source_changed': True}
+            break
+        receipt = attempt
+        if (attempt.get('failed_stage'), attempt.get('error_type')) != (
+                'source validation', UpstreamAdvanced.__name__):
+            break
+        if number == 1:
+            print('Official Hermes main advanced during preparation; preparing one fresh checkout.',
+                  flush=True)
+    receipt = {**receipt, 'source_before': before, 'source_after': after, 'attempts': attempts}
+    with private_file(output / 'receipt.json') as result:
+        result.write(json.dumps(receipt, indent=2) + '\n')
+    return receipt
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--hermes-source', required=True, type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument('--hermes-source', type=Path)
+    source.add_argument('--prepare-current-upstream', action='store_true',
+                        help='In GitHub Actions, prepare official main in disposable storage')
     parser.add_argument('--device', help='Reuse a caller-owned disposable emulator; never a physical device')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vanilla-hermes')
     args = parser.parse_args()
+    if args.prepare_current_upstream and (os.environ.get('GITHUB_ACTIONS') != 'true' or args.device):
+        parser.error('--prepare-current-upstream requires GitHub Actions and its owned emulator')
     with cleanup_signals():
-        result = run(args.hermes_source, args.output, args.device)
+        result = (run_current_in_ci(args.output) if args.prepare_current_upstream else
+                  run(args.hermes_source, args.output, args.device))
     print(json.dumps(result, indent=2))
     return 0 if result['passed'] else 1
 

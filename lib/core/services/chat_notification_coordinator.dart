@@ -11,37 +11,84 @@ import '../models/notification_focus.dart';
 import '../models/notification_input.dart';
 import 'turn_notification_service.dart';
 import 'app_preferences.dart';
+import 'completion_diagnostics.dart';
 
 import 'package:flutter/foundation.dart';
 import '../models/profile_session_key.dart';
-import '../models/gateway_approval.dart';
-import 'connection_manager.dart';
-import 'profile_workspace_controller.dart';
-import 'profile_workspace_registry.dart';
-import 'native_notification_sink.dart';
-import 'notification_delivery_ledger.dart';
-import 'background_monitoring_service.dart';
 
-part 'chat_notification_application.dart';
+import '../models/notification_target.dart';
+import 'notification_diagnostics.dart';
+
+enum _ReadStage {
+  journalRead(NotificationSettlementPhase.journalRead),
+  updateNative(NotificationSettlementPhase.updateNative),
+  journalNative(NotificationSettlementPhase.journalNative);
+
+  const _ReadStage(this.phase);
+  final NotificationSettlementPhase phase;
+}
+
+final class _NoticeRead {
+  _NoticeRead(this.focus);
+
+  final NotificationFocus focus;
+  _ReadStage stage = _ReadStage.journalRead;
+  _ReadStage? failedStage;
+}
+
+final class _NoticeResult {
+  const _NoticeResult(this.focus, this.content);
+
+  final NotificationFocus focus;
+  final ChatNotificationContent content;
+
+  factory _NoticeResult.fromJson(Map<String, dynamic> value) {
+    final focus = NotificationFocus.fromJson(
+      Map<String, dynamic>.from(value['focus']),
+    );
+    if (value['identity'] != focus.identity) {
+      throw const FormatException(
+        'Notification result identity does not match',
+      );
+    }
+    return _NoticeResult(
+      focus,
+      ChatNotificationContent.fromJson(
+        Map<String, dynamic>.from(value['content']),
+      ),
+    );
+  }
+
+  Map<String, Object?> toJson() => {
+    'identity': focus.identity,
+    'focus': focus.toJson(),
+    'content': content.toJson(),
+  };
+}
 
 class _ChatNotice {
   String title;
   String scope;
-  Map<String, dynamic>? result;
+  _NoticeResult? result;
   // Observation, delivery and persistence are separate acknowledgments. A
   // failed first delivery must not become durable through another chat's write.
-  Map<String, dynamic>? renderedResult;
-  Map<String, dynamic>? persistedResult;
+  _NoticeResult? renderedResult;
+  _NoticeResult? persistedResult;
   bool resultAlerts = true;
   List<NotificationInput> inputs = [];
   String? dismissed;
   String? posted;
   String? rendered;
+  ({String? posted, String? dismissed}) persistedSlot = (
+    posted: null,
+    dismissed: null,
+  );
+  _NoticeRead? pendingRead;
   _ChatNotice(this.title, this.scope);
   Map<String, dynamic> toJson() => {
     'title': title,
     'scope': scope,
-    'result': renderedResult,
+    'result': renderedResult?.toJson(),
     'inputs': inputs.map((v) => v.toJson()).toList(),
     'dismissed': dismissed,
     'posted': posted,
@@ -67,13 +114,13 @@ class ChatNotificationCoordinator {
     if (_activityClosed) return;
     final RecentConversationKey key;
     try {
-      final target = Map<String, dynamic>.from(jsonDecode(chat) as Map);
-      key = target.containsKey('room')
-          ? RecentConversationKey.group(
-              GroupNotificationTarget.fromJson(target).key,
-            )
-          : RecentConversationKey.chat(ProfileSessionKey.fromJson(target));
-    } on FormatException {
+      key = switch (NotificationTarget.parse(chat)) {
+        ChatNotificationTarget(:final key) => RecentConversationKey.chat(key),
+        NotificationRoomTarget(:final room) => RecentConversationKey.group(
+          room.key,
+        ),
+      };
+    } on Object {
       return;
     }
     _activity.value = ChatNoticeActivity(
@@ -91,7 +138,6 @@ class ChatNotificationCoordinator {
   final Map<String, _ChatNotice> _chats = {};
   Future<void> _tail = Future.value();
   _NotificationPolicy? _lastPreferencePolicy;
-  _NotificationApplication? _application;
   ChatNotificationCoordinator(
     this.preferences,
     this.sink, {
@@ -117,7 +163,7 @@ class ChatNotificationCoordinator {
         );
         state.result = data['result'] == null
             ? null
-            : Map<String, dynamic>.from(data['result']);
+            : _NoticeResult.fromJson(Map<String, dynamic>.from(data['result']));
         state.renderedResult = state.result;
         state.persistedResult = state.result;
         state.inputs = (data['inputs'] as List)
@@ -127,6 +173,10 @@ class ChatNotificationCoordinator {
             .toList();
         state.dismissed = data['dismissed'] as String?;
         state.posted = data['posted'] as String?;
+        state.persistedSlot = (
+          posted: state.posted,
+          dismissed: state.dismissed,
+        );
         state.rendered = data['rendered'] as String?;
         _chats[entry.key] = state;
       }
@@ -136,14 +186,45 @@ class ChatNotificationCoordinator {
     }
   }
 
-  Future<void> _write() async {
-    final saved = await preferences.setString(
-      storageKey,
-      jsonEncode(_chats.map((key, value) => MapEntry(key, value.toJson()))),
-    );
-    if (!saved) throw StateError('Notification state was not saved');
+  Future<void> _write({NotificationSettlementPhase? phase}) async {
+    Future<void> save() async {
+      final saved = await preferences.setString(
+        storageKey,
+        jsonEncode(_chats.map((key, value) => MapEntry(key, value.toJson()))),
+      );
+      if (!saved) throw StateError('Notification state was not saved');
+    }
+
+    if (CompletionDiagnostics.enabled) {
+      await measureNotificationSettlementPhases({
+        ?phase,
+        for (final state in _chats.values)
+          if (state.pendingRead?.stage
+              case _ReadStage.journalRead || _ReadStage.journalNative)
+            state.pendingRead!.stage.phase,
+      }, save);
+    } else {
+      await save();
+    }
     for (final state in _chats.values) {
       state.persistedResult = state.renderedResult;
+      state.persistedSlot = (posted: state.posted, dismissed: state.dismissed);
+      final read = state.pendingRead;
+      switch (read?.stage) {
+        case _ReadStage.journalRead:
+          read!.stage = _ReadStage.updateNative;
+        case _ReadStage.journalNative:
+          state.pendingRead = null;
+          if (read!.failedStage case final failedStage?) {
+            recordNotificationSettlement(
+              failedStage.phase,
+              NotificationSettlementOutcome.recovered,
+            );
+          }
+        case _ReadStage.updateNative:
+        case null:
+          break;
+      }
     }
   }
 
@@ -176,67 +257,8 @@ class ChatNotificationCoordinator {
     return next;
   }
 
-  NotificationFocus? resultFor(String chat) {
-    final value = _chats[chat]?.result;
-    return value == null
-        ? null
-        : NotificationFocus.fromJson(Map<String, dynamic>.from(value['focus']));
-  }
+  NotificationFocus? resultFor(String chat) => _chats[chat]?.result?.focus;
 
-  /// Application activation is mandatory before application commands. The
-  /// independent journal interface remains usable by its direct consumers.
-  void bindApplication({
-    required ConnectionManager manager,
-    required ProfileWorkspaceRegistry registry,
-    required NativeNotificationSink native,
-    required NotificationDeliveryLedger deliveries,
-    required Future<void> ready,
-    required BackgroundMonitoringService monitoring,
-    required Future<void> Function(NotificationChatRoute) showChat,
-    required Future<void> Function(NotificationGroupRoute) showGroup,
-    required Future<void> Function(NotificationApprovalReviewIntent)
-    reviewApproval,
-    required void Function() deferShare,
-    required void Function() showOpenError,
-    required Future<void> Function() beforeNavigation,
-  }) {
-    if (_application != null) {
-      throw StateError('Notification application already bound');
-    }
-    _application = _NotificationApplication(
-      this,
-      manager: manager,
-      registry: registry,
-      native: native,
-      deliveries: deliveries,
-      ready: ready,
-      monitoring: monitoring,
-      showChat: showChat,
-      showGroup: showGroup,
-      reviewApproval: reviewApproval,
-      deferShare: deferShare,
-      showOpenError: showOpenError,
-      beforeNavigation: beforeNavigation,
-    );
-    _application!.activate();
-  }
-
-  _NotificationApplication get _activeApplication {
-    final value = _application;
-    if (value == null || value.closed) {
-      throw StateError('Notification application is not active');
-    }
-    return value;
-  }
-
-  Future<void> openPayload(String payload) =>
-      _activeApplication.openPayload(payload);
-  Future<void> receiveInteraction(NativeNotificationInteraction value) =>
-      _activeApplication.interaction(value);
-  Future<void> receiveNotice(ProfileNotification value) =>
-      _activeApplication.receive(value);
-  Future<void> receiveInputs(ProfileInputNotification value) =>
-      _activeApplication.receiveInputs(value);
   Future<void> receiveGroupAnswer(GroupAnswerNotification value) => result(
     chat: jsonEncode(value.target.toJson()),
     title: value.title,
@@ -264,29 +286,52 @@ class ChatNotificationCoordinator {
   Future<void> readGroupAnswer(GroupNotificationTarget target, int sequence) =>
       _serialize(() async {
         final chat = jsonEncode(target.toJson());
-        final focus = resultFor(chat);
+        final state = _chats[chat];
+        if (state == null) return;
+        final focus = resultFor(chat) ?? state.pendingRead?.focus;
         final answerSequence = focus == null ? null : int.tryParse(focus.id);
         if (focus?.kind == 'answer' &&
             answerSequence != null &&
             answerSequence <= sequence) {
-          final state = _chats[chat]!;
-          state.result = null;
-          await _render(chat, state, alert: false);
-          await _write();
+          await _readResult(chat, state, focus!.identity);
         }
       });
 
-  Future<void> requestStartupPermission() =>
-      _activeApplication.requestStartupPermission();
-  Future<void> enableNotifications() => _activeApplication.enable();
-  Future<void> applicationResumed() => _activeApplication.resumed();
-  Future<void> syncMonitoring() => _activeApplication.syncMonitoring();
-  void closeApplication() {
-    _activeApplication.close();
-    if (!_activityClosed) {
-      _activityClosed = true;
-      _activity.dispose();
+  Future<void> updateGroupDecision(
+    GroupNotificationTarget target,
+    NotificationFocus focus, {
+    required bool submitting,
+    required bool Function() canPublish,
+    String? error,
+  }) => _serialize(() async {
+    if (!canPublish()) return;
+    final chat = jsonEncode(target.toJson());
+    final state = _chats[chat];
+    if (state == null || !state.inputs.any((input) => input.focus == focus)) {
+      return;
     }
+    state.inputs = [
+      for (final input in state.inputs)
+        if (input.focus != focus)
+          input
+        else
+          NotificationInput(
+            focus: input.focus,
+            content: input.content,
+            choices: input.choices,
+            count: input.count,
+            submitting: submitting,
+            error: error ?? (submitting ? null : input.error),
+          ),
+    ];
+    await _render(chat, state, alert: false);
+    await _write();
+  });
+
+  void dispose() {
+    if (_activityClosed) return;
+    _activityClosed = true;
+    _activity.dispose();
   }
 
   NotificationFocus? focusFor(ProfileSessionKey key) =>
@@ -312,17 +357,14 @@ class ChatNotificationCoordinator {
     final state = _chats.putIfAbsent(chat, () => _ChatNotice(title, scope));
     state.title = title;
     state.scope = scope;
-    final newlyObserved = state.result?['identity'] != focus.identity;
+    if (state.pendingRead?.focus.identity == focus.identity) return;
+    final newlyObserved = state.result?.focus.identity != focus.identity;
     if (!newlyObserved && identical(state.result, state.persistedResult)) {
       return;
     }
     if (newlyObserved) {
       state.resultAlerts = alert;
-      state.result = {
-        'identity': focus.identity,
-        'focus': focus.toJson(),
-        'content': content.toJson(),
-      };
+      state.result = _NoticeResult(focus, content);
     }
     if (newlyObserved &&
         alert &&
@@ -400,19 +442,108 @@ class ChatNotificationCoordinator {
 
   Future<void> read(String chat, String identity) => _serialize(() async {
     final state = _chats[chat];
-    if (state == null || state.result?['identity'] != identity) return;
-    state.result = null;
-    await _render(chat, state, alert: false);
-    await _write();
+    if (state != null) await _readResult(chat, state, identity);
+  });
+
+  Future<void> _readResult(
+    String chat,
+    _ChatNotice state,
+    String identity,
+  ) async {
+    final focus = resultFor(chat);
+    if (focus != null && focus.identity == identity) {
+      state.pendingRead = _NoticeRead(focus);
+      state.result = null;
+      // An answer accepted as read can no longer be restored. The native
+      // slot retains its own posted marker until its cleanup settles.
+      state.renderedResult = null;
+    }
+    final read = state.pendingRead;
+    if (read == null || read.focus.identity != identity) return;
+    await _settleRead(chat, state, read);
+  }
+
+  Future<void> _settleRead(
+    String chat,
+    _ChatNotice state,
+    _NoticeRead read,
+  ) async {
+    try {
+      if (read.stage == _ReadStage.journalRead) {
+        // Suppress the read answer durably before cancellation. The existing
+        // posted marker still lets a restarted process clean up its native slot.
+        await _write();
+      }
+      if (read.stage == _ReadStage.updateNative) {
+        final newerResult = state.result;
+        if (newerResult != null &&
+            identical(newerResult, state.renderedResult)) {
+          read.stage = _ReadStage.journalNative;
+        } else {
+          await _render(
+            chat,
+            state,
+            alert: newerResult != null && state.resultAlerts,
+          );
+        }
+      }
+      await _write();
+    } catch (_) {
+      read.failedStage = read.stage;
+      recordNotificationSettlement(
+        read.stage.phase,
+        NotificationSettlementOutcome.failed,
+      );
+      rethrow;
+    }
+  }
+
+  Future<void> retryReads() => _serialize(() async {
+    for (final entry in _chats.entries) {
+      final read = entry.value.pendingRead;
+      if (read == null) continue;
+      try {
+        await _settleRead(entry.key, entry.value, read);
+      } catch (_) {
+        // Keep this read pending without delaying other conversations.
+      }
+    }
   });
 
   Future<void> dismissed(String chat, String revision) => _serialize(() async {
     final state = _chats[chat];
-    if (state == null || state.posted != revision) return;
-    state.dismissed = revision;
-    state.posted = null;
-    state.rendered = null;
-    await _write();
+    if (state == null) return;
+    final current = state.posted == revision;
+    // The native slot may already display a replacement whose journal write
+    // failed. Confirm that replacement before releasing a receipt for a slot
+    // the durable journal would still restore.
+    final retrying =
+        !current &&
+        (state.persistedSlot.posted == revision ||
+            state.dismissed == revision &&
+                state.persistedSlot.dismissed != revision);
+    if (current) {
+      state.dismissed = revision;
+      state.posted = null;
+      state.rendered = null;
+    } else if (!retrying) {
+      return;
+    }
+    try {
+      await _write(phase: NotificationSettlementPhase.journalDismissal);
+      if (retrying) {
+        recordNotificationSettlement(
+          NotificationSettlementPhase.journalDismissal,
+          NotificationSettlementOutcome.recovered,
+        );
+      }
+    } catch (_) {
+      recordNotificationSettlement(
+        NotificationSettlementPhase.journalDismissal,
+        NotificationSettlementOutcome.failed,
+      );
+      rethrow;
+    }
   });
 
   /// Android removes notifications on force-stop. Persisted render equality is
@@ -481,10 +612,19 @@ class ChatNotificationCoordinator {
     required bool alert,
     bool admitBaseline = false,
   }) async {
-    final acknowledged = await _renderNotice(chat, state, alert: alert);
+    final read = state.pendingRead;
+    if (read?.stage == _ReadStage.journalRead) await _write();
+    final acknowledged = read?.stage == _ReadStage.updateNative
+        ? await measureNotificationSettlementPhases({
+            read!.stage.phase,
+          }, () => _renderNotice(chat, state, alert: alert))
+        : await _renderNotice(chat, state, alert: alert);
     // A quiet baseline intentionally admits history. A quiet redraw that has
     // no existing native slot cannot confirm an earlier failed fresh delivery.
     if (acknowledged || admitBaseline) state.renderedResult = state.result;
+    if (read?.stage == _ReadStage.updateNative) {
+      read!.stage = _ReadStage.journalNative;
+    }
   }
 
   Future<bool> _renderNotice(
@@ -502,11 +642,7 @@ class ChatNotificationCoordinator {
       state.rendered = null;
       return true;
     }
-    final content =
-        first?.content ??
-        ChatNotificationContent.fromJson(
-          Map<String, dynamic>.from(result!['content']),
-        );
+    final content = first?.content ?? result!.content;
     // Known-disabled categories can withdraw without a platform permission read.
     if (!_categoryAllowed(content)) {
       await _withdraw(chat, state);
@@ -520,9 +656,7 @@ class ChatNotificationCoordinator {
       return true;
     }
     if (!permitted) return true;
-    final focus =
-        first?.focus ??
-        NotificationFocus.fromJson(Map<String, dynamic>.from(result!['focus']));
+    final focus = first?.focus ?? result!.focus;
     final revision = first == null
         ? focus.identity
         : jsonEncode(

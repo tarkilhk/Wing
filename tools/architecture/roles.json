@@ -351,6 +351,11 @@
       "feature": "notifications",
       "library": "lib/core/models/notification_input.dart"
     },
+    "lib/core/models/notification_target.dart": {
+      "role": "domain",
+      "feature": "notifications",
+      "library": "lib/core/models/notification_target.dart"
+    },
     "lib/core/models/operational_error.dart": {
       "role": "domain",
       "feature": "health-alerts",
@@ -1304,7 +1309,7 @@
     "lib/core/services/chat_notification_application.dart": {
       "role": "application",
       "feature": "notifications",
-      "library": "lib/core/services/chat_notification_coordinator.dart"
+      "library": "lib/core/services/chat_notification_application.dart"
     },
     "lib/core/services/chat_notification_coordinator.dart": {
       "role": "application",
@@ -1635,6 +1640,11 @@
       "role": "data",
       "feature": "notifications",
       "library": "lib/core/services/notification_delivery_ledger.dart"
+    },
+    "lib/core/services/notification_diagnostics.dart": {
+      "role": "platform",
+      "feature": "notifications",
+      "library": "lib/core/services/notification_diagnostics.dart"
     },
     "lib/core/services/owned_remote_files.dart": {
       "role": "application",

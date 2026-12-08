@@ -239,6 +239,11 @@ in both themes at normal and enlarged text sizes:
 flutter test --no-pub test/recent_conversation_switcher_test.dart --name 'Recents tap enters chat before held resume and history.*coordination'
 ```
 
+`flutter test --no-pub test/canonical_session_protocol_test.dart` covers a
+rejected resume snapshot followed by valid updates, and recovery when a replay
+gap requires a replacement snapshot. Rejected data leaves the last accepted
+conversation authority intact.
+
 Git review uses read-only stock Hermes endpoints. It does not stage, revert,
 commit or push. SSH, Modal and per-session container paths are not treated as
 host paths. An empty response says no changed files were reported, rather than

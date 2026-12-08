@@ -413,7 +413,16 @@ class AdministrationHealth extends ChangeNotifier {
     );
   }
 
-  List<AdministrationHealthFinding> get profileFindings {
+  List<AdministrationHealthFinding> get profileFindings =>
+      _profileFindings(includeDedicatedAlertSources: true);
+
+  /// Connectors and scheduled tasks already have their own incident ledgers.
+  List<AdministrationHealthFinding> get profileAlertFindings =>
+      _profileFindings(includeDedicatedAlertSources: false);
+
+  List<AdministrationHealthFinding> _profileFindings({
+    required bool includeDedicatedAlertSources,
+  }) {
     if (_overview == null) {
       return const [
         AdministrationHealthFinding(
@@ -463,7 +472,12 @@ class AdministrationHealth extends ChangeNotifier {
         destination: 'Access and connectors',
       ),
     );
-    for (final key in ['model', 'access', 'tools', 'connectors']) {
+    for (final key in [
+      'model',
+      'access',
+      'tools',
+      if (includeDedicatedAlertSources) 'connectors',
+    ]) {
       final observation = _overview!.observations[key];
       final data = observation?.data;
       final title = switch (key) {
@@ -508,7 +522,9 @@ class AdministrationHealth extends ChangeNotifier {
         ),
       );
     }
-    if (_taskFinding(_profileState) case final task?) findings.add(task);
+    if (includeDedicatedAlertSources) {
+      if (_taskFinding(_profileState) case final task?) findings.add(task);
+    }
     if (_profileChecks case final checks?) {
       findings.add(
         _finding(

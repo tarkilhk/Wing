@@ -246,10 +246,10 @@ void main() {
       } catch (error) {
         failure = error;
       }
-      expect(sink.cancelled, [original.id]);
+      expect(sink.cancelled, isEmpty);
       expect(sink.shown, hasLength(1));
       expect(notices.resultFor(chat), isNull);
-      expect(notices.hasNotice(chat), isFalse);
+      expect(notices.hasNotice(chat), isTrue);
       expect(platform.failedWrites, 1);
       expect(await platform.journal(), oldJournal);
       expect(failure, isA<StateError>());

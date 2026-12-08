@@ -1349,11 +1349,18 @@ void main() {
           await overview.refresh(keys: {'connectors'}, testConnectors: true);
           await tester.pumpAndSettle();
           expect(
-            fixture.coordinator.attentionGroups.single.lead.connectorNames,
-            ['team calendar'],
+            fixture
+                .coordinator
+                .attentionGroups
+                .single
+                .lead
+                .connectorFinding
+                ?.target
+                .name,
+            'team calendar',
           );
           final history = fixture.coordinator.resolvedConnectorTests.single;
-          expect(history.connectorNames, ['aspire']);
+          expect(history.connectorFinding?.target.name, 'aspire');
           expect(history.resolvedAt!.isAfter(history.observedAt), isTrue);
           final saved = store
               .read(admin.server.connectionIdentity)
@@ -1455,14 +1462,17 @@ void main() {
           await overview.refresh(keys: {'connectors'}, testConnectors: true);
           final captured = fixture.coordinator.alerts.single;
           expect(fixture.coordinator.ownerFor(captured), fixture.owner);
-          expect(captured.destination, 'MCP connectors');
-          expect(captured.connectorNames, names);
+          expect(captured.connectorFinding, isA<ConnectorTestFinding>());
+          expect(captured.connectorFinding?.target.name, names.single);
           final other = AdministrationOverview(
             admin.server.profile('personal'),
           );
           fixture.owner.healthSession().health.selectProfile(other);
           expect(fixture.coordinator.alerts.single.lastKnown, isTrue);
-          expect(fixture.coordinator.alerts.single.connectorNames, names);
+          expect(
+            fixture.coordinator.alerts.single.connectorFinding?.target.name,
+            names.single,
+          );
           admin.requests.clear();
           final navigatorKey = GlobalKey<NavigatorState>();
           final draft = TextEditingController(
@@ -1565,8 +1575,14 @@ void main() {
           expect(find.text('Connected'), findsOneWidget);
           expect(fixture.coordinator.alerts, isEmpty);
           expect(
-            fixture.coordinator.resolvedConnectorTests.single.connectorNames,
-            names,
+            fixture
+                .coordinator
+                .resolvedConnectorTests
+                .single
+                .connectorFinding
+                ?.target
+                .name,
+            names.single,
           );
           await tester.pageBack();
           await tester.pumpAndSettle();
@@ -1584,7 +1600,7 @@ void main() {
           await tester.tap(find.text(headline));
           await tester.pumpAndSettle();
           expect(opened, hasLength(2));
-          expect(opened.last.connectorNames, names);
+          expect(opened.last.connectorFinding?.target.name, names.single);
           expect(find.byType(Dialog), findsNothing);
           expect(
             find.byKey(const ValueKey('health-alert-notice-card')),

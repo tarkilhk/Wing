@@ -1,6 +1,7 @@
 import 'package:uuid/uuid.dart';
 
 import '../models/canonical_session.dart';
+import 'connection_diagnostics.dart';
 import 'ws_client.dart';
 
 /// One profile's canonical session authority observations. The owning gateway
@@ -53,12 +54,25 @@ final class CanonicalSessionProtocol {
             generation < previous.generation)) {
       return false;
     }
-    if (previous != null && previous.replayEpoch != replay) {
-      _retiredReplayEpochs
-          .putIfAbsent(id, () => <String>{})
-          .add(previous.replayEpoch);
+    final replacingEpoch = previous != null && previous.replayEpoch != replay;
+    final resolvingGap = _needsSnapshot.contains(id);
+    final List<CanonicalAdmission> pending;
+    try {
+      pending = _pending(id, value['pending']);
+    } on FormatException {
+      if (replacingEpoch || resolvingGap) {
+        logConnectionDiagnostic(
+          'gateway.replay_snapshot',
+          details: {
+            'outcome': 'invalid_pending',
+            'replacing_epoch': replacingEpoch,
+            'resolving_gap': resolvingGap,
+          },
+        );
+      }
+      rethrow;
     }
-    _sessions[id] = CanonicalSessionObservation(
+    final observation = CanonicalSessionObservation(
       sessionId: id,
       revision: previous?.replayEpoch == replay
           ? _forward(previous!.revision, revision)
@@ -70,11 +84,23 @@ final class CanonicalSessionProtocol {
       replayEpoch: replay,
       sequence: sequence,
       subscriptionId: subscription,
-      pending: _pending(id, value['pending']),
-      readOnlyReason: _sessions[id]?.readOnlyReason,
+      pending: pending,
+      readOnlyReason: previous?.readOnlyReason,
     );
+    if (replacingEpoch) {
+      _retiredReplayEpochs
+          .putIfAbsent(id, () => <String>{})
+          .add(previous.replayEpoch);
+    }
+    _sessions[id] = observation;
     _needsSnapshot.remove(id);
     _expectedReplayEpoch.remove(id);
+    if (resolvingGap) {
+      logConnectionDiagnostic(
+        'gateway.replay_snapshot',
+        details: {'outcome': 'recovered', 'replacing_epoch': replacingEpoch},
+      );
+    }
     return true;
   }
 

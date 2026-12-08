@@ -1,6 +1,9 @@
+import 'dart:convert';
+
 import 'package:wing/core/models/canonical_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/canonical_session_protocol.dart';
+import 'package:wing/core/services/connection_diagnostics.dart';
 import 'package:wing/core/services/ws_client.dart';
 
 Map<String, dynamic> snapshot({
@@ -85,6 +88,97 @@ void main() {
     );
     expect(owner.needsSnapshot('chat'), isFalse);
     expect(owner.snapshot(snapshot(sequence: 12)), isFalse);
+  });
+
+  test('a rejected replacement leaves accepted replay authority usable', () {
+    final owner = CanonicalSessionProtocol()..snapshot(snapshot());
+    final accepted = owner.session('chat');
+
+    expect(
+      () => owner.snapshot(
+        snapshot(
+          epoch: 'replacement',
+          sequence: 1,
+          pending: [pending('foreign', session: 'other')],
+        ),
+      ),
+      throwsFormatException,
+    );
+
+    expect(owner.session('chat'), same(accepted));
+    expect(owner.needsSnapshot('chat'), isFalse);
+    expect(
+      owner.event(
+        StreamEvent(
+          type: 'session.info',
+          sessionId: 'chat',
+          data: {},
+          envelope: {'replay_epoch': 'epoch', 'seq': 11},
+        ),
+      ),
+      isTrue,
+    );
+    expect(owner.snapshot(snapshot(sequence: 12)), isTrue);
+    expect(owner.session('chat')!.sequence, 12);
+  });
+
+  test('replay gap diagnostics record outcomes without conversation data', () {
+    final savedSink = connectionDiagnosticSink;
+    final records = <Map<String, dynamic>>[];
+    connectionDiagnosticSink = (record) =>
+        records.add(jsonDecode(record) as Map<String, dynamic>);
+    addTearDown(() => connectionDiagnosticSink = savedSink);
+    const chat = 'private-chat';
+    const epoch = 'private-replacement-epoch';
+    final owner = CanonicalSessionProtocol()..snapshot(snapshot(id: chat));
+    owner.event(
+      StreamEvent(
+        type: 'session.info',
+        sessionId: chat,
+        data: {},
+        envelope: {'replay_epoch': epoch, 'seq': 1},
+      ),
+    );
+
+    expect(
+      () => owner.snapshot(
+        snapshot(
+          id: chat,
+          epoch: epoch,
+          sequence: 1,
+          pending: [pending('private-input', session: 'different-chat')],
+        ),
+      ),
+      throwsFormatException,
+    );
+    expect(owner.needsSnapshot(chat), isTrue);
+    expect(
+      owner.snapshot(snapshot(id: chat, epoch: epoch, sequence: 1)),
+      isTrue,
+    );
+    expect(owner.needsSnapshot(chat), isFalse);
+
+    expect(records.map((record) => record['outcome']), [
+      'invalid_pending',
+      'recovered',
+    ]);
+    for (final record in records) {
+      expect(record['event'], 'gateway.replay_snapshot');
+      expect(record['replacing_epoch'], isTrue);
+      expect(
+        record.keys,
+        everyElement(
+          isIn({
+            'time',
+            'event',
+            'outcome',
+            'replacing_epoch',
+            'resolving_gap',
+          }),
+        ),
+      );
+      expect(jsonEncode(record), isNot(contains('private-')));
+    }
   });
 
   test(

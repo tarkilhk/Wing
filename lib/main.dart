@@ -62,7 +62,9 @@ import 'core/services/microphone_permission.dart';
 import 'core/services/background_monitoring_service.dart';
 import 'core/services/notification_delivery_ledger.dart';
 import 'core/services/native_notification_sink.dart';
+import 'core/services/chat_notification_application.dart';
 import 'core/services/chat_notification_coordinator.dart';
+import 'core/services/notification_diagnostics.dart';
 import 'core/theme/wing_theme.dart';
 import 'core/theme/profile_workspace_theme.dart';
 import 'core/widgets/app_drawer.dart';
@@ -192,6 +194,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
   );
   late final NativeNotificationSink _profileNotifications;
   late final ChatNotificationCoordinator _chatNotices;
+  late final ChatNotificationApplication _notificationApplication;
   late final Future<void> _notificationsReady;
   late final BackgroundMonitoringService _backgroundMonitoring;
   bool _startupPermissionsComplete = false;
@@ -230,10 +233,10 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
   }
 
   Future<void> enableProfileNotifications() =>
-      _chatNotices.enableNotifications();
+      _notificationApplication.enable();
 
   Future<void> openProfileNotification(String payload) =>
-      _chatNotices.openPayload(payload);
+      _notificationApplication.openPayload(payload);
 
   void _deferPendingShareForNotification() {
     final pendingShareId = widget.shareIntents?.pendingShare.value?.id;
@@ -263,7 +266,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     initialInvestigation: initialInvestigation,
     enableNotifications: enableProfileNotifications,
     backgroundMonitoringState: _backgroundMonitoring.state,
-    retryBackgroundMonitoring: _chatNotices.syncMonitoring,
+    retryBackgroundMonitoring: _notificationApplication.syncMonitoring,
     openMonitoringBatterySettings: _backgroundMonitoring.openBatterySettings,
     onConnections: openConnections,
     configurationActions: (context, onRestored) =>
@@ -413,7 +416,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     _appPreferences = widget.appPreferences;
     _profileNotifications = NativeNotificationSink(
-      onInteraction: (value) => _chatNotices.receiveInteraction(value),
+      onInteraction: (value) => _notificationApplication.interaction(value),
     );
     _chatNotices = ChatNotificationCoordinator(
       widget.connManager.prefs,
@@ -428,17 +431,21 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     );
     _notificationsReady =
         widget.startupExternalNavigationReady ??
-        _profileNotifications.initialize().catchError((Object _) {});
+        measureNotificationPhase(
+          NotificationOperation.startup,
+          NotificationPhase.nativeInitialization,
+          _profileNotifications.initialize,
+        ).catchError((Object _) {});
     unawaited(
       WidgetsBinding.instance.endOfFrame.then((_) async {
         if (!mounted) return;
-        await _chatNotices.requestStartupPermission();
+        await _notificationApplication.requestStartupPermission();
         if (!mounted) return;
         await requestStartupMicrophonePermission(widget.connManager.prefs);
         if (!mounted) return;
         _startupPermissionsComplete = true;
         await _requestStartupBatteryExemption();
-        if (mounted) await _chatNotices.syncMonitoring();
+        if (mounted) await _notificationApplication.syncMonitoring();
       }),
     );
     _profileControllers =
@@ -453,15 +460,18 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
             gatewayFactory: widget.gatewayFactory == null
                 ? null
                 : (scope) => widget.gatewayFactory!(connection, scope),
-            onAttention: _chatNotices.receiveNotice,
+            onAttention: (notice) => _notificationApplication.receive(notice),
             onOperationalError: _observeOperationalError,
-            onNotificationInputs: _chatNotices.receiveInputs,
+            onNotificationInputs: (inputs) =>
+                _notificationApplication.receiveInputs(inputs),
             notificationResultFor: _chatNotices.focusFor,
             notificationInputsFor: _chatNotices.pendingInputsFor,
-            onNotificationRead: _chatNotices.readTarget,
+            onNotificationRead: (key, identity) =>
+                _notificationApplication.readChat(key, identity),
             onGroupAnswer: _chatNotices.receiveGroupAnswer,
             onGroupInputs: _chatNotices.receiveGroupInputs,
-            onGroupAnswerRead: _chatNotices.readGroupAnswer,
+            onGroupAnswerRead: (target, sequence) =>
+                _notificationApplication.readRoom(target, sequence),
           ),
         );
     _healthAlertSettings = HealthAlertSettingsSession(
@@ -477,7 +487,10 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
       WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed,
     );
-    _chatNotices.bindApplication(
+    _notificationApplication = ChatNotificationApplication(
+      notices: _chatNotices,
+      preferences: widget.connManager.prefs,
+      appPreferences: _appPreferences,
       manager: widget.connManager,
       registry: _profileControllers,
       native: _profileNotifications,
@@ -491,6 +504,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
       showOpenError: _showNotificationOpenError,
       beforeNavigation: () => WidgetsBinding.instance.endOfFrame,
     );
+    _notificationApplication.activate();
     _appPreferences.state.addListener(_preferencesChanged);
     _networkAvailability.start(
       _profileControllers.recoverConnections,
@@ -526,7 +540,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     }
     _healthAlerts.setForeground(state == AppLifecycleState.resumed);
     if (state == AppLifecycleState.resumed) {
-      unawaited(_chatNotices.applicationResumed());
+      unawaited(_notificationApplication.resumed());
       if (_startupPermissionsComplete) {
         unawaited(_requestStartupBatteryExemption());
       }
@@ -620,7 +634,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
             onChanged: refreshPreferences,
             enableNotifications: enableProfileNotifications,
             backgroundMonitoringState: _backgroundMonitoring.state,
-            retryBackgroundMonitoring: _chatNotices.syncMonitoring,
+            retryBackgroundMonitoring: _notificationApplication.syncMonitoring,
             openMonitoringBatterySettings:
                 _backgroundMonitoring.openBatterySettings,
           ),
@@ -749,10 +763,10 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
               widget.connManager.getConnections(),
             ),
           );
-          if (mounted) unawaited(_chatNotices.syncMonitoring());
+          if (mounted) unawaited(_notificationApplication.syncMonitoring());
         },
         backgroundMonitoringState: _backgroundMonitoring.state,
-        retryBackgroundMonitoring: _chatNotices.syncMonitoring,
+        retryBackgroundMonitoring: _notificationApplication.syncMonitoring,
         openMonitoringBatterySettings:
             _backgroundMonitoring.openBatterySettings,
         shareIntents: widget.shareIntents,
@@ -768,7 +782,8 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
     _networkAvailability.dispose();
-    _chatNotices.closeApplication();
+    _notificationApplication.close();
+    _chatNotices.dispose();
     _healthAlerts.dispose();
     _healthAlertSettings.dispose();
     _backgroundMonitoring.dispose();

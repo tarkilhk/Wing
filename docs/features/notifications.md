@@ -8,7 +8,10 @@ Feature ID: `notifications`.
 
 - `notifications.route` — Open the exact notification owner. Reply alerts show the beginning of the answer, including answers longer than the screen, after formatted content settles.
 - `notifications.act` — Answer a supported request without duplication, retaining its exact request and turn identity. Review uses the same exact subject and request details as normal, bot and group chats, while keeping the selected approval scope explicit. Folder/site grants open in Wing, show the sandbox lifetime, and reject a decision if the captured target or request changes during recovery. Direct Deny remains available without a reason; open the conversation to include an optional denial reason.
-- `notifications.settle` — Seeing a saved answer clears a newly recorded reply notice even when that viewport already recorded its read receipt. Keep read, dismissed and restored notices consistent.
+- `notifications.settle` — Seeing a saved answer clears its reply notice even
+  when that viewport already recorded its read receipt. A swipe dismisses the
+  exact notice revision. Wing can retry local cleanup without reviving the
+  read or dismissed reply, clearing a newer reply or resolving an approval.
 - `notifications.monitor` — Watch ongoing work in a compact summary of up to
   three chats or discussions, followed by the remaining count. Unnamed sessions
   include a short session ID. A single watched conversation opens directly;
@@ -59,6 +62,13 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   Hidden/background readers,
   failed history and model-only rows cannot acknowledge an unseen answer.
 
+  `flutter test --no-pub test/chat_notification_coordinator_test.dart test/app_notification_routing_test.dart test/chat_notification_preference_refresh_race_test.dart test/plugin_turn_notification_sink_test.dart`
+  holds or fails local journal and Android operations. A read recorded before
+  cancellation survives reconstruction, and retrying an older read leaves a
+  newer alert and any pending approval available. Cold startup processes later
+  swipe receipts and restores unrelated unread notices when one dismissal's
+  write fails. Wing acknowledges that Android receipt after persistence succeeds.
+
   Refused turns retain stopped/attention notification semantics with the
   Message refused title and Try a different query guidance, including a refusal
   received in a reconnect snapshot. An outstanding status target uses a passive
@@ -98,6 +108,20 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   ```sh
   python3 scripts/test_nightly_native.py notification-restore --output build/feature-verification/notifications
   ```
+
+  The driver waits for the resumed fixture after each launch using a read-only
+  readiness endpoint. A startup timeout reports the last stage from that app
+  process and includes only the stage and failure type. The journey checks
+  the same silent Android slot after force-stop, exact read acknowledgement,
+  and absence after a later read or swipe dismissal.
+
+  For phase timings, build the isolated notification QA APK with
+  `--dart-define=WING_PERF_INSTRUMENTATION=true`. On the owned emulator, add
+  `--timings-output build/notification-timings.json` to the
+  `scripts/test_native_notification_restore.py --serial <emulator>` command.
+  After the swipe, the driver waits for its exact receipt in Android's saved
+  queue or Wing's saved journal before force-stop. Relaunch must settle that
+  revision and keep its slot absent.
 
 - **Android `notification-counts`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
 

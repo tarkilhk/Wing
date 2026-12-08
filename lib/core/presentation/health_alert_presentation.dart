@@ -28,62 +28,57 @@ String? healthAlertSilencedLabel(
   return 'Snoozed until ${until.format(context)}';
 }
 
-String healthAlertActionLabel(HealthAlert alert) => switch (alert.destination) {
-  'Connection details' => 'Open connection details',
-  'MCP connectors' =>
-    alert.connectorNames.length == 1
-        ? 'Open connector ${alert.connectorNames.single}'
-        : 'Open MCP connectors',
-  'Access and connectors' => 'Open profile access',
-  'Models and reasoning' => 'Open models and reasoning',
-  'Skills and tools' => 'Open skills and tools',
-  'Scheduled tasks' => 'Open scheduled tasks',
-  _ => 'Open Hermes health',
-};
+String healthAlertActionLabel(HealthAlert alert) {
+  if (alert.connectorFinding case final finding?) {
+    return 'Open connector ${finding.target.name}';
+  }
+  return switch (alert.destination) {
+    'Connection details' => 'Open connection details',
+    'Access and connectors' => 'Open profile access',
+    'Models and reasoning' => 'Open models and reasoning',
+    'Skills and tools' => 'Open skills and tools',
+    'Scheduled tasks' => 'Open scheduled tasks',
+    _ => 'Open Hermes health',
+  };
+}
 
 ({String headline, String? detail, String? nextStep, String timeLabel})
 healthAlertCopy(HealthAlert alert) {
-  final names = alert.connectorNames;
-  if (names.isEmpty) {
-    return (
+  return switch (alert.connectorFinding) {
+    null => (
       headline: alert.title,
       detail: alert.detail,
       nextStep: null,
       timeLabel: alert.lastKnown ? 'Last known' : 'Observed',
-    );
-  }
-  if (alert.title != HealthAlert.connectorRuntimeTitle) {
-    return (
-      headline: '${names.single}’s last connection test failed',
+    ),
+    ConnectorTestFinding(:final target) => (
+      headline: '${target.name}’s last connection test failed',
       detail: null,
       nextStep: 'Open the connector to retest.',
       timeLabel: 'Last tested',
-    );
-  }
-
-  final name = names.single;
-  final problem = alert.connectorRuntimeProblem;
-  final headline = switch ((problem?.needsSignIn, alert.lastKnown)) {
-    (true, false) => '$name needs sign-in',
-    (true, true) => '$name reported a sign-in problem',
-    (false, _) => '$name couldn’t connect',
-    (null, _) => 'Check $name’s connection',
+    ),
+    ConnectorRuntimeFinding(
+      :final target,
+      :final needsSignIn,
+      :final canSignIn,
+    ) =>
+      (
+        headline: switch ((needsSignIn, alert.lastKnown)) {
+          (true, false) => '${target.name} needs sign-in',
+          (true, true) => '${target.name} reported a sign-in problem',
+          (false, _) => '${target.name} couldn’t connect',
+        },
+        detail: null,
+        nextStep: switch ((needsSignIn, canSignIn, alert.lastKnown)) {
+          (true, true, false) => 'Open the connector and choose Sign in.',
+          (true, false, false) =>
+            'Open the connector to review its sign-in options.',
+          (false, _, false) => 'Open the connector to test it.',
+          (_, _, true) => 'Open the connector to check its current status.',
+        },
+        timeLabel: alert.lastKnown ? 'Last reported' : 'Observed',
+      ),
   };
-
-  return (
-    headline: headline,
-    detail: null,
-    nextStep: switch ((problem, alert.lastKnown)) {
-      ((needsSignIn: true, canSignIn: true), false) =>
-        'Open the connector and choose Sign in.',
-      ((needsSignIn: true, canSignIn: false), false) =>
-        'Open the connector to review its sign-in options.',
-      ((needsSignIn: false, canSignIn: _), false) =>
-        'Open the connector to test it.',
-      _ => 'Open the connector to check its current status.',
-    },
-    timeLabel: alert.lastKnown ? 'Last reported' : 'Observed',
-  );
 }
 
 String healthAlertObservedLabel(BuildContext context, HealthAlert alert) {
@@ -95,19 +90,19 @@ String healthAlertObservedLabel(BuildContext context, HealthAlert alert) {
   return '${healthAlertCopy(alert).timeLabel} $date$time';
 }
 
-String healthAlertSecondaryHeadline(HealthAlert alert) {
-  if (alert.title == HealthAlert.connectorTestTitle) {
-    return 'Connection test failed';
-  }
-  if (alert.connectorRuntimeProblem case final runtime?) {
-    return switch ((runtime.needsSignIn, alert.lastKnown)) {
-      (true, true) => 'Sign-in was required',
-      (true, false) => 'Needs sign-in',
-      (false, _) => 'Connector couldn’t connect',
+String healthAlertSecondaryHeadline(HealthAlert alert) =>
+    switch (alert.connectorFinding) {
+      ConnectorTestFinding() => 'Connection test failed',
+      ConnectorRuntimeFinding(:final needsSignIn) => switch ((
+        needsSignIn,
+        alert.lastKnown,
+      )) {
+        (true, true) => 'Sign-in was required',
+        (true, false) => 'Needs sign-in',
+        (false, _) => 'Connector couldn’t connect',
+      },
+      null => healthAlertCopy(alert).headline,
     };
-  }
-  return healthAlertCopy(alert).headline;
-}
 
 String? healthAlertTriggerSummary(HealthAlert alert) {
   final trigger = alert.trigger;

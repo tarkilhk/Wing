@@ -9,6 +9,7 @@ class HealthAlertIncidentStore {
   HealthAlertIncidentStore(this.preferences);
   final SharedPreferences preferences;
   static const _prefix = 'wing-health-alert-incidents:';
+  static const _connectorDestination = 'MCP connectors';
   final _writes = <String, Future<void>>{};
   final _removals = <String, Future<void>>{};
   String _key(String connection) =>
@@ -23,7 +24,7 @@ class HealthAlertIncidentStore {
         .cast<Map>()
         .where(
           (value) =>
-              value['destination'] != 'MCP connectors' ||
+              value['destination'] != _connectorDestination ||
               value['groupId'] is String,
         )
         .map(_decode)
@@ -87,15 +88,22 @@ class HealthAlertIncidentStore {
     'severity': alert.severity.name,
     'observedAt': alert.observedAt.toUtc().toIso8601String(),
     'occurrence': alert.occurrence,
-    'destination': alert.destination,
-    'connectorNames': alert.connectorNames,
+    'destination': alert.connectorFinding == null
+        ? alert.destination
+        : _connectorDestination,
+    'connectorNames': [
+      if (alert.connectorFinding case final finding?) finding.target.name,
+    ],
     'groupId': ?alert.groupId,
-    if (alert.destination == 'MCP connectors')
-      'connectorPlugin': alert.connectorPlugin,
-    if (alert.connectorRuntimeProblem case final problem?)
+    if (alert.connectorFinding case final finding?)
+      'connectorPlugin': finding.target.plugin,
+    if (alert.connectorFinding case ConnectorRuntimeFinding(
+      :final needsSignIn,
+      :final canSignIn,
+    ))
       'connectorRuntimeProblem': {
-        'needsSignIn': problem.needsSignIn,
-        'canSignIn': problem.canSignIn,
+        'needsSignIn': needsSignIn,
+        'canSignIn': canSignIn,
       },
     if (alert.resolvedAt case final at?)
       'resolvedAt': at.toUtc().toIso8601String(),
@@ -114,33 +122,97 @@ class HealthAlertIncidentStore {
 
   HealthAlert _decode(Map value) {
     final trigger = value['trigger'] as Map?;
-    final problem = value['connectorRuntimeProblem'] as Map?;
+    final id = value['id'] as String;
+    final connection = value['connectionIdentity'] as String;
+    final label = value['connectionLabel'] as String;
+    final scope = HealthAlertScope.values.byName(value['scope'] as String);
+    final title = value['title'] as String;
+    final detail = value['detail'] as String;
+    final severity = HealthAlertSeverity.values.byName(
+      value['severity'] as String,
+    );
+    final observedAt = DateTime.parse(value['observedAt'] as String);
+    final occurrence = value['occurrence'] as int;
+    final destination = value['destination'] as String?;
+    final profile = value['profileName'] as String?;
+    final groupId = value['groupId'] as String?;
+    final resolvedAt = value['resolvedAt'] == null
+        ? null
+        : DateTime.parse(value['resolvedAt'] as String);
+    final acknowledged = value['acknowledged'] as bool;
+    final snoozedUntil = value['snoozedUntil'] == null
+        ? null
+        : DateTime.parse(value['snoozedUntil'] as String);
+    if (destination == _connectorDestination) {
+      if (scope != HealthAlertScope.profile ||
+          severity != HealthAlertSeverity.warning ||
+          !value.containsKey('connectorPlugin')) {
+        throw const FormatException('Invalid connector alert target');
+      }
+      final target = switch ((
+        profile,
+        value['connectorNames'],
+        value['connectorPlugin'],
+      )) {
+        (final String profile, [final String name], final String? plugin)
+            when profile.isNotEmpty && name.isNotEmpty =>
+          (
+            connectionIdentity: connection,
+            profileName: profile,
+            name: name,
+            plugin: plugin,
+          ),
+        _ => throw const FormatException('Invalid connector alert target'),
+      };
+      if (groupId != target.groupId) {
+        throw const FormatException('Connector alert group does not match');
+      }
+      final problem = value['connectorRuntimeProblem'];
+      final finding = switch (problem) {
+        {
+          'needsSignIn': final bool needsSignIn,
+          'canSignIn': final bool canSignIn,
+        }
+            when id == target.runtimeId && resolvedAt == null =>
+          ConnectorRuntimeFinding(
+            target,
+            needsSignIn: needsSignIn,
+            canSignIn: canSignIn,
+          ),
+        null when id == target.testId => ConnectorTestFinding(
+          target,
+          resolvedAt: resolvedAt,
+        ),
+        _ => throw const FormatException('Invalid connector alert finding'),
+      };
+      return HealthAlert.connector(
+        finding: finding,
+        connectionLabel: label,
+        title: title,
+        detail: detail,
+        observedAt: observedAt,
+        occurrence: occurrence,
+        acknowledged: acknowledged,
+        snoozedUntil: snoozedUntil,
+        lastKnown: true,
+      );
+    }
+    if (resolvedAt != null) {
+      throw const FormatException('Invalid resolved health alert');
+    }
     return HealthAlert(
-      id: value['id'] as String,
-      connectionIdentity: value['connectionIdentity'] as String,
-      connectionLabel: value['connectionLabel'] as String,
-      scope: HealthAlertScope.values.byName(value['scope'] as String),
-      title: value['title'] as String,
-      detail: value['detail'] as String,
-      severity: HealthAlertSeverity.values.byName(value['severity'] as String),
-      observedAt: DateTime.parse(value['observedAt'] as String),
-      occurrence: value['occurrence'] as int,
-      destination: value['destination'] as String?,
-      connectorNames: List.unmodifiable(
-        List<String>.from(value['connectorNames'] as List),
-      ),
-      groupId: value['groupId'] as String?,
-      connectorPlugin: value['connectorPlugin'] as String?,
-      connectorRuntimeProblem: problem == null
-          ? null
-          : (
-              needsSignIn: problem['needsSignIn'] as bool,
-              canSignIn: problem['canSignIn'] as bool,
-            ),
-      resolvedAt: value['resolvedAt'] == null
-          ? null
-          : DateTime.parse(value['resolvedAt'] as String),
-      profileName: value['profileName'] as String?,
+      id: id,
+      connectionIdentity: connection,
+      connectionLabel: label,
+      scope: scope,
+      title: title,
+      detail: detail,
+      severity: severity,
+      observedAt: observedAt,
+      occurrence: occurrence,
+      destination: destination,
+      groupId: groupId,
+      profileName: profile,
       trigger: trigger == null
           ? null
           : HealthAlertTrigger(
@@ -150,10 +222,8 @@ class HealthAlertIncidentStore {
               alertMinutes: trigger['alertMinutes'] as int,
               criticalPressure: trigger['criticalPressure'] as bool,
             ),
-      acknowledged: value['acknowledged'] as bool,
-      snoozedUntil: value['snoozedUntil'] == null
-          ? null
-          : DateTime.parse(value['snoozedUntil'] as String),
+      acknowledged: acknowledged,
+      snoozedUntil: snoozedUntil,
       lastKnown: true,
     );
   }

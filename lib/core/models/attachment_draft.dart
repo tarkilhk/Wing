@@ -23,7 +23,6 @@ class AttachmentDraft {
   String? imagePath;
   String? attachedSessionId;
   String? error;
-  bool? atlasIntakeAccepted;
 
   AttachmentDraft({
     required this.id,
@@ -39,12 +38,14 @@ class AttachmentDraft {
     this.imagePath,
     this.attachedSessionId,
     this.error,
-    this.atlasIntakeAccepted,
   });
 
   bool get isImage => kind == AttachmentDraftKind.image;
 
   bool get hasGatewayAttachment =>
       status == AttachmentDraftStatus.attached &&
-      (isImage ? imagePath?.isNotEmpty == true : refText?.isNotEmpty == true);
+      (isImage
+          ? imagePath?.isNotEmpty == true &&
+                attachedSessionId?.isNotEmpty == true
+          : refText?.isNotEmpty == true);
 }

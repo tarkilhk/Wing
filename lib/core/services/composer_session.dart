@@ -1533,7 +1533,14 @@ class ComposerSession {
       _submissions[ticket] ??
       (throw StateError('This submission no longer owns its work.'));
 
-  Future<List<String>> upload(
+  Future<
+    ({
+      List<String> fileReferences,
+      List<({String path, String mime})> images,
+      List<UserMessageAttachment> display,
+    })
+  >
+  upload(
     ComposerSubmission ticket, {
     required String runtimeId,
     required Future<AttachmentUploadReceipt> Function(ComposerUpload) upload,
@@ -1571,18 +1578,23 @@ class ComposerSession {
         refs = List.unmodifiable(value);
       },
     );
-    return refs;
-  }
-
-  List<UserMessageAttachment> submittedAttachments(ComposerSubmission ticket) =>
-      List.unmodifiable([
-        for (final file in _submission(ticket).value.attachments)
+    final files = work.value.attachments;
+    return (
+      fileReferences: refs,
+      images: List<({String path, String mime})>.unmodifiable([
+        for (final file in files)
+          if (file.isImage) (path: file.imagePath!, mime: file.mediaType),
+      ]),
+      display: List<UserMessageAttachment>.unmodifiable([
+        for (final file in files)
           UserMessageAttachment(
             name: file.name,
             target: file.isImage ? file.imagePath! : file.refText!,
             isImage: file.isImage,
           ),
-      ]);
+      ]),
+    );
+  }
 
   Future<void> prepareDispatch(
     ComposerSubmission ticket, {

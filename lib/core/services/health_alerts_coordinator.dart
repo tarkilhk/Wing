@@ -71,7 +71,7 @@ class HealthAlertsCoordinator extends ChangeNotifier {
   }
 
   int _findingPriority(HealthAlert alert) =>
-      alert.title == HealthAlert.connectorRuntimeTitle
+      alert.connectorFinding is ConnectorRuntimeFinding
       ? (alert.lastKnown ? 2 : 0)
       : 1;
 

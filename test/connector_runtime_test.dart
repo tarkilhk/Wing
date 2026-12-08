@@ -233,7 +233,7 @@ void main() {
       }
 
       Iterable<HealthAlert> runtimeAlerts() => alerts.coordinator.alerts.where(
-        (alert) => alert.title == 'Connector runtime',
+        (alert) => alert.connectorFinding is ConnectorRuntimeFinding,
       );
       await refreshTogether();
       expect(runtimeAlerts(), isEmpty);
@@ -343,14 +343,14 @@ void main() {
       );
       expect(
         alerts.coordinator.alerts.where(
-          (alert) => alert.title == 'Connector runtime',
+          (alert) => alert.connectorFinding is ConnectorRuntimeFinding,
         ),
         hasLength(1),
       );
       if (hasProbeFailure) {
         expect(
           alerts.coordinator.alerts.where(
-            (alert) => alert.title == 'Connector settings',
+            (alert) => alert.connectorFinding is ConnectorTestFinding,
           ),
           hasLength(1),
         );
@@ -363,7 +363,7 @@ void main() {
       );
       expect(
         alerts.coordinator.alerts
-            .where((alert) => alert.title == 'Connector runtime')
+            .where((alert) => alert.connectorFinding is ConnectorRuntimeFinding)
             .single
             .lastKnown,
         isTrue,
@@ -374,7 +374,7 @@ void main() {
       await fixture.server.connectorInventory.refresh('work');
       expect(
         alerts.coordinator.alerts
-            .where((alert) => alert.title == 'Connector runtime')
+            .where((alert) => alert.connectorFinding is ConnectorRuntimeFinding)
             .single
             .lastKnown,
         isTrue,
@@ -384,7 +384,7 @@ void main() {
       await fixture.server.connectorInventory.refresh('work');
       expect(
         alerts.coordinator.alerts
-            .where((alert) => alert.title == 'Connector runtime')
+            .where((alert) => alert.connectorFinding is ConnectorRuntimeFinding)
             .single
             .lastKnown,
         isFalse,
@@ -393,7 +393,7 @@ void main() {
       await fixture.server.connectorInventory.refresh('work');
       expect(
         alerts.coordinator.alerts
-            .where((alert) => alert.title == 'Connector runtime')
+            .where((alert) => alert.connectorFinding is ConnectorRuntimeFinding)
             .single
             .lastKnown,
         isTrue,
@@ -406,13 +406,13 @@ void main() {
       await fixture.server.connectorInventory.refresh('work');
       expect(
         alerts.coordinator.alerts.where(
-          (alert) => alert.title == 'Connector runtime',
+          (alert) => alert.connectorFinding is ConnectorRuntimeFinding,
         ),
         isEmpty,
       );
       expect(
         alerts.coordinator.alerts.where(
-          (alert) => alert.title == 'Connector settings',
+          (alert) => alert.connectorFinding is ConnectorTestFinding,
         ),
         hasLength(hasProbeFailure ? 1 : 0),
       );

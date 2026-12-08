@@ -829,9 +829,7 @@ void main() {
       ];
       await select(session, 'work');
       expect(
-        fixture.coordinator.alerts.where(
-          (a) => a.destination == 'MCP connectors',
-        ),
+        fixture.coordinator.alerts.where((a) => a.connectorFinding != null),
         hasLength(1),
       );
       fixture.dispose();
@@ -844,9 +842,7 @@ void main() {
       await tester.pump();
       await session.saved;
       expect(
-        fixture.coordinator.alerts.where(
-          (a) => a.destination == 'MCP connectors',
-        ),
+        fixture.coordinator.alerts.where((a) => a.connectorFinding != null),
         isEmpty,
       );
       expect(session.health.profileName, 'default');
@@ -861,9 +857,7 @@ void main() {
         session.select(workspaces['work']!.gateway);
         await tester.pump();
         expect(
-          fixture.coordinator.alerts.where(
-            (a) => a.destination == 'MCP connectors',
-          ),
+          fixture.coordinator.alerts.where((a) => a.connectorFinding != null),
           isEmpty,
         );
         expect(session.overviews['work']!.connectorChecks, isEmpty);

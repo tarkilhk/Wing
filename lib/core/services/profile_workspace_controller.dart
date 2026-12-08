@@ -8449,7 +8449,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       await resource.gateway.requireProfile();
       await _journal();
       final runtime = chat.runtime.runtimeId;
-      final refs = await chat.composer.upload(
+      final uploaded = await chat.composer.upload(
         ticket,
         runtimeId: runtime,
         upload: (file) async {
@@ -8480,16 +8480,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     'Could not attach ${file.name}.',
               );
             }
-            return AttachmentUploadReceipt(
-              imagePath: path,
-              attachedSessionId: runtime,
-            );
+            return ImageAttachmentReceipt(path: path, sessionId: runtime);
           }
           final ref = result['ref_text'];
           if (result['attached'] != true || ref is! String || ref.isEmpty) {
             throw const FormatException('Missing attachment reference');
           }
-          return AttachmentUploadReceipt(refText: ref);
+          return FileAttachmentReceipt(ref);
         },
       );
       _commandOwner(chat);
@@ -8517,17 +8514,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
       // Hermes consumes file.attach receipts as native file directives.
       final promptText = [
-        refs.join('\n'),
+        uploaded.fileReferences.join('\n'),
         preparedText,
       ].where((v) => v.isNotEmpty).join('\n\n');
-      final uploaded = chat.composer.submittedAttachments(ticket);
       final images = <Map<String, dynamic>>[
-        for (var index = 0; index < uploaded.length; index++)
-          if (uploaded[index].isImage)
-            {
-              'path': uploaded[index].target,
-              'mime': ticket.attachments[index].mediaType,
-            },
+        for (final image in uploaded.images)
+          {'path': image.path, 'mime': image.mime},
       ];
       final submittedText = promptText.isEmpty && images.isNotEmpty
           ? 'What do you see in this image?'
@@ -8554,7 +8546,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           inputId: ticket.submissionId,
           text: text,
           displayText: displayText,
-          attachments: chat.composer.submittedAttachments(ticket),
+          attachments: uploaded.display,
         );
         chat.reading.updateStreaming('');
         chat._runtime.acceptTurn();

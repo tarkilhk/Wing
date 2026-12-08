@@ -73,6 +73,17 @@ class NativeExecution(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(order, ['source admission', 'emulator boot', 'emulator retired'])
 
+    def test_stock_prepares_its_own_checkout_only_in_ci(self):
+        with patch.object(self.runner, 'driver') as driver:
+            self.runner.environment['GITHUB_ACTIONS'] = 'false'
+            with self.assertRaisesRegex(ValueError, '--hermes-source'):
+                self.runner.family('stock-hermes')
+            driver.assert_not_called()
+            self.runner.environment['GITHUB_ACTIONS'] = 'true'
+            self.runner.family('stock-hermes')
+            driver.assert_called_once_with('scripts/test_vanilla_hermes.py', '--prepare-current-upstream',
+                                           '--output', self.output / 'stock')
+
     def test_counts_retires_its_work_lease_when_a_native_assertion_fails(self):
         requests = []
         def post(request, **kwargs):

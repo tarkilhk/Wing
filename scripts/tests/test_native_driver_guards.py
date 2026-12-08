@@ -439,6 +439,108 @@ class ColdNotificationPrerequisites(unittest.TestCase):
             ])
 
 
+class RestoreNotificationReadiness(unittest.TestCase):
+    def test_readiness_uses_the_dedicated_probe_and_waits_for_resume(self):
+        from scripts import test_native_notification_restore as restore
+        with patch.object(restore.native, 'state', side_effect=[
+            ConnectionError('socket is still opening'),
+            {'ready': True, 'lifecycle': 'paused'},
+            {'ready': False, 'lifecycle': 'resumed'},
+            {'ready': True, 'lifecycle': 'resumed', 'notices': '{}'},
+            {'ready': True, 'lifecycle': 'resumed'},
+        ]) as state, patch.object(restore.native.time, 'sleep'):
+            self.assertTrue(restore.wait_for_startup(
+                lambda *args: self.fail('A healthy launch needs no failure probe'),
+                'initial launch',
+            ))
+        self.assertEqual([call.args for call in state.call_args_list], [('/ready',)] * 5)
+
+    def test_failed_launch_reports_only_the_current_fixture_stage(self):
+        from scripts import test_native_notification_restore as restore
+        calls = []
+
+        def command(*parts):
+            calls.append(parts)
+            if parts == ('shell', 'pidof', '-s', restore.PACKAGE):
+                return '4321'
+            return '\n'.join([
+                'unrelated Android log',
+                restore.STARTUP_MARKER + '{"stage":"chats","outcome":"entered"}',
+                restore.STARTUP_MARKER +
+                '{"stage":"listen","outcome":"failed","error_type":"SocketException",'
+                '"extra":"sensitive route or payload"}',
+                restore.STARTUP_MARKER + 'truncated',
+            ])
+
+        with patch.object(restore.native, 'until',
+                          side_effect=AssertionError('Resumed readiness timed out')):
+            with self.assertRaises(AssertionError) as raised:
+                restore.wait_for_startup(command, 'initial launch')
+        self.assertEqual(str(raised.exception),
+                         'Resumed readiness timed out '
+                         '(stage=listen, outcome=failed, error_type=SocketException)')
+        self.assertEqual(calls, [
+            ('shell', 'pidof', '-s', restore.PACKAGE),
+            ('logcat', '-d', '--pid=4321', '-s', 'flutter:I'),
+        ])
+
+    def test_failed_readiness_retires_only_its_exemption_and_forward(self):
+        from scripts import test_native_notification_restore as restore
+        for already_exempt in (False, True):
+            calls = []
+
+            def adb(command, **kwargs):
+                parts = command[3:]
+                calls.append(parts)
+                if parts == ['shell', 'getprop', 'ro.kernel.qemu']:
+                    return '1'
+                if parts == ['shell', 'dumpsys', 'deviceidle', 'whitelist']:
+                    return restore.PACKAGE if already_exempt else ''
+                if parts == ['forward', '--no-rebind', 'tcp:0', 'tcp:18766']:
+                    return '43123\n'
+                return ''
+
+            with self.subTest(already_exempt=already_exempt), \
+                 patch.object(sys, 'argv', ['restore', '--serial', 'emulator-5562']), \
+                 patch.object(restore.subprocess, 'check_output', side_effect=adb), \
+                 patch.object(restore, 'wait_for_startup', side_effect=AssertionError('startup failed')):
+                with self.assertRaisesRegex(AssertionError, 'startup failed'):
+                    restore.main()
+            mutations = [call for call in calls if len(call) == 5 and call[:4] ==
+                         ['shell', 'dumpsys', 'deviceidle', 'whitelist']]
+            self.assertEqual(mutations, [] if already_exempt else [
+                ['shell', 'dumpsys', 'deviceidle', 'whitelist', '+' + restore.PACKAGE],
+                ['shell', 'dumpsys', 'deviceidle', 'whitelist', '-' + restore.PACKAGE],
+            ])
+            self.assertEqual([call for call in calls if call[0] == 'forward'], [
+                ['forward', '--no-rebind', 'tcp:0', 'tcp:18766'],
+                ['forward', '--remove', 'tcp:43123'],
+            ])
+
+    def test_only_an_exact_durable_swipe_receipt_admits_force_stop(self):
+        from scripts import test_native_notification_restore as restore
+        chat, revision = 'owner', 'answer:one'
+        with (
+            patch.object(restore, 'persisted_notices', return_value={chat: {'posted': revision}}),
+            patch.object(restore, 'persisted_fixture_json') as pending,
+        ):
+            pending.return_value = [
+                {'dismiss': True, 'chat': 'another', 'revision': revision},
+                {'dismiss': True, 'chat': chat, 'revision': 'answer:older'},
+                {'dismiss': False, 'chat': chat, 'revision': revision},
+            ]
+            self.assertFalse(restore.dismissal_is_durable(None, chat, revision))
+            pending.return_value.append({'dismiss': True, 'chat': chat, 'revision': revision})
+            self.assertTrue(restore.dismissal_is_durable(None, chat, revision))
+        with (
+            patch.object(restore, 'persisted_notices',
+                         return_value={chat: {'posted': None, 'dismissed': revision}}),
+            patch.object(restore, 'persisted_fixture_json') as pending,
+        ):
+            self.assertTrue(restore.dismissal_is_durable(None, chat, revision))
+            pending.assert_not_called()
+
+
 class MonitoringCardCardinality(unittest.TestCase):
     package = 'com.tarkilhk.wing.dev'
 

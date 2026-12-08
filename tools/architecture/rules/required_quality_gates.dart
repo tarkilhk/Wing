@@ -320,12 +320,12 @@ List<String> _checkNightly(Directory root) {
     final native = jobs['native'];
     const matrixCommand = 'python3 scripts/test_nightly_native.py --matrix';
     const nativeCommand =
-        r'python3 scripts/test_nightly_native.py "$NIGHTLY_FAMILY" --hermes-source "$RUNNER_TEMP/hermes"';
+        r'python3 scripts/test_nightly_native.py "$NIGHTLY_FAMILY"';
     final strategy = native is Map ? native['strategy'] : null;
     final matrix = strategy is Map ? strategy['matrix'] : null;
     final outputs = catalog is Map ? catalog['outputs'] : null;
     final nativeSteps = native is Map && native['steps'] is List
-        ? (native['steps'] as List).whereType<Map>()
+        ? (native['steps'] as List).whereType<Map>().toList()
         : <Map>[];
     bool runsForStock(Map step) {
       final condition = step['if']?.toString().replaceAll(RegExp(r'\s+'), '');
@@ -335,22 +335,17 @@ List<String> _checkNightly(Directory root) {
               condition == "\${{matrix.family=='stock-hermes'}}");
     }
 
-    final stockSteps = nativeSteps.toList();
-    final pythonIndex = stockSteps.indexWhere(
+    final pythonIndex = nativeSteps.indexWhere(
       (step) =>
           runsForStock(step) &&
           step['uses'].toString().startsWith('actions/setup-python@') &&
           step['with'] is Map &&
           (step['with'] as Map)['python-version'] == '3.14',
     );
-    final bootstrapIndex = stockSteps.indexWhere(
-      (step) =>
-          runsForStock(step) &&
-          step['run'] is String &&
-          (step['run'] as String).trim().split('\n').last.trim() ==
-              'python3 -m pm.build_env --source . --out .venv --extra web',
+    final executionIndex = nativeSteps.indexWhere(
+      (step) => _runsFinalCommand(step['run'], nativeCommand),
     );
-    if (pythonIndex < 0 || bootstrapIndex <= pythonIndex) {
+    if (pythonIndex < 0 || executionIndex <= pythonIndex) {
       failures.add(
         '$path:native REQUIRED_QUALITY_GATE: Provision supported Python 3.14 before building the current stock Hermes environment through upstream PM.',
       );
