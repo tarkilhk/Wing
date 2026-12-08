@@ -21,7 +21,8 @@ void main() {
     if (!convertedSurface) {
       await binding.convertFlutterSurfaceToImage();
       convertedSurface = true;
-      await tester.pumpAndSettle();
+      // Captures include held reads with intentionally animated progress.
+      await tester.pump();
     }
     final bytes = await binding.takeScreenshot(name);
     final directory = await getExternalStorageDirectory();
