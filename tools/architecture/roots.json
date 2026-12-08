@@ -8793,6 +8793,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/chat_output_extraction.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/models/chat_reading.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -9919,6 +9924,11 @@
     },
     {
       "path": "lib/core/services/chat_reading_session.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/chat_reading_source.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
     },

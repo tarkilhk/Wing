@@ -122,6 +122,8 @@ ProfileWorkspaceController _controller(
               'offset': 0,
               'limit': 50,
               'returned': 0,
+              'has_more': false,
+              'next_cursor': null,
               'order': 'latest',
             },
           };

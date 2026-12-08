@@ -203,20 +203,29 @@ class ProfileBrowserFixture {
       final limit = int.parse(query['limit'] ?? '50');
       if (path.endsWith('/messages')) {
         final id = Uri.decodeComponent(path.split('/')[1]);
-        final rows = historyRows(
-          scope.profileName,
-          id,
-        ).reversed.skip(offset).take(limit).toList().reversed.toList();
-        await historyDelays[(id, offset)]?.future;
+        final all = historyRows(scope.profileName, id);
+        final cursor = query['before_cursor'];
+        final end = cursor == null
+            ? (all.length - offset).clamp(0, all.length)
+            : all.indexWhere((row) => cursor == 'before-${row['id']}');
+        if (end < 0)
+          throw StateError('Invalid fixture history cursor: $cursor');
+        final start = (end - limit).clamp(0, end);
+        final rows = all.sublist(start, end);
+        final pageOffset = all.length - end;
+        await historyDelays[(id, pageOffset)]?.future;
         if (failHistory) throw StateError('History offline');
         return {
           'session_id': historySessionIdOverride ?? id,
+          'profile': scope.profileName,
           'messages': rows,
           'pagination': {
             'offset': offset,
             'limit': limit,
             'returned': rows.length,
             'order': 'latest',
+            'has_more': start > 0,
+            'next_cursor': start > 0 ? 'before-${rows.first['id']}' : null,
           },
         };
       }

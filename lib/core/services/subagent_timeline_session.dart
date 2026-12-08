@@ -10,6 +10,7 @@ import '../models/transcript_position.dart';
 import 'package:flutter/foundation.dart';
 
 import '../models/chat_runtime.dart';
+import '../models/chat_reading.dart';
 import '../models/gateway_insight.dart';
 import '../models/gateway_todo.dart';
 import '../models/hermes_profile.dart';
@@ -17,7 +18,7 @@ import '../models/profile_session_key.dart';
 import '../models/profile_supervision.dart';
 import 'chat_runtime.dart';
 import 'chat_transcript_events.dart';
-import 'profile_gateway.dart';
+import 'profile_gateway.dart' show ScopedRpc;
 import 'transcript_reading.dart';
 
 /// A child-only reading visit. Canonical resume mounts a read-only subscription; it
@@ -330,22 +331,15 @@ final class SubagentTimelineSession extends ChangeNotifier
       }
       _latestShown = !older && !keepsBookmark;
       if (_latestShown) _reading.recordReading(null);
-      _rows = List.unmodifiable(next);
+      final window = SavedHistoryWindow(sessionId: _readingId, rows: next);
+      _rows = window.rows;
       _cursor = cursor;
       _depth = older ? _depth + loaded : loaded;
       _running = running;
       _available = true;
       _unavailable = false;
       _deferred = false;
-      _reading.replaceSavedWindow(
-        ProfileHistoryPage(
-          _readingId,
-          _rows,
-          0,
-          _rows.length,
-          isComplete: cursor == null,
-        ),
-      );
+      _reading.replaceSavedWindow(window);
       _child = child;
       _bindLiveChild(child);
       // Reconcile only a completion that preceded this read. A successor or
@@ -416,7 +410,7 @@ final class SubagentTimelineSession extends ChangeNotifier
     _deferred = false;
     _latestShown = false;
     _reading.replaceSavedWindow(
-      ProfileHistoryPage(_readingId, const [], 0, 0, isComplete: true),
+      SavedHistoryWindow(sessionId: _readingId, rows: const []),
     );
     // Already received live data and its independent watch remain usable.
   }

@@ -105,6 +105,8 @@ class _ProjectHost {
             'offset': offset,
             'limit': limit,
             'returned': rows.length,
+            'has_more': false,
+            'next_cursor': null,
             'order': 'latest',
           },
         };

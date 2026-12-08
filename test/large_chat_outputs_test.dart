@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -5,6 +7,7 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/screens/chat_outputs_screen.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
@@ -14,6 +17,8 @@ import 'helpers/pump_markdown_widget.dart';
 import 'support/profile_history_fixture.dart';
 
 class _LargeChat extends ProfileHistoryFixture {
+  bool appendReply = false;
+
   @override
   List<Map<String, dynamic>> historyRows(String profile, String id) => [
     for (var i = 1; i <= 10000; i++)
@@ -28,6 +33,8 @@ class _LargeChat extends ProfileHistoryFixture {
             ? 'Saved /srv/oldest.pdf'
             : 'Message $i',
       },
+    if (appendReply)
+      {'id': 10001, 'role': 'assistant', 'content': 'New saved reply'},
   ];
 }
 
@@ -111,10 +118,23 @@ void main() {
         of: find.byType(ChatFindSheet),
         matching: find.byType(TextField),
       ),
-      'Saved /srv/earlier.pdf',
+      'Message 9001',
     );
+    host.appendReply = true;
     await tester.tap(find.byTooltip('Search older messages'));
     await tester.pumpAndSettle();
+    final older = host.reads.lastWhere((read) => read.$1.endsWith('/messages'));
+    expect(older.$2['before_cursor'], 'before-9501');
+    expect(older.$2, isNot(contains('offset')));
+    expect(find.widgetWithText(ExpansionTile, 'Message 9001'), findsOneWidget);
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(ChatFindSheet),
+        matching: find.byType(TextField),
+      ),
+      'Saved /srv/earlier.pdf',
+    );
+    await tester.pump();
     expect(
       find.widgetWithText(ExpansionTile, 'Saved /srv/earlier.pdf'),
       findsOneWidget,
@@ -203,9 +223,17 @@ void main() {
       );
       await tester.pumpAndSettle();
       host.reads.clear();
+      final firstPage = host.historyDelays[('chat-0', 0)] = Completer<void>();
       await tester.tap(find.byTooltip('Chat actions'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Chat items'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(ChatOutputsScreen), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.bySemanticsLabel('Loading chat items'), findsWidgets);
+      expect(find.text('latest.pdf'), findsNothing);
+      firstPage.complete();
       await tester.pumpAndSettle();
 
       expect(
@@ -234,7 +262,12 @@ void main() {
       final reads = host.reads
           .where((read) => read.$1.endsWith('/messages'))
           .toList();
-      expect(reads.map((read) => read.$2['offset']), ['0', '500', '500']);
+      expect(reads.map((read) => read.$2['offset']), ['0', null, null]);
+      expect(reads.map((read) => read.$2['before_cursor']), [
+        null,
+        'before-9501',
+        'before-9501',
+      ]);
       expect(
         reads.every(
           (read) =>
@@ -243,7 +276,7 @@ void main() {
         isTrue,
       );
 
-      for (var page = 2; page <= 20; page++) {
+      for (var page = 2; page < 20; page++) {
         await tester.tap(find.byTooltip('Load older items'));
         await tester.pumpAndSettle();
       }

@@ -145,6 +145,8 @@ class AnswerHost {
         'offset': offset,
         'order': query['order'],
         'returned': selected.length,
+        'has_more': false,
+        'next_cursor': null,
       },
       // Model the wire producer independently of Wing's display conversion.
       'messages': [

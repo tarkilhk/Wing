@@ -1,4 +1,49 @@
+import 'dart:collection';
+
 import 'package:flutter/foundation.dart';
+
+import 'user_message_content.dart';
+
+/// An immutable saved transcript window ready for a reading surface.
+@immutable
+final class SavedHistoryWindow {
+  SavedHistoryWindow({
+    required this.sessionId,
+    required Iterable<Map<String, dynamic>> rows,
+    this.offset = 0,
+  }) : rows = List.unmodifiable(rows.map(freezeRow));
+
+  final String sessionId;
+  final List<Map<String, dynamic>> rows;
+  final int offset;
+
+  static Map<String, dynamic> freezeRow(Map<String, dynamic> row) =>
+      row is _SavedHistoryRow ? row : _SavedHistoryRow(row);
+}
+
+final class _SavedHistoryRow extends UnmodifiableMapView<String, dynamic> {
+  _SavedHistoryRow(Map<String, dynamic> row)
+    : super({for (final entry in row.entries) entry.key: _freeze(entry.value)});
+
+  static Object? _freeze(Object? value) => switch (value) {
+    Map value => Map<Object?, Object?>.unmodifiable({
+      for (final entry in value.entries) entry.key: _freeze(entry.value),
+    }),
+    List<UserMessageAttachment> value =>
+      List<UserMessageAttachment>.unmodifiable(value.map(_copyAttachment)),
+    List value => List<Object?>.unmodifiable(value.map(_freeze)),
+    UserMessageAttachment value => _copyAttachment(value),
+    null || String() || num() || bool() => value,
+    _ => throw const FormatException('Unsupported transcript value.'),
+  };
+
+  static UserMessageAttachment _copyAttachment(UserMessageAttachment value) =>
+      UserMessageAttachment(
+        name: value.name,
+        target: value.target,
+        isImage: value.isImage,
+      );
+}
 
 /// One issued search result. Selection accepts the issued instance, not its ID.
 @immutable
@@ -35,9 +80,9 @@ final class ChatReadingObservation {
   final bool retired;
 }
 
+/// Passive focus facts for the existing transcript viewport.
 enum ChatReadingOrigin { find, item }
 
-/// Passive focus facts for the existing transcript viewport.
 @immutable
 final class ChatReadingFocus {
   const ChatReadingFocus({

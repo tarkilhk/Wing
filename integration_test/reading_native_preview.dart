@@ -3,6 +3,7 @@
 library;
 
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 
 import 'dart:convert';
 import 'dart:math';
@@ -273,14 +274,16 @@ const _qaText = 'Hermes native linked output bytes.\n';
 Widget _localOutputsScreen() => ChatOutputsScreen(
   chatTitle: 'Local native QA',
   createSession: () => ChatOutputsSession(
-    loadHistory: (offset) async => ProfileHistoryPage(
-      'local-native-qa',
-      const [
-        {'id': 1, 'role': 'assistant', 'content': 'Saved $_qaMarkdownPath'},
-      ],
-      offset,
-      500,
-      isComplete: true,
+    history: ChatReadingSource(
+      read: (offset, _) async => ProfileHistoryPage(
+        'local-native-qa',
+        const [
+          {'id': 1, 'role': 'assistant', 'content': 'Saved $_qaMarkdownPath'},
+        ],
+        offset,
+        500,
+        isComplete: true,
+      ),
     ),
     readText: (path) async {
       final text = switch (path) {

@@ -1,3 +1,4 @@
+import 'package:wing/core/models/chat_reading.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -9,6 +10,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/chat_reading_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/widgets/chat_find_sheet.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
@@ -181,7 +183,7 @@ void main() {
   testWidgets('returns the source page and row ID for a selected match', (
     tester,
   ) async {
-    ProfileHistoryPage? selectedPage;
+    SavedHistoryWindow? selectedPage;
     int? selectedRow;
     bool? selected;
     await tester.pumpWidget(
@@ -196,13 +198,17 @@ void main() {
                   selectedRow = rowId;
                   return true;
                 },
-                loadHistory: (offset) async => page([
-                  {
-                    'id': 42,
-                    'role': 'assistant',
-                    'content': 'Find this saved answer',
-                  },
-                ], offset: 500),
+                loadHistory: (offset) async => offset == 0
+                    ? page([
+                        {'id': 43, 'role': 'user', 'content': 'Recent note'},
+                      ], limit: 1)
+                    : page([
+                        {
+                          'id': 42,
+                          'role': 'assistant',
+                          'content': 'Find this saved answer',
+                        },
+                      ], offset: offset),
               );
             },
             child: const Text('Open Find'),
@@ -215,6 +221,8 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField), 'saved answer');
     await tester.pump();
+    await tester.tap(find.byTooltip('Search older messages'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Find this saved answer'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('View in chat'));
@@ -222,7 +230,7 @@ void main() {
 
     expect(selected, isTrue);
     expect(selectedRow, 42);
-    expect(selectedPage?.offset, 500);
+    expect(selectedPage?.offset, 1);
     expect(selectedPage?.rows.single['content'], 'Find this saved answer');
   });
 
@@ -625,28 +633,20 @@ Widget _findSheet({
   required Future<ProfileHistoryPage> Function(int) loadHistory,
 }) => ChatFindSheet(
   createSession: () => ChatReadingSession(
-    _FindSource(loadHistory: loadHistory, showPage: (_, _) => true),
+    ChatReadingSource(
+      read: (offset, _) => loadHistory(offset),
+      reveal: (_, _) => true,
+    ),
   ),
 );
 
 Future<bool?> _showFind(
   BuildContext context, {
   required Future<ProfileHistoryPage> Function(int) loadHistory,
-  required bool Function(ProfileHistoryPage, int) show,
+  required bool Function(SavedHistoryWindow, int) show,
 }) => showChatFindSheet(
   context,
-  createSession: () =>
-      ChatReadingSession(_FindSource(loadHistory: loadHistory, showPage: show)),
+  createSession: () => ChatReadingSession(
+    ChatReadingSource(read: (offset, _) => loadHistory(offset), reveal: show),
+  ),
 );
-
-final class _FindSource extends ChangeNotifier implements ChatReadingSource {
-  _FindSource({required this.loadHistory, required this.showPage});
-  final Future<ProfileHistoryPage> Function(int) loadHistory;
-  final bool Function(ProfileHistoryPage, int) showPage;
-  @override
-  bool get current => true;
-  @override
-  Future<ProfileHistoryPage> load(int offset) => loadHistory(offset);
-  @override
-  bool show(ProfileHistoryPage page, int rowId) => showPage(page, rowId);
-}

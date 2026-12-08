@@ -139,6 +139,8 @@ class NotificationCoverageHost {
             'offset': offset,
             'limit': limit,
             'returned': page.length,
+            'has_more': false,
+            'next_cursor': null,
             'order': 'latest',
           },
         };

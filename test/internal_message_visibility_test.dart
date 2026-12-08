@@ -7,6 +7,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/models/reading_snapshot_message.dart';
 import 'package:wing/core/services/chat_reading_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'support/composer_fixture.dart';
 import 'package:wing/core/models/profile_session_key.dart';
@@ -1479,16 +1480,10 @@ void main({Future<void> Function(WidgetTester, String)? captureNotification}) {
 Widget _findSheet({
   required Future<ProfileHistoryPage> Function(int) loadHistory,
 }) => ChatFindSheet(
-  createSession: () => ChatReadingSession(_FindSource(loadHistory)),
+  createSession: () => ChatReadingSession(
+    ChatReadingSource(
+      read: (offset, _) => loadHistory(offset),
+      reveal: (_, _) => true,
+    ),
+  ),
 );
-
-final class _FindSource extends ChangeNotifier implements ChatReadingSource {
-  _FindSource(this.loadHistory);
-  final Future<ProfileHistoryPage> Function(int) loadHistory;
-  @override
-  bool get current => true;
-  @override
-  Future<ProfileHistoryPage> load(int offset) => loadHistory(offset);
-  @override
-  bool show(ProfileHistoryPage page, int rowId) => true;
-}

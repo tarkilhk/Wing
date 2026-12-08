@@ -4,10 +4,9 @@ import 'dart:typed_data';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_output.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/remote_files_client.dart';
-
-import 'chat_outputs_screen_test.dart' show ItemTestReading, itemTestSession;
 
 void main() {
   test(
@@ -15,9 +14,9 @@ void main() {
     () async {
       var latestId = 14;
       final shown = <(int, int, String)>[];
-      final owner = itemTestSession(
-        history: ItemTestReading(
-          read: (offset) async => switch (offset) {
+      final owner = ChatOutputsSession(
+        history: ChatReadingSource(
+          read: (offset, _) async => switch (offset) {
             0 => ProfileHistoryPage(
               'chat',
               [
@@ -87,7 +86,9 @@ void main() {
         bytes: Uint8List(maxFilePreviewBytes + 1),
       );
       final owner = ChatOutputsSession(
-        loadHistory: (_) async => throw UnimplementedError(),
+        history: ChatReadingSource(
+          read: (_, _) async => throw UnimplementedError(),
+        ),
         download: (_) async => file,
         readText: (_) async => throw UnimplementedError(),
       );
@@ -108,18 +109,20 @@ void main() {
     List<RemoteFileDownload> deliveries,
   ) {
     final owner = ChatOutputsSession(
-      loadHistory: (offset) async => ProfileHistoryPage(
-        'chat',
-        [
-          {
-            'role': 'tool',
-            'name': 'generate_image',
-            'content': {'artifact_image': target},
-          },
-        ],
-        offset,
-        500,
-        isComplete: true,
+      history: ChatReadingSource(
+        read: (offset, _) async => ProfileHistoryPage(
+          'chat',
+          [
+            {
+              'role': 'tool',
+              'name': 'generate_image',
+              'content': {'artifact_image': target},
+            },
+          ],
+          offset,
+          500,
+          isComplete: true,
+        ),
       ),
       download: (_) async => throw StateError('must not download'),
       readText: (_) async => throw StateError('must not read text'),
@@ -206,10 +209,12 @@ void main() {
     () async {
       var reads = 0;
       final owner = ChatOutputsSession(
-        loadHistory: (_) async {
-          reads++;
-          throw StateError('must not read');
-        },
+        history: ChatReadingSource(
+          read: (_, _) async {
+            reads++;
+            throw StateError('must not read');
+          },
+        ),
         download: (_) async => throw StateError('must not download'),
         readText: (_) async => throw StateError('must not read text'),
       );

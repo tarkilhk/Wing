@@ -2,6 +2,7 @@
 library;
 
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 
 import 'package:wing/core/models/transcript_message.dart';
 import 'dart:convert';
@@ -88,8 +89,10 @@ class _PreviewState extends State<_Preview> {
             chatTitle: 'Deliverable QA',
             initialOutput: output,
             createSession: () => ChatOutputsSession(
-              loadHistory: (_) async =>
-                  throw StateError('Direct preview must not load Outputs'),
+              history: ChatReadingSource(
+                read: (_, _) async =>
+                    throw StateError('Direct preview must not load Outputs'),
+              ),
               download: (_) async => RemoteFileDownload(
                 filename: _name,
                 bytes: utf8.encode(_source),

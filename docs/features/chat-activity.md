@@ -48,6 +48,9 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 - **Child transcript and resources:** `flutter test --no-pub test/subagent_timeline_session_test.dart test/profile_subagent_panel_test.dart test/chat_inline_image_test.dart test/remote_files_client_test.dart test/resource_preview_owner_test.dart` checks bounded latest-window reconstruction, server order, compaction/message identity collisions, reset/failure retention, reading bookmarks and independent live replay. The production child sheet holds opening/refresh/retry in both themes at ordinary and 320 dp/200% text. Resource checks cover no available child, a changed child with the same file path, nested reads, and departure during image/share/save/skill work. Requests retain the returned child's profile/session and exact path. These are host fixtures; native export behavior has the [output viewer recipes](outputs-and-viewers.md).
 
+  The child commits an immutable saved window only after every page in the
+  requested depth has passed its cursor and child-identity checks.
+
   The focused Android child/parent journey keeps the parent's draft and stream while opening held child/nested reads, refreshing rewritten history and viewing the child's file:
 
   ```sh

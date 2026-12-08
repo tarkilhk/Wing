@@ -121,6 +121,8 @@ class _ActivityHost {
               'offset': 0,
               'limit': int.parse(query['limit'] ?? '50'),
               'returned': includeHistory ? 1 : 0,
+              'has_more': false,
+              'next_cursor': null,
               'order': 'latest',
             },
           },

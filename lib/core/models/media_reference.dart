@@ -24,3 +24,39 @@ String mediaReferenceTarget(String value) {
   }
   return target.replaceFirst(RegExp(r'''[`"'*_]{1,3}$'''), '');
 }
+
+final _imageExtension = RegExp(
+  r'\.(?:png|jpe?g|gif|webp|svg|bmp)(?:\?.*)?$',
+  caseSensitive: false,
+);
+
+bool isMediaImagePath(String path) => _imageExtension.hasMatch(path);
+
+String normalizeMediaPath(String value) {
+  final normalized = value.trim().replaceFirst(RegExp(r'[),.;]+$'), '');
+  if (!normalized.toLowerCase().startsWith('file:')) return normalized;
+  final uri = Uri.tryParse(normalized);
+  if (uri == null || uri.scheme.toLowerCase() != 'file') return normalized;
+  var path = uri.path;
+  try {
+    path = Uri.decodeComponent(path);
+  } on ArgumentError {
+    // Keep the gateway path literal when its percent encoding is malformed.
+  }
+  if (uri.host.isNotEmpty) path = '//${uri.host}$path';
+  if (RegExp(r'^/[A-Za-z]:/').hasMatch(path)) path = path.substring(1);
+  return path;
+}
+
+bool isMediaFilePath(String value) => RegExp(
+  r'^(?:file:|/|[~.][\\/]|\.\.[\\/]|[a-z]:[\\/]|\\\\)',
+  caseSensitive: false,
+).hasMatch(value);
+
+bool isMediaWebUrl(String value) =>
+    value.startsWith('http://') || value.startsWith('https://');
+
+bool hasUnsupportedMediaScheme(String value) {
+  if (RegExp(r'^[A-Za-z]:[\\/]').hasMatch(value)) return false;
+  return RegExp(r'^[A-Za-z][A-Za-z0-9+.-]*:').hasMatch(value);
+}

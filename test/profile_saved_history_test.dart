@@ -1,17 +1,209 @@
 import 'package:wing/core/models/transcript_reading.dart';
 import 'dart:async';
+import 'package:flutter/foundation.dart';
 import 'package:wing/core/models/chat_reading.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
+import 'package:wing/core/services/completion_diagnostics.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'support/profile_history_fixture.dart';
 
 void main() {
+  group('Saved-history source', () {
+    Map<String, dynamic> row(int id) => {
+      'id': id,
+      'role': 'user',
+      'content': 'Message $id',
+    };
+
+    test('freezes issued rows and reveals the same immutable window', () async {
+      final text = <String, dynamic>{'type': 'text', 'text': 'First message'};
+      final content = [text];
+      final transportRow = {...row(1), 'content': content};
+      final transportRows = [transportRow];
+      SavedHistoryWindow? revealed;
+      int? revealedRow;
+      final source = ChatReadingSource(
+        read: (offset, _) async =>
+            ProfileHistoryPage('chat', transportRows, offset, 1),
+        reveal: (window, rowId) {
+          revealed = window;
+          revealedRow = rowId;
+          return true;
+        },
+      );
+      final page = await source.load();
+      final position = page.positionFor(1)!;
+
+      text['text'] = 'Changed in transport';
+      content.add({'type': 'text', 'text': 'Late text'});
+      transportRow['id'] = 2;
+      transportRows.clear();
+
+      expect(page.rows, [
+        {
+          'id': 1,
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'First message'},
+          ],
+        },
+      ]);
+      expect(() => page.rows.clear(), throwsUnsupportedError);
+      expect(() => page.rows.single['id'] = 2, throwsUnsupportedError);
+      final frozen = page.rows.single['content'] as List;
+      expect(() => frozen.clear(), throwsUnsupportedError);
+      expect(
+        () => (frozen.single as Map)['text'] = 'Changed in reader',
+        throwsUnsupportedError,
+      );
+      expect(page.positionFor(2), isNull);
+      expect(source.canShow(position), isTrue);
+      expect(source.show(position), isTrue);
+      expect(revealed?.sessionId, 'chat');
+      expect(revealed?.rows, page.rows);
+      expect(revealedRow, 1);
+    });
+
+    test('retirement revokes positions and discards a late page', () async {
+      final generation = ValueNotifier(0);
+      addTearDown(generation.dispose);
+      final captured = generation.value;
+      final pending = Completer<ProfileHistoryPage>();
+      final olderStarted = Completer<void>();
+      var reads = 0;
+      var otherReads = 0;
+      var reveals = 0;
+      final source = ChatReadingSource(
+        read: (offset, _) async {
+          reads++;
+          if (offset != 0) {
+            olderStarted.complete();
+            return pending.future;
+          }
+          return ProfileHistoryPage('chat', [row(1)], offset, 1);
+        },
+        changes: generation,
+        isCurrent: () => generation.value == captured,
+        reveal: (_, _) {
+          reveals++;
+          return true;
+        },
+      );
+      final other = ChatReadingSource(
+        read: (offset, _) async {
+          otherReads++;
+          return ProfileHistoryPage('chat', [row(1)], offset, 1);
+        },
+        reveal: (_, _) => true,
+      );
+      final page = await source.load();
+      final position = page.positionFor(1)!;
+      final otherPosition = (await other.load()).positionFor(1)!;
+      expect(source.canShow(position), isTrue);
+      expect(other.canShow(position), isFalse);
+      expect(other.show(position), isFalse);
+      expect(source.canShow(otherPosition), isFalse);
+      expect(source.show(otherPosition), isFalse);
+      await expectLater(other.load(page.next!), throwsArgumentError);
+      expect(otherReads, 1);
+
+      final older = source.load(page.next!);
+      final rejection = expectLater(older, throwsStateError);
+      await olderStarted.future;
+      expect(reads, 2);
+      generation.value++;
+      pending.complete(
+        ProfileHistoryPage('chat', [row(2)], 1, 1, isComplete: true),
+      );
+      await rejection;
+
+      expect(source.canShow(position), isFalse);
+      expect(source.show(position), isFalse);
+      expect(reveals, 0);
+      await expectLater(source.load(page.next!), throwsStateError);
+      expect(reads, 2);
+      expect(other.canShow(otherPosition), isTrue);
+    });
+
+    for (final cursor in ['saved-cursor', null]) {
+      test(
+        'continues by ${cursor == null ? 'offset' : 'cursor'} and stops at an accepted complete page',
+        () async {
+          CompletionDiagnostics.reset();
+          addTearDown(CompletionDiagnostics.reset);
+          final reads = <(int, String?)>[];
+          final offsets = <int>[];
+          final source = ChatReadingSource(
+            read: (offset, before) async {
+              reads.add((offset, before));
+              if (reads.length == 1) {
+                return ProfileHistoryPage(
+                  'chat',
+                  [row(3), row(4)],
+                  offset,
+                  2,
+                  nextCursor: cursor,
+                );
+              }
+              return ProfileHistoryPage(
+                'chat',
+                [row(1), row(2)],
+                offset,
+                2,
+                isComplete: true,
+              );
+            },
+            reveal: (window, _) {
+              offsets.add(window.offset);
+              return true;
+            },
+          );
+          final first = await source.load();
+          final last = await source.load(first.next!);
+          expect(last.next, isNull);
+          expect(reads, [(0, null), (cursor == null ? 2 : 0, cursor)]);
+          expect(source.show(first.positionFor(3)!), isTrue);
+          expect(source.show(last.positionFor(1)!), isTrue);
+          expect(offsets, [0, 2]);
+
+          final capture = CompletionDiagnostics.snapshot();
+          if (CompletionDiagnostics.enabled) {
+            final events = (capture['events']! as List)
+                .cast<Map<String, Object?>>()
+                .where(
+                  (event) =>
+                      (event['name'] as String).startsWith('history.source.'),
+                );
+            expect(events.map((event) => event['name']), [
+              'history.source.offset.returned',
+              cursor == null
+                  ? 'history.source.offset.returned'
+                  : 'history.source.cursor.returned',
+            ]);
+            for (final event in events) {
+              expect(
+                event.keys,
+                unorderedEquals(['name', 'timeUs', 'durationUs']),
+              );
+              expect(event['timeUs'], isA<int>());
+              expect(event['durationUs'], isA<int>());
+            }
+          } else {
+            expect(capture, {'enabled': false});
+          }
+        },
+      );
+    }
+  });
+
   late ProfileHistoryFixture host;
   late ProfileWorkspaceController controller;
   late AppPreferences appPreferences;

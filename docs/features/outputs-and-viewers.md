@@ -44,7 +44,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   ```
 
   The large-chat case enters through Chat actions, holds the first read, retries
-  the same older page, and jumps to an exact source outside the mounted chat
+  the same older cursor, and jumps to an exact source outside the mounted chat
   window. It checks that the jump reuses the immutable saved window without a
   fresh fetch and leaves live history intact. A retired visit rejects the jump.
   If retirement interrupts an older read, Chat items keeps the loaded list and
