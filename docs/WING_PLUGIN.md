@@ -62,7 +62,7 @@ See the [upstream proposals and their status](VOICE.md#why-the-full-spoken-conve
 
 ## Make a choice in chat
 
-Open **App settings → Hermes → Wing plugin → Profiles**. Install or enable Wing plugin 0.5.0 or later beside the profile you use for chat. Under **Interactive cards**, tap the power icon if the answers toolset is off. If permission is missing, copy the command shown for that profile, run it in a terminal on your Hermes server, and approve `conversation.cards`. Refresh the profile list to verify both settings.
+Open **App settings → Hermes → Wing plugin → Profiles**. Install or enable Wing plugin 0.5.0 or later beside the profile you use for chat. Under **Interactive cards**, tap the power icon if the answers toolset is off. If permission is missing, tap the chat icon. Wing opens a new chat in that profile with a request to grant `conversation.cards`. Review it and tap **Send**. Hermes uses its local interactive terminal to run the enable command and check the grant. This requires terminal and process tools on the Hermes host. Return to Profiles to see the saved permission.
 
 In a new private chat, try
 “Let me choose a report cadence and the sections to include.” Select your

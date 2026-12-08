@@ -58,6 +58,21 @@ final class WingPluginRelease {
 
 final class WingCardsSetup {
   static const toolset = 'wing_answers';
+
+  static String permissionRequest(String profile) {
+    if (!HermesProfile.isCanonicalName(profile) || profile == 'current') {
+      throw ArgumentError.value(profile, 'profile');
+    }
+    return 'Please enable interactive cards for my Hermes profile "$profile". '
+        'I authorize the Wing plugin to post cards in this profile (conversation.cards). '
+        'Use your local interactive terminal to run `hermes --profile $profile plugins enable wing`. '
+        'Approve only if the prompt requests conversation.cards alone. '
+        'If it requests anything else, stop and tell me. '
+        'Verify with `hermes --profile $profile plugins capabilities wing` and report the result. '
+        'If the local terminal is unavailable or points to a different installation, stop. '
+        'Keep other profiles and permissions unchanged.';
+  }
+
   static final minimum = WingPluginVersion.parse('0.5.0')!;
   final ProfileCapability? tool;
   final bool granted;

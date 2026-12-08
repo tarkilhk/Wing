@@ -5,7 +5,7 @@ import 'web_link_scope.dart';
 import '../services/wing_plugin_session.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
-import 'activity/activity_detail_actions.dart';
+import '../models/hermes_profile.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
 import 'wing_app_bar.dart';
@@ -17,10 +17,12 @@ class WingPluginPage extends StatefulWidget {
     required this.session,
     required this.profiles,
     required this.openProfiles,
+    required this.askForCards,
   });
   final WingPluginSession session;
   final bool profiles;
   final VoidCallback openProfiles;
+  final ValueChanged<HermesProfile>? askForCards;
 
   @override
   State<WingPluginPage> createState() => _WingPluginPageState();
@@ -209,7 +211,6 @@ class _WingPluginPageState extends State<WingPluginPage> {
     WingCardsSetup setup,
   ) {
     final tool = setup.tool;
-    final command = 'hermes --profile ${row.profile.name} plugins enable wing';
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -237,27 +238,26 @@ class _WingPluginPageState extends State<WingPluginPage> {
                 )
               : null,
         ),
-        if (!setup.granted) ...[
-          const Text(
-            'To let Wing post cards, run this command on the Hermes server, approve conversation.cards, then refresh.',
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  command,
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
+        if (!setup.granted)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Cards permission needed'),
+            subtitle: const Text(
+              'Ask Hermes to grant permission in a new chat. Review the request and tap Send.',
+            ),
+            trailing: StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Ask Hermes to enable cards in ${row.profile.label}',
+                icon: const Icon(Icons.chat_bubble_outline),
+                onPressed:
+                    widget.askForCards == null ||
+                        session.busy ||
+                        session.reviewRelease != null
+                    ? null
+                    : () => widget.askForCards!(row.profile),
               ),
-              const SizedBox(width: 8),
-              ToolDetailCopyButton(
-                label: 'Copy cards command for ${row.profile.label}',
-                text: command,
-              ),
-            ],
+            ),
           ),
-        ],
       ],
     );
   }

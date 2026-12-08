@@ -255,6 +255,7 @@ Future<void> frame(
   double scale = 1,
   Object key = 'server',
   AppPreferences? preferences,
+  ValueChanged<WorkspaceScope>? openCardsChat,
 }) async {
   await tester.pumpWidget(
     RepaintBoundary(
@@ -290,6 +291,7 @@ Future<void> frame(
                   const Text('Hermes'),
                   WingPluginSettingsCard(
                     key: ValueKey(key),
+                    openCardsChat: openCardsChat,
                     createSession: () => session,
                   ),
                 ],
@@ -354,7 +356,7 @@ void main() {
         await tester.ensureVisible(button);
         expect(find.text('Answers toolset is off'), findsWidgets);
         expect(
-          find.text('hermes --profile personal plugins enable wing'),
+          find.byTooltip('Ask Hermes to enable cards in personal'),
           findsOneWidget,
         );
         await captureFormFamily(
@@ -380,7 +382,7 @@ void main() {
           findsOneWidget,
         );
         expect(
-          find.text('hermes --profile personal plugins enable wing'),
+          find.byTooltip('Ask Hermes to enable cards in personal'),
           findsNothing,
         );
         await captureFormFamily(
@@ -415,6 +417,39 @@ void main() {
       await session.refresh();
       expect(session.profiles.last.cards!.tool!.enabled, isTrue);
       expect(session.profiles.last.cards!.granted, isFalse);
+    },
+  );
+  testWidgets(
+    'permission control opens the selected profile and closes setup pages',
+    (tester) async {
+      final fixture = Fixture();
+      fixture.rows['work'] = plugin('0.5.0');
+      fixture.answerTools['work'] = true;
+      WorkspaceScope? target;
+      await frame(
+        tester,
+        fixture.session(),
+        openCardsChat: (scope) => target = scope,
+      );
+      await openManager(tester);
+      await tester.ensureVisible(find.text('Profiles'));
+      await tester.tap(find.text('Profiles'));
+      await flush(tester);
+      final ask = find.byTooltip('Ask Hermes to enable cards in work');
+      await tester.ensureVisible(ask);
+      await tester.tap(ask);
+      await flush(tester);
+      expect(target, fixture.server.profile('work').scope);
+      expect(find.text('App settings'), findsOneWidget);
+      expect(find.byTooltip(refresh), findsNothing);
+      expect(fixture.cardWrites, isEmpty);
+      final prompt = WingCardsSetup.permissionRequest(target!.profileName);
+      expect(prompt, contains('hermes --profile work plugins enable wing'));
+      expect(
+        prompt,
+        contains('hermes --profile work plugins capabilities wing'),
+      );
+      expect(prompt, contains('conversation.cards alone'));
     },
   );
   test('cards distinguish missing tools and reject malformed grants', () {

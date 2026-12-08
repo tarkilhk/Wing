@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../services/wing_plugin_session.dart';
+import '../models/hermes_profile.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'studio_loading.dart';
@@ -8,7 +9,12 @@ import 'wing_plugin_page.dart';
 
 /// Owns one captured backend across the card and its drill-down routes.
 class WingPluginSettingsCard extends StatefulWidget {
-  const WingPluginSettingsCard({super.key, required this.createSession});
+  const WingPluginSettingsCard({
+    super.key,
+    required this.createSession,
+    this.openCardsChat,
+  });
+  final ValueChanged<WorkspaceScope>? openCardsChat;
   final WingPluginSession Function()? createSession;
   @override
   State<WingPluginSettingsCard> createState() => _WingPluginSettingsCardState();
@@ -33,6 +39,16 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
       builder: (_) => WingPluginPage(
         session: _session,
         profiles: profiles,
+        askForCards: widget.openCardsChat == null
+            ? null
+            : (profile) {
+                final scope = _session.server.profile(profile.name).scope;
+                final open = widget.openCardsChat!;
+                for (final page in _routes.reversed.toList()) {
+                  if (page.isActive) page.navigator?.removeRoute(page);
+                }
+                open(scope);
+              },
         openProfiles: () => unawaited(_open(profiles: true)),
       ),
     );
