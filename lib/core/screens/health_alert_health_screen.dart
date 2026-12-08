@@ -58,15 +58,17 @@ class _HealthAlertHealthScreenState extends State<HealthAlertHealthScreen> {
 
   Widget _destination(BuildContext context) {
     final alert = widget.alert;
+    if (alert.connectorFinding case final finding?) {
+      final target = finding.target;
+      return profileConnectorIssuePage(
+        widget.controller.administration().profile(target.profileName),
+        target.name,
+        plugin: target.plugin,
+      );
+    }
     if (alert.profileName case final name?) {
       final profile = widget.controller.administration().profile(name);
       switch (alert.destination) {
-        case 'MCP connectors':
-          return profileConnectorIssuePage(
-            profile,
-            alert.connectorNames.single,
-            plugin: alert.connectorPlugin,
-          );
         case 'Access and connectors':
           return AdminProvidersPage(profile: profile);
         case 'Models and reasoning':

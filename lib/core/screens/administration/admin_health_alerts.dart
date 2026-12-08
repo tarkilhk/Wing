@@ -80,17 +80,19 @@ class AdminHealthAlerts extends StatelessWidget {
                       title: const Text('Resolved connector tests'),
                       children: [
                         for (final test in history)
-                          AdminRow(
-                            title:
-                                '${test.connectorNames.single} passed a retest',
-                            subtitle:
-                                '${healthAlertScopeLabel(test)}\n'
-                                'Failed ${MaterialLocalizations.of(context).formatMediumDate(test.observedAt.toLocal())} '
-                                'at ${TimeOfDay.fromDateTime(test.observedAt.toLocal()).format(context)}',
-                            icon: Icons.check_circle_outline,
-                            iconColor: WingTokens.of(context).success,
-                            onTap: () => scope.openAlert(test),
-                          ),
+                          if (test.connectorFinding case ConnectorTestFinding(
+                            :final target,
+                          ))
+                            AdminRow(
+                              title: '${target.name} passed a retest',
+                              subtitle:
+                                  '${healthAlertScopeLabel(test)}\n'
+                                  'Failed ${MaterialLocalizations.of(context).formatMediumDate(test.observedAt.toLocal())} '
+                                  'at ${TimeOfDay.fromDateTime(test.observedAt.toLocal()).format(context)}',
+                              icon: Icons.check_circle_outline,
+                              iconColor: WingTokens.of(context).success,
+                              onTap: () => scope.openAlert(test),
+                            ),
                       ],
                     ),
                   ],

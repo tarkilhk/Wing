@@ -37,18 +37,21 @@ typedef AttachmentUploadCallback =
 typedef AttachmentDraftChanged = FutureOr<void> Function(AttachmentDraft draft);
 typedef AttachmentPromptSubmit = Future<void> Function(List<String> refTexts);
 
-class AttachmentUploadReceipt {
-  final String? refText;
-  final String? imagePath;
-  final String? attachedSessionId;
-  final bool? atlasIntakeAccepted;
+sealed class AttachmentUploadReceipt {
+  const AttachmentUploadReceipt();
+}
 
-  const AttachmentUploadReceipt({
-    this.refText,
-    this.imagePath,
-    this.attachedSessionId,
-    this.atlasIntakeAccepted,
-  });
+final class FileAttachmentReceipt extends AttachmentUploadReceipt {
+  const FileAttachmentReceipt(this.reference);
+
+  final String reference;
+}
+
+final class ImageAttachmentReceipt extends AttachmentUploadReceipt {
+  const ImageAttachmentReceipt({required this.path, required this.sessionId});
+
+  final String path;
+  final String sessionId;
 }
 
 /// Capability created only after validating the whole deletion-cleanup batch.
@@ -122,24 +125,16 @@ class AttachmentDraftSendCoordinator {
     AttachmentDraftChanged? onChanged,
     bool removeCachedFileAfterUpload = true,
   }) async {
-    final snapshot = drafts.toList(growable: false);
-    await draftService.uploadSequential(
-      drafts: snapshot,
+    final receipts = await draftService.uploadSequential(
+      drafts: drafts,
       upload: upload,
       onChanged: onChanged,
       removeCachedFileAfterUpload: removeCachedFileAfterUpload,
     );
-    final refs = snapshot
-        .map((draft) => draft.refText)
-        .whereType<String>()
-        .where((ref) => ref.isNotEmpty)
-        .toList(growable: false);
-    if (snapshot.any((draft) => !draft.hasGatewayAttachment)) {
-      throw const AttachmentDraftException(
-        'Every attachment must have a gateway reference before prompt submit.',
-      );
-    }
-    await submitPrompt(refs);
+    await submitPrompt([
+      for (final receipt in receipts)
+        if (receipt case FileAttachmentReceipt(:final reference)) reference,
+    ]);
   }
 }
 
@@ -444,12 +439,12 @@ class AttachmentDraftService {
     for (final draft in snapshot) {
       if (draft.hasGatewayAttachment) {
         receipts.add(
-          AttachmentUploadReceipt(
-            refText: draft.refText,
-            imagePath: draft.imagePath,
-            attachedSessionId: draft.attachedSessionId,
-            atlasIntakeAccepted: draft.atlasIntakeAccepted,
-          ),
+          draft.isImage
+              ? ImageAttachmentReceipt(
+                  path: draft.imagePath!,
+                  sessionId: draft.attachedSessionId!,
+                )
+              : FileAttachmentReceipt(draft.refText!),
         );
         continue;
       }
@@ -480,6 +475,17 @@ class AttachmentDraftService {
     try {
       dataUrl = await readDataUrl(draft);
       receipt = await upload(draft: draft, dataUrl: dataUrl);
+      final matchesDraft = switch (receipt) {
+        FileAttachmentReceipt(:final reference) =>
+          !draft.isImage && reference.isNotEmpty,
+        ImageAttachmentReceipt(:final path, :final sessionId) =>
+          draft.isImage && path.isNotEmpty && sessionId.isNotEmpty,
+      };
+      if (!matchesDraft) {
+        throw const AttachmentDraftException(
+          'The upload did not return a reference for this attachment.',
+        );
+      }
     } catch (error) {
       dataUrl = null;
       draft
@@ -489,12 +495,19 @@ class AttachmentDraftService {
       rethrow;
     }
     dataUrl = null;
+    final (reference, path, session) = switch (receipt) {
+      FileAttachmentReceipt(:final reference) => (reference, null, null),
+      ImageAttachmentReceipt(:final path, :final sessionId) => (
+        null,
+        path,
+        sessionId,
+      ),
+    };
     draft
       ..status = AttachmentDraftStatus.attached
-      ..refText = receipt.refText
-      ..imagePath = receipt.imagePath
-      ..attachedSessionId = receipt.attachedSessionId
-      ..atlasIntakeAccepted = receipt.atlasIntakeAccepted;
+      ..refText = reference
+      ..imagePath = path
+      ..attachedSessionId = session;
     await onChanged?.call(draft);
     // Images are queued on a live session. Keep their bytes until submit is
     // acknowledged so a replacement session can attach them again.

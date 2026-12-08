@@ -110,7 +110,9 @@ object ChatNotifications {
                                 val entry = queue.getJSONObject(index)
                                 if (entry.optString("interaction_id") != call.arguments) remaining.put(entry)
                             }
-                            prefs.edit().putString("pending", remaining.toString()).commit()
+                            check(prefs.edit().putString("pending", remaining.toString()).commit()) {
+                                "Could not save notification receipt acknowledgement"
+                            }
                             result.success(null)
                         }
                         "finishDirectAction" -> {

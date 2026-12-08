@@ -361,8 +361,7 @@ void main() {
       final cached = await attachment('cached.txt');
       cached
         ..status = AttachmentDraftStatus.attached
-        ..refText = '@cached'
-        ..atlasIntakeAccepted = true;
+        ..refText = '@cached';
       final missing = await attachment('missing.txt');
       missing
         ..status = AttachmentDraftStatus.attached
@@ -395,7 +394,6 @@ void main() {
       expect(moved.queuePaused, isTrue);
       expect(moved.attachments.first.status, AttachmentDraftStatus.ready);
       expect(moved.attachments.first.refText, isNull);
-      expect(moved.attachments.first.atlasIntakeAccepted, isNull);
       expect(moved.attachments.last.status, AttachmentDraftStatus.failed);
       expect(moved.attachments.last.refText, isNull);
       expect(

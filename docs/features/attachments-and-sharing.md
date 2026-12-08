@@ -27,7 +27,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/attachment_draft_service_test.dart test/profile_attachment_parity_test.dart test/home_share_review_test.dart test/shared_draft_review_test.dart
+  flutter test --no-pub test/attachment_draft_service_test.dart test/composer_draft_store_test.dart test/profile_attachment_parity_test.dart test/home_share_review_test.dart test/shared_draft_review_test.dart
   ```
 
 - **Image preparation:** exercise codec allocation refusal, JPEG restart,
@@ -77,6 +77,9 @@ The inline context limits apply to references typed or selected in the message.
 `test/profile_attachment_parity_test.dart` covers Send and Resume queued
 messages for a 21 MiB video, reuse of an accepted upload, and saved display
 when a message also contains inline context.
+An upload receipt must match its staged item. A mismatched receipt keeps the
+cache available and prevents dispatch. Restoring a saved image into a new chat
+queues its cached bytes for that chat's runtime.
 
 An image can exceed processing limits even when its compressed file is small.
 Dimensions, animation frames and transformed output also affect admission. A

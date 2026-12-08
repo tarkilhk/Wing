@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_notification_content.dart';
+import 'package:wing/core/services/native_notification_sink.dart';
 import 'package:wing/core/services/turn_notification_service.dart';
 
 void main() {
@@ -297,4 +298,54 @@ void main() {
     expect(launchReads, 1);
     expect(opened, ['cold-target']);
   });
+
+  test(
+    'failed native receipt acknowledgement retries only acknowledgement',
+    () async {
+      const native = MethodChannel(NativeNotificationSink.channelName);
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        return switch (call.method) {
+          'initialize' => true,
+          'getNotificationAppLaunchDetails' => {
+            'notificationLaunchedApp': false,
+          },
+          _ => null,
+        };
+      });
+      var acknowledgements = 0;
+      messenger.setMockMethodCallHandler(native, (call) async {
+        if (call.method == 'initialize') {
+          return [
+            {
+              'dismiss': true,
+              'chat': 'a',
+              'revision': 'answer:one',
+              'interaction_id': 'receipt',
+            },
+          ];
+        }
+        if (call.method == 'acknowledge') {
+          expect(call.arguments, 'receipt');
+          if (++acknowledgements == 1) {
+            throw PlatformException(code: 'write-failed');
+          }
+        }
+        return null;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(native, null));
+      final durableDismissals = <String?>[];
+      final sink = NativeNotificationSink(
+        onInteraction: (interaction) async {
+          expect(interaction.dismissed, isTrue);
+          durableDismissals.add(interaction.revision);
+        },
+      );
+      addTearDown(sink.close);
+      await sink.initialize();
+      expect(acknowledgements, 1);
+      await sink.retryDismissals();
+      expect(acknowledgements, 2);
+      expect(durableDismissals, ['answer:one']);
+    },
+  );
 }

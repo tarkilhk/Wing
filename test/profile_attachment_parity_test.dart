@@ -108,6 +108,29 @@ void main() {
     expect(sent.attachments.single.isImage, isTrue);
   });
 
+  test('mixed receipts keep each image path and MIME paired on send', () async {
+    const document = '@file:/profile/uploads/report.txt';
+    host.fileAttachReference = (_) => document;
+    await attach('report.txt');
+    await attach('picture.png', image: true);
+    await controller.updateDraft(chat, 'Compare these');
+
+    await controller.send(chat);
+
+    final payload = host.calls.singleWhere(
+      (call) => call.$2 == 'prompt.submit',
+    ).$3;
+    expect(payload['text'], '$document\n\nCompare these');
+    expect(payload['attachments'], [
+      {'path': '/profile/images/upload.png', 'mime': 'image/png'},
+    ]);
+    final sent = UserMessageContent.fromMessage(chat.reading.messages.last);
+    expect(sent.attachments.map((item) => (item.name, item.isImage)), [
+      ('report.txt', false),
+      ('picture.png', true),
+    ]);
+  });
+
   for (final retry in [false, true]) {
     test(
       '21 MiB shared video ${retry ? 'resumes' : 'sends'} as a native attachment',

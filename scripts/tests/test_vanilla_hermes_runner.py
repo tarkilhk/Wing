@@ -50,6 +50,9 @@ class VanillaSourceAdmission(unittest.TestCase):
             result = runner.run(self.source, Path(output))
         self.assertFalse(result['passed'])
         self.assertEqual(result['failed_stage'], 'source validation')
+        self.assertEqual(result['error_type'], runner.UpstreamAdvanced.__name__)
+        self.assertEqual(result['prepared_hermes_revision'], self.revision)
+        self.assertEqual(result['upstream_revision'], 'b' * 40)
         self.assertIn(self.revision, result['error'])
         self.assertIn('b' * 40, result['error'])
         emulator.assert_not_called()
@@ -76,6 +79,77 @@ class VanillaSourceAdmission(unittest.TestCase):
         nested.mkdir()
         with self.assertRaises(ValueError):
             runner.checkout_revision(nested)
+
+
+class VanillaCiPreparation(unittest.TestCase):
+    def test_upstream_preparation_uses_official_git_and_stock_pm_in_owned_storage(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(runner.subprocess, 'Popen') as process, \
+             patch.object(runner, 'stop_process_group') as stop, \
+             patch.dict(os.environ, {'UNKNOWN_PROVIDER_TOKEN': 'private', 'PYTHONPATH': '/local'}):
+            process.return_value.wait.return_value = 0
+            temporary = Path(directory)
+            source = runner.prepare_current_source(temporary, temporary / 'prepare.log')
+        clone, build = process.call_args_list
+        self.assertEqual(clone.args[0][-2:], [runner.UPSTREAM, str(source)])
+        self.assertIn('main', clone.args[0])
+        self.assertEqual(clone.kwargs['env']['GIT_CONFIG_GLOBAL'], os.devnull)
+        self.assertEqual(build.args[0],
+                         [sys.executable, '-m', 'pm.build_env', '--source', '.', '--out', '.venv', '--extra', 'web'])
+        self.assertEqual(build.kwargs['cwd'], source)
+        self.assertEqual(build.kwargs['env']['HERMES_HOME'], str(temporary / 'hermes'))
+        self.assertNotIn('UNKNOWN_PROVIDER_TOKEN', build.kwargs['env'])
+        self.assertNotIn('PYTHONPATH', build.kwargs['env'])
+        self.assertEqual(stop.call_count, 2)
+
+    def exercise(self, outcomes, expected_attempts, *, changed=False):
+        preparations = []
+
+        def prepare(directory, log):
+            self.assertTrue(directory.is_dir())
+            self.assertTrue(log.parent.is_dir())
+            preparations.append(directory)
+            return directory / 'source'
+
+        def run(source, output):
+            self.assertEqual(source.parent, preparations[-1])
+            result = {'source_before': 'stable', 'source_after': 'stable', **next(outcomes)}
+            (output / 'receipt.json').write_text(json.dumps(result))
+            return result
+
+        with tempfile.TemporaryDirectory() as directory, \
+             patch.object(runner, 'prepare_current_source', side_effect=prepare), \
+             patch.object(runner, 'run', side_effect=run), \
+             patch.object(runner, 'fingerprint', side_effect=lambda: (
+                 'modified' if changed and preparations else 'stable')):
+            output = Path(directory) / 'proof'
+            result = runner.run_current_in_ci(output)
+            for attempt in result['attempts']:
+                self.assertEqual(json.loads((output / attempt['receipt']).read_text()), attempt['verdict'])
+            self.assertEqual(json.loads((output / 'receipt.json').read_text()), result)
+        self.assertEqual(len(set(preparations)), expected_attempts)
+        self.assertFalse(any(directory.exists() for directory in preparations))
+        return result
+
+    def test_upstream_advance_reprepares_once_and_retains_both_receipts(self):
+        stale = {'passed': False, 'error_type': runner.UpstreamAdvanced.__name__,
+                 'failed_stage': 'source validation', 'prepared_hermes_revision': 'a' * 40,
+                 'upstream_revision': 'b' * 40}
+        passed = {'passed': True, 'hermes_revision': 'b' * 40}
+        verdict = self.exercise(iter([stale, passed]), 2)
+        self.assertTrue(verdict['passed'])
+        self.assertEqual(verdict['hermes_revision'], 'b' * 40)
+        self.assertEqual(verdict['attempts'][0]['verdict']['prepared_hermes_revision'], 'a' * 40)
+        self.assertFalse(self.exercise(iter([stale, stale]), 2)['passed'])
+
+    def test_real_failures_and_changed_wing_input_do_not_get_reprepared(self):
+        for stage in ('source validation', 'Android journeys'):
+            with self.subTest(stage=stage):
+                failed = {'passed': False, 'error_type': 'PreconditionError', 'failed_stage': stage}
+                self.assertFalse(self.exercise(iter([failed]), 1)['passed'])
+        verdict = self.exercise(iter([]), 1, changed=True)
+        self.assertFalse(verdict['passed'])
+        self.assertTrue(verdict['source_changed'])
 
 
 class VanillaEnvironmentAndVerdict(unittest.TestCase):

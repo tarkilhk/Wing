@@ -355,17 +355,21 @@ class _HealthAlertCardState extends State<_HealthAlertCard> {
                                 : _restore(group, owner.unsnooze),
                     ),
                     if (alert.canOpen)
-                      _action(healthAlertActionLabel(alert), switch ((
-                        alert.scope,
-                        alert.destination,
-                      )) {
-                        (_, 'MCP connectors') => Icons.chevron_right,
-                        (HealthAlertScope.host, _) =>
-                          Icons.health_and_safety_outlined,
-                        (HealthAlertScope.profile, _) => Icons.tune,
-                        (HealthAlertScope.connection, _) => Icons.dns_outlined,
-                        (HealthAlertScope.operational, _) => Icons.open_in_new,
-                      }, () => _open(alert)),
+                      _action(
+                        healthAlertActionLabel(alert),
+                        alert.connectorFinding != null
+                            ? Icons.chevron_right
+                            : switch (alert.scope) {
+                                HealthAlertScope.host =>
+                                  Icons.health_and_safety_outlined,
+                                HealthAlertScope.profile => Icons.tune,
+                                HealthAlertScope.connection =>
+                                  Icons.dns_outlined,
+                                HealthAlertScope.operational =>
+                                  Icons.open_in_new,
+                              },
+                        () => _open(alert),
+                      ),
                   ],
                 ),
               ),
@@ -493,7 +497,7 @@ class _AlertObservation extends StatelessWidget {
                   style: theme.textTheme.bodySmall,
                 ),
               ],
-              if (alert.lastKnown && alert.connectorNames.isEmpty)
+              if (alert.lastKnown && alert.connectorFinding == null)
                 const Text('A fresh reading is needed to confirm recovery.'),
             ],
           ),

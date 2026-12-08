@@ -59,6 +59,8 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   checks that sign-in and failed-test findings share a card while a second
   connector counts separately. It checks group acknowledgement, the recovery
   sequence and saved test history in both themes at normal and enlarged text.
+  The saved-incident test checks that renamed labels preserve the captured
+  connector target and that runtime recovery leaves its failed test available.
   The host resource refresh tests also check that two failed reads share one
   card while each read still clears independently.
 

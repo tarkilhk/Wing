@@ -27,6 +27,17 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - id: graph-sdk
+        uses: ./.github/actions/setup-flutter
+        continue-on-error: true
+        with:
+          flutter-version: '3.47.9'
+          channel: stable
+          cache: true
+          pub-cache: true
+      - if: steps.graph-sdk.outcome == 'success'
+        continue-on-error: true
+        run: flutter pub get --enforce-lockfile
       - id: catalog
         env:
           NATIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
@@ -89,17 +100,10 @@ jobs:
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.14'
-      - name: Prepare current unmodified Hermes
-        if: matrix.family == 'stock-hermes'
-        run: |
-          git -c credential.helper= clone --depth 1 --branch main https://github.com/NousResearch/hermes-agent.git "$RUNNER_TEMP/hermes"
-          cd "$RUNNER_TEMP/hermes"
-          HERMES_HOME="$RUNNER_TEMP/hermes-home" HERMES_RUNTIME_DIR="$RUNNER_TEMP/hermes-runtime" \
-            python3 -m pm.build_env --source . --out .venv --extra web
       - name: Run the complete selected native family
         env:
           NIGHTLY_FAMILY: ${{ matrix.family }}
-        run: python3 scripts/test_nightly_native.py "$NIGHTLY_FAMILY" --hermes-source "$RUNNER_TEMP/hermes"
+        run: python3 scripts/test_nightly_native.py "$NIGHTLY_FAMILY"
       - name: Preserve verdicts and diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.0

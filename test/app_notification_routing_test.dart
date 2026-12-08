@@ -28,6 +28,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
 import 'package:wing/core/models/chat_notification_content.dart';
 import 'package:wing/core/models/notification_focus.dart';
+import 'package:wing/core/services/chat_notification_application.dart';
+import 'package:wing/core/services/completion_diagnostics.dart';
 import 'package:wing/core/services/chat_notification_coordinator.dart';
 import 'package:wing/core/services/native_notification_sink.dart';
 import 'package:wing/core/services/background_monitoring_service.dart';
@@ -44,6 +46,7 @@ import 'package:wing/core/services/workspace_snapshot_store.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
 
 import 'profile_connection_identity_test.dart'
     show MemoryIdentityStore, identityTestConnection;
@@ -67,8 +70,12 @@ Future<NotificationHarness> _harness({
   List<Map<String, dynamic>>? indexedSessions,
   ProfileGateway Function(Host, WorkspaceScope)? makeGateway,
   Future<void> Function(GroupInputNotification)? onGroupInputs,
+  SharedPreferencesStorePlatform? preferencesStore,
 }) async {
   SharedPreferences.setMockInitialValues({});
+  if (preferencesStore != null) {
+    SharedPreferencesStorePlatform.instance = preferencesStore;
+  }
   final preferences = await SharedPreferences.getInstance();
   final appPreferences = AppPreferences(preferences);
   addTearDown(appPreferences.dispose);
@@ -467,7 +474,10 @@ void main() {
         addTearDown(
           () => messenger.setMockMethodCallHandler(_nativeNotifications, null),
         );
-        notices.bindApplication(
+        final application = ChatNotificationApplication(
+          notices: notices,
+          preferences: harness.manager.prefs,
+          appPreferences: harness.appPreferences,
           manager: harness.manager,
           registry: harness.registry,
           native: native,
@@ -483,13 +493,17 @@ void main() {
           showOpenError: () {},
           beforeNavigation: () async {},
         );
-        addTearDown(notices.closeApplication);
+        application.activate();
+        addTearDown(() {
+          application.close();
+          notices.dispose();
+        });
         await harness.controller.activateGroupNotifications();
         final notice = sink.shown.last;
         if (choice == 'stale') {
           fixture.pending.single['execution_generation'] = 3;
         }
-        await notices.receiveInteraction(
+        await application.interaction(
           NativeNotificationInteraction.fromJson({
             'payload': notice.payload,
             'choice': choice == 'deny' ? 'deny' : 'once',
@@ -1337,13 +1351,18 @@ void main() {
   for (final state in [
     'unread',
     'native-dismissed',
+    'failed dismissal write',
     'removed connection',
     'changed credentials',
   ]) {
     testWidgets(
       'cold app launch handles $state notice without opening its chat',
       (tester) async {
-        final harness = await _harness();
+        final failedDismissal = state == 'failed dismissal write';
+        final store = _FailingNoticeStore();
+        final harness = await _harness(
+          preferencesStore: failedDismissal ? store : null,
+        );
         final previous = RecordingTurnNotificationSink();
         final notices = ChatNotificationCoordinator(
           harness.manager.prefs,
@@ -1357,6 +1376,18 @@ void main() {
           focus: const NotificationFocus('answer', 'unread'),
           content: ChatNotificationContent.reply('Unread result'),
         );
+        if (failedDismissal) {
+          for (final session in ['second-dismissed', 'keep-unread']) {
+            await notices.result(
+              chat: _payload(harness, 'a', session: session),
+              title: session,
+              scope: 'Home / a',
+              focus: NotificationFocus('answer', session),
+              content: ChatNotificationContent.reply(session),
+            );
+          }
+          store.failNextNoticeWrite = true;
+        }
         if (state == 'removed connection') {
           await harness.manager.deleteConnection(harness.connection.id);
         }
@@ -1385,6 +1416,7 @@ void main() {
           );
         }
         final posted = <Map<dynamic, dynamic>>[];
+        final acknowledged = <String>[];
         AndroidFlutterLocalNotificationsPlugin.registerWith();
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -1404,14 +1436,28 @@ void main() {
         );
         messenger.setMockMethodCallHandler(_nativeNotifications, (call) async {
           if (call.method == 'show') posted.add(call.arguments as Map);
+          if (call.method == 'acknowledge') {
+            acknowledged.add(call.arguments as String);
+          }
           return call.method == 'initialize'
               ? [
-                  if (state == 'native-dismissed')
+                  if (state == 'native-dismissed' || failedDismissal)
                     {
                       'dismiss': true,
                       'chat': _payload(harness, 'a'),
-                      'revision': previous.shown.single.revision,
+                      'revision': previous.shown.first.revision,
                       'interaction_id': 'queued-dismissal',
+                    },
+                  if (failedDismissal)
+                    {
+                      'dismiss': true,
+                      'chat': _payload(
+                        harness,
+                        'a',
+                        session: 'second-dismissed',
+                      ),
+                      'revision': 'answer:second-dismissed',
+                      'interaction_id': 'next-dismissal',
                     },
                 ]
               : null;
@@ -1428,6 +1474,27 @@ void main() {
           expect(posted.single['alert'], isFalse);
           expect(posted.single['id'], previous.shown.single.id);
           expect(posted.single['revision'], previous.shown.single.revision);
+        } else if (failedDismissal) {
+          // The journal failure must keep its receipt, let other dismissals
+          // settle and restore only the genuinely unread revision.
+          expect(acknowledged, ['next-dismissal']);
+          expect(posted.map((row) => row['body']), ['keep-unread']);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pumpAndSettle();
+          expect(acknowledged, ['next-dismissal', 'queued-dismissal']);
+          expect(posted.map((row) => row['body']), ['keep-unread']);
+          await harness.manager.prefs.reload();
+          final journal =
+              jsonDecode(
+                    harness.manager.prefs.getString(
+                      ChatNotificationCoordinator.storageKey,
+                    )!,
+                  )
+                  as Map;
+          expect(
+            (journal[_payload(harness, 'a')] as Map)['dismissed'],
+            'answer:unread',
+          );
         } else {
           expect(posted, isEmpty);
         }
@@ -1533,6 +1600,8 @@ void main() {
     (tester) async {
       final harness = await _harness();
       final app = await _pumpApp(tester, harness);
+      CompletionDiagnostics.reset();
+      addTearDown(CompletionDiagnostics.reset);
       final payload = _payload(harness, 'a');
       final history = Completer<void>();
       harness.host.delays['a'] = history;
@@ -1547,6 +1616,20 @@ void main() {
       await _pumpNavigation(tester);
 
       expect(_resumeCount(harness, 'a'), 1);
+      if (CompletionDiagnostics.enabled) {
+        final events = CompletionDiagnostics.snapshot()['events']! as List;
+        expect(
+          events
+              .map((event) => (event as Map)['name'] as String)
+              .where((name) => name.startsWith('notification.openChat.')),
+          unorderedEquals([
+            'notification.openChat.loadConnections.returned',
+            'notification.openChat.resolveOwner.returned',
+            'notification.openChat.openAttempt.returned',
+            'notification.openChat.routeHandoff.returned',
+          ]),
+        );
+      }
       await app.currentState!.openProfileNotification(payload);
       await _pumpNavigation(tester);
       expect(_resumeCount(harness, 'a'), 2);
@@ -1872,4 +1955,20 @@ void main() {
     expect(find.byType(ProfileWorkspaceScreen), findsOneWidget);
     await _expectRemovingWorkspaceReturnsHome(tester);
   });
+}
+
+class _FailingNoticeStore extends InMemorySharedPreferencesStore {
+  _FailingNoticeStore() : super.empty();
+
+  bool failNextNoticeWrite = false;
+
+  @override
+  Future<bool> setValue(String type, String key, Object value) async {
+    if (key == 'flutter.${ChatNotificationCoordinator.storageKey}' &&
+        failNextNoticeWrite) {
+      failNextNoticeWrite = false;
+      return false;
+    }
+    return super.setValue(type, key, value);
+  }
 }

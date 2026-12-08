@@ -98,7 +98,7 @@ void main() {
         drafts: [draft],
         upload: ({required draft, required dataUrl}) async {
           submittedData = dataUrl;
-          return const AttachmentUploadReceipt(refText: '@file:current.txt');
+          return const FileAttachmentReceipt('@file:current.txt');
         },
       );
       expect(
@@ -224,7 +224,7 @@ void main() {
             base64Decode(dataUrl.substring(prefix.length)),
             hasLength(size),
           );
-          return const AttachmentUploadReceipt(refText: '@file:shared.mp4');
+          return const FileAttachmentReceipt('@file:shared.mp4');
         },
       );
       expect(draft.refText, '@file:shared.mp4');
@@ -416,7 +416,7 @@ void main() {
             entered[index].complete();
             await release[index].future;
             active--;
-            return AttachmentUploadReceipt(refText: '@file:${draft.name}');
+            return FileAttachmentReceipt('@file:${draft.name}');
           },
           submitPrompt: (refs) async {
             promptSubmitCalls++;
@@ -484,7 +484,7 @@ void main() {
       final sending = AttachmentDraftSendCoordinator(service).uploadThenSubmit(
         drafts: [draft],
         upload: ({required draft, required dataUrl}) async =>
-            const AttachmentUploadReceipt(refText: '@file:ordered.txt'),
+            const FileAttachmentReceipt('@file:ordered.txt'),
         onChanged: (changed) async {
           if (changed.status != AttachmentDraftStatus.attached) return;
           expect(await File(changed.cachedPath).exists(), isTrue);
@@ -501,6 +501,29 @@ void main() {
       expect(await File(draft.cachedPath).exists(), isFalse);
     });
 
+    test('a receipt for the wrong attachment kind prevents dispatch', () async {
+      final draft = await cachedDraft('report.txt');
+      var submitted = false;
+
+      await expectLater(
+        AttachmentDraftSendCoordinator(service).uploadThenSubmit(
+          drafts: [draft],
+          upload: ({required draft, required dataUrl}) async =>
+              const ImageAttachmentReceipt(
+                path: '/image.png',
+                sessionId: 'chat',
+              ),
+          submitPrompt: (_) async => submitted = true,
+        ),
+        throwsA(isA<AttachmentDraftException>()),
+      );
+
+      expect(submitted, isFalse);
+      expect(draft.status, AttachmentDraftStatus.failed);
+      expect(draft.hasGatewayAttachment, isFalse);
+      expect(await File(draft.cachedPath).exists(), isTrue);
+    });
+
     test(
       'failed attached-state save keeps the accepted upload reusable',
       () async {
@@ -510,7 +533,7 @@ void main() {
           service.uploadSequential(
             drafts: [draft],
             upload: ({required draft, required dataUrl}) async =>
-                const AttachmentUploadReceipt(refText: '@file:accepted.txt'),
+                const FileAttachmentReceipt('@file:accepted.txt'),
             onChanged: (changed) {
               if (changed.status == AttachmentDraftStatus.attached) {
                 throw StateError('synthetic persistence failure');
@@ -541,11 +564,18 @@ void main() {
           upload: ({required draft, required dataUrl}) async {
             attachCalls++;
             expect(draft, same(failed));
-            return const AttachmentUploadReceipt(refText: '@file:failed.txt');
+            return const FileAttachmentReceipt('@file:failed.txt');
           },
         );
 
-        expect(receipts.single.refText, '@file:failed.txt');
+        expect(
+          receipts.single,
+          isA<FileAttachmentReceipt>().having(
+            (receipt) => receipt.reference,
+            'reference',
+            '@file:failed.txt',
+          ),
+        );
         expect(attachCalls, 1);
         expect(failed.status, AttachmentDraftStatus.attached);
         expect(untouched.status, AttachmentDraftStatus.ready);

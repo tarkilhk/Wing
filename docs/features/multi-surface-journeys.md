@@ -7,7 +7,10 @@ Use several features together and retain the exact connection, profile, conversa
 - `journeys.connect-reopen` — check a connection without moving the form, inspect its status LEDs, use Next or animated swipes with results retained for five minutes, then save it, enter its workspace, leave and reopen its credentials.
 - `journeys.conversation` — find a chat, prepare a referenced/attached prompt, send or queue it, open the compact live Reasoning stack to inspect newest-first reasoning titles and tool results without losing the draft, and revisit a saved answer.
 - `journeys.restore` — restore staged work after process death without repeating a submission or upload.
-- `journeys.notification` — receive, open, read or dismiss a request in the exact conversation, including cold entry. Reply alerts open at the beginning of the answer after its formatted content settles.
+- `journeys.notification` — receive, open, read or dismiss a notice in the exact
+  conversation, including cold entry. Reply alerts open at the beginning of the
+  answer after formatted content settles. See [notification settlement](notifications.md#driving-it-with-wing-harnesses)
+  for local cleanup failure, retry and restoration.
 - `journeys.voice` — grant/refuse permission, record or cancel, play or interrupt and recover a missing capability.
 - `journeys.hub-skill-updates` — inspect reported Hub skill updates while browsing, retry an unavailable check, cancel or run the profile-scoped group update and inspect its result and fresh availability.
 - `journeys.stock` — create/edit/delete a disposable stock-Hermes profile and project through Android controls.
@@ -52,13 +55,15 @@ Failure frames do not require `--capture-frames`.
 The approval journey checks the immediately visible Review command panel and
 exact selectable command before using its icon-only Approve once action.
 
-For the real stock-backend boundary, prepare a clean checkout of current [official Hermes main](https://github.com/NousResearch/hermes-agent), with no project `.env` or untracked files. From that checkout, build a fresh `.venv` using `python3 -m pm.build_env --source . --out .venv --extra web`. Give preparation disposable `HERMES_HOME` and `HERMES_RUNTIME_DIR` directories, as in [nightly CI](../../.github/workflows/nightly-tests.yml). Upstream PM owns the supported interpreter, committed dependency lock and dependency overrides. Set `WING_HERMES_SOURCE` to that checkout, then run from the Wing root:
+For the real stock-backend boundary, prepare a clean checkout of current [official Hermes main](https://github.com/NousResearch/hermes-agent), with no project `.env` or untracked files. From that checkout, build a fresh `.venv` using `python3 -m pm.build_env --source . --out .venv --extra web` with disposable `HERMES_HOME` and `HERMES_RUNTIME_DIR` directories. Upstream PM owns the supported interpreter, committed dependency lock and dependency overrides. Set `WING_HERMES_SOURCE` to that checkout, then run from the Wing root:
 
 ```sh
 python3 scripts/test_vanilla_hermes.py --hermes-source "$WING_HERMES_SOURCE" --output build/feature-verification/stock
 ```
 
 `WING_HERMES_SOURCE` must point to the inspected stock checkout. The runner starts the canonical gateway with its Webapp listener, signs in with a disposable username and password, and exercises the profile/project production UI. Its backend home, profiles, credentials and process are retired after the run. Standalone `serve` cannot establish this session boundary. The recipe does not authorize a deployed-server upgrade or provider-charged generation.
+
+The [nightly CI stock family](../../.github/workflows/nightly-tests.yml) prepares its own official checkout. If upstream advances during dependency preparation, CI retains that failed admission receipt and prepares another checkout once. Both attempt receipts bind the Wing source and record the Hermes revisions used for admission.
 
 For cross-instance `bots.groups`, the existing Android Bots family creates a
 group from saved instances, holds capability checks and member joining, recovers

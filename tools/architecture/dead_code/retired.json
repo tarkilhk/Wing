@@ -3,6 +3,16 @@
   "property": "Explicit retired declarations do not reappear in their canonical authored library; this is not a liveness test.",
   "entries": [
     {
+      "library": "lib/core/models/attachment_draft.dart",
+      "symbol": "AttachmentDraft.atlasIntakeAccepted",
+      "kind": "field"
+    },
+    {
+      "library": "lib/core/services/attachment_draft_service.dart",
+      "symbol": "AttachmentUploadReceipt.atlasIntakeAccepted",
+      "kind": "field"
+    },
+    {
       "library": "lib/core/services/connection_manager.dart",
       "symbol": "ApiClient",
       "kind": "any"

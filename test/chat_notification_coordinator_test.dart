@@ -12,6 +12,8 @@ import 'package:wing/core/services/turn_notification_service.dart';
 import 'package:wing/core/models/chat_notification_content.dart';
 import 'package:wing/core/models/notification_focus.dart';
 import 'package:wing/core/services/chat_notification_coordinator.dart';
+import 'package:wing/core/services/completion_diagnostics.dart';
+import 'package:wing/core/services/connection_diagnostics.dart';
 import 'support/recording_turn_notification_sink.dart';
 
 void main() {
@@ -417,6 +419,291 @@ void main() {
       expect(sink.shown, isEmpty);
     });
   }
+
+  test('a failed native cancellation cannot restore a read reply', () async {
+    final failingSink = _FailedCancellation();
+    notices = ChatNotificationCoordinator(
+      prefs,
+      failingSink,
+      appPreferences: appPreferences,
+    );
+    await reply('old');
+    await expectLater(notices.read(chat, 'answer:old'), throwsStateError);
+    await prefs.reload();
+    final restored = ChatNotificationCoordinator(
+      prefs,
+      sink,
+      appPreferences: appPreferences,
+    );
+    await restored.restore(owns: (_) => true);
+    expect(sink.shown, isEmpty);
+    expect(sink.cancelled, [failingSink.shown.single.id]);
+    expect(restored.resultFor(chat), isNull);
+
+    await reply('new');
+    await notices.read(chat, 'answer:old');
+    expect(notices.resultFor(chat)?.identity, 'answer:new');
+    expect(failingSink.cancelled, isEmpty);
+  });
+
+  test('repeating a failed dismissal saves it before restoration', () async {
+    SharedPreferences.resetStatic();
+    final platform = _FailedNoticeJournal(throwsError: false, failAt: 2);
+    SharedPreferencesStorePlatform.instance = platform;
+    prefs = await SharedPreferences.getInstance();
+    notices = ChatNotificationCoordinator(
+      prefs,
+      sink,
+      appPreferences: appPreferences,
+    );
+    addTearDown(() => SharedPreferences.setMockInitialValues({}));
+    await reply('a');
+    final revision = sink.shown.single.revision!;
+    await expectLater(notices.dismissed(chat, revision), throwsStateError);
+    await notices.dismissed(chat, revision);
+    expect(platform.writes, 3);
+    await prefs.reload();
+    final restoredSink = RecordingTurnNotificationSink();
+    final restored = ChatNotificationCoordinator(
+      prefs,
+      restoredSink,
+      appPreferences: appPreferences,
+    );
+    await restored.restore(owns: (_) => true);
+    expect(restoredSink.shown, isEmpty);
+  });
+
+  test(
+    'a stale swipe preserves a replacement after its first write fails',
+    () async {
+      SharedPreferences.resetStatic();
+      final platform = _FailedNoticeJournal(throwsError: false, failAt: 2);
+      SharedPreferencesStorePlatform.instance = platform;
+      prefs = await SharedPreferences.getInstance();
+      notices = ChatNotificationCoordinator(
+        prefs,
+        sink,
+        appPreferences: appPreferences,
+      );
+      addTearDown(() => SharedPreferences.setMockInitialValues({}));
+      await reply('old');
+      await expectLater(reply('new'), throwsStateError);
+      await notices.dismissed(chat, 'answer:old');
+      expect(sink.cancelled, isEmpty);
+
+      await prefs.reload();
+      final restoredSink = RecordingTurnNotificationSink();
+      final restored = ChatNotificationCoordinator(
+        prefs,
+        restoredSink,
+        appPreferences: appPreferences,
+      );
+      await restored.restore(owns: (_) => true);
+      expect(restoredSink.shown.single.revision, 'answer:new');
+    },
+  );
+
+  for (final failure in ['read journal', 'native journal']) {
+    for (final newerReply in [false, true]) {
+      test(
+        'read settlement survives a failed $failure (new reply: $newerReply)',
+        () async {
+          SharedPreferences.resetStatic();
+          final platform = _FailedNoticeJournal(
+            throwsError: true,
+            failAt: failure == 'read journal' ? 2 : 3,
+          );
+          SharedPreferencesStorePlatform.instance = platform;
+          prefs = await SharedPreferences.getInstance();
+          notices = ChatNotificationCoordinator(
+            prefs,
+            sink,
+            appPreferences: appPreferences,
+          );
+          addTearDown(() => SharedPreferences.setMockInitialValues({}));
+          final diagnostics = <Map<String, dynamic>>[];
+          final previousDiagnostics = connectionDiagnosticSink;
+          connectionDiagnosticSink = (record) =>
+              diagnostics.add(jsonDecode(record) as Map<String, dynamic>);
+          addTearDown(() => connectionDiagnosticSink = previousDiagnostics);
+          CompletionDiagnostics.reset();
+          addTearDown(CompletionDiagnostics.reset);
+
+          await reply('read');
+          final posted = sink.shown.single.id;
+          await expectLater(
+            notices.read(chat, 'answer:read'),
+            throwsStateError,
+          );
+          expect(
+            sink.cancelled,
+            failure == 'read journal' ? isEmpty : [posted],
+          );
+          if (newerReply) await reply('new');
+          await notices.read(chat, 'answer:read');
+          await prefs.reload();
+
+          final restoredSink = RecordingTurnNotificationSink();
+          final restored = ChatNotificationCoordinator(
+            prefs,
+            restoredSink,
+            appPreferences: appPreferences,
+          );
+          await restored.restore(owns: (_) => true);
+          expect(restoredSink.shown.map((notice) => notice.revision), [
+            if (newerReply) 'answer:new',
+          ]);
+          expect(
+            sink.cancelled,
+            newerReply && failure == 'read journal' ? isEmpty : [posted],
+          );
+          expect(diagnostics.map((row) => row['outcome']), [
+            'failed',
+            'recovered',
+          ]);
+          expect(
+            diagnostics.map((row) => row.keys.toSet()),
+            everyElement({'event', 'time', 'stage', 'outcome'}),
+          );
+          final capture = CompletionDiagnostics.snapshot();
+          if (CompletionDiagnostics.enabled) {
+            final stage = failure == 'read journal'
+                ? 'journalRead'
+                : 'journalNative';
+            expect(
+              (capture['totals']! as Map).keys,
+              unorderedEquals([
+                'notification.settlement.$stage.failed',
+                'notification.settlement.journalRead.returned',
+                'notification.settlement.updateNative.returned',
+                'notification.settlement.journalNative.returned',
+              ]),
+            );
+            expect(
+              (capture['events']! as List).map((event) => (event as Map).keys),
+              everyElement(unorderedEquals(['name', 'timeUs', 'durationUs'])),
+            );
+          } else {
+            expect(capture, {'enabled': false});
+          }
+        },
+      );
+    }
+  }
+
+  test('a repeated read leaves the exact pending approval in place', () async {
+    await reply('answer');
+    await inputs([approval('request')]);
+    await notices.read(chat, 'answer:answer');
+    await notices.read(chat, 'answer:answer');
+    expect(sink.cancelled, isEmpty);
+    expect(notices.inputFor(chat)?.focus.identity, 'approval:request');
+    expect(notices.resultFor(chat), isNull);
+    expect(
+      sink.shown.last.focus,
+      const NotificationFocus('approval', 'request'),
+    );
+  });
+
+  test(
+    'reordered notification receipts agree with the settled model',
+    () async {
+      const concurrent = [
+        _NoticeEvent.newReply,
+        _NoticeEvent.readOldReply,
+        _NoticeEvent.swipeOldReply,
+      ];
+      for (final first in concurrent) {
+        for (final second in concurrent.where((event) => event != first)) {
+          final order = [
+            first,
+            second,
+            concurrent.singleWhere(
+              (event) => event != first && event != second,
+            ),
+          ];
+          for (final trace in [
+            order,
+            [...order, _NoticeEvent.readNewReply],
+            [
+              first,
+              _NoticeEvent.requestApproval,
+              ...order.skip(1),
+              _NoticeEvent.readNewReply,
+            ],
+          ]) {
+            await prefs.remove(ChatNotificationCoordinator.storageKey);
+            sink = RecordingTurnNotificationSink();
+            notices = ChatNotificationCoordinator(
+              prefs,
+              sink,
+              appPreferences: appPreferences,
+            );
+            await reply('old');
+            final swipeRevision = sink.shown.single.revision!;
+            final observed = <_NoticeEvent>{};
+            for (final event in trace) {
+              switch (event) {
+                case _NoticeEvent.newReply:
+                  await reply('new');
+                case _NoticeEvent.readOldReply:
+                  await notices.read(chat, 'answer:old');
+                case _NoticeEvent.swipeOldReply:
+                  await notices.dismissed(chat, swipeRevision);
+                case _NoticeEvent.readNewReply:
+                  await notices.read(chat, 'answer:new');
+                case _NoticeEvent.requestApproval:
+                  await inputs([approval('request')]);
+              }
+              observed.add(event);
+              final expected = _settledNotice(observed);
+              final prefix = observed.map((event) => event.name).join(', ');
+              expect(
+                notices.resultFor(chat)?.identity,
+                expected.reply,
+                reason: prefix,
+              );
+              expect(
+                notices.inputFor(chat)?.focus.identity,
+                expected.approval,
+                reason: prefix,
+              );
+              expect(
+                notices.hasNotice(chat),
+                expected.notice != null,
+                reason: prefix,
+              );
+
+              await prefs.reload();
+              final restoredSink = RecordingTurnNotificationSink();
+              final restored = ChatNotificationCoordinator(
+                prefs,
+                restoredSink,
+                appPreferences: appPreferences,
+              );
+              await restored.restore(owns: (_) => true);
+              expect(
+                restored.resultFor(chat)?.identity,
+                expected.reply,
+                reason: prefix,
+              );
+              expect(
+                restored.inputFor(chat)?.focus.identity,
+                expected.approval,
+                reason: prefix,
+              );
+              expect(
+                restoredSink.shown.map((notice) => notice.focus?.identity),
+                [?expected.notice],
+                reason: prefix,
+              );
+            }
+          }
+        }
+      }
+    },
+  );
+
   test(
     'restoration respects current preview and category preferences',
     () async {
@@ -592,6 +879,38 @@ void main() {
   });
 }
 
+enum _NoticeEvent {
+  newReply,
+  readOldReply,
+  swipeOldReply,
+  readNewReply,
+  requestApproval,
+}
+
+({String? reply, String? approval, String? notice}) _settledNotice(
+  Set<_NoticeEvent> observed,
+) {
+  final latestIsNew = observed.contains(_NoticeEvent.newReply);
+  final latestWasRead = observed.contains(
+    latestIsNew ? _NoticeEvent.readNewReply : _NoticeEvent.readOldReply,
+  );
+  final reply = latestWasRead
+      ? null
+      : latestIsNew
+      ? 'answer:new'
+      : 'answer:old';
+  final approval = observed.contains(_NoticeEvent.requestApproval)
+      ? 'approval:request'
+      : null;
+  final latestWasSwiped =
+      !latestIsNew && observed.contains(_NoticeEvent.swipeOldReply);
+  return (
+    reply: reply,
+    approval: approval,
+    notice: approval ?? (latestWasSwiped ? null : reply),
+  );
+}
+
 class _HeldFailedDelivery extends RecordingTurnNotificationSink {
   final started = Completer<void>();
   final release = Completer<void>();
@@ -610,17 +929,32 @@ class _HeldFailedDelivery extends RecordingTurnNotificationSink {
 }
 
 class _FailedNoticeJournal extends InMemorySharedPreferencesStore {
-  _FailedNoticeJournal({required this.throwsError}) : super.empty();
+  _FailedNoticeJournal({required this.throwsError, this.failAt = 1})
+    : super.empty();
   final bool throwsError;
+  final int failAt;
   int writes = 0;
 
   @override
   Future<bool> setValue(String type, String key, Object value) async {
     if (key == 'flutter.${ChatNotificationCoordinator.storageKey}' &&
-        ++writes == 1) {
+        ++writes == failAt) {
       if (throwsError) throw StateError('Controlled journal failure');
       return false;
     }
     return super.setValue(type, key, value);
+  }
+}
+
+class _FailedCancellation extends RecordingTurnNotificationSink {
+  bool _fail = true;
+
+  @override
+  Future<void> cancel(int id) async {
+    if (_fail) {
+      _fail = false;
+      throw StateError('Controlled native cancellation failure');
+    }
+    await super.cancel(id);
   }
 }

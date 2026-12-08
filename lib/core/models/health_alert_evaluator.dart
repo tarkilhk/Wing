@@ -1,5 +1,3 @@
-import 'dart:convert';
-
 import 'health_alert.dart';
 import 'host_thresholds.dart';
 import 'profile_connectors.dart';
@@ -189,7 +187,6 @@ class HealthAlertEvaluator {
     required DateTime? at,
     required bool? failed,
     required String? destination,
-    List<String> connectorNames = const [],
     HealthAlertSeverity severity = HealthAlertSeverity.warning,
     String? profileName,
     String? groupId,
@@ -211,7 +208,6 @@ class HealthAlertEvaluator {
       at,
       profileName: profileName,
       destination: destination,
-      connectorNames: connectorNames,
       groupId: groupId,
     );
   }
@@ -220,20 +216,28 @@ class HealthAlertEvaluator {
   /// its last probe is stale. Membership never proves a surviving probe passed.
   void reconcileConnectors(String profile, ConnectorInventoryObservation data) {
     for (final alert in records) {
-      if (alert.profileName != profile ||
-          alert.destination != 'MCP connectors' ||
+      final target = alert.connectorFinding?.target;
+      if (target == null ||
+          target.profileName != profile ||
           data.checkedAt.isBefore(alert.observedAt)) {
         continue;
       }
-      final member = data.connectors[alert.connectorNames.single];
-      if (member?.enabled != true || member?.plugin != alert.connectorPlugin) {
+      final member = data.connectors[target.name];
+      if (member?.enabled != true || member?.plugin != target.plugin) {
         remove(alert.id);
       }
     }
   }
 
-  String _connectorGroup(String profile, ProfileConnector connector) =>
-      'connector:${jsonEncode([connectionIdentity, profile, connector.name, connector.plugin])}';
+  ConnectorAlertTarget _connectorTarget(
+    String profile,
+    ProfileConnector connector,
+  ) => (
+    connectionIdentity: connectionIdentity,
+    profileName: profile,
+    name: connector.name,
+    plugin: connector.plugin,
+  );
 
   void connectorTest(
     String profile,
@@ -241,9 +245,10 @@ class HealthAlertEvaluator {
     required bool current,
     required bool lastKnown,
   }) {
-    final connector = test.connector;
-    final group = _connectorGroup(profile, connector);
-    final key = '$group:test';
+    final finding = ConnectorTestFinding(
+      _connectorTarget(profile, test.connector),
+    );
+    final key = finding.id;
     final previous = _alerts[key];
     final at = test.checkedAt;
     if (previous != null &&
@@ -255,21 +260,13 @@ class HealthAlertEvaluator {
       unknown(key);
     } else if (test.passed == true) {
       if (previous != null && previous.resolvedAt == null) {
-        _alerts[key] = previous.copyWith(resolvedAt: at);
+        _alerts[key] = previous.resolveConnectorTest(at);
       }
     } else if (current || previous != null && previous.resolvedAt == null) {
-      _put(
-        key,
-        HealthAlert.connectorTestTitle,
+      _putConnector(
+        finding,
         'Connection test failed.',
-        HealthAlertScope.profile,
-        HealthAlertSeverity.warning,
         at,
-        profileName: profile,
-        destination: 'MCP connectors',
-        connectorNames: [connector.name],
-        groupId: group,
-        connectorPlugin: connector.plugin,
         lastKnown: lastKnown,
       );
     }
@@ -282,20 +279,23 @@ class HealthAlertEvaluator {
     ConnectorRuntimeObservation? runtime,
     ConnectorInventoryObservation? inventory,
   ) {
-    const title = HealthAlert.connectorRuntimeTitle;
-    final previous = alerts
-        .where((alert) => alert.profileName == profile && alert.title == title)
-        .toList();
+    final previous = [
+      for (final alert in alerts)
+        if (alert.connectorFinding case ConnectorRuntimeFinding(
+          :final target,
+        ) when target.profileName == profile)
+          (alert, target),
+    ];
     if (runtime == null || inventory == null) {
-      for (final alert in previous) {
+      for (final (alert, _) in previous) {
         unknown(alert.id);
       }
       return;
     }
-    for (final alert in previous) {
+    for (final (alert, target) in previous) {
       if (runtime.receivedAt.isBefore(alert.observedAt)) continue;
-      final connector = inventory.connectors[alert.connectorNames.single];
-      final row = connector?.plugin == alert.connectorPlugin
+      final connector = inventory.connectors[target.name];
+      final row = connector?.plugin == target.plugin
           ? runtime.forConnector(connector)
           : null;
       if (row?.recovered == true) {
@@ -307,27 +307,14 @@ class HealthAlertEvaluator {
     for (final issue
         in runtime.issuesFor(inventory.connectors.values).entries) {
       final connector = inventory.connectors[issue.key]!;
-      final group = _connectorGroup(profile, connector);
-      final key = '$group:runtime';
-      final old = _alerts[key];
-      if (old != null && runtime.receivedAt.isBefore(old.observedAt)) continue;
-      _put(
-        key,
-        title,
-        issue.value.label,
-        HealthAlertScope.profile,
-        HealthAlertSeverity.warning,
-        runtime.receivedAt,
-        profileName: profile,
-        destination: 'MCP connectors',
-        connectorNames: [connector.name],
-        groupId: group,
-        connectorPlugin: connector.plugin,
-        connectorRuntimeProblem: (
-          needsSignIn: issue.value.needsAuth,
-          canSignIn: connector.canSignIn,
-        ),
+      final finding = ConnectorRuntimeFinding(
+        _connectorTarget(profile, connector),
+        needsSignIn: issue.value.needsAuth,
+        canSignIn: connector.canSignIn,
       );
+      final old = _alerts[finding.id];
+      if (old != null && runtime.receivedAt.isBefore(old.observedAt)) continue;
+      _putConnector(finding, issue.value.label, runtime.receivedAt);
     }
   }
 
@@ -348,19 +335,9 @@ class HealthAlertEvaluator {
     String? profileName,
     HealthAlertTrigger? trigger,
     String? destination,
-    List<String> connectorNames = const [],
     String? groupId,
-    String? connectorPlugin,
-    ConnectorRuntimeProblem? connectorRuntimeProblem,
-    bool lastKnown = false,
   }) {
-    final old = _alerts[key];
-    final escalated =
-        old == null ||
-        old.resolvedAt != null ||
-        severity.index > old.severity.index ||
-        connectorRuntimeProblem?.needsSignIn == true &&
-            old.connectorRuntimeProblem?.needsSignIn == false;
+    final old = _continuingOccurrence(key, severity);
     _alerts[key] = HealthAlert(
       id: key,
       connectionIdentity: connectionIdentity,
@@ -372,16 +349,52 @@ class HealthAlertEvaluator {
       observedAt: at,
       profileName: profileName,
       destination: destination,
-      connectorNames: List.unmodifiable(connectorNames),
       groupId: groupId,
-      connectorPlugin: connectorPlugin,
-      connectorRuntimeProblem: connectorRuntimeProblem,
-      lastKnown: lastKnown,
-      trigger: escalated ? trigger : old.trigger,
-      occurrence: escalated ? ++_occurrence : old.occurrence,
-      acknowledged: !escalated && old.acknowledged,
-      snoozedUntil: escalated ? null : old.snoozedUntil,
+      trigger: old == null ? trigger : old.trigger,
+      occurrence: old?.occurrence ?? ++_occurrence,
+      acknowledged: old?.acknowledged ?? false,
+      snoozedUntil: old?.snoozedUntil,
     );
+  }
+
+  void _putConnector(
+    ConnectorAlertFinding finding,
+    String detail,
+    DateTime at, {
+    bool lastKnown = false,
+  }) {
+    final key = finding.id;
+    // A newly reported sign-in requirement needs attention even if the
+    // previous connection failure was silenced.
+    final prior = _continuingOccurrence(key, HealthAlertSeverity.warning);
+    final old = switch ((finding, prior?.connectorFinding)) {
+      (
+        ConnectorRuntimeFinding(needsSignIn: true),
+        ConnectorRuntimeFinding(needsSignIn: false),
+      ) =>
+        null,
+      _ => prior,
+    };
+    _alerts[key] = HealthAlert.connector(
+      finding: finding,
+      connectionLabel: connectionLabel,
+      detail: detail,
+      observedAt: at,
+      occurrence: old?.occurrence ?? ++_occurrence,
+      acknowledged: old?.acknowledged ?? false,
+      snoozedUntil: old?.snoozedUntil,
+      lastKnown: lastKnown,
+    );
+  }
+
+  HealthAlert? _continuingOccurrence(String key, HealthAlertSeverity severity) {
+    final old = _alerts[key];
+    if (old == null ||
+        old.resolvedAt != null ||
+        severity.index > old.severity.index) {
+      return null;
+    }
+    return old;
   }
 
   void applySilencing(HealthAlert choice) {

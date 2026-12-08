@@ -1,6 +1,16 @@
 import 'dart:async';
 import 'package:flutter/services.dart';
+import 'notification_diagnostics.dart';
 import 'turn_notification_service.dart';
+
+final class _PendingDismissal {
+  _PendingDismissal(this.interaction);
+
+  final NativeNotificationInteraction interaction;
+  Future<void>? attempt;
+  bool journaled = false;
+  bool acknowledgementFailed = false;
+}
 
 /// Android owns rendering, immutable action intents, unlock and dismissal.
 /// The existing plugin continues to own the runtime permission dialog.
@@ -10,6 +20,8 @@ class NativeNotificationSink extends PluginTurnNotificationSink {
   final Future<void> Function(NativeNotificationInteraction) onInteraction;
   NativeNotificationSink({required this.onInteraction});
   Future<void>? _nativeInitialization;
+  final _dismissals = <String, _PendingDismissal>{};
+  Timer? _dismissalRetry;
   bool _closed = false;
 
   @override
@@ -30,10 +42,68 @@ class NativeNotificationSink extends PluginTurnNotificationSink {
   Future<void> _dispatch(Map<String, dynamic> data) async {
     if (_closed) return;
     final interaction = NativeNotificationInteraction.fromJson(data);
-    await onInteraction(interaction);
-    if (interaction.id != null) {
-      await _channel.invokeMethod<void>('acknowledge', interaction.id);
+    final id = interaction.id;
+    if (interaction.dismissed && id != null) {
+      final pending = _dismissals.putIfAbsent(
+        id,
+        () => _PendingDismissal(interaction),
+      );
+      await _settleDismissal(id, pending);
+      if (!_closed && _dismissals.containsKey(id)) {
+        _dismissalRetry ??= Timer(const Duration(seconds: 1), () {
+          _dismissalRetry = null;
+          unawaited(retryDismissals());
+        });
+      }
+      return;
     }
+    await onInteraction(interaction);
+    if (id != null) {
+      await _channel.invokeMethod<void>('acknowledge', id);
+    }
+  }
+
+  Future<void> retryDismissals() async {
+    for (final entry in _dismissals.entries.toList()) {
+      await _settleDismissal(entry.key, entry.value);
+    }
+  }
+
+  Future<void> _settleDismissal(String id, _PendingDismissal pending) {
+    if (_closed || !identical(_dismissals[id], pending)) return Future.value();
+    return pending.attempt ??= Future<void>.microtask(() async {
+      try {
+        if (_closed) return;
+        if (!pending.journaled) {
+          await onInteraction(pending.interaction);
+          pending.journaled = true;
+        }
+        if (_closed) return;
+        await measureNotificationSettlement(
+          NotificationSettlementPhase.acknowledgeDismissal,
+          () => _channel.invokeMethod<void>('acknowledge', id),
+        );
+        _dismissals.remove(id);
+        if (pending.acknowledgementFailed) {
+          recordNotificationSettlement(
+            NotificationSettlementPhase.acknowledgeDismissal,
+            NotificationSettlementOutcome.recovered,
+          );
+        }
+      } catch (_) {
+        // Android still owns this receipt. A failure for one revision must
+        // leave the next queued dismissal and cold-start restoration usable.
+        if (pending.journaled) {
+          pending.acknowledgementFailed = true;
+          recordNotificationSettlement(
+            NotificationSettlementPhase.acknowledgeDismissal,
+            NotificationSettlementOutcome.failed,
+          );
+        }
+      } finally {
+        pending.attempt = null;
+      }
+    });
   }
 
   Future<void> _initializeNative() async {
@@ -107,6 +177,8 @@ class NativeNotificationSink extends PluginTurnNotificationSink {
 
   void close() {
     _closed = true;
+    _dismissalRetry?.cancel();
+    _dismissals.clear();
   }
 }
 

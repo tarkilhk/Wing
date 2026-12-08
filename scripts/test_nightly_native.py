@@ -247,9 +247,13 @@ class Runner:
             self.driver('scripts/test_journeys.py', '--device', self.device,
                         '--output', self.output / 'journeys')
         elif family == 'stock-hermes':
-            if hermes_source is None:
+            if hermes_source is not None:
+                source = ('--hermes-source', hermes_source)
+            elif self.environment.get('GITHUB_ACTIONS') == 'true':
+                source = ('--prepare-current-upstream',)
+            else:
                 raise ValueError('stock-hermes requires --hermes-source with prepared current stock dependencies')
-            self.driver('scripts/test_vanilla_hermes.py', '--hermes-source', hermes_source,
+            self.driver('scripts/test_vanilla_hermes.py', *source,
                         '--output', self.output / 'stock')
         elif family in ('notification-actions', 'notification-restore',
                         'notification-counts', 'notification-cold'):
@@ -528,7 +532,7 @@ def main():
         if not FAMILIES or len(set(FAMILIES)) != len(FAMILIES):
             raise ValueError('Nightly native catalog must be nonempty with unique families')
         selection = (impact_plan(ROOT, args.changed_since) if args.changed_since is not None
-                     else {'families': list(FAMILIES), 'reasons': {}, 'changed': None})
+                     else {'families': list(FAMILIES), 'reasons': {}, 'omitted': {}, 'changed': None})
         matrix = json.dumps(selection['families'])
         if 'GITHUB_OUTPUT' in os.environ:
             with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
@@ -538,7 +542,10 @@ def main():
                 summary.write('### Native verification selection\n\n')
                 summary.write(f"Selected {len(selection['families'])} of {len(FAMILIES)} families.\n\n")
                 for family, paths in selection['reasons'].items():
-                    summary.write(f'- **{family}**: ' + ', '.join(f'`{path}`' for path in paths) + '\n')
+                    summary.write(f'- **{family}**: ' + ', '.join(
+                        f'`{path}` ({reason})' for path, reason in paths.items()) + '\n')
+                for path, reason in selection['omitted'].items():
+                    summary.write(f'- `{path}` uses host verification only ({reason}).\n')
         args.output.mkdir(parents=True, exist_ok=True)
         (args.output / 'selection.json').write_text(json.dumps(selection, indent=2) + '\n')
         print(matrix)

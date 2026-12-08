@@ -80,7 +80,8 @@ class HealthAlertsSession extends ChangeNotifier {
     final profiles = {
       ..._pendingConnectorDiscovery,
       for (final alert in alerts)
-        if (alert.destination == 'MCP connectors') ?alert.profileName,
+        if (alert.connectorFinding case final finding?)
+          finding.target.profileName,
     };
     if (profiles.isEmpty) return;
     _pendingConnectorDiscovery.clear();
@@ -112,8 +113,7 @@ class HealthAlertsSession extends ChangeNotifier {
   }
 
   void _scheduleConnectorRecheck() {
-    final needed =
-        _active && alerts.any((a) => a.destination == 'MCP connectors');
+    final needed = _active && alerts.any((a) => a.connectorFinding != null);
     if (!needed) {
       _connectorRecheck?.cancel();
       _connectorRecheck = null;
@@ -266,7 +266,8 @@ class HealthAlertsSession extends ChangeNotifier {
       final connectorProfiles = {
         ...currentInventories.keys,
         for (final alert in alerts)
-          if (alert.destination == 'MCP connectors') ?alert.profileName,
+          if (alert.connectorFinding case final finding?)
+            finding.target.profileName,
       };
       for (final profile in connectorProfiles) {
         final runtime =
@@ -298,21 +299,17 @@ class HealthAlertsSession extends ChangeNotifier {
       }
       final findings = [
         for (final entry in health.scheduledTaskFindings.entries)
-          (entry.key, entry.value),
+          (profile: entry.key, finding: entry.value, requiresFresh: true),
         if (health.profileName case final name?)
-          for (final finding in health.profileFindings)
-            if (finding.destination != 'Scheduled tasks' &&
-                finding.destination != 'MCP connectors')
-              (name, finding),
+          for (final finding in health.profileAlertFindings)
+            (profile: name, finding: finding, requiresFresh: false),
       ];
-      for (final (name, finding) in findings) {
+      for (final (profile: name, :finding, :requiresFresh) in findings) {
         final at = finding.checkedAt;
         final current =
             at != null &&
             !now.isBefore(at) &&
             now.difference(at) < health.maxAge;
-        final taskUnknown =
-            finding.destination == 'Scheduled tasks' && !current;
         _evaluator.finding(
           key: '${host.connectionIdentity}:profile:$name:${finding.title}',
           title: finding.title,
@@ -322,7 +319,7 @@ class HealthAlertsSession extends ChangeNotifier {
           destination: finding.destination,
           at: at,
           failed:
-              taskUnknown ||
+              requiresFresh && !current ||
                   at == null ||
                   now.isBefore(at) ||
                   finding.status == AdministrationHealthStatus.unknown
@@ -527,7 +524,7 @@ class HealthAlertsSession extends ChangeNotifier {
   }
 
   List<Object> _incidentState(List<HealthAlert> values) => [
-    for (final a in values) ...<Object>[
+    for (final a in values)
       (
         a.id,
         a.occurrence,
@@ -535,10 +532,8 @@ class HealthAlertsSession extends ChangeNotifier {
         a.acknowledged,
         a.snoozedUntil,
         a.resolvedAt,
-        a.connectorRuntimeProblem,
+        a.connectorFinding?.fingerprint,
       ),
-      ...a.connectorNames,
-    ],
   ];
 
   void _persistIncidents() {
@@ -569,31 +564,26 @@ class HealthAlertsSession extends ChangeNotifier {
   void _publish() {
     _scheduleConnectorRecheck();
     _persistIncidents();
-    final next = _evaluator.records
-        .expand(
-          (a) => <Object>[
-            (
-              a.id,
-              a.title,
-              a.detail,
-              a.scope,
-              a.severity,
-              a.observedAt,
-              a.occurrence,
-              a.profileName,
-              a.destination,
-              a.connectorNames.length,
-              a.trigger,
-              a.lastKnown,
-              a.acknowledged,
-              a.snoozedUntil,
-              a.resolvedAt,
-              a.connectorRuntimeProblem,
-            ),
-            ...a.connectorNames,
-          ],
-        )
-        .toList();
+    final next = [
+      for (final a in _evaluator.records)
+        (
+          a.id,
+          a.title,
+          a.detail,
+          a.scope,
+          a.severity,
+          a.observedAt,
+          a.occurrence,
+          a.profileName,
+          a.destination,
+          a.trigger,
+          a.lastKnown,
+          a.acknowledged,
+          a.snoozedUntil,
+          a.resolvedAt,
+          a.connectorFinding?.fingerprint,
+        ),
+    ];
     if (listEquals(_published, next)) return;
     _published = next;
     notifyListeners();

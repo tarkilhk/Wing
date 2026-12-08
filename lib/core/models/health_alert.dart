@@ -1,10 +1,62 @@
+import 'dart:convert';
+
 import 'host_thresholds.dart';
 
 enum HealthAlertSeverity { warning, critical }
 
-typedef ConnectorRuntimeProblem = ({bool needsSignIn, bool canSignIn});
-
 typedef HealthAlertSilencing = ({bool acknowledged, DateTime? snoozedUntil});
+
+/// Exact connector recovered by an alert. A null plugin identifies a
+/// profile-configured connector.
+typedef ConnectorAlertTarget = ({
+  String connectionIdentity,
+  String profileName,
+  String name,
+  String? plugin,
+});
+
+extension ConnectorAlertIdentity on ConnectorAlertTarget {
+  String get groupId =>
+      'connector:${jsonEncode([connectionIdentity, profileName, name, plugin])}';
+  String get runtimeId => '$groupId:runtime';
+  String get testId => '$groupId:test';
+}
+
+sealed class ConnectorAlertFinding {
+  const ConnectorAlertFinding(this.target);
+
+  final ConnectorAlertTarget target;
+
+  String get id => switch (this) {
+    ConnectorRuntimeFinding() => target.runtimeId,
+    ConnectorTestFinding() => target.testId,
+  };
+
+  Object get fingerprint => switch (this) {
+    ConnectorRuntimeFinding(:final needsSignIn, :final canSignIn) => (
+      target,
+      needsSignIn,
+      canSignIn,
+    ),
+    ConnectorTestFinding() => target,
+  };
+}
+
+final class ConnectorRuntimeFinding extends ConnectorAlertFinding {
+  const ConnectorRuntimeFinding(
+    super.target, {
+    required this.needsSignIn,
+    required this.canSignIn,
+  });
+
+  final bool needsSignIn, canSignIn;
+}
+
+final class ConnectorTestFinding extends ConnectorAlertFinding {
+  const ConnectorTestFinding(super.target, {this.resolvedAt});
+
+  final DateTime? resolvedAt;
+}
 
 enum HealthAlertScope {
   host,
@@ -42,30 +94,76 @@ class HealthAlert {
     required this.observedAt,
     required this.occurrence,
     required this.destination,
-    this.connectorNames = const [],
     this.groupId,
-    this.connectorPlugin,
-    this.connectorRuntimeProblem,
-    this.resolvedAt,
     this.profileName,
     this.trigger,
     this.lastKnown = false,
     this.acknowledged = false,
     this.snoozedUntil,
-  });
-  static const connectorRuntimeTitle = 'Connector runtime';
-  static const connectorTestTitle = 'Connector settings';
+  }) : connectorFinding = null;
+
+  HealthAlert.connector({
+    required ConnectorAlertFinding finding,
+    required this.connectionLabel,
+    String? title,
+    required this.detail,
+    required this.observedAt,
+    required this.occurrence,
+    this.lastKnown = false,
+    this.acknowledged = false,
+    this.snoozedUntil,
+  }) : connectorFinding = finding,
+       id = finding.id,
+       connectionIdentity = finding.target.connectionIdentity,
+       profileName = finding.target.profileName,
+       groupId = finding.target.groupId,
+       scope = HealthAlertScope.profile,
+       severity = HealthAlertSeverity.warning,
+       title =
+           title ??
+           switch (finding) {
+             ConnectorRuntimeFinding() => 'Connector runtime',
+             ConnectorTestFinding() => 'Connector settings',
+           },
+       destination = null,
+       trigger = null;
+
+  HealthAlert._copy(
+    HealthAlert source, {
+    bool? lastKnown,
+    HealthAlertSilencing? silencing,
+    ConnectorTestFinding? retest,
+  }) : id = source.id,
+       connectionIdentity = source.connectionIdentity,
+       connectionLabel = source.connectionLabel,
+       profileName = source.profileName,
+       groupId = source.groupId,
+       scope = source.scope,
+       severity = source.severity,
+       title = source.title,
+       detail = source.detail,
+       observedAt = source.observedAt,
+       occurrence = source.occurrence,
+       destination = source.destination,
+       trigger = source.trigger,
+       connectorFinding = retest ?? source.connectorFinding,
+       lastKnown = lastKnown ?? source.lastKnown,
+       acknowledged = silencing?.acknowledged ?? source.acknowledged,
+       snoozedUntil = silencing == null
+           ? source.snoozedUntil
+           : silencing.snoozedUntil;
 
   final String id, connectionIdentity, connectionLabel, title, detail;
   final String? profileName;
 
-  /// Captured recovery route and failed connector identities, never parsed from
-  /// the display title or looked up in a later profile's observations.
+  /// Recovery route for alerts outside the connector inventory and test ledger.
   final String? destination;
-  final List<String> connectorNames;
-  final String? groupId, connectorPlugin;
-  final ConnectorRuntimeProblem? connectorRuntimeProblem;
-  final DateTime? resolvedAt;
+  final String? groupId;
+  final ConnectorAlertFinding? connectorFinding;
+  DateTime? get resolvedAt => switch (connectorFinding) {
+    ConnectorTestFinding(:final resolvedAt) => resolvedAt,
+    _ => null,
+  };
   final HealthAlertTrigger? trigger;
   final HealthAlertScope scope;
   final HealthAlertSeverity severity;
@@ -80,32 +178,16 @@ class HealthAlert {
       !acknowledged && (snoozedUntil == null || !now.isBefore(snoozedUntil!));
   HealthAlertSilencing get silencing =>
       (acknowledged: acknowledged, snoozedUntil: snoozedUntil);
-  HealthAlert copyWith({
-    bool? lastKnown,
-    HealthAlertSilencing? silencing,
-    DateTime? resolvedAt,
-  }) => HealthAlert(
-    id: id,
-    connectionIdentity: connectionIdentity,
-    connectionLabel: connectionLabel,
-    scope: scope,
-    title: title,
-    detail: detail,
-    severity: severity,
-    observedAt: observedAt,
-    occurrence: occurrence,
-    destination: destination,
-    connectorNames: connectorNames,
-    groupId: groupId,
-    connectorPlugin: connectorPlugin,
-    connectorRuntimeProblem: connectorRuntimeProblem,
-    resolvedAt: resolvedAt ?? this.resolvedAt,
-    profileName: profileName,
-    trigger: trigger,
-    lastKnown: lastKnown ?? this.lastKnown,
-    acknowledged: (silencing ?? this.silencing).acknowledged,
-    snoozedUntil: (silencing ?? this.silencing).snoozedUntil,
-  );
+  HealthAlert copyWith({bool? lastKnown, HealthAlertSilencing? silencing}) =>
+      HealthAlert._copy(this, lastKnown: lastKnown, silencing: silencing);
+
+  HealthAlert resolveConnectorTest(DateTime at) => switch (connectorFinding) {
+    ConnectorTestFinding(:final target) => HealthAlert._copy(
+      this,
+      retest: ConnectorTestFinding(target, resolvedAt: at),
+    ),
+    _ => throw StateError('Only a connector test has a passing retest.'),
+  };
 }
 
 /// One recovery destination with independent finding occurrences.

@@ -6,6 +6,8 @@ import '../test/support/wing_client_identity_fixture.dart';
 
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/completion_diagnostics.dart';
+import 'package:flutter/foundation.dart' show debugPrintSynchronously;
 import 'package:flutter/services.dart';
 import 'package:wing/core/models/bots.dart';
 import 'package:wing/core/models/chat_notification_content.dart';
@@ -91,8 +93,40 @@ Future<({ProfileChat chat, ProfileChat other})> prepareNotificationFixtureChats(
   return (chat: chat, other: other);
 }
 
+enum _FixtureStartup {
+  binding,
+  preferences,
+  launchIntents,
+  frame,
+  workspace,
+  chats,
+  listen,
+  ready,
+}
+
 Future<void> main() async {
+  var stage = _FixtureStartup.binding;
+  void logStartup(String outcome, [Object? error]) {
+    debugPrintSynchronously(
+      'WING_NOTIFICATION_FIXTURE_STARTUP ${jsonEncode({'stage': stage.name, 'outcome': outcome, if (error != null) 'error_type': error.runtimeType.toString()})}',
+    );
+  }
+
+  try {
+    logStartup('entered');
+    await _runFixture((next) {
+      stage = next;
+      logStartup('entered');
+    });
+  } catch (error, stack) {
+    logStartup('failed', error);
+    Error.throwWithStackTrace(error, stack);
+  }
+}
+
+Future<void> _runFixture(void Function(_FixtureStartup) enter) async {
   WidgetsFlutterBinding.ensureInitialized();
+  enter(_FixtureStartup.preferences);
   final prefs = await SharedPreferences.getInstance();
   final manager = ConnectionManager(
     prefs,
@@ -224,6 +258,7 @@ Future<void> main() async {
   }
 
   final launchIntents = AndroidLaunchIntentService();
+  enter(_FixtureStartup.launchIntents);
   await launchIntents.initialize();
   final app = GlobalKey<WingAppState>();
   final fixtureGateway = notificationFixtureGateways(host, otherHost);
@@ -236,7 +271,9 @@ Future<void> main() async {
       gatewayFactory: (_, scope) => fixtureGateway(scope),
     ),
   );
+  enter(_FixtureStartup.frame);
   await WidgetsBinding.instance.endOfFrame;
+  enter(_FixtureStartup.workspace);
   final controller = await app.currentState!.profileController(connection);
   final resources = HostResourcesFixture(
     identity: controller.connectionIdentity,
@@ -258,6 +295,7 @@ Future<void> main() async {
       ),
     ),
   );
+  enter(_FixtureStartup.chats);
   final (:chat, :other) = await prepareNotificationFixtureChats(
     controller,
     restarting: prefs.containsKey('notification_qa_sequence'),
@@ -298,9 +336,39 @@ Future<void> main() async {
     connection.label,
     groups.room,
   );
+  enter(_FixtureStartup.listen);
   final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 18766);
+  enter(_FixtureStartup.ready);
   await for (final request in server) {
     try {
+      if (request.method == 'GET' && request.uri.path == '/ready') {
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode({
+            'ready': true,
+            'lifecycle': WidgetsBinding.instance.lifecycleState?.name,
+          }),
+        );
+        continue;
+      }
+      if (request.method == 'GET' &&
+          request.uri.path == '/notification-timings') {
+        if (!CompletionDiagnostics.enabled) {
+          request.response.statusCode = HttpStatus.notFound;
+          continue;
+        }
+        final events =
+            CompletionDiagnostics.snapshot()['events']!
+                as List<Map<String, Object?>>;
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(
+          jsonEncode([
+            for (final event in events)
+              if ((event['name']! as String).startsWith('notification.')) event,
+          ]),
+        );
+        continue;
+      }
       final data = request.method == 'POST'
           ? jsonDecode(await utf8.decoder.bind(request).join()) as Map
           : const {};

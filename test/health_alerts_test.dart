@@ -8,6 +8,7 @@ import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/models/administration_operation.dart';
 import 'package:wing/core/models/health_alert_evaluator.dart';
 import 'package:wing/core/models/host_thresholds.dart';
+import 'package:wing/core/models/profile_connectors.dart';
 import 'package:wing/core/presentation/health_alert_presentation.dart';
 import 'package:wing/core/services/administration_health.dart';
 import 'package:wing/core/services/health_alert_settings_session.dart';
@@ -132,6 +133,85 @@ void main() {
       expect(reopened.read('just deleted'), isEmpty);
     },
   );
+
+  test('connector recovery uses the saved target and finding kind', () async {
+    SharedPreferences.setMockInitialValues({});
+    final prefs = await SharedPreferences.getInstance();
+    final store = HealthAlertIncidentStore(prefs);
+    const connection = 'exact-endpoint';
+    const target = (
+      connectionIdentity: connection,
+      profileName: 'work',
+      name: 'calendar / work',
+      plugin: 'extension',
+    );
+    await store.write(connection, [
+      HealthAlert.connector(
+        finding: const ConnectorRuntimeFinding(
+          target,
+          needsSignIn: true,
+          canSignIn: false,
+        ),
+        connectionLabel: 'Home',
+        title: 'Translated runtime label',
+        detail: 'A runtime sign-in problem',
+        observedAt: start,
+        occurrence: 1,
+        acknowledged: true,
+      ),
+      HealthAlert.connector(
+        finding: const ConnectorTestFinding(target),
+        connectionLabel: 'Home',
+        title: 'Translated test label',
+        detail: 'A failed connection test',
+        observedAt: start,
+        occurrence: 2,
+      ),
+    ]);
+    final records = store.read(connection);
+    expect(records.first.id, '${target.groupId}:runtime');
+    expect(records.first.groupId, records.last.groupId);
+    expect(records.first.acknowledged, isTrue);
+    expect(records.first.title, 'Translated runtime label');
+    expect(records.first.connectorFinding, isA<ConnectorRuntimeFinding>());
+    expect(records.last.connectorFinding, isA<ConnectorTestFinding>());
+    expect(records.first.connectorFinding?.target, target);
+
+    evaluator.restore(records);
+    const connector = {
+      'name': 'calendar / work',
+      'transport': 'http',
+      'auth': null,
+      'enabled': true,
+      'source': 'plugin',
+      'plugin': 'extension',
+    };
+    final checkedAt = start.add(const Duration(minutes: 1));
+    evaluator.connectorRuntime(
+      'work',
+      ConnectorRuntimeObservation.decode({
+        'servers': [
+          {
+            ...connector,
+            'status': 'connected',
+            'tools': 0,
+            'connected': true,
+            'disabled': false,
+            'needs_auth': false,
+          },
+        ],
+        'checked_at': checkedAt.millisecondsSinceEpoch,
+      }, checkedAt),
+      ConnectorInventoryObservation.decode({
+        'servers': [connector],
+      }, checkedAt),
+    );
+    expect(
+      evaluator.alerts.single.connectorFinding,
+      isA<ConnectorTestFinding>(),
+    );
+    expect(evaluator.alerts.single.connectorFinding?.target, target);
+  });
 
   test(
     'connection snooze survives restart and only confirmed recovery clears it',
@@ -721,16 +801,21 @@ void main() {
   }
 
   test('profile suppression retains its captured recovery destination', () {
-    void finding(int seconds) => evaluator.finding(
-      key: 'profile:work:connectors',
-      title: 'Connector settings',
-      detail: 'Sign-in expired',
-      scope: HealthAlertScope.profile,
-      profileName: 'work',
-      destination: 'MCP connectors',
-      connectorNames: ['calendar'],
-      at: start.add(Duration(seconds: seconds)),
-      failed: true,
+    void finding(int seconds) => evaluator.connectorTest(
+      'work',
+      (
+        connector: const ProfileConnector(
+          name: 'calendar',
+          transport: 'http',
+          authentication: 'oauth',
+          enabled: true,
+          plugin: null,
+        ),
+        checkedAt: start.add(Duration(seconds: seconds)),
+        passed: false,
+      ),
+      current: true,
+      lastKnown: false,
     );
     finding(0);
     final alert = evaluator.alerts.single;
@@ -749,8 +834,9 @@ void main() {
     );
     finding(30);
     expect(evaluator.alerts.single.acknowledged, isTrue);
-    expect(evaluator.alerts.single.destination, 'MCP connectors');
-    expect(evaluator.alerts.single.connectorNames, ['calendar']);
+    final target = evaluator.alerts.single.connectorFinding?.target;
+    expect(target?.profileName, 'work');
+    expect(target?.name, 'calendar');
   });
 
   for (final metric in [ram, HostMetric.diskUsedPercent]) {

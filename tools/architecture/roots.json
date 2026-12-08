@@ -2204,6 +2204,15 @@
       "status": "supported"
     },
     {
+      "id": "native-impact-dart-directives",
+      "kind": "manual-or-ci-cli",
+      "path": "tools/architecture/native_impact_imports.dart",
+      "purpose": "Read literal Dart directives for native verification dependency selection",
+      "source": "scripts/native_impact.py; .github/workflows/native-impact.yml",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
       "id": "host-test-profile-model-catalog",
       "kind": "host-test",
       "path": "test/profile_model_catalog_test.dart",
@@ -8989,6 +8998,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/models/notification_target.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/models/profile_capabilities.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -10197,6 +10211,11 @@
       "path": "lib/core/services/notification_delivery_ledger.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/services/notification_diagnostics.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/services/owned_remote_files.dart",
@@ -14685,6 +14704,11 @@
     },
     {
       "path": "tools/architecture/model.dart",
+      "area": "tools",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "tools/architecture/native_impact_imports.dart",
       "area": "tools",
       "provenance": "intentional-untracked"
     },

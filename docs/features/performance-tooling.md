@@ -52,6 +52,15 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   Metadata failure and ambiguous completion must retain monitoring without a
   guessed reply alert.
 
+  For notification latency, enable `WING_PERF_INSTRUMENTATION` and inspect the
+  `notification.*` events in `CompletionDiagnostics.snapshot()`. Startup records
+  native initialization and journal restore. Open attempts record saved-connection
+  loading, exact workspace-owner lookup and route handoff. Read and swipe
+  settlement record the journal and native boundaries. `returned` marks the
+  return from a stage. Use the visible route and exact read receipt to verify
+  what the user reached. Local failure events carry only the stage, outcome and
+  an optional process-local open attempt number.
+
 - **Device/external entry:** follow the user path on an authorized instance and capture its trigger/result. The host command does not establish that boundary. Report the attempted route and any missing driver or prerequisite.
 
 ## Gotchas

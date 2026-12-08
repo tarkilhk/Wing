@@ -320,7 +320,6 @@ class ComposerDraftStore {
     'image_path': draft.imagePath,
     'attached_session_id': draft.attachedSessionId,
     'error': draft.error,
-    'atlas_intake_accepted': draft.atlasIntakeAccepted,
   };
 
   Map<String, dynamic> _encodeQueuedPrompt(QueuedPromptDraft prompt) => {
@@ -400,8 +399,7 @@ class ComposerDraftStore {
           draft
             ..refText = null
             ..imagePath = null
-            ..attachedSessionId = null
-            ..atlasIntakeAccepted = null;
+            ..attachedSessionId = null;
           if (!cachedFileExists) {
             draft
               ..status = AttachmentDraftStatus.failed
@@ -465,7 +463,6 @@ class ComposerDraftStore {
       imagePath: value['image_path'] as String?,
       attachedSessionId: value['attached_session_id'] as String?,
       error: value['error'] as String?,
-      atlasIntakeAccepted: value['atlas_intake_accepted'] as bool?,
     );
   }
 }

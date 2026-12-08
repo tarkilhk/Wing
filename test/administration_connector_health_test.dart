@@ -2,6 +2,7 @@ import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/models/health_finding.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/administration_health.dart';
@@ -55,6 +56,7 @@ void main() {
         };
       }
       expect(method, 'POST');
+      expect(query, {'profile': 'work'});
       return probe(path);
     };
     overview = AdministrationOverview(fixture.server.profile('work'));
@@ -113,22 +115,28 @@ void main() {
       };
       final prefs = await SharedPreferences.getInstance();
       final store = HealthAlertIncidentStore(prefs);
-      await store.write(fixture.server.connectionIdentity, [
-        HealthAlert(
-          id: 'before-grouping',
-          connectionIdentity: fixture.server.connectionIdentity,
-          connectionLabel: fixture.server.connectionLabel,
-          scope: HealthAlertScope.profile,
-          title: HealthAlert.connectorRuntimeTitle,
-          detail: '1 needs sign-in',
-          severity: HealthAlertSeverity.warning,
-          observedAt: DateTime.now(),
-          occurrence: 1,
-          destination: 'MCP connectors',
-          profileName: 'work',
-          connectorNames: const ['aspire'],
-        ),
-      ]);
+      final connection = fixture.server.connectionIdentity;
+      await prefs.setString(
+        'wing-health-alert-incidents:${Uri.encodeComponent(connection)}',
+        jsonEncode([
+          {
+            'id': 'before-grouping',
+            'connectionIdentity': connection,
+            'connectionLabel': fixture.server.connectionLabel,
+            'scope': 'profile',
+            'title': 'Connector runtime',
+            'detail': '1 needs sign-in',
+            'severity': 'warning',
+            'observedAt': DateTime.now().toUtc().toIso8601String(),
+            'occurrence': 1,
+            'destination': 'MCP connectors',
+            'profileName': 'work',
+            'connectorNames': ['aspire'],
+            'acknowledged': false,
+          },
+        ]),
+      );
+      expect(store.read(connection), isEmpty);
       final alerts = HealthAlertsFixture(
         prefs,
         repository: fixture.server,
@@ -151,8 +159,12 @@ void main() {
         expect(alerts.coordinator.attentionGroups, hasLength(1));
         final finding = alerts.coordinator.attentionGroups.single.lead;
         expect(finding.profileName, 'work');
-        expect(finding.connectorNames, ['aspire']);
-        expect(finding.connectorRuntimeProblem?.needsSignIn, isTrue);
+        expect(
+          finding.connectorFinding,
+          isA<ConnectorRuntimeFinding>()
+              .having((row) => row.target.name, 'target name', 'aspire')
+              .having((row) => row.needsSignIn, 'needs sign-in', isTrue),
+        );
         expect(alerts.owner.healthSession().health.profileName, 'default');
         expect(
           fixture.requests.map((request) => request.$1),
@@ -209,7 +221,10 @@ void main() {
     ];
     probe = (path) async => {'ok': !path.contains('/grokbot/')};
     await refresh();
-    expect(alerts.coordinator.alerts.single.connectorNames, ['grokbot']);
+    expect(
+      alerts.coordinator.alerts.single.connectorFinding?.target.name,
+      'grokbot',
+    );
     servers.removeWhere((row) => row['name'] == 'grokbot');
     await connectors.refresh();
     expect(connectors.state.connectors.map((row) => row.name), ['healthy']);
@@ -460,7 +475,7 @@ void main() {
       await refresh();
       final replacement = alerts.coordinator.attentionGroups.single;
       expect(replacement.id, isNot(original.id));
-      expect(replacement.lead.connectorPlugin, 'new-owner');
+      expect(replacement.lead.connectorFinding?.target.plugin, 'new-owner');
     } finally {
       alerts.dispose();
     }

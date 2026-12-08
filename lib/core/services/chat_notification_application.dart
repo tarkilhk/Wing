@@ -1,4 +1,25 @@
-part of 'chat_notification_coordinator.dart';
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../models/chat_notification_content.dart';
+import '../models/gateway_approval.dart';
+import '../models/group_notification.dart';
+import '../models/notification_focus.dart';
+import '../models/notification_target.dart';
+import '../models/profile_session_key.dart';
+import 'app_preferences.dart';
+import 'background_monitoring_service.dart';
+import 'chat_notification_coordinator.dart';
+import 'connection_manager.dart';
+import 'native_notification_sink.dart';
+import 'notification_delivery_ledger.dart';
+import 'notification_diagnostics.dart';
+import 'profile_workspace_controller.dart';
+import 'profile_workspace_registry.dart';
+import 'turn_notification_service.dart';
 
 /// Issued by the application owner. The view only mounts/reuses a route; its
 /// opening future and publication authority retain the exact native target.
@@ -68,11 +89,13 @@ final class NotificationApprovalReviewIntent {
   }
 }
 
-/// Private application workflow. The containing coordinator remains the only
-/// chat-notice journal and renderer; registry, ledger and runtime are borrowed.
-final class _NotificationApplication {
-  _NotificationApplication(
-    this.notices, {
+/// Admits and routes Android notification interactions. The journal owns all
+/// durable notice transitions and the workspace owns conversation recovery.
+final class ChatNotificationApplication {
+  ChatNotificationApplication({
+    required this.notices,
+    required this.preferences,
+    required this.appPreferences,
     required this.manager,
     required this.registry,
     required this.native,
@@ -87,6 +110,8 @@ final class _NotificationApplication {
     required this.beforeNavigation,
   });
   final ChatNotificationCoordinator notices;
+  final SharedPreferences preferences;
+  final AppPreferences appPreferences;
   final ConnectionManager manager;
   final ProfileWorkspaceRegistry registry;
   final NativeNotificationSink native;
@@ -101,18 +126,18 @@ final class _NotificationApplication {
   final Future<void> Function() beforeNavigation;
   bool closed = false;
   Timer? _poll;
+  Timer? _readRetry;
   bool _polling = false;
   final _initializedOwners = <ProfileWorkspaceController>{};
   int _openGeneration = 0;
-  ProfileSessionKey? _pendingKey;
-  NotificationFocus? _pendingFocus;
-  Future<void>? _pendingOpen;
+  ({ProfileSessionKey key, NotificationFocus? focus, Future<void> opening})?
+  _pendingOpen;
   ProfileWorkspaceController? _openingController;
 
   void activate() {
     registry.addListener(_activityChanged);
     monitoring.state.addListener(_monitoringChanged);
-    notices.appPreferences.state.addListener(_preferencesChanged);
+    appPreferences.state.addListener(_preferencesChanged);
     unawaited(_restore().catchError((Object _) {}));
   }
 
@@ -120,59 +145,57 @@ final class _NotificationApplication {
 
   Future<void> openPayload(String payload) async {
     if (closed || payload.isEmpty) return;
-    try {
-      final value = jsonDecode(payload) as Map<String, dynamic>;
-      if (value.containsKey('room')) {
-        final target = GroupNotificationTarget.fromJson(value);
-        final generation = ++_openGeneration;
-        _openingController?.cancelNotificationOpen();
-        _pendingKey = null;
-        _pendingOpen = null;
-        deferShare();
-        await _openGroup(target, generation);
-        return;
-      }
-    } catch (_) {
-      _openGeneration++;
-      _openingController?.cancelNotificationOpen();
-      _pendingKey = null;
-      _pendingFocus = null;
-      _pendingOpen = null;
-      showOpenError();
-      return;
-    }
-    final ProfileSessionKey key;
+    final NotificationTarget target;
     final NotificationFocus? focus;
     try {
-      final value = jsonDecode(payload) as Map<String, dynamic>;
-      key = ProfileSessionKey.fromJson(value);
-      focus = value['focus'] is Map
-          ? NotificationFocus.fromJson(
-              Map<String, dynamic>.from(value['focus']),
-            )
+      final value = NotificationTarget.decode(payload);
+      target = NotificationTarget.fromJson(value);
+      focus = target is ChatNotificationTarget && value['focus'] is Map
+          ? _decodeFocus(value)
           : null;
     } catch (_) {
       _openGeneration++;
       _openingController?.cancelNotificationOpen();
-      _pendingKey = null;
       _pendingOpen = null;
+      recordNotificationFailure(
+        NotificationOperation.open,
+        NotificationPhase.decode,
+        attempt: _openGeneration,
+      );
       showOpenError();
       return;
     }
+    await _open(target, focus);
+  }
+
+  NotificationFocus _decodeFocus(Map<String, dynamic> value) =>
+      NotificationFocus.fromJson(Map<String, dynamic>.from(value['focus']));
+
+  Future<void> _open(
+    NotificationTarget target,
+    NotificationFocus? focus,
+  ) async {
+    if (target case NotificationRoomTarget(:final room)) {
+      final generation = ++_openGeneration;
+      _openingController?.cancelNotificationOpen();
+      _pendingOpen = null;
+      deferShare();
+      await _openGroup(room, generation);
+      return;
+    }
+    final key = (target as ChatNotificationTarget).key;
     deferShare();
-    if (_pendingKey == key && _pendingFocus == focus && _pendingOpen != null) {
-      return _pendingOpen!;
+    final pending = _pendingOpen;
+    if (pending != null && pending.key == key && pending.focus == focus) {
+      return pending.opening;
     }
     final generation = ++_openGeneration;
     final opening = _openTarget(key, generation, focus);
-    _pendingKey = key;
-    _pendingFocus = focus;
-    _pendingOpen = opening;
+    _pendingOpen = (key: key, focus: focus, opening: opening);
     try {
       await opening;
     } finally {
-      if (identical(_pendingOpen, opening)) {
-        _pendingKey = null;
+      if (identical(_pendingOpen?.opening, opening)) {
         _pendingOpen = null;
       }
     }
@@ -183,24 +206,35 @@ final class _NotificationApplication {
     int generation,
     NotificationFocus? focus,
   ) async {
+    const operation = NotificationOperation.openChat;
     try {
-      final connection = (await manager.loadConnectionsWithSecrets())
-          .where((value) => value.id == key.workspace.connectionId)
-          .firstOrNull;
+      final connection = await measureNotificationPhase(
+        operation,
+        NotificationPhase.loadConnections,
+        () => _requireConnection(key.workspace.connectionId),
+        attempt: generation,
+      );
       if (!_current(generation)) return;
-      if (connection == null) {
-        throw StateError('The original connection is unavailable');
-      }
-      final controller = await registry.forSession(connection, key);
+      final controller = await measureNotificationPhase(
+        operation,
+        NotificationPhase.resolveOwner,
+        () => registry.forSession(connection, key),
+        attempt: generation,
+      );
       if (!_current(generation)) return;
       final previous = _openingController;
       if (previous != null && previous != controller) {
         previous.cancelNotificationOpen();
       }
       _openingController = controller;
-      final opening = controller.openNotification(
-        key,
-        isCurrent: () => _current(generation),
+      final opening = measureNotificationPhase(
+        operation,
+        NotificationPhase.openAttempt,
+        () => controller.openNotification(
+          key,
+          isCurrent: () => _current(generation),
+        ),
+        attempt: generation,
       );
       controller.revealNotification(key, focus);
       final route = NotificationChatRoute._(
@@ -215,7 +249,15 @@ final class _NotificationApplication {
       );
       // Observe opening before yielding to route composition, including a
       // synchronously rejected target. Neither future is an implicit retry.
-      await Future.wait<void>([opening, showChat(route)]);
+      await Future.wait<void>([
+        opening,
+        measureNotificationPhase(
+          operation,
+          NotificationPhase.routeHandoff,
+          () => showChat(route),
+          attempt: generation,
+        ),
+      ]);
     } catch (_) {
       if (_current(generation)) showOpenError();
     }
@@ -225,56 +267,84 @@ final class _NotificationApplication {
     GroupNotificationTarget target,
     int generation,
   ) async {
+    const operation = NotificationOperation.openRoom;
     try {
       await ready;
-      final connection = (await manager.loadConnectionsWithSecrets())
-          .where((value) => value.id == target.scope.connectionId)
-          .firstOrNull;
+      final connection = await measureNotificationPhase(
+        operation,
+        NotificationPhase.loadConnections,
+        () => _requireConnection(target.scope.connectionId),
+        attempt: generation,
+      );
       if (!_current(generation)) return;
-      if (connection == null) {
-        throw StateError('The original connection is unavailable');
-      }
-      final owner = await registry.forConnection(connection);
+      final owner = await measureNotificationPhase(
+        operation,
+        NotificationPhase.resolveOwner,
+        () async {
+          final owner = await registry.forConnection(connection);
+          if (owner.connectionIdentity != target.scope.connectionIdentity) {
+            throw StateError('The original connection settings have changed');
+          }
+          return owner;
+        },
+        attempt: generation,
+      );
       if (!_current(generation)) return;
-      if (owner.connectionIdentity != target.scope.connectionIdentity) {
-        throw StateError('The original connection settings have changed');
-      }
-      await showGroup(
-        NotificationGroupRoute._(owner, target, () => _current(generation)),
+      await measureNotificationPhase(
+        operation,
+        NotificationPhase.routeHandoff,
+        () => showGroup(
+          NotificationGroupRoute._(owner, target, () => _current(generation)),
+        ),
+        attempt: generation,
       );
     } catch (_) {
       if (_current(generation)) showOpenError();
     }
   }
 
+  Future<SavedConnection> _requireConnection(String id) async {
+    final connections = await manager.loadConnectionsWithSecrets();
+    return connections.where((value) => value.id == id).firstOrNull ??
+        (throw StateError('The original connection is unavailable'));
+  }
+
   Future<void> _restore() async {
     await ready;
     if (closed) return;
-    final connections = await manager.loadConnectionsWithSecrets();
+    const operation = NotificationOperation.startup;
+    final connections = await measureNotificationPhase(
+      operation,
+      NotificationPhase.loadConnections,
+      manager.loadConnectionsWithSecrets,
+    );
     final identities = <String, String>{};
-    for (final connection in connections) {
-      if (closed) return;
-      identities[connection.id] = await registry.identities.resolve(connection);
-    }
-    if (closed) return;
-    await notices.restore(
-      owns: (chat) {
-        try {
-          final value = jsonDecode(chat) as Map<String, dynamic>;
-          if (value.containsKey('room')) {
-            final target = GroupNotificationTarget.fromJson(value);
-            return identities[target.scope.connectionId] ==
-                target.scope.connectionIdentity;
-          }
-          final key = ProfileSessionKey.fromJson(
-            jsonDecode(chat) as Map<String, dynamic>,
+    await measureNotificationPhase(
+      operation,
+      NotificationPhase.resolveOwner,
+      () async {
+        for (final connection in connections) {
+          if (closed) return;
+          identities[connection.id] = await registry.identities.resolve(
+            connection,
           );
-          return identities[key.workspace.connectionId] ==
-              key.workspace.connectionIdentity;
-        } catch (_) {
-          return false;
         }
       },
+    );
+    if (closed) return;
+    await measureNotificationPhase(
+      operation,
+      NotificationPhase.restoreJournal,
+      () => notices.restore(
+        owns: (chat) {
+          try {
+            final scope = NotificationTarget.parse(chat).scope;
+            return identities[scope.connectionId] == scope.connectionIdentity;
+          } catch (_) {
+            return false;
+          }
+        },
+      ),
     );
     await _reconcile();
   }
@@ -333,30 +403,50 @@ final class _NotificationApplication {
     );
   }
 
+  Future<void> readChat(ProfileSessionKey key, String identity) =>
+      _read(() => notices.readTarget(key, identity));
+
+  Future<void> readRoom(GroupNotificationTarget target, int sequence) =>
+      _read(() => notices.readGroupAnswer(target, sequence));
+
+  Future<void> _read(Future<void> Function() settle) async {
+    if (closed) return;
+    try {
+      await settle();
+    } catch (_) {
+      if (!closed) {
+        _readRetry ??= Timer(const Duration(seconds: 1), () {
+          _readRetry = null;
+          unawaited(notices.retryReads());
+        });
+      }
+      rethrow;
+    }
+  }
+
   Future<void> interaction(NativeNotificationInteraction value) async {
+    if (value.dismissed) {
+      if (!closed && value.chat != null && value.revision != null) {
+        await notices.dismissed(value.chat!, value.revision!);
+      }
+      return;
+    }
     try {
       if (closed) return;
-      if (value.dismissed) {
-        if (value.chat != null && value.revision != null) {
-          await notices.dismissed(value.chat!, value.revision!);
-        }
-        return;
-      }
       if (value.payload.isEmpty) return;
       if (value.choice.isEmpty) {
         await beforeNavigation();
         if (!closed) await openPayload(value.payload);
         return;
       }
-      final target = jsonDecode(value.payload) as Map<String, dynamic>;
-      if (target.containsKey('room')) {
-        await _groupDecision(target, value);
+      final payload = NotificationTarget.decode(value.payload);
+      final target = NotificationTarget.fromJson(payload);
+      final focus = _decodeFocus(payload);
+      if (target case NotificationRoomTarget(:final room)) {
+        await _groupDecision(room, focus, value);
         return;
       }
-      final key = ProfileSessionKey.fromJson(target);
-      final focus = NotificationFocus.fromJson(
-        Map<String, dynamic>.from(target['focus']),
-      );
+      final key = (target as ChatNotificationTarget).key;
       if (focus.kind != 'approval' ||
           !{'once', 'session', 'always', 'deny'}.contains(value.choice)) {
         return;
@@ -395,7 +485,7 @@ final class _NotificationApplication {
           value.choice != 'deny' &&
           (issued.request.isSandbox ||
               value.review ||
-              !notices.appPreferences.current.notificationPreviewsAllowed ||
+              !appPreferences.current.notificationPreviewsAllowed ||
               value.choice == 'always' ||
               value.command != issued.request.command.trim());
       if (mustReview) {
@@ -434,13 +524,10 @@ final class _NotificationApplication {
   }
 
   Future<void> _groupDecision(
-    Map<String, dynamic> payload,
+    GroupNotificationTarget target,
+    NotificationFocus focus,
     NativeNotificationInteraction value,
   ) async {
-    final target = GroupNotificationTarget.fromJson(payload);
-    final focus = NotificationFocus.fromJson(
-      Map<String, dynamic>.from(payload['focus']),
-    );
     if (focus.kind != 'approval' || !{'once', 'deny'}.contains(value.choice)) {
       return;
     }
@@ -457,9 +544,9 @@ final class _NotificationApplication {
     }
     if (value.review ||
         (value.choice != 'deny' &&
-            !notices.appPreferences.current.notificationPreviewsAllowed)) {
+            !appPreferences.current.notificationPreviewsAllowed)) {
       await beforeNavigation();
-      if (!closed) await openPayload(value.payload);
+      if (!closed) await _open(NotificationRoomTarget(target), null);
       return;
     }
     await _groupDecisionState(target, focus, submitting: true);
@@ -491,30 +578,13 @@ final class _NotificationApplication {
     NotificationFocus focus, {
     required bool submitting,
     String? error,
-  }) => notices._serialize(() async {
-    if (closed) return;
-    final chat = jsonEncode(target.toJson());
-    final state = notices._chats[chat];
-    if (state == null || !state.inputs.any((input) => input.focus == focus)) {
-      return;
-    }
-    state.inputs = [
-      for (final input in state.inputs)
-        if (input.focus != focus)
-          input
-        else
-          NotificationInput(
-            focus: input.focus,
-            content: input.content,
-            choices: input.choices,
-            count: input.count,
-            submitting: submitting,
-            error: error ?? (submitting ? null : input.error),
-          ),
-    ];
-    await notices._render(chat, state, alert: false);
-    await notices._write();
-  });
+  }) => notices.updateGroupDecision(
+    target,
+    focus,
+    submitting: submitting,
+    error: error,
+    canPublish: () => !closed,
+  );
 
   void _monitoringChanged() {
     if (closed) return;
@@ -537,12 +607,9 @@ final class _NotificationApplication {
     _polling = true;
     try {
       final keys = notices.chatsWithNotices
-          .where((value) => !(jsonDecode(value) as Map).containsKey('room'))
-          .map(
-            (value) => ProfileSessionKey.fromJson(
-              jsonDecode(value) as Map<String, dynamic>,
-            ),
-          )
+          .map(NotificationTarget.parse)
+          .whereType<ChatNotificationTarget>()
+          .map((target) => target.key)
           .toSet();
       for (final owner in registry.controllers.toList()) {
         if (closed) return;
@@ -566,9 +633,7 @@ final class _NotificationApplication {
         initialized = true;
       }
       for (final chat in owner.notificationChats) {
-        chat.reading.restoreNotificationReadTarget(
-          notices.resultFor(jsonEncode(chat.key.toJson())),
-        );
+        chat.reading.restoreNotificationReadTarget(notices.focusFor(chat.key));
       }
     }
     unawaited(syncMonitoring().catchError((Object _) {}));
@@ -578,7 +643,13 @@ final class _NotificationApplication {
   void _preferencesChanged() {
     if (closed) return;
     unawaited(syncMonitoring().catchError((Object _) {}));
-    unawaited(notices.refreshPreferences().catchError((Object _) {}));
+    unawaited(
+      ready
+          .then((_) async {
+            if (!closed) await notices.refreshPreferences();
+          })
+          .catchError((Object _) {}),
+    );
   }
 
   Future<void> requestStartupPermission() async {
@@ -586,7 +657,7 @@ final class _NotificationApplication {
       return;
     }
     const key = 'notification_permission_requested';
-    if (notices.preferences.getBool(key) == true) return;
+    if (preferences.getBool(key) == true) return;
     try {
       await ready;
       if (closed) return;
@@ -596,7 +667,7 @@ final class _NotificationApplication {
       if (closed) return;
       // Both acceptance and denial suppress future startup prompts. A platform
       // failure leaves the same existing key unacknowledged and retryable.
-      await notices.preferences.setBool(key, true);
+      await preferences.setBool(key, true);
     } catch (_) {
       /* Permission setup cannot prevent startup. */
     }
@@ -630,7 +701,14 @@ final class _NotificationApplication {
 
   Future<void> resumed() async {
     unawaited(syncMonitoring().catchError((Object _) {}));
+    unawaited(_retrySettlements().catchError((Object _) {}));
     await _reconcile();
+  }
+
+  Future<void> _retrySettlements() async {
+    await ready;
+    if (closed) return;
+    await Future.wait([notices.retryReads(), native.retryDismissals()]);
   }
 
   void close() {
@@ -638,10 +716,11 @@ final class _NotificationApplication {
     _openGeneration++;
     _openingController?.cancelNotificationOpen();
     _poll?.cancel();
+    _readRetry?.cancel();
     _initializedOwners.clear();
     registry.removeListener(_activityChanged);
     monitoring.state.removeListener(_monitoringChanged);
-    notices.appPreferences.state.removeListener(_preferencesChanged);
+    appPreferences.state.removeListener(_preferencesChanged);
     native.close();
   }
 }
