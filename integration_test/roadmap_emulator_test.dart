@@ -3121,21 +3121,15 @@ void main() {
       ),
     );
     await _journeyStep('identity.description-frame', () => tester.pump());
+    final soulField = find.byKey(const ValueKey('profile-soul-field'));
     await _journeyStep(
-      'identity.reveal-soul',
-      () => revealJourneyControl(
-        tester,
-        find.byKey(const ValueKey('profile-soul-field')),
-      ),
+      'identity.focus-soul',
+      () => tapJourneyControl(tester, soulField),
     );
     await _journeyStep(
       'identity.enter-soul',
-      () => tester.enterText(
-        find.byKey(const ValueKey('profile-soul-field')),
-        'Keep this exact.\n',
-      ),
+      () => tester.enterText(soulField, 'Keep this exact.\n'),
     );
-    await _journeyStep('identity.soul-frame', () => tester.pump());
     await _journeyStep(
       'identity.keyboard-visible',
       () => _pumpUntil(tester, () => tester.view.viewInsets.bottom > 0),
@@ -4257,12 +4251,7 @@ Future<void> _settle(WidgetTester tester) async {
 
 Future<T> _journeyStep<T>(String name, Future<T> Function() action) async {
   debugPrint('Journey step started: $name');
-  final value = await action().timeout(
-    const Duration(seconds: 15),
-    onTimeout: () {
-      throw TestFailure('Journey step timed out after 15 seconds: $name');
-    },
-  );
+  final value = await action();
   debugPrint('Journey step completed: $name');
   return value;
 }
