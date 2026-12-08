@@ -127,7 +127,7 @@ upper-right corner. Edit opens a correction; confirm **Replace and resend** to
 replace that turn and all later history in an idle, connected chat. **Restore
 checkpoint** reruns the saved prompt without editing it and can interrupt a
 running turn after confirmation. Both preserve separate composer work and pause
-queued follow-ups. Use **Find in chat** to search older messages, **Outputs** to
+queued follow-ups. Use **Find in chat** to search older messages, **Chat items** to
 browse files, or the answer actions to regenerate or branch into another chat.
 Model changes show Hermes warnings before you confirm them.
 

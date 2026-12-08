@@ -59,6 +59,7 @@ class ProfileTranscript extends StatefulWidget {
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
   final int? focusedMessageId;
+  final String focusLabel;
   final VoidCallback? onBackToLatest;
   final Map<String, GlobalKey> notificationAnchors;
   const ProfileTranscript({
@@ -82,6 +83,7 @@ class ProfileTranscript extends StatefulWidget {
     this.onOpenResource,
     this.onShareResource,
     this.focusedMessageId,
+    this.focusLabel = 'Search result',
     this.onBackToLatest,
     this.notificationAnchors = const {},
   }) : assert(focusedMessageId == null || onBackToLatest != null);
@@ -1545,7 +1547,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                       children: [
                         Expanded(
                           child: Text(
-                            'Search result',
+                            widget.focusLabel,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: Theme.of(context).textTheme.titleSmall,

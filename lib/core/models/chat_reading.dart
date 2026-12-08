@@ -35,10 +35,17 @@ final class ChatReadingObservation {
   final bool retired;
 }
 
+enum ChatReadingOrigin { find, item }
+
 /// Passive focus facts for the existing transcript viewport.
 @immutable
 final class ChatReadingFocus {
-  const ChatReadingFocus({required this.offset, required this.rowId});
+  const ChatReadingFocus({
+    required this.offset,
+    required this.rowId,
+    required this.origin,
+  });
   final int offset;
   final int rowId;
+  final ChatReadingOrigin origin;
 }

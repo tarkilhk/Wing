@@ -84,7 +84,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="outputs-and-viewers"></a>
 
-- [Open, save and share results](features/outputs-and-viewers.md) — `outputs-and-viewers`.
+- [Find, open, save and share chat items](features/outputs-and-viewers.md) — `outputs-and-viewers`.
 
 <a id="markdown"></a>
 

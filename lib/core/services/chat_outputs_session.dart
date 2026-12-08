@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import '../models/chat_output.dart';
 import '../models/app_preferences.dart';
 import 'android_file_delivery_service.dart';
+import 'chat_reading_session.dart';
 import 'media_preview_service.dart';
 import 'owned_remote_files.dart';
 import 'profile_gateway.dart';
@@ -49,6 +50,7 @@ final class ChatOutputsObservation {
     required this.error,
     required this.retryable,
     required this.retryRefresh,
+    required this.retired,
   }) : outputs = List.unmodifiable(outputs);
   final List<ChatOutput> outputs;
   final bool loading;
@@ -57,6 +59,7 @@ final class ChatOutputsObservation {
   final String? error;
   final bool retryable;
   final bool retryRefresh;
+  final bool retired;
 }
 
 /// Captured output discovery, preparation and file-delivery policy for one route.
@@ -66,70 +69,113 @@ final class ChatOutputsSession extends ChangeNotifier {
     required Future<ProfileHistoryPage> Function(int offset) loadHistory,
     required Future<RemoteFileDownload> Function(String path) download,
     required Future<RemoteTextPreview> Function(String path) readText,
+    ChatReadingSource? source,
     Future<void> Function(RemoteFileDownload)? deliver,
     AndroidFileDeliveryService fileDelivery =
         const AndroidFileDeliveryService(),
     MediaPreviewService mediaPreview = const MediaPreviewService(),
   }) : _readPage = loadHistory,
+       _source = source,
        _downloadFile = download,
        _previewText = readText,
        _deliver = deliver ?? shareRemoteFile,
        _viewer = fileDelivery,
-       _player = mediaPreview;
+       _player = mediaPreview {
+    _source?.addListener(_historyChanged);
+  }
 
   final Future<ProfileHistoryPage> Function(int) _readPage;
+  final ChatReadingSource? _source;
   final Future<RemoteFileDownload> Function(String) _downloadFile;
   final Future<RemoteTextPreview> Function(String) _previewText;
   final Future<void> Function(RemoteFileDownload) _deliver;
   final AndroidFileDeliveryService _viewer;
   final MediaPreviewService _player;
-  final _outputs = <String, ChatOutput>{};
+  final _outputs = <String, ({ChatOutput item, ProfileHistoryPage page})>{};
   int? _nextOffset = 0;
   bool _loading = false;
   bool _hasObservation = false;
   String? _error;
   bool _retryable = false;
   bool _retryRefresh = false;
+  bool _retired = false;
   bool _active = true;
   int _notificationDepth = 0;
 
   ChatOutputsObservation get observation => ChatOutputsObservation(
     hasObservation: _hasObservation,
-    outputs: _outputs.values,
+    outputs: _outputs.values.map((entry) => entry.item),
     loading: _loading,
-    hasMore: _nextOffset != null,
-    error: _error,
-    retryable: _retryable,
+    hasMore: !_retired && _nextOffset != null,
+    error: _retired
+        ? 'This chat changed. Close Chat items and open it again.'
+        : _error,
+    retryable: !_retired && _retryable,
     retryRefresh: _retryRefresh,
+    retired: _retired,
   );
 
+  void _historyChanged() {
+    if (!_active || _retired || _source?.current != false) return;
+    _retired = true;
+    _loading = false;
+    _notify();
+  }
+
+  ({ChatOutput item, ProfileHistoryPage page})? _entryFor(ChatOutput output) {
+    final entry = _outputs[output.target];
+    return _active && entry != null && identical(entry.item, output)
+        ? entry
+        : null;
+  }
+
+  bool canShowSource(ChatOutput output) =>
+      _source != null &&
+      output.sourceRowId != null &&
+      _entryFor(output) != null;
+
+  bool showSource(ChatOutput output) {
+    final entry = _entryFor(output);
+    final source = _source;
+    final id = output.sourceRowId;
+    return source != null &&
+        source.current &&
+        entry != null &&
+        id != null &&
+        source.show(entry.page, id);
+  }
+
   Future<void> load({bool refresh = false}) async {
-    if (!_active || _loading || !refresh && _nextOffset == null) return;
+    _historyChanged();
+    if (!_active || _retired || _loading || !refresh && _nextOffset == null) {
+      return;
+    }
     final offset = refresh ? 0 : _nextOffset!;
     _loading = true;
     _error = null;
     _retryable = false;
     _notify();
-    if (!_active) return;
+    if (!_active || _retired) return;
     try {
       final page = await _readPage(offset);
-      if (!_active) return;
+      if (!_active || _retired) return;
       final outputs = extractChatOutputs(page.rows.reversed);
       if (refresh) _outputs.clear();
       for (final output in outputs) {
-        _outputs.putIfAbsent(output.target, () => output);
+        _outputs.putIfAbsent(output.target, () => (item: output, page: page));
       }
       _nextOffset = page.nextOffset;
       _hasObservation = true;
     } catch (error) {
-      if (!_active) return;
+      _historyChanged();
+      if (!_active || _retired) return;
       _retryable = isTemporaryWorkspaceFailure(error);
       _retryRefresh = refresh;
       _error = _outputs.isEmpty
-          ? "Couldn't load this chat's files and links. Check the Hermes connection, then try again."
-          : "Couldn't load more outputs. Your current results are still here. Check the Hermes connection, then try again.";
+          ? "Couldn't load this chat's items. Check the Hermes connection, then try again."
+          : "Couldn't load more items. Your current results are still here. Check the Hermes connection, then try again.";
     } finally {
-      if (_active) {
+      if (_active && !_retired) {
         _loading = false;
         _notify();
       }
@@ -271,6 +317,7 @@ final class ChatOutputsSession extends ChangeNotifier {
   void dispose() {
     if (!_active) return;
     _active = false;
+    _source?.removeListener(_historyChanged);
     if (_notificationDepth == 0) super.dispose();
   }
 }

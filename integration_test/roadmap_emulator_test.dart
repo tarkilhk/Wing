@@ -1618,10 +1618,10 @@ void main() {
 
       await tapJourneyControl(tester, find.byTooltip('Chat actions'));
       await _settle(tester);
-      await tapJourneyControl(tester, find.text('Outputs'));
+      await tapJourneyControl(tester, find.text('Chat items'));
       await _settle(tester);
       expect(find.text('roadmap-notes.md'), findsOneWidget);
-      expect(find.textContaining('Outputs ·'), findsOneWidget);
+      expect(find.text('Chat items'), findsOneWidget);
       expect(chat.key.sessionId, 'chat-0');
       expect(tester.takeException(), isNull);
       await tester.binding.handlePopRoute();

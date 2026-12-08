@@ -4872,7 +4872,7 @@ void main() {
           ]) {
             expect(find.text(label), findsNothing);
           }
-          expect(find.text('Outputs'), findsOneWidget);
+          expect(find.text('Chat items'), findsOneWidget);
           expect(find.text('Refresh workspace'), findsOneWidget);
           await _captureCurrent(
             tester,

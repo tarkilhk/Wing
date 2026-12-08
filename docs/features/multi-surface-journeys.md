@@ -77,6 +77,11 @@ select its text or choose where it opens. For regular taps, set the default
 under App settings → Open links in. See the
 [link context menu recipe](markdown.md#link-context-menu).
 
+The same journey opens **Chat items** from Chat actions. The host
+[Chat items recipe](outputs-and-viewers.md#driving-it-with-wing-harnesses)
+also takes an older item back to its exact saved source and returns to the live
+conversation.
+
 For `journeys.conversation`, the host Send-and-return recipe in
 [conversation](conversation.md) checks that a reply arriving while Wing is in the
 background opens at its beginning. Reading-position tests also cover leaving a

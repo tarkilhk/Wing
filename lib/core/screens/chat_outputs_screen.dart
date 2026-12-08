@@ -47,7 +47,9 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
   ChatOutputsObservation get _observation => _session.observation;
   String? _initialError;
   bool _initialOpening = false;
-  bool _working = false;
+  String? _workingLabel;
+  bool get _working => _workingLabel != null;
+  bool _explicitRead = false;
 
   @override
   void initState() {
@@ -118,7 +120,34 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
     if (mounted) setState(() {});
   }
 
-  Future<void> _load({bool refresh = false}) => _session.load(refresh: refresh);
+  Future<void> _load({bool refresh = false, bool acknowledge = false}) async {
+    if (!acknowledge) return _session.load(refresh: refresh);
+    if (_working ||
+        _observation.retired ||
+        _observation.loading ||
+        _explicitRead) {
+      return;
+    }
+    setState(() => _explicitRead = true);
+    try {
+      await _session.load(refresh: refresh);
+    } finally {
+      if (mounted) setState(() => _explicitRead = false);
+    }
+  }
+
+  void _showSource(ChatOutput output) {
+    if (_working || ModalRoute.isCurrentOf(context) != true) return;
+    if (_session.showSource(output)) {
+      Navigator.of(context).pop();
+    } else {
+      showStudioError(
+        context,
+        'Message unavailable. Reopen Chat items from the chat.',
+      );
+    }
+  }
+
   Future<void> _share(RemoteFileDownload file) => _session.share(file);
 
   @override
@@ -131,9 +160,10 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
   Future<void> _run(
     Future<void> Function() action, {
     bool offerRetry = false,
+    String label = 'Opening output',
   }) async {
     if (_working) return;
-    setState(() => _working = true);
+    setState(() => _workingLabel = label);
     try {
       await action();
     } catch (error) {
@@ -142,12 +172,12 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
           context,
           error,
           onRetry: offerRetry && canRetryFileOpen(error)
-              ? () => unawaited(_run(action, offerRetry: true))
+              ? () => unawaited(_run(action, offerRetry: true, label: label))
               : null,
         );
       }
     } finally {
-      if (mounted) setState(() => _working = false);
+      if (mounted) setState(() => _workingLabel = null);
     }
   }
 
@@ -575,152 +605,251 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
         ),
       );
     }
-    final outputs = _observation.outputs;
+    final observation = _observation;
+    final outputs = observation.outputs;
+    final tokens = WingTokens.of(context);
+    final enlarged = MediaQuery.textScalerOf(context).scale(12) > 18;
+    final error = observation.error;
+    final readBlocked = _working || observation.loading || _explicitRead;
+    final firstRead = observation.loading && !observation.hasObservation;
+    final notice = error == null
+        ? null
+        : observation.retired
+        ? StudioError(error)
+        : StudioRetryNotice(
+            message: error,
+            onRetry: readBlocked
+                ? null
+                : () => _load(
+                    refresh: observation.retryRefresh,
+                    acknowledge: true,
+                  ),
+          );
     return Scaffold(
       appBar: WingAppBar(
         context: context,
-        title: Text(
-          'Outputs · ${widget.chatTitle}',
+        title: DefaultTextStyle.merge(
+          style: enlarged ? tokens.typography.section : tokens.typography.title,
+          child: const Text(
+            'Chat items',
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+        contextRow: Text(
+          widget.chatTitle,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
+          style: tokens.typography.label.copyWith(color: tokens.muted),
         ),
-        actions: [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh outputs',
-              icon: const Icon(Icons.refresh),
-              onPressed: _working || _observation.loading
+        contextHeight: 36,
+        shape: Border(bottom: BorderSide(color: tokens.border)),
+        contextActions: [
+          if (!observation.retired)
+            ResourceViewerAction(
+              label: 'Refresh chat items',
+              icon: Icons.refresh,
+              onPressed: readBlocked
                   ? null
-                  : () => _load(refresh: true),
+                  : () => _load(refresh: true, acknowledge: true),
             ),
-          ),
         ],
       ),
-      body: StudioLoadingRegion(
-        available: _observation.hasObservation && !_working,
-        busy: _working,
-        label: _working ? 'Opening output' : 'Loading outputs',
-        child: Column(
-          children: [
-            const Padding(
-              padding: EdgeInsets.all(16),
-              child: Text('Open a file or link shared in this chat.'),
-            ),
-            Expanded(
-              child: _observation.loading && !_observation.hasObservation
-                  ? StudioPageLoading.waiting(label: 'Loading outputs')
-                  : outputs.isEmpty
-                  ? Center(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(24),
-                        child: _observation.error != null
-                            ? StudioError(_observation.error!)
-                            : Text(
-                                (!_observation.hasMore
-                                    ? 'No files or links found in this chat.'
-                                    : 'No outputs found in the recent part of this chat. Load older outputs to look further back.'),
-                              ),
-                      ),
-                    )
-                  : ListView.builder(
-                      itemCount: outputs.length,
-                      itemBuilder: (context, index) {
-                        final output = outputs[index];
-                        return StudioButtonPress(
-                          child: ListTile(
-                            leading: Icon(switch (output.kind) {
-                              ChatOutputKind.image => Icons.image_outlined,
-                              ChatOutputKind.file =>
-                                Icons.insert_drive_file_outlined,
-                              ChatOutputKind.link => Icons.link,
-                            }),
-                            title: Text(
-                              output.label,
-                              maxLines: 1,
-                              softWrap: false,
-                              overflow: TextOverflow.ellipsis,
+      body: StudioPageLoading(
+        active: _working || _explicitRead && !observation.retired || firstRead,
+        label: _workingLabel ?? 'Loading chat items',
+        child: firstRead
+            ? const SizedBox.expand()
+            : _items(
+                outputs,
+                emptyMessage: outputs.isNotEmpty || notice != null
+                    ? null
+                    : observation.hasMore
+                    ? 'No items in the loaded messages.'
+                    : 'No images, files, or links in this chat.',
+                footer:
+                    notice ??
+                    (observation.hasObservation && observation.hasMore
+                        ? Center(
+                            child: ResourceViewerAction(
+                              label: 'Load older items',
+                              icon: Icons.history,
+                              onPressed: readBlocked
+                                  ? null
+                                  : () => _load(acknowledge: true),
                             ),
-                            subtitle: Text(
-                              output.target,
-                              maxLines: 2,
-                              overflow: TextOverflow.ellipsis,
-                            ),
-                            onTap: _working
-                                ? null
-                                : () => _run(
-                                    () => _preview(output),
-                                    offerRetry: true,
-                                  ),
-                            trailing: output.path == null
-                                ? null
-                                : StudioButtonPress(
-                                    child: IconButton(
-                                      tooltip: 'Save or share ${output.label}',
-                                      icon: const Icon(Icons.ios_share),
-                                      onPressed: _working
-                                          ? null
-                                          : () => _run(
-                                              () async => _share(
-                                                await _session.download(
-                                                  output.path!,
-                                                ),
-                                              ),
-                                            ),
-                                    ),
-                                  ),
-                          ),
-                        );
-                      },
-                    ),
+                          )
+                        : null),
+              ),
+      ),
+    );
+  }
+
+  Widget _items(
+    List<ChatOutput> outputs, {
+    required String? emptyMessage,
+    required Widget? footer,
+  }) {
+    final groups = <ChatOutputKind, List<ChatOutput>>{};
+    for (final output in outputs) {
+      (groups[output.kind] ??= []).add(output);
+    }
+    final tokens = WingTokens.of(context);
+    const gutters = EdgeInsets.symmetric(horizontal: WingSpacing.lg);
+    return CustomScrollView(
+      slivers: [
+        if (emptyMessage != null)
+          SliverPadding(
+            padding: const EdgeInsets.all(WingSpacing.lg),
+            sliver: SliverToBoxAdapter(
+              child: Text(emptyMessage, style: tokens.typography.body),
             ),
-            if (!_observation.loading || outputs.isNotEmpty)
-              SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
+          ),
+        for (final kind in ChatOutputKind.values)
+          if (groups[kind] case final items?) ...[
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
+              sliver: SliverToBoxAdapter(
+                child: Semantics(
+                  header: true,
+                  child: Row(
                     children: [
-                      if (outputs.isNotEmpty &&
-                          (_observation.error != null || _observation.hasMore))
-                        _observation.error != null
-                            ? StudioError(_observation.error!)
-                            : Text(
-                                'Recent outputs shown. Load older outputs to look further back.',
-                              ),
-                      if (_observation.error != null)
-                        StudioButtonPress(
-                          child: TextButton(
-                            onPressed: _working || _observation.loading
-                                ? null
-                                : () =>
-                                      _load(refresh: _observation.retryRefresh),
-                            child: const Text('Try again'),
-                          ),
-                        )
-                      else if (_observation.hasMore)
-                        StudioButtonPress(
-                          child: TextButton(
-                            onPressed: _working || _observation.loading
-                                ? null
-                                : () => _load(),
-                            child: const Text('Load older outputs'),
-                          ),
+                      Icon(
+                        switch (kind) {
+                          ChatOutputKind.image => Icons.image_outlined,
+                          ChatOutputKind.file => Icons.description_outlined,
+                          ChatOutputKind.link => Icons.link,
+                        },
+                        size: 16,
+                        color: tokens.muted,
+                      ),
+                      const SizedBox(width: WingSpacing.sm),
+                      Text(
+                        switch (kind) {
+                          ChatOutputKind.image => 'Images',
+                          ChatOutputKind.file => 'Files',
+                          ChatOutputKind.link => 'Links',
+                        },
+                        style: tokens.typography.label.copyWith(
+                          color: tokens.muted,
                         ),
-                      if (_observation.error != null && outputs.isEmpty)
-                        StudioButtonPress(
-                          child: TextButton(
-                            onPressed: () => Navigator.of(context).maybePop(),
-                            child: const Text('Back to chat'),
-                          ),
-                        ),
+                      ),
                     ],
                   ),
                 ),
               ),
+            ),
+            SliverPadding(
+              padding: gutters,
+              sliver: DecoratedSliver(
+                decoration: BoxDecoration(
+                  color: tokens.raised,
+                  borderRadius: WingRadius.card,
+                  border: Border.all(color: tokens.border),
+                ),
+                sliver: SliverList.separated(
+                  key: ValueKey(kind),
+                  itemCount: items.length,
+                  separatorBuilder: (_, _) => Divider(
+                    height: 1,
+                    indent: WingSpacing.sm,
+                    endIndent: WingSpacing.sm,
+                    color: tokens.border,
+                  ),
+                  itemBuilder: (context, index) => _itemRow(items[index]),
+                ),
+              ),
+            ),
           ],
+        SliverPadding(
+          padding: gutters,
+          sliver: SliverToBoxAdapter(
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: WingSpacing.sm),
+                child: footer,
+              ),
+            ),
+          ),
         ),
+      ],
+    );
+  }
+
+  Widget _itemRow(ChatOutput output) {
+    final path = output.path;
+    final target = output.target;
+    final tokens = WingTokens.of(context);
+    final host = output.kind == ChatOutputKind.link
+        ? Uri.tryParse(target)?.host
+        : null;
+    final style = tokens.typography.body.copyWith(height: 1.25);
+    final name = target.startsWith('data:image/')
+        ? Text(
+            output.label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: style,
+          )
+        : ResourceFilename(
+            target: target,
+            label: host == null || host.isEmpty || host == output.label
+                ? output.label
+                : '${output.label} · $host',
+            style: style,
+          );
+    final actions = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ResourceViewerAction(
+          label: output.kind == ChatOutputKind.link
+              ? 'Open link ${output.label}'
+              : 'Preview ${output.label}',
+          icon: Icons.visibility_outlined,
+          onPressed: _working
+              ? null
+              : () => _run(() => _preview(output), offerRetry: true),
+        ),
+        if (path != null)
+          ResourceViewerAction(
+            label: 'Save or share ${output.label}',
+            icon: Icons.share_outlined,
+            onPressed: _working
+                ? null
+                : () => _run(
+                    () async => _share(await _session.download(path)),
+                    label: 'Preparing share',
+                  ),
+          ),
+        if (_session.canShowSource(output))
+          ResourceViewerAction(
+            label: 'Go to message',
+            icon: Icons.chat_bubble_outline,
+            onPressed: _working ? null : () => _showSource(output),
+          ),
+      ],
+    );
+    return Padding(
+      key: ValueKey(('chat-item', target)),
+      padding: const EdgeInsets.symmetric(
+        horizontal: WingSpacing.sm,
+        vertical: WingSpacing.xs,
       ),
+      child: MediaQuery.textScalerOf(context).scale(12) > 18
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                name,
+                Align(alignment: Alignment.centerRight, child: actions),
+              ],
+            )
+          : Row(
+              children: [
+                Expanded(child: name),
+                actions,
+              ],
+            ),
     );
   }
 }

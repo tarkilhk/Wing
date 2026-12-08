@@ -1,4 +1,4 @@
-# Execution details, Find and Outputs
+# Execution details, Find and Chat items
 
 ## Live execution
 
@@ -17,10 +17,14 @@ Find starts with the most recent 500 loaded messages. **Search older** loads mor
 
 **View in chat** opens a highlighted result with up to four nearby messages on either side. This view is read-only. **Back to latest** returns to the live conversation and its draft.
 
-## Per-chat Outputs
+## Chat items
 
-Outputs lists file references in recent history, initially 500 messages, with older batches available. It is a conversation index, rather than a complete server filesystem inventory. A failed refresh retains loaded results. Old references may be unavailable if Hermes no longer exposes the file.
+Open **Chat items** in **Chat actions** to find images, files, and links shared
+in the conversation. The list starts with the most recent 500 saved messages.
+Use the eye icon to preview an item, or tap its name for the exact path or
+address. The **Load older items** history icon reads the next batch.
+**Go to message** opens the saved source, and **Back to latest** returns to live
+chat.
+A failed refresh retains loaded items. Old files can become unavailable on Hermes.
 
 Supported file links use the original conversation's connection and profile. Missing content and temporary failures have distinct errors, with Retry where useful. See [Output viewers](OPENING_OUTPUT_FILES.md) for formats, download limits and preview restrictions.
-
-Wing does not offer a general remote filesystem browser or global artifact library.

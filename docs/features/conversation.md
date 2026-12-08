@@ -34,6 +34,8 @@ matching partial answer before history loads; newer drafts remain intact.
 ## How to get to it (user POV)
 
 Open a chat from Chats, Bots, Recents, a notification or a [teammate delivery](bots.md#teammate-delivery-verification) in Background. Teammate entry resolves the exact existing Bot Chat on the same instance and shows the destination while loading. Read older messages, choose Find in chat from its menu, open a result, then return to your reading position or Latest.
+An item's **Go to message** action uses the same focused reading view and labels
+it **Source message**. See [Chat items](outputs-and-viewers.md#how-to-get-to-it-user-pov).
 
 Opening a reply notification positions the beginning of its answer in view,
 even when the answer spans several screens. This explicit destination takes

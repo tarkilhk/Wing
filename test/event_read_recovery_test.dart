@@ -229,15 +229,15 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Load older outputs'));
+      await tester.tap(find.byTooltip('Load older items'));
       await tester.pumpAndSettle();
-      expect(find.text('/tmp/file0.txt'), findsOneWidget);
+      expect(find.text('file0.txt'), findsOneWidget);
       fail = false;
       await resume(tester);
       await tester.pumpAndSettle();
       expect(offsets, [0, 1, 1]);
-      expect(find.text('/tmp/file0.txt'), findsOneWidget);
-      expect(find.text('/tmp/file1.txt'), findsOneWidget);
+      expect(find.text('file0.txt'), findsOneWidget);
+      expect(find.text('file1.txt'), findsOneWidget);
       await resume(tester);
       expect(offsets, [0, 1, 1]);
     },

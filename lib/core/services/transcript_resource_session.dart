@@ -2,6 +2,7 @@ import 'dart:typed_data';
 
 import '../models/skill_reader.dart';
 import 'chat_outputs_session.dart';
+import 'chat_reading_session.dart';
 import 'owned_remote_files.dart';
 import 'profile_gateway.dart';
 import 'skill_reader_session.dart';
@@ -13,11 +14,13 @@ final class TranscriptResourceSession {
     required this.files,
     required this._loadHistory,
     required this._createSkillReader,
+    this._openItemsReading,
   });
 
   final OwnedRemoteFiles files;
   final Future<ProfileHistoryPage> Function(int) _loadHistory;
   final SkillReaderSession Function(SkillReaderTarget) _createSkillReader;
+  final ChatReadingSource Function()? _openItemsReading;
   bool _closed = false;
 
   void _requireActive() {
@@ -27,17 +30,28 @@ final class TranscriptResourceSession {
   Future<Uint8List> loadImage(String path) async =>
       (await files.download(path)).bytes;
 
-  Future<ProfileHistoryPage> _history(int offset) async {
+  Future<ProfileHistoryPage> _history(
+    int offset,
+    Future<ProfileHistoryPage> Function(int) load,
+  ) async {
     _requireActive();
-    final page = await _loadHistory(offset);
+    final page = await load(offset);
     _requireActive();
     return page;
   }
 
-  ChatOutputsSession createOutputsSession() {
+  ChatOutputsSession createOutputsSession() => _outputs();
+
+  ChatOutputsSession createChatItemsSession() {
+    _requireActive();
+    return _outputs(_openItemsReading?.call());
+  }
+
+  ChatOutputsSession _outputs([ChatReadingSource? reader]) {
     _requireActive();
     return ChatOutputsSession(
-      loadHistory: _history,
+      loadHistory: (offset) => _history(offset, reader?.load ?? _loadHistory),
+      source: reader,
       download: files.download,
       readText: files.readText,
     );

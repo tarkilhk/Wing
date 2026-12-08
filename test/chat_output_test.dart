@@ -179,6 +179,76 @@ Also saved /srv/output/data.csv and /srv/output/data.csv.
     expect(outputs[1].url, 'https://cdn.example.test/chart.png');
   });
 
+  test('keeps the source row of the first visible occurrence of each item', () {
+    final outputs = extractChatOutputs([
+      {'id': 28, 'role': 'assistant', 'content': 'MEDIA:/srv/final.pdf'},
+      {
+        'id': 27,
+        'role': 'assistant',
+        'content': 'MEDIA:/srv/hidden.pdf',
+        'display_kind': 'hidden',
+      },
+      {
+        'id': 26,
+        'role': 'tool',
+        'tool_name': 'document_export',
+        'content': {'output_path': '/srv/final.pdf'},
+      },
+      {
+        'id': 25,
+        'role': 'tool',
+        'tool_name': 'document_export',
+        'content': {'output_path': '/srv/older.pdf'},
+      },
+      {'id': 'local', 'role': 'assistant', 'content': 'MEDIA:/srv/local.pdf'},
+    ]);
+    expect(outputs.map((item) => (item.target, item.sourceRowId)), [
+      ('/srv/final.pdf', 28),
+      ('/srv/older.pdf', 25),
+      ('/srv/local.pdf', null),
+    ]);
+  });
+
+  test('collects saved user attachments with their exact targets', () {
+    final outputs = extractChatOutputs([
+      {
+        'id': 12,
+        'role': 'user',
+        'content': [
+          {
+            'type': 'text',
+            'text':
+                '@file:"/uploads/notes.final)"\n'
+                'Do not index https://example.test/a.pdf from this prose.\n'
+                '@image:"intent://do-not-open"',
+          },
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'https://cdn.example.test/without-extension'},
+            'name': 'Uploaded chart',
+          },
+        ],
+      },
+    ]);
+    expect(outputs.map((item) => (item.target, item.kind, item.sourceRowId)), [
+      ('https://cdn.example.test/without-extension', ChatOutputKind.image, 12),
+      ('/uploads/notes.final)', ChatOutputKind.file, 12),
+    ]);
+    expect(outputs.first.label, 'Uploaded chart');
+  });
+
+  test('a Markdown image without a filename still belongs to Images', () {
+    final items = extractChatOutputs([
+      {
+        'id': 18,
+        'role': 'assistant',
+        'content': '![Chart](https://example.test/render/123?token=abc)',
+      },
+    ]);
+    expect(items.single.kind, ChatOutputKind.image);
+    expect(items.single.sourceRowId, 18);
+  });
+
   test('uses explicit producer fields and ignores passive tool paths', () {
     final outputs = extractChatOutputs([
       {

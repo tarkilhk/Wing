@@ -1,6 +1,7 @@
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/screens/html_preview_screen.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_session.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -60,6 +61,50 @@ class _MediaPreview extends MediaPreviewService {
   }) => play(file, title, mimeType);
 }
 
+class ItemTestReading implements ChatReadingSource {
+  const ItemTestReading({
+    required this.read,
+    this.reveal,
+    this.isCurrent,
+    this.changes,
+  });
+
+  final Future<ProfileHistoryPage> Function(int) read;
+  final bool Function(ProfileHistoryPage, int)? reveal;
+  final bool Function()? isCurrent;
+  final Listenable? changes;
+
+  @override
+  bool get current => isCurrent?.call() ?? true;
+  @override
+  void addListener(VoidCallback listener) => changes?.addListener(listener);
+  @override
+  void removeListener(VoidCallback listener) =>
+      changes?.removeListener(listener);
+  @override
+  Future<ProfileHistoryPage> load(int offset) => read(offset);
+  @override
+  bool show(ProfileHistoryPage page, int rowId) =>
+      reveal?.call(page, rowId) ?? false;
+}
+
+ChatOutputsSession itemTestSession({
+  required ItemTestReading history,
+  required Future<RemoteFileDownload> Function(String) download,
+  required Future<RemoteTextPreview> Function(String) readText,
+  Future<void> Function(RemoteFileDownload)? deliver,
+  AndroidFileDeliveryService fileDelivery = const AndroidFileDeliveryService(),
+  MediaPreviewService mediaPreview = const MediaPreviewService(),
+}) => ChatOutputsSession(
+  loadHistory: history.load,
+  source: history,
+  download: download,
+  readText: readText,
+  deliver: deliver,
+  fileDelivery: fileDelivery,
+  mediaPreview: mediaPreview,
+);
+
 Widget _screen({
   required Future<List<Map<String, dynamic>>> Function() loadHistory,
   required Future<RemoteFileDownload> Function(String path) download,
@@ -70,13 +115,15 @@ Widget _screen({
 }) => MaterialApp(
   home: ChatOutputsScreen(
     chatTitle: 'Only this chat',
-    createSession: () => ChatOutputsSession(
-      loadHistory: (offset) async => ProfileHistoryPage(
-        'chat',
-        await loadHistory(),
-        offset,
-        500,
-        isComplete: true,
+    createSession: () => itemTestSession(
+      history: ItemTestReading(
+        read: (offset) async => ProfileHistoryPage(
+          'chat',
+          await loadHistory(),
+          offset,
+          500,
+          isComplete: true,
+        ),
       ),
       download: download,
       readText: readText,
@@ -102,7 +149,7 @@ Finder _viewerAction(String label) => find.byWidgetPredicate(
 
 void main() {
   testWidgets(
-    'older outputs keep their action label and usable reading stays quiet',
+    'loading older items keeps the current rows and shows header feedback',
     (tester) async {
       final older = Completer<ProfileHistoryPage>();
       addTearDown(() {
@@ -116,27 +163,29 @@ void main() {
         MaterialApp(
           home: ChatOutputsScreen(
             chatTitle: 'This chat',
-            createSession: () => ChatOutputsSession(
-              loadHistory: (offset) async => offset == 0
-                  ? ProfileHistoryPage(
-                      'chat',
-                      [
-                        {
-                          'id': 501,
-                          'role': 'assistant',
-                          'content': 'Saved /srv/current/report.pdf',
-                        },
-                        for (var id = 502; id <= 1000; id++)
+            createSession: () => itemTestSession(
+              history: ItemTestReading(
+                read: (offset) async => offset == 0
+                    ? ProfileHistoryPage(
+                        'chat',
+                        [
                           {
-                            'id': id,
+                            'id': 501,
                             'role': 'assistant',
-                            'content': 'Message $id',
+                            'content': 'Saved /srv/current/report.pdf',
                           },
-                      ],
-                      0,
-                      500,
-                    )
-                  : older.future,
+                          for (var id = 502; id <= 1000; id++)
+                            {
+                              'id': id,
+                              'role': 'assistant',
+                              'content': 'Message $id',
+                            },
+                        ],
+                        0,
+                        500,
+                      )
+                    : older.future,
+              ),
               download: (_) async => throw StateError('Unexpected download'),
               readText: (_) async => throw StateError('Unexpected preview'),
             ),
@@ -144,15 +193,18 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Load older outputs'));
+      await tester.tap(find.byTooltip('Load older items'));
       await tester.pump();
-      expect(find.text('Loading older outputs…'), findsNothing);
-      expect(find.text('Load older outputs'), findsOneWidget);
-      expect(find.bySemanticsLabel('Loading outputs'), findsNothing);
+      await tester.pump();
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(find.bySemanticsLabel('Loading chat items'), findsWidgets);
       expect(
         tester
-            .widget<TextButton>(
-              find.widgetWithText(TextButton, 'Load older outputs'),
+            .widget<IconButton>(
+              find.descendant(
+                of: find.byType(ResourceViewerAction),
+                matching: find.widgetWithIcon(IconButton, Icons.history),
+              ),
             )
             .onPressed,
         isNull,
@@ -163,6 +215,81 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(StudioLoading), findsNothing);
       expect(tester.takeException(), isNull);
+    },
+  );
+  testWidgets(
+    'retired history settles a held page and keeps its loaded items',
+    (tester) async {
+      final current = ValueNotifier(true);
+      addTearDown(current.dispose);
+      final older = Completer<ProfileHistoryPage>();
+      var reads = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChatOutputsScreen(
+            chatTitle: 'This chat',
+            createSession: () => itemTestSession(
+              history: ItemTestReading(
+                isCurrent: () => current.value,
+                changes: current,
+                read: (offset) async {
+                  reads++;
+                  if (offset != 0) return older.future;
+                  return const ProfileHistoryPage(
+                    'chat',
+                    [
+                      {
+                        'id': 2,
+                        'role': 'assistant',
+                        'content': 'Saved /srv/report.pdf',
+                      },
+                    ],
+                    0,
+                    1,
+                  );
+                },
+              ),
+              download: (_) async => throw StateError('Unexpected download'),
+              readText: (_) async => throw StateError('Unexpected preview'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Load older items'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.bySemanticsLabel('Loading chat items'), findsWidgets);
+      expect(reads, 2);
+
+      current.value = false;
+      await tester.pumpAndSettle();
+      expect(older.isCompleted, isFalse);
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(find.bySemanticsLabel('Loading chat items'), findsNothing);
+      expect(find.byTooltip('Load older items'), findsNothing);
+      expect(find.byTooltip('Refresh chat items'), findsNothing);
+      expect(find.byTooltip('Retry'), findsNothing);
+      expect(
+        find.text('This chat changed. Close Chat items and open it again.'),
+        findsOneWidget,
+      );
+
+      older.complete(
+        const ProfileHistoryPage(
+          'chat',
+          [
+            {'id': 1, 'role': 'assistant', 'content': 'Saved /srv/late.pdf'},
+          ],
+          1,
+          1,
+          isComplete: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('late.pdf'), findsNothing);
+      expect(find.text('report.pdf'), findsOneWidget);
+      expect(reads, 2);
     },
   );
   const capture = bool.fromEnvironment('CAPTURE_RESOURCE_VIEWERS');
@@ -182,6 +309,230 @@ void main() {
           .load();
     }
   });
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'Chat Items groups and returns to the source at ${brightness.name} $scale',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 780);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final boundaryKey = GlobalKey();
+          final history = Completer<ProfileHistoryPage>();
+          Future<void> captureItems(String state) async {
+            if (!capture) return;
+            await tester.runAsync(() async {
+              final boundary =
+                  boundaryKey.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary;
+              final image = await boundary.toImage(pixelRatio: 1);
+              final png = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final file = File(
+                'build/resource-viewers/chat-items-${brightness.name}-${scale.toInt()}-$state.png',
+              );
+              await file.create(recursive: true);
+              await file.writeAsBytes(png!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+
+          int? openedRow;
+          var canOpenSource = false;
+          var previews = 0;
+          var shares = 0;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(key: boundaryKey, child: child),
+              ),
+              home: Scaffold(
+                body: Builder(
+                  builder: (context) => TextButton(
+                    onPressed: () => Navigator.of(context).push(
+                      MaterialPageRoute<void>(
+                        builder: (_) => ChatOutputsScreen(
+                          chatTitle: 'Website launch',
+                          createSession: () => itemTestSession(
+                            history: ItemTestReading(
+                              read: (_) => history.future,
+                              reveal: (page, rowId) {
+                                expect(page.sessionId, 'launch');
+                                openedRow = rowId;
+                                return canOpenSource;
+                              },
+                            ),
+                            download: (path) async {
+                              shares++;
+                              throw StateError('Unexpected download');
+                            },
+                            readText: (path) async {
+                              previews++;
+                              return _textPreview(path);
+                            },
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open the chat items'),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Open the chat items'));
+          await tester.pump();
+          expect(
+            find.byType(ChatOutputsScreen, skipOffstage: false),
+            findsOneWidget,
+          );
+          await tester.pump(const Duration(milliseconds: 60));
+          expect(find.text('Chat items'), findsOneWidget);
+          expect(find.text('Website launch'), findsOneWidget);
+          // The capture run loads the real Android typeface. The default
+          // widget-test font has wider glyphs than Studio's display font.
+          if (capture) {
+            expect(
+              tester
+                  .renderObject<RenderParagraph>(find.text('Chat items'))
+                  .didExceedMaxLines,
+              isFalse,
+            );
+          }
+          expect(find.bySemanticsLabel('Loading chat items'), findsWidgets);
+          expect(find.byType(StudioLoading), findsOneWidget);
+          await tester.pump(const Duration(milliseconds: 450));
+          expect(find.byType(StudioLoading), findsOneWidget);
+          await captureItems('loading');
+          history.complete(
+            ProfileHistoryPage(
+              'launch',
+              [
+                {
+                  'id': 27,
+                  'role': 'assistant',
+                  'content':
+                      '[Design review](https://design.example.test/review)',
+                },
+                {
+                  'id': 28,
+                  'role': 'assistant',
+                  'content': '![Navigation](/work/nav-dark.png)',
+                },
+                {
+                  'id': 29,
+                  'role': 'assistant',
+                  'content':
+                      '[QA report](/work/launch/2026-12-mobile-accessibility-review.pdf)',
+                },
+                {
+                  'id': 30,
+                  'role': 'assistant',
+                  'content': '[Release notes](/work/release-notes.md)',
+                },
+                {
+                  'id': 31,
+                  'role': 'assistant',
+                  'content': '![Homepage](/work/homepage.png)',
+                },
+                {
+                  'id': 32,
+                  'role': 'assistant',
+                  'content':
+                      '[Launch checklist](https://example.test/checklist)',
+                },
+                {
+                  'id': 33,
+                  'role': 'assistant',
+                  'content': '[Partner brief](/work/partner-brief.md)',
+                },
+              ],
+              0,
+              500,
+              isComplete: true,
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.bySemanticsLabel('Loading chat items'), findsNothing);
+          for (final label in ['Images', 'Files', 'Links']) {
+            expect(find.text(label), findsOneWidget);
+          }
+          expect(
+            tester.getTopLeft(find.text('Images')).dy,
+            lessThan(tester.getTopLeft(find.text('Files')).dy),
+          );
+          expect(
+            tester.getTopLeft(find.text('Files')).dy,
+            lessThan(tester.getTopLeft(find.text('Links')).dy),
+          );
+          final notesRow = find.byKey(
+            const ValueKey(('chat-item', '/work/release-notes.md')),
+          );
+          final name = find.text('release-notes.md');
+          final preview = find.byTooltip('Preview release-notes.md');
+          final share = find.byTooltip('Save or share release-notes.md');
+          final source = find.descendant(
+            of: notesRow,
+            matching: find.byTooltip('Go to message'),
+          );
+          expect(find.text('/work/release-notes.md'), findsNothing);
+          expect(find.byTooltip('Go to message'), findsNWidgets(7));
+          expect(find.text('Go to message'), findsNothing);
+          expect(
+            tester.getSize(notesRow).height,
+            lessThanOrEqualTo(scale == 1 ? 44 : 88),
+          );
+          expect(tester.getSize(preview), const Size.square(32));
+          expect(
+            tester.getTopLeft(preview).dx,
+            lessThan(tester.getTopLeft(share).dx),
+          );
+          expect(
+            tester.getTopLeft(share).dx,
+            lessThan(tester.getTopLeft(source).dx),
+          );
+          if (scale == 2) {
+            expect(
+              tester.getTopLeft(preview).dy,
+              greaterThanOrEqualTo(tester.getBottomLeft(name).dy),
+            );
+          }
+          expect(tester.takeException(), isNull);
+          await captureItems('ready');
+
+          await tester.ensureVisible(name);
+          await tester.tap(name);
+          await tester.pumpAndSettle();
+          expect(find.text('/work/release-notes.md'), findsOneWidget);
+          expect(previews, 0);
+          await captureItems('path');
+          await tester.binding.handlePopRoute();
+          await tester.pumpAndSettle();
+          await tester.ensureVisible(source);
+          await tester.tap(source);
+          await tester.pumpAndSettle();
+          expect(openedRow, 30);
+          expect(find.textContaining('Message unavailable.'), findsOneWidget);
+          await captureItems('source-unavailable');
+          await tester.tap(find.byTooltip('Close'));
+          await tester.pumpAndSettle();
+          canOpenSource = true;
+          await tester.tap(source);
+          await tester.pumpAndSettle();
+          expect(find.text('Open the chat items'), findsOneWidget);
+          expect(find.byType(ChatOutputsScreen), findsNothing);
+          expect(previews, 0);
+          expect(shares, 0);
+        },
+      );
+    }
+  }
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       for (final intent in [
@@ -252,13 +603,15 @@ void main() {
                   url: null,
                   label: '2026-10-08-perth-return-hotel-flight-gate.md',
                 ),
-                createSession: () => ChatOutputsSession(
-                  loadHistory: (offset) async => ProfileHistoryPage(
-                    'fixture',
-                    const [],
-                    offset,
-                    500,
-                    isComplete: true,
+                createSession: () => itemTestSession(
+                  history: ItemTestReading(
+                    read: (offset) async => ProfileHistoryPage(
+                      'fixture',
+                      const [],
+                      offset,
+                      500,
+                      isComplete: true,
+                    ),
                   ),
                   download: (_) async =>
                       throw StateError('No fixture download'),
@@ -365,7 +718,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('photo.png'));
+    await tester.tap(find.byTooltip('Preview photo.png'));
     await settleImages(tester);
     final action = tester.widget<ResourceViewerAction>(
       _viewerAction('Save or share'),
@@ -411,7 +764,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('report.md'));
+    await tester.tap(find.byTooltip('Preview report.md'));
     await tester.pumpAndSettle();
     await tester.tap(find.textContaining('appendix', findRichText: true));
     await tester.pumpAndSettle();
@@ -455,11 +808,13 @@ void main() {
             url: null,
             label: 'report.txt',
           ),
-          createSession: () => ChatOutputsSession(
-            loadHistory: (_) async {
-              historyLoads++;
-              throw StateError('history must not load');
-            },
+          createSession: () => itemTestSession(
+            history: ItemTestReading(
+              read: (_) async {
+                historyLoads++;
+                throw StateError('history must not load');
+              },
+            ),
             readText: (path) async {
               previewPath = path;
               return _textPreview(path);
@@ -490,8 +845,10 @@ void main() {
             url: null,
             label: 'report.txt',
           ),
-          createSession: () => ChatOutputsSession(
-            loadHistory: (_) async => throw StateError('Unexpected history'),
+          createSession: () => itemTestSession(
+            history: ItemTestReading(
+              read: (_) async => throw StateError('Unexpected history'),
+            ),
             readText: (path) async {
               attempts++;
               if (attempts == 1) throw StateError('gone');
@@ -528,8 +885,10 @@ void main() {
             url: null,
             label: 'report.md',
           ),
-          createSession: () => ChatOutputsSession(
-            loadHistory: (_) async => throw StateError('Unexpected history'),
+          createSession: () => itemTestSession(
+            history: ItemTestReading(
+              read: (_) async => throw StateError('Unexpected history'),
+            ),
             readText: (_) async =>
                 throw const DashboardHttpException(403, 'files/read'),
             download: (_) async => throw StateError('Unexpected download'),
@@ -571,7 +930,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('export-review.md'));
+    await tester.tap(find.byTooltip('Preview export-review.md'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -606,7 +965,7 @@ void main() {
     );
     await tester.pumpAndSettle();
 
-    await tester.tap(find.text('export-review.md'));
+    await tester.tap(find.byTooltip('Preview export-review.md'));
     await tester.pumpAndSettle();
     expect(
       find.text(
@@ -640,9 +999,11 @@ void main() {
                       url: null,
                       label: 'report.txt',
                     ),
-                    createSession: () => ChatOutputsSession(
-                      loadHistory: (_) async =>
-                          throw StateError('Unexpected history'),
+                    createSession: () => itemTestSession(
+                      history: ItemTestReading(
+                        read: (_) async =>
+                            throw StateError('Unexpected history'),
+                      ),
                       readText: (_) async => throw StateError('gone'),
                       download: (_) async =>
                           throw StateError('Unexpected download'),
@@ -691,9 +1052,11 @@ void main() {
                       url: null,
                       label: 'report.txt',
                     ),
-                    createSession: () => ChatOutputsSession(
-                      loadHistory: (_) async =>
-                          throw StateError('Unexpected history'),
+                    createSession: () => itemTestSession(
+                      history: ItemTestReading(
+                        read: (_) async =>
+                            throw StateError('Unexpected history'),
+                      ),
                       readText: (_) {
                         started = true;
                         return pending.future;
@@ -771,7 +1134,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('report.pdf'));
+    await tester.tap(find.byTooltip('Preview report.pdf'));
     await tester.pumpAndSettle();
     expect(downloadedPath, isNull);
     await tester.tap(find.byTooltip('Read PDF'));
@@ -827,7 +1190,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('report.pdf'));
+    await tester.tap(find.byTooltip('Preview report.pdf'));
     await tester.pumpAndSettle();
     expect(opened, isNull);
     await tester.tap(find.byTooltip('Open in app'));
@@ -869,7 +1232,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('report.pdf'));
+    await tester.tap(find.byTooltip('Preview report.pdf'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Open in app'));
     await tester.pump();
@@ -925,7 +1288,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('clip.mp4'));
+    await tester.tap(find.byTooltip('Preview clip.mp4'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Play media'));
     await tester.pumpAndSettle();
@@ -968,7 +1331,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('clip.mp4'));
+    await tester.tap(find.byTooltip('Preview clip.mp4'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Play media'));
     await tester.tap(find.byTooltip('Play media'));
@@ -1031,7 +1394,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('chart.svg'));
+      await tester.tap(find.byTooltip('Preview chart.svg'));
       await tester.pumpAndSettle();
 
       expect(downloadedPath, '/srv/current/chart.svg');
@@ -1102,7 +1465,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('page.txt'));
+      await tester.tap(find.byTooltip('Preview page.txt'));
       await tester.pumpAndSettle();
       expect(
         find.text('Preview shortened by Hermes. Save the file to read it all.'),
@@ -1141,7 +1504,7 @@ void main() {
       expect(find.byTooltip('Show HTML'), findsOneWidget);
       await tester.pageBack();
       await tester.pumpAndSettle();
-      expect(find.text('Outputs · Only this chat'), findsOneWidget);
+      expect(find.text('Chat items'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -1185,7 +1548,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('page.html'));
+    await tester.tap(find.byTooltip('Preview page.html'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     expect(downloads, 1);
@@ -1235,7 +1598,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('page.htm'));
+    await tester.tap(find.byTooltip('Preview page.htm'));
     await tester.pumpAndSettle();
 
     expect(
@@ -1272,7 +1635,7 @@ void main() {
     expect(find.text('notes.md'), findsOneWidget);
     expect(find.text('report.pdf'), findsNothing);
 
-    await tester.tap(find.text('notes.md'));
+    await tester.tap(find.byTooltip('Preview notes.md'));
     await tester.pumpAndSettle();
 
     expect(readPath, '/srv/current/notes.md');
@@ -1281,7 +1644,7 @@ void main() {
 
     await tester.pageBack();
     await tester.pumpAndSettle();
-    expect(find.text('Outputs · Only this chat'), findsOneWidget);
+    expect(find.text('Chat items'), findsOneWidget);
     expect(find.text('notes.md'), findsOneWidget);
   });
 
@@ -1323,7 +1686,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('notes.md'));
+      await tester.tap(find.byTooltip('Preview notes.md'));
       await tester.pumpAndSettle();
 
       expect(find.byType(MarkdownMessageContent), findsOneWidget);
@@ -1396,7 +1759,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('notes.md'));
+      await tester.tap(find.byTooltip('Preview notes.md'));
       await tester.pumpAndSettle();
       expect(readPaths, ['/srv/current/notes.md']);
 
@@ -1413,11 +1776,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Notes'), findsOneWidget);
       expect(find.text('Open report'), findsOneWidget);
-      expect(find.text('Outputs · Only this chat'), findsNothing);
+      expect(find.text('Chat items'), findsNothing);
 
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(find.text('Outputs · Only this chat'), findsOneWidget);
+      expect(find.text('Chat items'), findsOneWidget);
       expect(find.text('notes.md'), findsOneWidget);
     },
   );
@@ -1462,7 +1825,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('notes.md'));
+    await tester.tap(find.byTooltip('Preview notes.md'));
     await tester.pumpAndSettle();
     expect(
       tester.getRect(find.text('notes.md')).bottom,
@@ -1510,7 +1873,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.tap(find.text('notes.txt'));
+      await tester.tap(find.byTooltip('Preview notes.txt'));
       await tester.pumpAndSettle();
       expect(
         find.byType(MarkdownMessageContent),
@@ -1580,20 +1943,27 @@ void main() {
     expect(find.byType(StudioLoading), findsOneWidget);
     firstLoad.complete([]);
     await tester.pumpAndSettle();
-    expect(find.text('No files or links found in this chat.'), findsOneWidget);
+    expect(
+      find.text('No images, files, or links in this chat.'),
+      findsOneWidget,
+    );
 
-    await tester.tap(find.byTooltip('Refresh outputs'));
+    await tester.tap(find.byTooltip('Refresh chat items'));
     await tester.pump();
+    await tester.pump();
+    expect(find.bySemanticsLabel('Loading chat items'), findsWidgets);
     failedRefresh.completeError(StateError('Profile unavailable.'));
     await tester.pumpAndSettle();
     expect(find.text('Profile unavailable.'), findsNothing);
     expect(find.textContaining('Check the Hermes connection'), findsOneWidget);
-    expect(find.text('Try again'), findsOneWidget);
-    expect(find.text('Back to chat'), findsOneWidget);
+    expect(find.byTooltip('Retry'), findsOneWidget);
 
-    await tester.tap(find.text('Try again'));
+    await tester.tap(find.byTooltip('Retry'));
     await tester.pumpAndSettle();
-    expect(find.text('No files or links found in this chat.'), findsOneWidget);
+    expect(
+      find.text('No images, files, or links in this chat.'),
+      findsOneWidget,
+    );
     expect(loads, 3);
   });
 
@@ -1611,18 +1981,20 @@ void main() {
           data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: ChatOutputsScreen(
             chatTitle: 'Only this chat',
-            createSession: () => ChatOutputsSession(
-              loadHistory: (offset) async => ProfileHistoryPage(
-                'chat',
-                [
-                  {
-                    'role': 'assistant',
-                    'content': 'Saved /srv/current/very-long-report-name.pdf',
-                  },
-                ],
-                offset,
-                500,
-                isComplete: true,
+            createSession: () => itemTestSession(
+              history: ItemTestReading(
+                read: (offset) async => ProfileHistoryPage(
+                  'chat',
+                  [
+                    {
+                      'role': 'assistant',
+                      'content': 'Saved /srv/current/very-long-report-name.pdf',
+                    },
+                  ],
+                  offset,
+                  500,
+                  isComplete: true,
+                ),
               ),
               download: (_) async =>
                   throw const DashboardHttpException(403, 'fs/download'),

@@ -165,7 +165,7 @@ void main() {
   });
 
   testWidgets(
-    'Outputs opens a large chat without loading its entire transcript',
+    'Chat items opens a large chat and jumps to the exact saved message',
     (tester) async {
       SharedPreferences.setMockInitialValues({});
       final host = _LargeChat();
@@ -205,7 +205,7 @@ void main() {
       host.reads.clear();
       await tester.tap(find.byTooltip('Chat actions'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Outputs'));
+      await tester.tap(find.text('Chat items'));
       await tester.pumpAndSettle();
 
       expect(
@@ -220,17 +220,14 @@ void main() {
         hasLength(1),
       );
       host.failHistory = true;
-      await tester.tap(find.text('Load older outputs'));
+      await tester.tap(find.byTooltip('Load older items'));
       await tester.pumpAndSettle();
       expect(find.text('latest.pdf'), findsOneWidget);
-      expect(
-        find.textContaining('Your current results are still here'),
-        findsOneWidget,
-      );
+      expect(find.byTooltip('Retry'), findsOneWidget);
       expect(find.text('History offline'), findsNothing);
 
       host.failHistory = false;
-      await tester.tap(find.text('Try again'));
+      await tester.tap(find.byTooltip('Retry'));
       await tester.pumpAndSettle();
       expect(find.text('earlier.pdf'), findsOneWidget);
       expect(find.text('latest.pdf'), findsOneWidget);
@@ -246,13 +243,45 @@ void main() {
         isTrue,
       );
 
-      for (var i = 0; i < 19; i++) {
-        await tester.tap(find.text('Load older outputs'));
+      for (var page = 2; page <= 20; page++) {
+        await tester.tap(find.byTooltip('Load older items'));
         await tester.pumpAndSettle();
       }
       expect(find.text('oldest.pdf'), findsOneWidget);
-      expect(find.text('Load older outputs'), findsNothing);
+      expect(find.byTooltip('Load older items'), findsNothing);
       expect(find.text('latest.pdf'), findsOneWidget);
+
+      final chat = controller.current!.chat!;
+      final beforeJump = host.reads.length;
+      final earlier = find.byKey(
+        const ValueKey(('chat-item', '/srv/earlier.pdf')),
+      );
+      await tester.tap(
+        find.descendant(of: earlier, matching: find.byTooltip('Go to message')),
+      );
+      await tester.pumpAndSettle();
+      await tester.settleMarkdown();
+      expect(find.text('Source message'), findsOneWidget);
+      expect(find.text('Saved /srv/earlier.pdf'), findsOneWidget);
+      expect(controller.readingFocus(chat)?.rowId, 9500);
+      expect(chat.reading.messages, hasLength(50));
+      expect(host.reads, hasLength(beforeJump));
+
+      await tester.tap(find.byTooltip('Back to latest'));
+      await tester.pumpAndSettle();
+      await tester.settleMarkdown();
+      expect(find.text('Source message'), findsNothing);
+      expect(find.text('Saved /srv/latest.pdf'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Chat actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Chat items'));
+      await tester.pumpAndSettle();
+      chat.reading.cancelReads();
+      await tester.tap(find.byTooltip('Go to message'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Message unavailable.'), findsOneWidget);
+      expect(controller.readingFocus(chat), isNull);
     },
   );
 }

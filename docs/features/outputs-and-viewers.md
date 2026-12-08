@@ -1,4 +1,4 @@
-# Open, save and share results
+# Find, open, save and share chat items
 
 Discover generated files, open an image, document or other supported preview, then copy, save or share it; return safely after a failed or retired viewer read.
 
@@ -6,15 +6,22 @@ Feature ID: `outputs-and-viewers`.
 
 ## Sub-features
 
-- `outputs-and-viewers.discover` — Find outputs belonging to the chat. Literal code paths and code examples are excluded from implicit discovery; explicit Markdown links, `MEDIA:` references and producer receipts remain available.
+- `outputs-and-viewers.discover` — Find images, files and links belonging to the chat, including sent attachments and generated results. Explicit Markdown links, `MEDIA:` references and producer receipts count. Literal code paths and code examples are excluded from implicit discovery.
+- `outputs-and-viewers.source` — Open the exact saved message that supplied an item. Repeated references use the newest loaded occurrence.
 - `outputs-and-viewers.preview` — Open readable original content.
 - `outputs-and-viewers.export` — Copy, save or share the intended result. File downloads have no fixed size cap in Wing.
 
 ## How to get to it (user POV)
 
-Choose Outputs in the conversation menu, use a file card preview eye, or tap an inline image. Copy, save or share supported results through their icon actions.
+Choose **Chat items** in the conversation menu to browse **Images**, **Files** and
+**Links**. Use the eye icon to open an item, tap its name for the full path or
+address, or use **Go to message** to see its saved source. **Back to latest**
+returns to the ongoing conversation. Use the **Load older items** history icon
+below the results to look further back. File card eyes and
+inline images still open the same viewers. Copy, save or share supported results
+through their icon actions.
 SVG attachments use a file card with separate icons to open the SVG viewer and download the original.
-Web-link rows in Outputs follow the destination saved under **App settings →
+Web-link rows in Chat items follow the destination saved under **App settings →
 Open links in**. An image viewer's **Open in browser** action opens the external browser.
 The same resource actions work inside Subagent activity, including nested child
 traces. Files and images use the child chat returned with the committed saved
@@ -32,9 +39,18 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart
+  flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart
   flutter test --no-pub test/remote_files_client_test.dart test/remote_file_saver_test.dart test/deliverable_attachment_test.dart test/chat_inline_image_test.dart test/workspace_file_read_disposal_test.dart
   ```
+
+  The large-chat case enters through Chat actions, holds the first read, retries
+  the same older page, and jumps to an exact source outside the mounted chat
+  window. It checks that the jump reuses the immutable saved window without a
+  fresh fetch and leaves live history intact. A retired visit rejects the jump.
+  If retirement interrupts an older read, Chat items keeps the loaded list and
+  asks the user to close and reopen it.
+  The Chat items layout cases check compact rows, a filename popup with the exact
+  locator, and icon order and reachability at standard and doubled text.
 
 - **Android `file-transfer`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
 

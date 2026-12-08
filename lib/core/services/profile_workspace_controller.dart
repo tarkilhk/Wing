@@ -3377,13 +3377,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   /// A Find route captures one actual chat, segment and history revision.
   /// Its observations never become execution or live-input authority.
-  ChatReadingSession openReadingSession(ProfileChat chat) => ChatReadingSession(
-    _WorkspaceChatReading(
-      this,
-      _owned(chat),
-      chat,
-      ++_readingRequestGeneration,
-    ),
+  ChatReadingSession openReadingSession(ProfileChat chat) =>
+      ChatReadingSession(_captureChatReading(chat, ChatReadingOrigin.find));
+
+  _WorkspaceChatReading _captureChatReading(
+    ProfileChat chat,
+    ChatReadingOrigin origin,
+  ) => _WorkspaceChatReading(
+    this,
+    _owned(chat),
+    chat,
+    ++_readingRequestGeneration,
+    origin,
   );
 
   _ChatReadingWindow? _readingWindow(ProfileChat chat) {
@@ -3486,6 +3491,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
               inlineImages: false,
             )
           : (offset) => savedHistoryPage(chat, offset: offset),
+      openItemsReading: chat == null
+          ? null
+          : () => _captureChatReading(chat, ChatReadingOrigin.item),
       createSkillReader: resource.gateway.skillReader,
     );
   }
@@ -11343,10 +11351,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 }
 
-/// Captured read access, retained only by its Find route or adopted reader window.
+/// Captured read access for Find, Chat items and the adopted reader window.
 final class _WorkspaceChatReading implements ChatReadingSource {
-  _WorkspaceChatReading(this.controller, this.resource, this.chat, this.request)
-    : key = chat._key,
+  _WorkspaceChatReading(
+    this.controller,
+    this.resource,
+    this.chat,
+    this.request,
+    this.origin,
+  ) : key = chat._key,
       historyGeneration = chat.reading.historyGeneration,
       sessionId = chat.reading.historySessionId ?? chat._key.sessionId;
 
@@ -11357,6 +11370,7 @@ final class _WorkspaceChatReading implements ChatReadingSource {
   final int historyGeneration;
   final String sessionId;
   final int request;
+  final ChatReadingOrigin origin;
 
   bool get _ownsHistory =>
       !controller._closed &&
@@ -11413,7 +11427,11 @@ final class _WorkspaceChatReading implements ChatReadingSource {
 
 final class _ChatReadingWindow {
   _ChatReadingWindow(this.source, this.page, int rowId)
-    : focus = ChatReadingFocus(offset: page.offset, rowId: rowId);
+    : focus = ChatReadingFocus(
+        offset: page.offset,
+        rowId: rowId,
+        origin: source.origin,
+      );
   final _WorkspaceChatReading source;
   final ProfileHistoryPage page;
   final ChatReadingFocus focus;

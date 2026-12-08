@@ -2,7 +2,9 @@ import 'dart:convert';
 
 import 'package:markdown/markdown.dart' as md;
 
+import 'answer_versions.dart';
 import 'media_reference.dart';
+import 'user_message_content.dart';
 
 enum ChatOutputKind { image, file, link }
 
@@ -12,6 +14,7 @@ class ChatOutput {
   final String? url;
   final String label;
   final String? fragment;
+  final int? sourceRowId;
 
   const ChatOutput({
     required this.kind,
@@ -19,6 +22,7 @@ class ChatOutput {
     required this.url,
     required this.label,
     this.fragment,
+    this.sourceRowId,
   });
 
   String get target => path ?? url!;
@@ -186,45 +190,83 @@ final _producerToolKey = RegExp(
   caseSensitive: false,
 );
 
-typedef _AddOutput = void Function(String candidate, {bool explicit});
+typedef _AddOutput =
+    void Function(String candidate, {bool explicit, bool image});
 
-/// Extracts output references from one chat's raw, server-owned history.
+/// Extracts items in row order, preserving the first occurrence of a target.
 List<ChatOutput> extractChatOutputs(Iterable<Map<String, dynamic>> history) {
   final found = <String, ChatOutput>{};
 
-  void add(String candidate, {bool explicit = false}) {
-    final target = _normalizeTarget(candidate);
-    final file =
-        _isFilePath(target) ||
-        explicit && !_isUrl(target) && _fileExtension.hasMatch(target);
-    if (!_looksLikeOutput(target, explicit: explicit) ||
-        found.containsKey(target)) {
-      return;
-    }
-    found[target] = ChatOutput(
-      kind:
-          _imageExtension.hasMatch(target) ||
-              target.toLowerCase().startsWith('data:image/')
-          ? ChatOutputKind.image
-          : file
-          ? ChatOutputKind.file
-          : ChatOutputKind.link,
-      path: file ? target : null,
-      url: file ? null : target,
-      label: _label(target),
-    );
-  }
-
   for (final message in history) {
-    final role = message['role']?.toString();
-    final text = _messageText(message);
-    if (role == 'assistant') {
-      _collectText(text, add);
-    } else if (role == 'tool') {
-      _collectTool(message, text, add);
+    if (isHiddenAnswerMessage(message)) continue;
+    final id = message['id'];
+    final sourceRowId = id is int && id > 0 ? id : null;
+
+    void add(String candidate, {bool explicit = false, bool image = false}) {
+      final target = _normalizeTarget(candidate);
+      if (!_looksLikeOutput(target, explicit: explicit) ||
+          found.containsKey(target)) {
+        return;
+      }
+      final file =
+          _isFilePath(target) ||
+          explicit && !_isUrl(target) && _fileExtension.hasMatch(target);
+      found[target] = ChatOutput(
+        kind:
+            image ||
+                _imageExtension.hasMatch(target) ||
+                target.toLowerCase().startsWith('data:image/')
+            ? ChatOutputKind.image
+            : file
+            ? ChatOutputKind.file
+            : ChatOutputKind.link,
+        path: file ? target : null,
+        url: file ? null : target,
+        label: _label(target),
+        sourceRowId: sourceRowId,
+      );
+    }
+
+    switch (message['role']) {
+      case 'assistant':
+        _collectText(_messageText(message), add);
+      case 'tool':
+        _collectTool(message, _messageText(message), add);
+      case 'user':
+        for (final attachment in UserMessageContent.fromMessage(
+          message,
+        ).attachments) {
+          final item = _attachmentItem(attachment, sourceRowId);
+          if (item != null) found.putIfAbsent(item.target, () => item);
+        }
     }
   }
   return found.values.toList();
+}
+
+ChatOutput? _attachmentItem(
+  UserMessageAttachment attachment,
+  int? sourceRowId,
+) {
+  final target = attachment.target;
+  final external = _isUrl(target);
+  final embedded = attachment.isImage && target.startsWith('data:image/');
+  if (target.trim().isEmpty ||
+      !external && !embedded && _hasUnsupportedScheme(target)) {
+    return null;
+  }
+  final local = !external && !embedded;
+  return ChatOutput(
+    kind: attachment.isImage
+        ? ChatOutputKind.image
+        : local
+        ? ChatOutputKind.file
+        : ChatOutputKind.link,
+    path: local ? target : null,
+    url: local ? null : target,
+    label: attachment.name,
+    sourceRowId: sourceRowId,
+  );
 }
 
 void _collectText(String text, _AddOutput add) {
@@ -245,7 +287,7 @@ void _collectText(String text, _AddOutput add) {
       'img' => node.attributes['src'],
       _ => null,
     };
-    if (target != null) add(target, explicit: true);
+    if (target != null) add(target, explicit: true, image: node.tag == 'img');
     for (final child in node.children ?? const <md.Node>[]) {
       visit(child);
     }

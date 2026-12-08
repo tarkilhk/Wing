@@ -7,7 +7,79 @@ import 'package:wing/core/services/chat_outputs_session.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/remote_files_client.dart';
 
+import 'chat_outputs_screen_test.dart' show ItemTestReading, itemTestSession;
+
 void main() {
+  test(
+    'a message jump uses the page and row that produced the shown item',
+    () async {
+      var latestId = 14;
+      final shown = <(int, int, String)>[];
+      final owner = itemTestSession(
+        history: ItemTestReading(
+          read: (offset) async => switch (offset) {
+            0 => ProfileHistoryPage(
+              'chat',
+              [
+                {
+                  'id': latestId,
+                  'role': 'assistant',
+                  'content': 'MEDIA:/srv/report.pdf',
+                },
+              ],
+              0,
+              1,
+            ),
+            _ => const ProfileHistoryPage(
+              'chat',
+              [
+                {
+                  'id': 8,
+                  'role': 'assistant',
+                  'content': 'MEDIA:/srv/report.pdf\nMEDIA:/srv/notes.txt',
+                },
+              ],
+              1,
+              1,
+              isComplete: true,
+            ),
+          },
+          reveal: (page, rowId) {
+            shown.add((page.offset, rowId, page.sessionId));
+            return page.rows.any((row) => row['id'] == rowId);
+          },
+        ),
+        download: (_) async => throw UnimplementedError(),
+        readText: (_) async => throw UnimplementedError(),
+      );
+      addTearDown(owner.dispose);
+
+      await owner.load();
+      final report = owner.observation.outputs.single;
+      await owner.load();
+      final notes = owner.observation.outputs.last;
+      expect(owner.observation.outputs.map((item) => item.sourceRowId), [
+        14,
+        8,
+      ]);
+      expect(owner.canShowSource(report), isTrue);
+      expect(owner.showSource(report), isTrue);
+      expect(owner.showSource(notes), isTrue);
+      expect(shown, [(0, 14, 'chat'), (1, 8, 'chat')]);
+
+      latestId = 21;
+      await owner.load(refresh: true);
+      final updatedReport = owner.observation.outputs.single;
+      expect(owner.showSource(report), isFalse);
+      expect(owner.showSource(notes), isFalse);
+      expect(owner.showSource(updatedReport), isTrue);
+      owner.dispose();
+      expect(owner.canShowSource(updatedReport), isFalse);
+      expect(owner.showSource(updatedReport), isFalse);
+      expect(shown, [(0, 14, 'chat'), (1, 8, 'chat'), (0, 21, 'chat')]);
+    },
+  );
+
   for (final extension in ['png', 'svg']) {
     test('large remote $extension can download but cannot render', () async {
       final file = RemoteFileDownload(

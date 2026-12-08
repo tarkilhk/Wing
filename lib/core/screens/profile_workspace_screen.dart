@@ -1767,8 +1767,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                     ),
                   ),
                 );
-              } else if (action == 'outputs') {
-                unawaited(_run(() => _openOutputs(chat)));
+              } else if (action == 'items') {
+                unawaited(_run(() => _openChatItems(chat)));
               } else if (action == 'git') {
                 final review = GitReviewSession(
                   server: controller.administration(),
@@ -1795,8 +1795,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 child: Text('View screen'),
               ),
               const StudioPopupMenuItem(
-                value: 'outputs',
-                child: Text('Outputs'),
+                value: 'items',
+                child: Text('Chat items'),
               ),
               const StudioPopupMenuItem(
                 value: 'find',
@@ -2022,7 +2022,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     return focus;
   }
 
-  Future<void> _openOutputs(ProfileChat chat) async {
+  Future<void> _openChatItems(ProfileChat chat) async {
     final files = _retainTraceResources(chat);
     final ownedFiles = files;
     try {
@@ -2030,7 +2030,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         MaterialPageRoute<void>(
           builder: (_) => ChatOutputsScreen(
             chatTitle: chat.title,
-            createSession: ownedFiles.createOutputsSession,
+            createSession: ownedFiles.createChatItemsSession,
           ),
         ),
       );
@@ -2736,6 +2736,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             allowSavedActions: nearby == null,
           ),
           focusedMessageId: focus?.rowId,
+          focusLabel: focus?.origin == ChatReadingOrigin.item
+              ? 'Source message'
+              : 'Search result',
           notificationAnchors: _chatNotificationAnchors(chat),
           onBackToLatest: _readingFocus(chat) == null
               ? null
