@@ -69,6 +69,48 @@ void main() {
     }
   });
 
+  testWidgets('Multiple choices submit exactly the options still selected', (
+    tester,
+  ) async {
+    final body = Map<String, dynamic>.from(document['createSurface']);
+    final question = Map<String, dynamic>.from(
+      (body['components'] as List).last,
+    );
+    question['variant'] = 'multipleSelection';
+    body['components'] = [(body['components'] as List).first, question];
+    Map<String, dynamic>? received;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InteractiveAnswerScope(
+            owner: id,
+            read: (_) async => InteractiveAnswer({
+              'version': '1.0',
+              'createSurface': body,
+            }, null),
+            send: (_, event) async {
+              received = event;
+            },
+            child: const InteractiveAnswerCard(
+              id: id,
+              summary: 'Select the report schedules',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final label in ['Daily', 'Weekly', 'Daily']) {
+      await tester.tap(find.text(label));
+      await tester.pumpAndSettle();
+    }
+    await tester.tap(find.byTooltip('Send choices'));
+    await tester.pumpAndSettle();
+    expect(received?['action']['context']['answers'], {
+      'cadence': ['weekly'],
+    });
+  });
+
   testWidgets('A confirmed answer restores choices without sending again', (
     tester,
   ) async {

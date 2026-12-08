@@ -109,9 +109,15 @@ void main() {
               chat.runtime.execution == ChatExecution.completed;
           await waitForProductionState(
             tester,
-            () => done() && replies().isNotEmpty,
+            () =>
+                (done() && replies().isNotEmpty) ||
+                chat.runtime.pendingQuestion != null,
             'Hermes returns a completed reply for ${sample.kind}',
           );
+          if (chat.runtime.pendingQuestion != null) {
+            debugPrint('WING_A2UI_EVAL ${sample.kind} clarification=true');
+            fail('Hermes opened a clarification request for ${sample.kind}.');
+          }
           expect(chat.runtime.error, isNull);
           final history = await gateway.history(chat.key.sessionId);
           final presentations = [
