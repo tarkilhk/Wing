@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:flutter/foundation.dart' show debugPrint;
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:wing/core/models/answer_versions.dart';
@@ -109,13 +113,6 @@ void main() {
             'Hermes returns a completed reply for ${sample.kind}',
           );
           expect(chat.runtime.error, isNull);
-          if (sample.form) {
-            await waitForProductionState(
-              tester,
-              () => find.byTooltip('Send choices').evaluate().isNotEmpty,
-              'Hermes posts an interactive card and Wing renders its controls for ${sample.kind}',
-            );
-          }
           final history = await gateway.history(chat.key.sessionId);
           final presentations = [
             for (final row in history.rows)
@@ -125,13 +122,56 @@ void main() {
                       call['function']?['name'] == 'wing_present_ui')
                     call,
           ];
+          debugPrint(
+            'WING_A2UI_EVAL ${sample.kind} tool_calls=${presentations.length}',
+          );
           expect(
             presentations,
             sample.form ? isNotEmpty : isEmpty,
             reason:
                 'Measure the model decision independently of whether a card could be delivered.',
           );
-          final ids = history.rows.map(cardId).whereType<String>().toList();
+          if (sample.form) {
+            final callIds = presentations.map((call) => call['id']).toSet();
+            for (final row in history.rows.where(
+              (row) =>
+                  row['role'] == 'tool' &&
+                  callIds.contains(row['tool_call_id']),
+            )) {
+              final raw = row['content'];
+              if (raw is! String) continue;
+              final result = jsonDecode(raw);
+              if (result is! Map) continue;
+              final key = result['surface_id'];
+              if (key is! String) continue;
+              final answer = await owner.readInteractiveAnswer(chat, key);
+              final components =
+                  answer.document['createSurface']['components'] as List;
+              final pickers = components
+                  .where((item) => item['component'] == 'ChoicePicker')
+                  .length;
+              debugPrint(
+                'WING_A2UI_EVAL ${sample.kind} generated_pickers=$pickers delivery=${result['delivery']?['status'] ?? result['delivery']?['error'] ?? 'unconfirmed'}',
+              );
+              expect(pickers, 2);
+              if (result['delivery']?['error'] == 'consent_required') {
+                fail(
+                  'Hermes requires its conversation.cards grant for this QA profile.',
+                );
+              }
+            }
+          }
+          if (sample.form) {
+            await waitForProductionState(
+              tester,
+              () => find.byTooltip('Send choices').evaluate().isNotEmpty,
+              'Hermes posts an interactive card and Wing renders its controls for ${sample.kind}',
+            );
+          }
+          final saved = sample.form
+              ? await gateway.history(chat.key.sessionId)
+              : history;
+          final ids = saved.rows.map(cardId).whereType<String>().toList();
           expect(ids.length, sample.form ? 1 : 0, reason: sample.prompt);
           expect(
             find.byType(InteractiveAnswerCard),

@@ -3597,6 +3597,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         !_closed &&
         _current?.chat == chat &&
         !chat.readingInboxResult &&
+        chat.readOnlyReason == null &&
+        !chat.attachmentBlocked &&
         chat.key == key &&
         chat.runtime.runtimeId == runtime &&
         gateway.canonical.session(runtime) != null;

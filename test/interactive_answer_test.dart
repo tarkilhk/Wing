@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/interactive_answer.dart';
+import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/widgets/interactive_answer_card.dart';
 
 const id = 'ui_0123456789abcdef0123456789abcdef01234567';
@@ -37,6 +38,78 @@ final document = <String, dynamic>{
 };
 
 void main() {
+  test('Only the matching saved Wing card can open a form', () {
+    Map<String, dynamic> row({
+      String role = 'user',
+      String plugin = 'wing',
+      String ref = id,
+    }) => {
+      'role': role,
+      'display_kind': 'plugin_card',
+      'display_metadata': {
+        'display_text': 'Choose a cadence',
+        'plugin_card': {
+          'plugin_id': plugin,
+          'card_id': id,
+          'directive': {
+            'name': 'wing-interactive-answer',
+            'attrs': {'id': ref},
+          },
+        },
+      },
+    };
+    expect(TranscriptMessage.fromRow(row()).interactiveAnswerId, id);
+    for (final stray in [
+      row(role: 'assistant'),
+      row(plugin: 'another-plugin'),
+      row(ref: 'other'),
+      {'role': 'assistant', 'content': document.toString()},
+    ]) {
+      expect(TranscriptMessage.fromRow(stray).interactiveAnswerId, isNull);
+    }
+  });
+
+  testWidgets('A confirmed answer restores choices without sending again', (
+    tester,
+  ) async {
+    final response = {
+      'admission_id': 'confirmed',
+      'event': {
+        'version': '1.0',
+        'action': {
+          'context': {
+            'answers': {
+              'cadence': ['weekly'],
+            },
+          },
+        },
+      },
+    };
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: InteractiveAnswerScope(
+            owner: id,
+            read: (_) async => InteractiveAnswer(document, response),
+            send: (_, _) =>
+                throw StateError('Reading a form attempted to submit'),
+            child: const InteractiveAnswerCard(
+              id: id,
+              summary: 'Report settings',
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Choices sent'), findsOneWidget);
+    expect(find.byTooltip('Send choices'), findsNothing);
+    final selected = tester.widget<RadioGroup<String>>(
+      find.byType(RadioGroup<String>),
+    );
+    expect(selected.groupValue, 'weekly');
+  });
+
   testWidgets(
     'Native picker submits its A2UI action and retries the same selection',
     (tester) async {
