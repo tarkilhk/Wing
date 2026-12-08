@@ -1,5 +1,6 @@
 import 'hermes_profile.dart';
 import 'profile_plugins.dart';
+import 'profile_capabilities.dart';
 
 /// Wing publishes stable, three-component release versions.
 final class WingPluginVersion implements Comparable<WingPluginVersion> {
@@ -55,6 +56,48 @@ final class WingPluginRelease {
   }
 }
 
+final class WingCardsSetup {
+  static const toolset = 'wing_answers';
+  static final minimum = WingPluginVersion.parse('0.5.0')!;
+  final ProfileCapability? tool;
+  final bool granted;
+
+  const WingCardsSetup(this.tool, this.granted);
+
+  static bool supported(ProfilePlugin? plugin) {
+    final version = WingPluginVersion.parse(plugin?.version ?? '');
+    return plugin?.enabled == true &&
+        version != null &&
+        version.compareTo(minimum) >= 0;
+  }
+
+  factory WingCardsSetup.decode(
+    Map<String, dynamic> inventory,
+    Map<String, dynamic> config,
+  ) {
+    final tools = ProfileCapability.decode(
+      inventory,
+      ProfileCapabilityKind.tools,
+    );
+    Object? value = config;
+    for (final key in ['plugins', 'entries', 'wing', 'granted_capabilities']) {
+      if (value is! Map) {
+        throw const FormatException('Invalid Wing plugin settings');
+      }
+      value = value[key];
+      if (value == null) break;
+    }
+    if (value != null &&
+        (value is! List || value.any((item) => item is! String))) {
+      throw const FormatException('Invalid Wing plugin grants');
+    }
+    return WingCardsSetup(
+      tools.where((row) => row.name == toolset).firstOrNull,
+      value is List && value.contains('conversation.cards'),
+    );
+  }
+}
+
 final class WingPluginProfile {
   const WingPluginProfile({
     required this.profile,
@@ -62,9 +105,13 @@ final class WingPluginProfile {
     this.observed = false,
     this.error,
     this.result,
+    this.cards,
+    this.cardsError,
   });
   final HermesProfile profile;
   final ProfilePlugin? plugin;
+  final WingCardsSetup? cards;
+  final String? cardsError;
   final bool observed;
   final String? error, result;
   String get installedLabel => !observed

@@ -1196,6 +1196,30 @@ class ProfileGateway {
     );
   }
 
+  Future<Map<String, dynamic>> toggleToolset(
+    String name,
+    bool enabled, {
+    required String? platform,
+    required bool Function() canDispatch,
+    required void Function() onDispatched,
+  }) async {
+    final result = await putOwned(
+      'tools/toolsets/${Uri.encodeComponent(name)}',
+      {'enabled': enabled},
+      canDispatch: canDispatch,
+      onDispatched: onDispatched,
+    );
+    if (result['ok'] != true ||
+        result['name'] != name ||
+        result['enabled'] != enabled ||
+        (platform != null && result['platform'] != platform) ||
+        (result['post_setup_started'] != null &&
+            result['post_setup_started'] is! String)) {
+      throw const FormatException('The toolset change was not acknowledged');
+    }
+    return result;
+  }
+
   Future<Map<String, dynamic>> putOwned(
     String endpoint,
     Map<String, dynamic> body, {

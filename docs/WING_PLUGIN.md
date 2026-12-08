@@ -1,6 +1,6 @@
 # Set up the Wing plugin for Hermes
 
-The Wing plugin for Hermes adds live voice conversations and structured email draft cards
+The Wing plugin for Hermes adds live voice conversations, interactive answers and email draft cards
 to Wing through your Hermes server. It is a separate, optional server plugin.
 Installing or updating the Android app does not install it on Hermes. Ordinary
 text chats, dictation and read-aloud work without it.
@@ -62,8 +62,9 @@ See the [upstream proposals and their status](VOICE.md#why-the-full-spoken-conve
 
 ## Make a choice in chat
 
-With Wing 1.5 and plugin 0.5, enable the `wing_answers` toolset and grant
-`conversation.cards` in the selected Hermes profile. In a private chat, try
+Open **App settings → Hermes → Wing plugin → Profiles**. Install or enable Wing plugin 0.5.0 or later beside the profile you use for chat. Under **Interactive cards**, tap the power icon if the answers toolset is off. If permission is missing, copy the command shown for that profile, run it in a terminal on your Hermes server, and approve `conversation.cards`. Refresh the profile list to verify both settings.
+
+In a new private chat, try
 “Let me choose a report cadence and the sections to include.” Select your
 preferences and tap the card’s send icon to continue the conversation.
 Asking for a fact or for Hermes’s recommendation normally produces a text reply.

@@ -5,6 +5,7 @@ import 'web_link_scope.dart';
 import '../services/wing_plugin_session.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
+import 'activity/activity_detail_actions.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
 import 'wing_app_bar.dart';
@@ -202,6 +203,65 @@ class _WingPluginPageState extends State<WingPluginPage> {
     ];
   }
 
+  Widget _cards(
+    BuildContext context,
+    WingPluginProfile row,
+    WingCardsSetup setup,
+  ) {
+    final tool = setup.tool;
+    final command = 'hermes --profile ${row.profile.name} plugins enable wing';
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Interactive cards'),
+          subtitle: Text(
+            tool == null
+                ? 'Hermes has not listed the answers toolset. Restart Hermes if required, then refresh.'
+                : !tool.enabled
+                ? 'Answers toolset is off'
+                : setup.granted
+                ? 'Answers toolset on · Cards permission granted'
+                : 'Answers toolset is on',
+          ),
+          trailing: tool?.enabled == false
+              ? StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Enable answers toolset in ${row.profile.label}',
+                    onPressed: session.canEnableCards(row)
+                        ? () => unawaited(session.enableCards(row))
+                        : null,
+                    icon: const Icon(Icons.power_settings_new),
+                  ),
+                )
+              : null,
+        ),
+        if (!setup.granted) ...[
+          const Text(
+            'To let Wing post cards, run this command on the Hermes server, approve conversation.cards, then refresh.',
+          ),
+          const SizedBox(height: 8),
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  command,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+              const SizedBox(width: 8),
+              ToolDetailCopyButton(
+                label: 'Copy cards command for ${row.profile.label}',
+                text: command,
+              ),
+            ],
+          ),
+        ],
+      ],
+    );
+  }
+
   List<Widget> _profileRows(BuildContext context) => [
     if (session.reviewRelease != null && session.reviewProfileName != null)
       _review(context),
@@ -274,6 +334,8 @@ class _WingPluginPageState extends State<WingPluginPage> {
           ),
         ],
       ),
+      if (row.cards case final setup?) _cards(context, row, setup),
+      if (row.cardsError case final message?) StudioError(message),
       const Divider(height: 24),
     ],
   ];
