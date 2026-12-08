@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 
 import '../models/profile_connectors.dart';
 import 'administration_repository.dart';
+import 'connection_manager.dart' show DashboardHttpException;
 import 'mcp_error.dart';
 
 enum McpToolAccessPhase { idle, reading, saving }
@@ -110,13 +111,11 @@ final class McpToolAccessSession extends ChangeNotifier {
       if (!_active) return;
       final current = await _read(allowReadOnly: true);
       if (!_active) return;
-      final result = await _profile.server.ownedMutation(
-        'POST',
-        'mcp/servers/${Uri.encodeComponent(name)}/test',
-        {'profile': _profile.name},
-        {'profile': _profile.name},
-        () => _active,
-        () {},
+      final result = await _profile.probeConnector(
+        name,
+        refresh: alreadyOpen,
+        canDispatch: () => _active,
+        onDispatched: () {},
       );
       if (!_active) return;
       final probe = ConnectorProbe.decode(
@@ -169,29 +168,19 @@ final class McpToolAccessSession extends ChangeNotifier {
         _requireReview(_changedMessage);
         return false;
       }
-      // This read and write are separate stock Hermes requests. The accepted
-      // preflight narrows the race but cannot make the update conditional.
-      final result = await _profile.server.settingsWrite(
-        _profile.name,
-        {
-          'mcp_servers': {
-            name: {
-              'tools': {'include': selection, 'exclude': <String>[]},
-            },
-          },
-        },
+      final result = await _saveFilter(
+        selection,
         () => dispatchAllowed && _active,
         () {
           dispatched = true;
           _profile.server.connectorInventory.invalidate(_profile.name);
         },
       );
-      if (result['ok'] == false) {
-        throw const SettingsWriteRejected(
-          'Hermes declined this tool selection.',
-        );
-      }
-      if (result['ok'] != true || !_active) {
+      if (!_active ||
+          result['ok'] != true ||
+          result['name'] != name ||
+          !result.containsKey('tools') ||
+          !_ToolFilter.decode(result['tools']).matchesSelection(selection)) {
         throw const SettingsSaveUnconfirmed();
       }
       _profile.server.connectorInventory.invalidate(_profile.name);
@@ -227,6 +216,34 @@ final class McpToolAccessSession extends ChangeNotifier {
       _emit();
     }
     return false;
+  }
+
+  Future<Map<String, dynamic>> _saveFilter(
+    List<String>? selection,
+    bool Function() canDispatch,
+    void Function() onDispatched,
+  ) async {
+    try {
+      return await _profile.server.ownedMutation(
+        'PUT',
+        'mcp/servers/${Uri.encodeComponent(name)}/tools',
+        {'profile': _profile.name},
+        {'include': selection},
+        canDispatch,
+        onDispatched,
+      );
+    } on DashboardHttpException catch (failure) {
+      if (failure.statusCode == 404) throw _UnavailableConnector.removed;
+      if (const {400, 401, 403, 422}.contains(failure.statusCode)) {
+        throw SettingsWriteRejected(
+          mcpErrorMessage(
+            failure.serverMessage,
+            summary: 'Hermes declined this tool selection.',
+          ),
+        );
+      }
+      rethrow;
+    }
   }
 
   String get _displayName => '${name[0].toUpperCase()}${name.substring(1)}';

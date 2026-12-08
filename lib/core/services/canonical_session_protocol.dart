@@ -85,6 +85,7 @@ final class CanonicalSessionProtocol {
       sequence: sequence,
       subscriptionId: subscription,
       pending: pending,
+      queueHeld: value['queue_held'] == true,
       readOnlyReason: previous?.readOnlyReason,
     );
     if (replacingEpoch) {
@@ -159,6 +160,9 @@ final class CanonicalSessionProtocol {
       pending: data.containsKey('pending')
           ? _pending(id, data['pending'])
           : previous.pending,
+      queueHeld: data['queue_held'] is bool
+          ? data['queue_held'] as bool
+          : previous.queueHeld,
       readOnlyReason: previous.readOnlyReason,
     );
     return true;
@@ -209,6 +213,7 @@ final class CanonicalSessionProtocol {
       sequence: current.sequence,
       subscriptionId: current.subscriptionId,
       pending: rows,
+      queueHeld: current.queueHeld,
       readOnlyReason: current.readOnlyReason,
     );
   }
@@ -228,6 +233,7 @@ final class CanonicalSessionProtocol {
       sequence: previous.sequence,
       subscriptionId: previous.subscriptionId,
       pending: previous.pending,
+      queueHeld: previous.queueHeld,
       readOnlyReason: previous.readOnlyReason,
     );
   }
@@ -251,6 +257,7 @@ final class CanonicalSessionProtocol {
       sequence: previous.sequence,
       subscriptionId: previous.subscriptionId,
       pending: previous.pending,
+      queueHeld: previous.queueHeld,
       readOnlyReason: readOnly ? error.reason : previous.readOnlyReason,
     );
   }

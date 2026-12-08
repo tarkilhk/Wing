@@ -48,6 +48,7 @@ or a result explicitly naming another profile remains incomplete. The focused
 suites above drive refresh/retry and profile switching through the production
 Health controls, including native results that do not repeat the profile name.
 
+Explicit connector checks request a fresh probe from Hermes.
 Connector settings combines separately identified cached runtime/authentication
 issues and explicit connection-test results. Passive cached refresh preserves the
 original test results and test timestamp; it cannot turn a failed probe into a

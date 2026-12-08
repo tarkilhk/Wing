@@ -133,6 +133,14 @@ final class ComposerAttachmentPreparation {
   int get count => imageCount + fileCount;
 }
 
+enum ComposerQueueControl {
+  stop('Stopping reply'),
+  resume('Resuming queued messages');
+
+  const ComposerQueueControl(this.label);
+  final String label;
+}
+
 final class ComposerObservation {
   ComposerObservation({
     required this.revision,
@@ -144,6 +152,8 @@ final class ComposerObservation {
     required this.editing,
     required this.editText,
     required this.paused,
+    required this.serverQueueHeld,
+    required this.queueControl,
     required this.saving,
     required this.draining,
     required this.preparing,
@@ -165,6 +175,8 @@ final class ComposerObservation {
   final ComposerQueueId? editing;
   final String editText;
   final bool paused;
+  final bool serverQueueHeld;
+  final ComposerQueueControl? queueControl;
   final bool saving;
   final bool draining;
   final bool preparing;
@@ -173,6 +185,8 @@ final class ComposerObservation {
   final bool steering;
   final bool restored;
   final String? error;
+  bool get hasPausedQueue =>
+      serverQueueHeld || paused && queue.any((row) => !row.serverOwned);
   String get displayedText => editing == null ? text : editText;
   ComposerQueueObservation? get editingEntry =>
       queue.where((item) => identical(item.id, editing)).firstOrNull;

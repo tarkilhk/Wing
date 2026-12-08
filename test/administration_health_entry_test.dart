@@ -129,6 +129,7 @@ class _Fixture {
         };
       }
       if (method == 'POST' && path == 'mcp/servers/example/test') {
+        expect(query['refresh'], 'true');
         if (checkConnector != null) return checkConnector!(query['profile']!);
         return {'ok': status != 'problems'};
       }
@@ -218,7 +219,11 @@ class _Fixture {
       ownedMutation:
           (method, path, query, body, canDispatch, onDispatched) async {
             if (method != 'POST' ||
-                !{'ops/doctor', 'ops/security-audit'}.contains(path)) {
+                !{
+                  'ops/doctor',
+                  'ops/security-audit',
+                  'mcp/servers/example/test',
+                }.contains(path)) {
               throw StateError('Unexpected owned mutation: $method $path');
             }
             if (!canDispatch()) throw StateError('Diagnostic retired');

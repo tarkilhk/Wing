@@ -8243,7 +8243,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       case 'stop':
       case 'interrupt':
         final runtime = chat.runtime.runtimeId;
-        await stop(chat);
+        await stop(chat, holdQueue: name == 'stop');
         chat.reading.appendCommandNotice('Interrupt requested.');
         if (name == 'stop') {
           // Stock process.stop kills the entire server registry. A chat-local
@@ -8449,6 +8449,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     } else if (commandPrompt != null) {
       chat._runtime.beginCommandPrompt(commandPrompt);
     }
+    final preparingTurn = chat._runtime.turnRevision;
     chat.reading.cancelReads();
     chat._lastActive = DateTime.now().millisecondsSinceEpoch / 1000;
     ComposerSubmission? ticket;
@@ -8555,24 +8556,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (images.isNotEmpty) 'attachments': images,
       };
       await chat.composer.prepareDispatch(ticket, payload: payload);
-      if (commandPrompt != null && !commandPrompt.current) {
-        throw StateError('The command continuation has changed.');
-      }
-      chat._replaceableUnsubmittedRuntime = false;
-      if (!admittingQueue) {
-        chat.reading.appendSubmittedPrompt(
-          inputId: ticket.submissionId,
-          text: text,
-          displayText: displayText,
-          attachments: uploaded.display,
-        );
-        chat.reading.updateStreaming('');
-        chat._runtime.acceptTurn();
-      }
-      if (chat._title == 'New chat') {
-        chat._title = displayText ?? (text.isEmpty ? 'Attachment' : text);
-      }
-      _changed();
       _commandOwner(chat);
       if (commandPrompt != null && !commandPrompt.current) {
         throw StateError('The command continuation has changed.');
@@ -8595,11 +8578,42 @@ class ProfileWorkspaceController extends ChangeNotifier {
           'Reconnect to attach this conversation before sending.',
         );
       }
+      if (queuedPrompt != null &&
+          !chat.composer.canDispatchQueuedPrompt(queuedPrompt)) {
+        // An automatic drain can lose admission during file/reference
+        // preparation. A new prompt would release Hermes's hold.
+        await chat.composer.settle(ticket, ComposerDelivery.definitelyUnsent);
+        if (!admittingQueue &&
+            chat.runtime.runtimeId == runtime &&
+            chat._runtime.turnRevision == preparingTurn &&
+            chat.runtime.execution == ChatExecution.submitting) {
+          chat._runtime.completeTurn(
+            failed: false,
+            cancelled: true,
+            error: null,
+          );
+        }
+        return false;
+      }
+      chat._replaceableUnsubmittedRuntime = false;
+      if (!admittingQueue) {
+        chat.reading.appendSubmittedPrompt(
+          inputId: ticket.submissionId,
+          text: text,
+          displayText: displayText,
+          attachments: uploaded.display,
+        );
+        chat.reading.updateStreaming('');
+        chat._runtime.acceptTurn();
+      }
+      if (chat._title == 'New chat') {
+        chat._title = displayText ?? (text.isEmpty ? 'Attachment' : text);
+      }
       final observedSequence = authority.sequence;
       submitted = true;
-      final receipt = CanonicalAdmission.fromJson(
-        await resource.gateway.call('prompt.submit', payload),
-      );
+      final reply = resource.gateway.call('prompt.submit', payload);
+      _changed();
+      final receipt = CanonicalAdmission.fromJson(await reply);
       if (receipt.sessionId != runtime) {
         throw const FormatException(
           'Submission receipt belongs to another conversation',
@@ -8679,13 +8693,57 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return acknowledged;
   }
 
-  Future<void> stop(ProfileChat chat) async {
-    final gateway = _commandOwner(chat).gateway;
-    if (chat.composer.observation.queue.isNotEmpty) await chat.composer.pause();
-    _commandOwner(chat);
-    await gateway.call('session.interrupt', {
-      'session_id': chat.runtime.runtimeId,
-    });
+  Future<void> stop(ProfileChat chat, {bool holdQueue = true}) async {
+    final resource = _commandOwner(chat);
+    final gateway = resource.gateway;
+    final runtime = chat.runtime.runtimeId;
+    final read = _captureResume(resource, chat, startRead: false);
+    final captured = gateway.canonical.session(runtime);
+    if (captured == null || gateway.canonical.needsSnapshot(runtime)) {
+      throw StateError('Refresh this chat before stopping the reply.');
+    }
+    bool active() {
+      if (!read.owned()) return false;
+      final current = gateway.canonical.session(runtime);
+      return current == null ||
+          (current.authorityEpoch == captured.authorityEpoch &&
+              current.replayEpoch == captured.replayEpoch &&
+              current.generation == captured.generation);
+    }
+
+    await chat.composer.stop(
+      () async {
+        if (!active()) {
+          throw StateError(
+            'The running reply changed. Review it before stopping.',
+          );
+        }
+        try {
+          await gateway.call('session.interrupt', {
+            'session_id': runtime,
+            if (holdQueue) 'hold_queue': true,
+          });
+        } on JsonRpcError catch (error) {
+          if (error.reason != 'stale_generation') rethrow;
+          throw StateError(
+            'The running reply changed. Review it before stopping.',
+          );
+        }
+      },
+      active: active,
+      outcomeUnknown: (error) {
+        final unknown =
+            error is! DashboardRequestNotSentException &&
+            isTemporaryWorkspaceFailure(error);
+        if (unknown && active()) {
+          chat._runtime.reportError(
+            'Stop was unconfirmed. Reconnecting to check this chat.',
+          );
+          _scheduleReconnect(resource);
+        }
+        return unknown;
+      },
+    );
   }
 
   void _appendAcceptedSteer(ProfileChat chat, String text) {
@@ -8771,7 +8829,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
       state.pending.where((row) => !row.queued).map((row) => row.id),
     );
     chat._readOnlyReason = state.readOnlyReason;
-    chat.composer.observePending(state.pending, notify: notify);
+    chat.composer.observePending(
+      state.pending,
+      held: state.queueHeld,
+      notify: notify,
+    );
   }
 
   Future<void> _refreshCanonicalPending(ProfileChat chat) async {
@@ -9035,8 +9097,66 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!continuation.current()) return false;
       if (applied) chat._runtime.resetCompleted();
       return true;
-    });
+    }, releaseServerQueue: () => _resumeHermesQueue(resource, chat));
     await _drainQueuedPrompts(chat);
+  }
+
+  Future<void> _resumeHermesQueue(
+    ProfileWorkspaceData resource,
+    ProfileChat chat,
+  ) async {
+    final gateway = resource.gateway;
+    final runtime = chat.runtime.runtimeId;
+    final read = _captureResume(resource, chat, startRead: false);
+    final captured = gateway.canonical.session(runtime);
+    if (captured == null || gateway.canonical.needsSnapshot(runtime)) {
+      throw StateError('Refresh this chat before resuming queued messages.');
+    }
+    if (!captured.queueHeld) return;
+
+    bool active() {
+      final current = gateway.canonical.session(runtime);
+      return read.owned() &&
+          current?.authorityEpoch == captured.authorityEpoch &&
+          current?.replayEpoch == captured.replayEpoch;
+    }
+
+    try {
+      await gateway.call('prompt.resume_queue', {'session_id': runtime});
+      if (!active()) {
+        throw StateError(
+          'This chat reconnected. Check its queue before resuming.',
+        );
+      }
+      if (gateway.canonical.session(runtime)?.queueHeld == true) {
+        await gateway.resume(runtime);
+        if (!active()) {
+          throw StateError(
+            'This chat reconnected. Check its queue before resuming.',
+          );
+        }
+        _observeCanonicalPending(chat);
+        if (gateway.canonical.session(runtime)?.queueHeld == true) {
+          throw StateError(
+            'Hermes still shows the queue paused. Review it before resuming.',
+          );
+        }
+      }
+    } catch (error) {
+      if (read.owned() && isTemporaryWorkspaceFailure(error)) {
+        chat._runtime.reportError(
+          'Resume was unconfirmed. Reconnecting to check queued messages.',
+        );
+        _scheduleReconnect(resource);
+      } else if (error is JsonRpcError) {
+        throw StateError(
+          error.reason == 'permission_denied'
+              ? 'Hermes denied permission to resume these messages.'
+              : 'Hermes could not resume queued messages. Refresh the chat before trying again.',
+        );
+      }
+      rethrow;
+    }
   }
 
   Future<void> _drainQueuedPrompts(ProfileChat chat) {
@@ -10085,7 +10205,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (failed ||
         cancelled ||
         chat.composer.observation.queue.isEmpty ||
-        chat.composer.observation.paused) {
+        chat.composer.observation.hasPausedQueue) {
       _deliverNotification(chat, notification);
     }
     if (CompletionDiagnostics.enabled) {

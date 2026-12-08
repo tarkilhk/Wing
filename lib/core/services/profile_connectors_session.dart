@@ -226,9 +226,13 @@ class ProfileConnectorsSession extends ChangeNotifier {
       null,
       null,
       ConnectorPhase.saving,
-      'PUT',
-      'mcp/servers/${Uri.encodeComponent(row.name)}/enabled',
-      {'enabled': enabled},
+      (canDispatch, onDispatched) => _mutate(
+        'PUT',
+        'mcp/servers/${Uri.encodeComponent(row.name)}/enabled',
+        {'enabled': enabled},
+        canDispatch,
+        onDispatched,
+      ),
       preflight: (rows) {
         final current = rows.where((r) => r.name == row.name).firstOrNull;
         if (current?.canConfigure != true) {
@@ -255,9 +259,12 @@ class ProfileConnectorsSession extends ChangeNotifier {
       route,
       confirm,
       ConnectorPhase.testing,
-      'POST',
-      'mcp/servers/${Uri.encodeComponent(route.name)}/test',
-      const {},
+      (canDispatch, onDispatched) => _profile.probeConnector(
+        route.name,
+        refresh: true,
+        canDispatch: canDispatch,
+        onDispatched: onDispatched,
+      ),
       preflight: (rows) {
         if (!rows.any(route.matches)) {
           throw const AdministrationFailure(
@@ -278,9 +285,13 @@ class ProfileConnectorsSession extends ChangeNotifier {
       route,
       confirm,
       ConnectorPhase.saving,
-      'DELETE',
-      'mcp/servers/${Uri.encodeComponent(route.name)}',
-      const {},
+      (canDispatch, onDispatched) => _mutate(
+        'DELETE',
+        'mcp/servers/${Uri.encodeComponent(route.name)}',
+        const {},
+        canDispatch,
+        onDispatched,
+      ),
       preflight: (rows) {
         if (rows.where(route.matches).firstOrNull?.canConfigure != true) {
           throw const AdministrationFailure(
@@ -294,13 +305,30 @@ class ProfileConnectorsSession extends ChangeNotifier {
     );
   }
 
+  Future<Map<String, dynamic>> _mutate(
+    String method,
+    String path,
+    Map<String, dynamic> body,
+    bool Function() canDispatch,
+    void Function() onDispatched,
+  ) => _profile.server.ownedMutation(
+    method,
+    path,
+    {'profile': profileName},
+    {...body, 'profile': profileName},
+    canDispatch,
+    onDispatched,
+  );
+
   Future<bool> _command(
     ConnectorDetailRoute? child,
     Future<bool> Function()? confirm,
     ConnectorPhase phase,
-    String method,
-    String path,
-    Map<String, dynamic> body, {
+    Future<Map<String, dynamic>> Function(
+      bool Function() canDispatch,
+      void Function() onDispatched,
+    )
+    dispatch, {
     required void Function(List<ProfileConnector>) preflight,
     bool Function(Map<String, dynamic>)? acknowledge,
     String? notice,
@@ -333,24 +361,17 @@ class ProfileConnectorsSession extends ChangeNotifier {
       if (!active()) return false;
       await _profile.requireProfile();
       if (!active()) return false;
-      final result = await _profile.server.ownedMutation(
-        method,
-        path,
-        {'profile': profileName},
-        {...body, 'profile': profileName},
-        active,
-        () {
-          dispatched = true;
-          if (probe) {
-            settleTest = _profile.server.connectorInventory.beginTest(
-              profileName,
-              preflightRows.firstWhere(child!.matches),
-            );
-          } else {
-            _profile.server.connectorInventory.invalidate(profileName);
-          }
-        },
-      );
+      final result = await dispatch(active, () {
+        dispatched = true;
+        if (probe) {
+          settleTest = _profile.server.connectorInventory.beginTest(
+            profileName,
+            preflightRows.firstWhere(child!.matches),
+          );
+        } else {
+          _profile.server.connectorInventory.invalidate(profileName);
+        }
+      });
       if (probe) {
         final observation = ConnectorProbe.decode(
           result,

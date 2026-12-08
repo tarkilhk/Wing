@@ -96,10 +96,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 A connector test may launch its configured program. External authorization requires a real configured account; host OAuth tests do not certify that service.
 
 Hosted connector accounts and MCP server configuration are different inventories.
-Tool access runs a connector discovery when opened or when reviewing a change.
-The pre-save read and the sparse save are separate Hermes requests. The preflight
-can detect an observed change since the editor opened. The confirmed readback
-checks the effective saved filter without claiming existing chats have reloaded it.
+Tool access can reuse live tool inventory when opened. Review latest settings
+runs a fresh discovery. Save checks for changes since the editor opened,
+uses the connector policy endpoint and reads back the effective filter.
+A concurrent change can still land between the pre-save check and the write.
+Use Reconnect MCP tools to apply the saved filter to existing chats.
 
 An expired authorization is not an account deletion. A replaced account remains
 visible but cannot be reconnected. A lost mutation response never authorizes an
@@ -110,9 +111,10 @@ Confirmed connector inventories are shared with Health alerts. Removing or
 disabling a failed connector clears its alert target on successful readback;
 other failed connectors remain actionable. An unavailable readback retains the
 last known issue until a subsequent inventory check confirms removal.
-**Test connection** on the connector detail page updates the same failed-test
-finding as the Health check. A passing retest leaves the earlier failure
-available under **Resolved connector tests** in Hermes health.
+**Test connection** on the connector detail page and the Health check both
+request a fresh probe. They update the same failed-test finding. A passing
+retest leaves the earlier failure available under **Resolved connector tests**
+in Hermes health.
 
 Cached runtime state is scoped by the gateway's available profile runtime. Not
 loaded does not mean failed, and ready-on-first-use does not mean a connection

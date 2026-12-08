@@ -56,7 +56,7 @@ void main() {
         };
       }
       expect(method, 'POST');
-      expect(query, {'profile': 'work'});
+      expect(query, {'profile': 'work', 'refresh': 'true'});
       return probe(path);
     };
     overview = AdministrationOverview(fixture.server.profile('work'));

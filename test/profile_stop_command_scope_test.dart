@@ -62,6 +62,7 @@ class _ScopedProcessHost extends Host {
             'profile',
             if (method == 'process.kill') 'process_id',
             if (method == 'session.interrupt') 'execution_generation',
+            if (method == 'session.interrupt') 'hold_queue',
           };
           expect(params.keys.toSet().difference(allowed), isEmpty);
           expect(params['session_id'], isA<String>());
@@ -142,6 +143,7 @@ void main() {
     await send('/stop');
 
     expect(host.processCalls.first.$1, 'session.interrupt');
+    expect(host.processCalls.first.$2['hold_queue'], isTrue);
     final kills = host.processCalls.where((call) => call.$1 == 'process.kill');
     expect(kills.map((call) => call.$2['process_id']), ['owned-1', 'owned-2']);
     expect(kills.every((call) => call.$2['session_id'] == 'a-runtime'), isTrue);
@@ -160,6 +162,7 @@ void main() {
   test('/interrupt leaves background processes running', () async {
     await send('/interrupt');
     expect(host.processCalls.map((call) => call.$1), ['session.interrupt']);
+    expect(host.processCalls.single.$2.containsKey('hold_queue'), isFalse);
     expect(host.statuses['owned-1'], 'running');
     expect(host.statuses['sibling'], 'running');
   });

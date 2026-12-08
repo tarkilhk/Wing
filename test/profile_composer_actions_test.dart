@@ -42,6 +42,8 @@ class _ComposerActionsFixture extends ProfileActionsFixture {
   Map<String, dynamic> steerResult = {'status': 'queued'};
   Completer<Map<String, dynamic>>? steerReply;
   Completer<Map<String, dynamic>>? submitReply;
+  Completer<void>? stopReply;
+  Completer<void>? resumeQueueReply;
   Map<String, dynamic>? heldSubmission;
   bool stalePostSubmitResume = false;
   int postSubmitResumes = 0;
@@ -101,6 +103,7 @@ class _ComposerActionsFixture extends ProfileActionsFixture {
         'session.interrupt' => () async {
           expect(params['execution_generation'], isA<int>());
           calls.add((scope.profileName, method, Map.of(params)));
+          await stopReply?.future;
           return {
             'ref': {
               'profile_id': '/fixture/${scope.profileName}',
@@ -111,6 +114,11 @@ class _ComposerActionsFixture extends ProfileActionsFixture {
             'execution_generation': params['execution_generation'],
             'execution_state': 'idle',
           };
+        }(),
+        'prompt.resume_queue' => () async {
+          calls.add((scope.profileName, method, Map.of(params)));
+          await resumeQueueReply?.future;
+          return <String, dynamic>{};
         }(),
         'session.steer' => () {
           steerRequests.add(Map.of(params));
@@ -1683,6 +1691,117 @@ void main() {
     expect(fixture.calls.any((call) => call.$2 == 'session.interrupt'), isTrue);
     expect(find.text('Queue for the next turn'), findsNothing);
   });
+
+  for (final refuse in [false, true]) {
+    testWidgets('Stop and Resume use the Hermes queue hold refuse=$refuse', (
+      tester,
+    ) async {
+      fixture.stopReply = Completer<void>();
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        brightness: refuse ? Brightness.dark : Brightness.light,
+        scale: refuse ? 2.0 : 1.0,
+      );
+      final gateway = controller.current!.gateway;
+      final pending = [
+        canonicalReceipt(
+          {
+            'session_id': chat.runtime.runtimeId,
+            'submission_id': 'queued-input',
+            'text': 'Queued on the server',
+          },
+          admissionId: 'queued-admission',
+          status: 'queued',
+        ),
+      ];
+      void queueObservation(
+        int sequence, {
+        required bool held,
+        required bool running,
+      }) {
+        gateway.onEvent!(
+          StreamEvent(
+            type: 'session.info',
+            sessionId: chat.runtime.runtimeId,
+            data: {'pending': pending, 'queue_held': held, 'running': running},
+            envelope: {'replay_epoch': 'fixture-epoch', 'seq': sequence},
+          ),
+        );
+      }
+
+      queueObservation(1, held: false, running: true);
+      await pumpFrames(tester);
+      expect(find.text('1 queued'), findsOneWidget);
+      await tester.tap(find.byTooltip('Stop'));
+      await pumpFrames(tester, count: 4);
+      final stopping = find.descendant(
+        of: find.byKey(const ValueKey('studio-loading-slot')),
+        matching: find.byTooltip('Stopping reply'),
+      );
+      expect(stopping.hitTestable(), findsOneWidget);
+      await capture(tester, 'queue-stop-pending-refuse-$refuse');
+      final stop = fixture.calls.singleWhere(
+        (row) => row.$2 == 'session.interrupt',
+      );
+      expect(stop.$3['session_id'], chat.runtime.runtimeId);
+      expect(stop.$3['execution_generation'], 0);
+      expect(stop.$3['hold_queue'], isTrue);
+      expect(find.text('Paused'), findsNothing);
+      if (refuse) {
+        fixture.stopReply!.completeError(
+          JsonRpcError(
+            'session.interrupt',
+            'Turn changed',
+            reason: 'stale_generation',
+          ),
+        );
+        await pumpFrames(tester, count: 4);
+        expect(stopping, findsNothing);
+        expect(find.text('Paused'), findsNothing);
+        expect(
+          find.text('The running reply changed. Review it before stopping.'),
+          findsOneWidget,
+        );
+        return;
+      }
+
+      queueObservation(2, held: true, running: false);
+      fixture.stopReply!.complete();
+      await pumpFrames(tester, count: 4);
+      expect(stopping, findsNothing);
+      expect(find.text('Paused'), findsOneWidget);
+      expect(chat.composer.observation.paused, isFalse);
+      await expandQueue(tester);
+      await tester.tap(find.text('Queued on the server'));
+      await pumpFrames(tester, count: 4);
+
+      fixture.resumeQueueReply = Completer<void>();
+      await tester.tap(find.byTooltip('Resume queued messages'));
+      await pumpFrames(tester, count: 4);
+      final resuming = find.descendant(
+        of: find.byKey(const ValueKey('studio-loading-slot')),
+        matching: find.byTooltip('Resuming queued messages'),
+      );
+      expect(resuming.hitTestable(), findsOneWidget);
+      await capture(tester, 'queue-resume-pending');
+      expect(find.text('Paused'), findsOneWidget);
+      final resume = fixture.calls.singleWhere(
+        (row) => row.$2 == 'prompt.resume_queue',
+      );
+      expect(resume.$3['session_id'], chat.runtime.runtimeId);
+      queueObservation(3, held: false, running: true);
+      fixture.resumeQueueReply!.complete();
+      await pumpFrames(tester, count: 4);
+      queueObservation(2, held: true, running: false);
+      await pumpFrames(tester, count: 2);
+      expect(resuming, findsNothing);
+      expect(find.text('Paused'), findsNothing);
+      expect(chat.composer.observation.queue.single.serverOwned, isTrue);
+      expect(fixture.calls.where((row) => row.$2 == 'prompt.submit'), isEmpty);
+      expect(tester.takeException(), isNull);
+    });
+  }
 
   testWidgets('running draft exposes held selector with the keyboard open', (
     tester,

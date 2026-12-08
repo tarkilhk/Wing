@@ -300,9 +300,13 @@ class AdministrationOverview extends ChangeNotifier {
             );
             bool? passed;
             try {
-              // Stock Hermes 783f854b0fb2bb224cedf972b40adfc77e9c818f:
-              // connect, inspect capabilities and disconnect in this profile.
-              final result = await profile.testConnector(name);
+              final result = await profile.probeConnector(
+                name,
+                refresh: true,
+                canDispatch: () =>
+                    !_disposed && generation == _generations[key],
+                onDispatched: () {},
+              );
               passed = result['ok'] is bool ? result['ok'] as bool : null;
             } catch (_) {}
             if (_disposed || generation != _generations[key]) return;

@@ -194,6 +194,15 @@ Send cases exercise this race; `profile_composer_queue_test.dart` also verifies
 that a genuine local save failure still reports the problem without resending
 accepted work.
 
+Stop holds messages Hermes already accepted and pauses unsent work that Wing
+still owns. The queue shows Paused when Hermes reports its hold or Wing has
+paused local rows. Resume queued messages releases the Hermes hold, then checks
+history before resuming any local work. Hermes also releases the hold on a new
+accepted user submission or gateway restart. Stop and Resume use the existing
+header Wing while requests settle. The `Stop and Resume use the Hermes queue hold`
+widget cases in `test/profile_composer_actions_test.dart` drive both controls
+through held requests and verify the owner verdict.
+
 A fresh Send with an empty outbox proceeds after a stopped or failed reply,
 even if an earlier empty queue was paused. Older paused or uncertain messages
 stay held. Tap a queued row and use **Resume queued messages** to continue them.

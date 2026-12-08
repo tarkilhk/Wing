@@ -97,6 +97,7 @@ void main() {
             'resources': false,
           };
           var writes = 0;
+          var discoveries = 0;
           final firstProbe = Completer<Map<String, dynamic>>();
           final saveGate = Completer<void>();
           Map<String, dynamic> probe() => {
@@ -124,7 +125,10 @@ void main() {
               };
             }
             if (path == 'mcp/servers/aspire/test') {
-              expect(query, {'profile': 'personal'});
+              expect(query, {
+                'profile': 'personal',
+                if (discoveries++ > 0) 'refresh': 'true',
+              });
               return firstProbe.isCompleted ? probe() : firstProbe.future;
             }
             if (path == 'config' && method == 'GET') {
@@ -138,29 +142,24 @@ void main() {
                 },
               };
             }
-            if (path == 'config' && method == 'PUT') {
+            if (path == 'mcp/servers/aspire/tools' && method == 'PUT') {
               writes++;
               expect(query, {'profile': 'personal'});
               expect(body, {
-                'profile': 'personal',
-                'config': {
-                  'mcp_servers': {
-                    'aspire': {
-                      'tools': {
-                        'include': ['create_issue', 'list_issues'],
-                        'exclude': <String>[],
-                      },
-                    },
-                  },
-                },
+                'include': ['create_issue', 'list_issues'],
               });
               await saveGate.future;
               filter = {
                 ...filter,
                 'include': ['create_issue', 'list_issues'],
-                'exclude': <String>[],
               };
-              return {'ok': true};
+              return {
+                'ok': true,
+                'name': 'aspire',
+                'tools': {
+                  'include': ['create_issue', 'list_issues'],
+                },
+              };
             }
             return fallback(method, path, query, body);
           };
@@ -416,7 +415,7 @@ void main() {
       expect(find.textContaining('Connected'), findsNothing);
       final request = fixture.requests.singleWhere((r) => r.$1 == 'POST');
       expect(request.$2, 'mcp/servers/aspire/test');
-      expect(request.$3, {'profile': 'personal'});
+      expect(request.$3, {'profile': 'personal', 'refresh': 'true'});
     },
   );
 

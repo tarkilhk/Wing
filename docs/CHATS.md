@@ -69,12 +69,21 @@ message attachments use the same viewers as the main conversation. Preview,
 share and download actions read from that child's chat, including nested children.
 Failed image reads offer Retry.
 
-While Hermes is working, the composer can **Steer**, **Queue** or **Stop**. The default action is your choice in App settings; hold and slide the arrow for a one-time alternative. Hermes runs accepted queued follow-ups in order, even after Wing disconnects. Work still stored only on the phone needs Wing to reconnect before it can be submitted.
+While Hermes is working, the composer can **Steer**, **Queue** or **Stop**.
+Choose the default action in App settings or hold and slide the arrow for a
+one-time alternative. **Stop** interrupts the current reply and pauses
+follow-ups already accepted by Hermes. Wing also pauses work still queued on
+the phone.
 
 The queue above the composer starts as a compact count. Expand it, then tap or
 hold a message to open its full text and supported actions. Entries needing
 review stay visible when collapsed. Steer accepts text only and needs a connected
 active turn. Your separate draft stays in place.
+
+Open a paused queue entry and tap **Resume queued messages** to continue in
+order. Hermes also lifts its queue hold when it accepts a new prompt or its
+gateway restarts. Work queued only on the phone needs Wing to reconnect before
+it can be submitted.
 
 ## Models, context and code review
 

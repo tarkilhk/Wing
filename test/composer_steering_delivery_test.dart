@@ -91,6 +91,10 @@ void main() {
   Future<ComposerDraftSnapshot> saved() async =>
       (await store.read(profileName: 'default', sessionId: 'chat'))!;
 
+  Future<void> unexpectedServerResume() async {
+    fail('This test only has local queued work.');
+  }
+
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     store = _Store(await SharedPreferences.getInstance());
@@ -116,7 +120,7 @@ void main() {
   );
 
   test('queued edit rejection reports the observed cause', () async {
-    composer.observePending([admission('one', controls: [])]);
+    composer.observePending([admission('one', controls: [])], held: false);
     final id = composer.observation.queue.single.id;
     await expectLater(
       composer.beginEdit(id),
@@ -130,7 +134,7 @@ void main() {
     );
     composer.observePending([
       admission('one', status: 'unknown', controls: []),
-    ]);
+    ], held: false);
     await expectLater(
       composer.beginEdit(id),
       throwsA(
@@ -141,7 +145,7 @@ void main() {
         ),
       ),
     );
-    composer.observePending([]);
+    composer.observePending([], held: false);
     await expectLater(
       composer.beginEdit(id),
       throwsA(
@@ -154,13 +158,29 @@ void main() {
     );
   });
 
+  test('only a fresh Send can release the observed Hermes hold', () async {
+    composer.observePending([admission('server')], held: true);
+    working = false;
+    await composer.editText('Fresh reply');
+    await composer.enqueue('Fresh reply', fromSend: true);
+    final local = composer.observation.queue.last.id;
+    expect(composer.canDispatchQueuedPrompt(local), isTrue);
+
+    composer.observePending([], held: false);
+    composer.observePending([admission('second-server')], held: true);
+    expect(composer.canDispatchQueuedPrompt(local), isFalse);
+    await composer.drain((_) async {
+      fail('An older local row must not release the newer Hermes hold.');
+    });
+  });
+
   test(
     'accepted identical rows retain separate identity and server controls',
     () async {
       composer.observePending([
         admission('one'),
         admission('two', controls: []),
-      ]);
+      ], held: false);
       final rows = composer.observation.queue;
       expect(rows, hasLength(2));
       expect(rows.every((row) => row.serverOwned), isTrue);
@@ -168,7 +188,7 @@ void main() {
       expect(composer.queueActions(rows.first.id).canEdit, isTrue);
       expect(composer.queueActions(rows.last.id).canEdit, isFalse);
       await expectLater(composer.beginEdit(rows.last.id), throwsStateError);
-      composer.observePending([admission('two', controls: [])]);
+      composer.observePending([admission('two', controls: [])], held: false);
       expect(composer.observation.queue.single.id, same(rows.last.id));
       var dispatches = 0;
       await composer.drain((_) async {
@@ -184,7 +204,7 @@ void main() {
     () async {
       composer.observePending([
         admission('unknown', status: 'unknown', controls: []),
-      ]);
+      ], held: false);
       final row = composer.observation.queue.single;
       expect(row.unknownOutcome, isTrue);
       expect(
@@ -212,9 +232,9 @@ void main() {
         'steering': true,
         'controls': [],
       });
-      composer.observePending([admission('one')]);
+      composer.observePending([admission('one')], held: false);
       final id = composer.observation.queue.single.id;
-      composer.observePending([transferred]);
+      composer.observePending([transferred], held: false);
       expect(composer.observation.queue.single.id, same(id));
       expect(composer.observation.queue.single.pendingSteering, isTrue);
       expect(
@@ -225,10 +245,10 @@ void main() {
         ),
         (canEdit: false, canSteer: false, canDelete: false),
       );
-      composer.observePending([admission('one')]);
+      composer.observePending([admission('one')], held: false);
       expect(composer.observation.queue.single.id, same(id));
       expect(composer.queueActions(id).canEdit, isTrue);
-      composer.observePending([]);
+      composer.observePending([], held: false);
       expect(composer.observation.queue, isEmpty);
     },
   );
@@ -403,7 +423,13 @@ void main() {
       expect(composer.observation.queue.single.submissionUncertain, isTrue);
       await composer.cancelEdit();
       working = false;
-      await expectLater(composer.resume(() async => true), throwsStateError);
+      await expectLater(
+        composer.resume(
+          () async => true,
+          releaseServerQueue: unexpectedServerResume,
+        ),
+        throwsStateError,
+      );
       await composer.drain((_) async {
         dispatches++;
         return false;
@@ -418,7 +444,13 @@ void main() {
       expect(composer.observation.queue.single.submissionUncertain, isTrue);
       expect(composer.observation.text, 'Separate draft');
       expect(composer.observation.paused, isTrue);
-      await expectLater(composer.resume(() async => true), throwsStateError);
+      await expectLater(
+        composer.resume(
+          () async => true,
+          releaseServerQueue: unexpectedServerResume,
+        ),
+        throwsStateError,
+      );
       await composer.drain((_) async {
         dispatches++;
         return false;
@@ -446,7 +478,13 @@ void main() {
       working = false;
       expect(restored.observation.queue.single.text, 'Attempted direction');
       expect(restored.observation.queue.single.submissionUncertain, isTrue);
-      await expectLater(restored.resume(() async => true), throwsStateError);
+      await expectLater(
+        restored.resume(
+          () async => true,
+          releaseServerQueue: unexpectedServerResume,
+        ),
+        throwsStateError,
+      );
       var sends = 0;
       await restored.drain((_) async {
         sends++;
@@ -478,7 +516,10 @@ void main() {
       expect(record.queuedPrompts.single.submissionUncertain, isFalse);
       await composer.cancelEdit();
       working = false;
-      await composer.resume(() async => true);
+      await composer.resume(
+        () async => true,
+        releaseServerQueue: unexpectedServerResume,
+      );
       var sends = 0;
       await composer.drain((_) async {
         sends++;

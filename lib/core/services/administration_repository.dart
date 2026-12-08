@@ -428,13 +428,19 @@ class ProfileAdministration {
 
   /// A probe does not edit configuration. Keep `ok: false` as an observation
   /// instead of treating it as a rejected settings write.
-  Future<Map<String, dynamic>> testConnector(String connector) =>
-      server.request(
-        'POST',
-        'mcp/servers/${Uri.encodeComponent(connector)}/test',
-        {'profile': name},
-        const {},
-      );
+  Future<Map<String, dynamic>> probeConnector(
+    String connector, {
+    required bool refresh,
+    required bool Function() canDispatch,
+    required void Function() onDispatched,
+  }) => server.ownedMutation(
+    'POST',
+    'mcp/servers/${Uri.encodeComponent(connector)}/test',
+    {'profile': name, if (refresh) 'refresh': 'true'},
+    const {},
+    canDispatch,
+    onDispatched,
+  );
 
   Future<Map<String, dynamic>> write(
     String method,

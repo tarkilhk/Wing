@@ -1843,6 +1843,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     BotRecord? bot,
   ) {
     _bots.setSelectedAvatar(bot?.scope);
+    final queueControl = chat.composer.observation.queueControl;
     final conversation = PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1872,6 +1873,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               chat.branchingAnswer ||
               chat.changingIntelligence ||
               _loadingIntelligence == chat.key ||
+              queueControl != null ||
               chat.composer.observation.saving ||
               chat.composer.observation.steering ||
               chat.runtime.approvalResponding,
@@ -1881,6 +1883,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ? 'Refreshing workspace'
               : chat.branchingAnswer
               ? 'Preparing answer'
+              : queueControl != null
+              ? queueControl.label
               : chat.composer.observation.steering
               ? 'Steering message'
               : chat.composer.observation.saving
@@ -3823,7 +3827,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             );
         }
       case ComposerAction.stop:
-        await _run(() => controller.stop(chat));
+        await _runQueueControl(chat, () => controller.stop(chat));
       case ComposerAction.queue:
         await _run(() => controller.queuePrompt(chat, text));
       case ComposerAction.steer:
@@ -4138,7 +4142,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                                   ? () => Navigator.pop(sheetContext, 'delete')
                                   : null,
                             ),
-                          if (chat.composer.observation.paused)
+                          if (chat.composer.observation.hasPausedQueue)
                             StudioButtonPress(
                               child: IconButton(
                                 tooltip: 'Resume queued messages',
@@ -4174,9 +4178,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       case 'delete':
         await _deleteQueuedPrompt(chat, prompt);
       case 'resume':
-        await _run(() => controller.resumeQueue(chat));
+        await _runQueueControl(chat, () => controller.resumeQueue(chat));
     }
   }
+
+  Future<void> _runQueueControl(
+    ProfileChat chat,
+    Future<void> Function() action,
+  ) => _run(
+    action,
+    onFailure: (message) {
+      if (mounted &&
+          _destination == AppDestination.chats &&
+          identical(controller.current?.chat, chat)) {
+        showStudioError(context, message);
+      }
+    },
+  );
 
   Future<void> _steer(
     ProfileChat chat,

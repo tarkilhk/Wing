@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/mcp_setup.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
 import 'support/administration_fixture.dart';
@@ -25,6 +26,7 @@ void main() {
       addTearDown(owner.dispose);
       var policy = <String, dynamic>{'resources': false};
       var removed = false;
+      var removeAtWrite = false;
       final writes = <Map<String, dynamic>>[];
       fixture.override = (method, path, query, body) async {
         if (path == 'profiles') {
@@ -57,13 +59,19 @@ void main() {
                   'docs': {'url': 'https://example.test/mcp', 'tools': policy},
               },
             };
-          case ('PUT', 'config'):
-            final patch =
-                body!['config']['mcp_servers']['docs']['tools']
-                    as Map<String, dynamic>;
-            writes.add(patch);
-            policy = {...policy, ...patch};
-            return {'ok': true};
+          case ('PUT', 'mcp/servers/docs/tools'):
+            if (removeAtWrite) {
+              removed = true;
+              throw DashboardHttpException(404, 'mcp/servers/docs/tools');
+            }
+            writes.add(body!);
+            final include = body['include'];
+            policy = {'resources': false, 'include': ?include};
+            return {
+              'ok': true,
+              'name': 'docs',
+              'tools': include == null ? null : {'include': include},
+            };
           default:
             throw StateError('Unexpected $method $path');
         }
@@ -79,14 +87,14 @@ void main() {
       editor.chooseAll(false);
       editor.chooseTool('read', false);
       expect(await editor.save(), isTrue);
-      expect(writes.single, {'include': <String>[], 'exclude': <String>[]});
+      expect(writes.single, {'include': <String>[]});
       expect(policy['resources'], isFalse);
       editor.chooseAll(true);
       expect(await editor.save(), isTrue);
-      expect(writes.last, {'include': null, 'exclude': <String>[]});
+      expect(writes.last, {'include': null});
 
       editor.chooseAll(false);
-      removed = true;
+      removeAtWrite = true;
       expect(await editor.save(), isFalse);
       expect(writes, hasLength(2));
       expect(

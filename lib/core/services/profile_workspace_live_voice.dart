@@ -248,7 +248,7 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
         if (!chat.runtime.executionActive) {
           return 'There is no running task to stop. $workStatus';
         }
-        await owner.stop(chat);
+        await owner.stop(chat, holdQueue: false);
         return 'The stop request was sent to Hermes.';
       case 'request':
         final id = delegationId;

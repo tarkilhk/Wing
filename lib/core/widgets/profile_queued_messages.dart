@@ -55,7 +55,7 @@ class _ProfileQueuedMessagesState extends State<ProfileQueuedMessages> {
         )
         .toList();
     final rows = _expanded ? work.queue : review;
-    final paused = work.paused && work.queue.any((row) => !row.serverOwned);
+    final paused = work.hasPausedQueue;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 24),
       child: Semantics(

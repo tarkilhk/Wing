@@ -872,7 +872,10 @@ class ProfileGateway {
   ) async {
     final id = params['session_id'];
     final outgoing = method == 'session.interrupt' && id is String
-        ? canonical.interrupt(id)
+        ? {
+            ...canonical.interrupt(id),
+            if (params['hold_queue'] == true) 'hold_queue': true,
+          }
         : params;
     try {
       return await _rpc(

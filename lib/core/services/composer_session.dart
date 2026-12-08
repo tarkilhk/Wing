@@ -18,11 +18,17 @@ import 'attachment_image_worker.dart';
 import 'composer_draft_store.dart';
 
 class _QueueEntry {
-  _QueueEntry(this.value, {this.authoredAfterFailure = false})
-    : id = ComposerQueueId();
+  _QueueEntry(
+    this.value, {
+    this.authoredAfterFailure = false,
+    this.releasesServerHold,
+  }) : id = ComposerQueueId();
   final ComposerQueueId id;
   // Captured ordering for this live Send; restored work still needs recovery.
   final bool authoredAfterFailure;
+  // Only the freshly authored Send can lift a Hermes hold. Restoration
+  // retains the work but does not restore that live dispatch intent.
+  final int? releasesServerHold;
   QueuedPromptDraft value;
   CanonicalAdmission? admission;
 }
@@ -72,6 +78,9 @@ class ComposerSession {
   String _text = '', _editText = '';
   List<ComposerReference> _references = const [], _editReferences = const [];
   bool _uncertain = false, _paused = false, _saving = false;
+  bool _serverQueueHeld = false;
+  int _serverHoldRevision = 0;
+  ComposerQueueControl? _queueControl;
   bool _draining = false, _steering = false, _restored = false;
   bool _closed = false, _transferring = false, _draftChanged = false;
   int _revision = 0,
@@ -137,6 +146,8 @@ class ComposerSession {
     editing: _editing?.id,
     editText: _editText,
     paused: _paused,
+    serverQueueHeld: _serverQueueHeld,
+    queueControl: _queueControl,
     saving: _saving,
     draining: _draining,
     preparing: _preparing != 0,
@@ -147,6 +158,14 @@ class ComposerSession {
     error: _error,
   );
   Future<void>? get admittedWrites => _writes;
+  bool canDispatchQueuedPrompt(ComposerQueueId id) {
+    final head = _queue.firstOrNull;
+    return head != null &&
+        identical(head.id, id) &&
+        !_paused &&
+        _queueControl == null &&
+        (!_serverQueueHeld || head.releasesServerHold == _serverHoldRevision);
+  }
 
   CanonicalAdmission? serverAdmission(ComposerQueueId id) => _serverQueue
       .where((entry) => identical(entry.id, id))
@@ -157,8 +176,11 @@ class ComposerSession {
   /// remain separate; matching input identity retires uncertain local copies.
   void observePending(
     Iterable<CanonicalAdmission> pending, {
+    required bool held,
     bool notify = true,
   }) {
+    if (_serverQueueHeld != held) _serverHoldRevision++;
+    _serverQueueHeld = held;
     final previous = {
       for (final item in _serverQueue) item.admission!.id: item,
     };
@@ -185,7 +207,7 @@ class ComposerSession {
       _error =
           'That queued message has already moved on. The server has the latest state.';
     }
-    if (notify) _changed();
+    if (notify) _changed(ComposerChange.status);
   }
 
   bool get hasRecoverableSubmissions => _queue.any(
@@ -605,7 +627,8 @@ class ComposerSession {
                 : text.isEmpty || slash
                 ? ComposerUnavailableReason.textRequired
                 : null,
-            ComposerAction.stop: !blocked && runtime.working
+            ComposerAction.stop:
+                !blocked && runtime.working && _queueControl == null
                 ? null
                 : ComposerUnavailableReason.needsRunningTurn,
             ComposerAction.queue: _preparing != 0
@@ -632,7 +655,7 @@ class ComposerSession {
           _submissions.isEmpty &&
           runtime.connected &&
           !slash,
-      canResumeQueue: !_draining && !_saving,
+      canResumeQueue: !_draining && !_saving && _queueControl == null,
       editingBusy: _saving || _steering || runtime.switching,
       canEditText:
           !runtime.commandRunning &&
@@ -1244,7 +1267,10 @@ class ComposerSession {
       throw StateError('Queue a message or attachment, not a slash command.');
     }
     final freshSend =
-        fromSend && _queue.isEmpty && _serverQueue.isEmpty && !uncertain;
+        fromSend &&
+        _queue.isEmpty &&
+        (_serverQueue.isEmpty || _serverQueueHeld) &&
+        !uncertain;
     final item = _QueueEntry(
       QueuedPromptDraft(
         text: fromSend ? rawText : text,
@@ -1258,6 +1284,9 @@ class ComposerSession {
         submissionUncertain: moved && uncertain,
       ),
       authoredAfterFailure: freshSend && _runtime().failedOrCancelled,
+      releasesServerHold: freshSend && _serverQueueHeld
+          ? _serverHoldRevision
+          : null,
     );
     _saving = true;
     if (freshSend) {
@@ -1449,27 +1478,70 @@ class ComposerSession {
   Future<void> pause() async {
     _paused = true;
     await _persist();
-    _changed();
+    _changed(ComposerChange.status);
   }
 
-  Future<void> resume(Future<bool> Function() verifyHistory) async {
+  Future<void> stop(
+    Future<void> Function() interrupt, {
+    required bool Function() active,
+    required bool Function(Object) outcomeUnknown,
+  }) async {
     _ensure();
-    if (_draining || _saving || _transferring) return;
-    if (_queue.any((value) => value.value.submissionUncertain)) {
+    if (_queueControl != null) return;
+    _queueControl = ComposerQueueControl.stop;
+    _changed(ComposerChange.status);
+    var shouldPause = false;
+    try {
+      await interrupt();
+      shouldPause = true;
+    } catch (error) {
+      shouldPause = outcomeUnknown(error);
+      rethrow;
+    } finally {
+      try {
+        if (shouldPause && active() && _queue.isNotEmpty && !_paused) {
+          await pause();
+        }
+      } finally {
+        _queueControl = null;
+        _changed(ComposerChange.status);
+      }
+    }
+  }
+
+  Future<void> resume(
+    Future<bool> Function() verifyHistory, {
+    required Future<void> Function() releaseServerQueue,
+  }) async {
+    _ensure();
+    if (_draining || _saving || _transferring || _queueControl != null) return;
+    final releaseServer = _serverQueueHeld;
+    final resumeLocal = !releaseServer || _paused || _queue.isNotEmpty;
+    final uncertain = _queue.any((value) => value.value.submissionUncertain);
+    if (!releaseServer && uncertain) {
       throw StateError(
         'Delivery of a queued message is uncertain. Check history, then edit or remove it before resuming.',
       );
     }
+    _queueControl = ComposerQueueControl.resume;
     _draining = true;
-    _changed();
+    _changed(ComposerChange.status);
     try {
+      if (releaseServer) await releaseServerQueue();
+      if (!resumeLocal) return;
+      if (uncertain) {
+        throw StateError(
+          'Delivery of a queued message is uncertain. Check history, then edit or remove it before resuming.',
+        );
+      }
       if (!await verifyHistory()) return;
       _ensure();
       _paused = false;
       await _persist();
     } finally {
+      _queueControl = null;
       _draining = false;
-      _changed();
+      _changed(ComposerChange.status);
     }
   }
 
@@ -1796,13 +1868,13 @@ class ComposerSession {
   Future<void> drain(Future<bool> Function(ComposerQueueId) submit) async {
     if (_closed ||
         _transferring ||
-        _paused ||
         _saving ||
         _draining ||
         _preparing != 0 ||
         _editing != null ||
         _submissions.isNotEmpty ||
-        _queue.isEmpty) {
+        _queue.isEmpty ||
+        !canDispatchQueuedPrompt(_queue.first.id)) {
       return;
     }
     final runtime = _runtime();
@@ -1822,14 +1894,18 @@ class ComposerSession {
     _draining = true;
     try {
       while (!_closed &&
-          !_paused &&
           !_saving &&
           _queue.isNotEmpty &&
+          canDispatchQueuedPrompt(_queue.first.id) &&
           _runtime().automaticDrainAvailable) {
         _ensureAvailable();
+        final prompt = _queue.first.id;
         await _persist();
-        if (!_runtime().automaticDrainAvailable) break;
-        if (!await submit(_queue.first.id)) {
+        if (!canDispatchQueuedPrompt(prompt) ||
+            !_runtime().automaticDrainAvailable) {
+          break;
+        }
+        if (!await submit(prompt)) {
           _paused = true;
           break;
         }

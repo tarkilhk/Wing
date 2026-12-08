@@ -90,10 +90,12 @@ final class CanonicalSessionObservation {
     required this.sequence,
     required this.subscriptionId,
     required Iterable<CanonicalAdmission> pending,
+    required this.queueHeld,
     this.readOnlyReason,
   }) : pending = List.unmodifiable(pending);
   final String sessionId, replayEpoch, subscriptionId;
   final int revision, generation, authorityEpoch, sequence;
   final List<CanonicalAdmission> pending;
+  final bool queueHeld;
   final String? readOnlyReason;
 }
