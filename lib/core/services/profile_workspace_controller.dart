@@ -208,6 +208,9 @@ class ProfileChat {
   ProfileSessionKey get key => _key;
   String get title => _title;
   String get source => _source;
+  bool get _usesLocalTerminal => _terminalBackend == 'local';
+  String? get _localWorkspacePath => _usesLocalTerminal ? _cwd : null;
+  bool get canReviewGit => _localWorkspacePath != null;
   String? get parentSessionId => _parentSessionId;
   double get lastActive => _lastActive;
   String? get projectId => _projectId;
@@ -6839,16 +6842,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   Future<String> reviewWorkspacePath(ProfileChat chat) async {
-    final resource = _owned(chat), key = chat.key;
-    void requireCurrent() {
-      if (_closed || chat.key != key || !identical(_owned(chat), resource)) {
-        throw StateError('This conversation changed. Reopen Git review.');
-      }
+    if (_closed) {
+      throw StateError('This conversation changed. Reopen Git review.');
     }
-
-    requireCurrent();
-    final path = await _referenceCwd(chat, requireCurrent);
-    requireCurrent();
+    _owned(chat);
+    final path = chat._localWorkspacePath;
     if (path == null) {
       throw StateError(
         'Git review requires a local terminal workspace reported by this conversation.',

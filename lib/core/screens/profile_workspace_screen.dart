@@ -1797,7 +1797,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 );
               } else if (action == 'items') {
                 unawaited(_run(() => _openChatItems(chat)));
-              } else if (action == 'git') {
+              } else if (action == 'git' && chat.canReviewGit) {
                 final review = GitReviewSession(
                   server: controller.administration(),
                   resolveWorkspace: () => controller.reviewWorkspacePath(chat),
@@ -1830,10 +1830,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 value: 'find',
                 child: Text('Find in chat'),
               ),
-              const StudioPopupMenuItem(
-                value: 'git',
-                child: Text('Git review'),
-              ),
+              if (chat.canReviewGit)
+                const StudioPopupMenuItem(
+                  value: 'git',
+                  child: Text('Git review'),
+                ),
               const StudioPopupMenuItem(
                 value: 'account-usage',
                 child: Text('Account usage'),

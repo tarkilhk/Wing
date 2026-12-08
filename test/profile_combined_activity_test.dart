@@ -551,10 +551,32 @@ void main() {
                 '${canonical ? 'canonical' : 'ordinary'}-${brightness.name}-$scale';
             expect(find.text('Activity · 1 tool'), findsOneWidget);
             await _capture(tester, frame, '$name-chat');
-            await tester.tap(find.byTooltip('Chat actions'));
+            Future<void> openMenu() async {
+              await tester.tap(find.byTooltip('Chat actions'));
+              await tester.pump();
+              await tester.pump(const Duration(milliseconds: 300));
+              await tester.pump(const Duration(milliseconds: 300));
+            }
+
+            emitChatEvent(controller, chat, 'session.info', {
+              'lazy': true,
+              'terminal_backend': 'local',
+              'cwd': null,
+            });
+            await tester.pump();
+            await openMenu();
+            expect(find.text('Git review'), findsNothing);
+            await _capture(tester, frame, '$name-menu-without-workspace');
+            await tester.binding.handlePopRoute();
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 300));
-            await tester.pump(const Duration(milliseconds: 300));
+
+            emitChatEvent(controller, chat, 'session.info', {
+              'terminal_backend': 'local',
+              'cwd': '/work/repo',
+            });
+            await tester.pump();
+            await openMenu();
             final items = tester
                 .widgetList<PopupMenuItem<String>>(
                   find.byWidgetPredicate(
@@ -599,6 +621,18 @@ void main() {
             expect(find.text('Goal'), findsNothing);
             expect(find.text('Background work'), findsNothing);
             await _capture(tester, frame, '$name-menu');
+
+            emitChatEvent(controller, chat, 'session.info', {
+              'terminal_backend': 'ssh',
+              'cwd': '/work/remote-repo',
+            });
+            await tester.pump();
+            await tester.tap(find.text('Git review'));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 300));
+            await openMenu();
+            expect(find.text('Git review'), findsNothing);
+
             await tester.tap(find.text('View screen'));
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 300));

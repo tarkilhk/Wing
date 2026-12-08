@@ -129,7 +129,7 @@ extension _WorkspaceReferences on ProfileWorkspaceController {
   ) async {
     // Lazy sessions may not have a terminal namespace yet. Host browsing starts
     // at the managed files root until the session positively reports local.
-    if (chat._terminalBackend != 'local') return null;
+    if (!chat._usesLocalTerminal) return null;
     if (chat._cwd != null) return chat._cwd;
     requireCurrent();
     final row = await _owned(

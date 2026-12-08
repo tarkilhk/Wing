@@ -96,7 +96,8 @@ In an idle chat, send `/compress --preview` to inspect the compression plan;
 `/compress` or `/compact` applies it. Wing refreshes history and shows the result.
 See [Slash commands](SLASH_COMMAND_SUPPORT.md) for focus and retained-message options.
 
-For a supported local terminal workspace, open **Chat actions → Git review**.
+**Chat actions → Git review** appears once Hermes reports a local terminal
+and working directory for the chat.
 Read changed files, compare All changes or Staged against HEAD, and copy a line
 or hunk reference. This view does not stage, revert, commit or push changes.
 
