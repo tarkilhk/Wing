@@ -5,9 +5,9 @@ to Wing through your Hermes server. It is a separate, optional server plugin.
 Installing or updating the Android app does not install it on Hermes. Ordinary
 text chats, dictation and read-aloud work without it.
 
-The plugin runs on current upstream Hermes (at least 0.23.0), with its
-dashboard/gateway reachable from Wing. Use Wing 1.4.1 or newer and the latest
-stable [Wing plugin release](https://github.com/tarkilhk/wing-hermes-plugin/releases/latest).
+The plugin runs on current upstream Hermes (at least 0.23.6), with its
+dashboard and gateway reachable from Wing. Use Wing plugin 0.4.0 or newer
+with the matching Android app. [Wing plugin releases](https://github.com/tarkilhk/wing-hermes-plugin/releases)
 The plugin's version is separate from Wing's Android version.
 
 ## Install from your phone
@@ -32,15 +32,9 @@ also documents requirements and credits.
 
 ## Start a live conversation
 
-In **App settings → Voice → Live conversation**, choose the account mode:
-
-| Mode | Required in the chat's Hermes profile | Billing |
-| --- | --- | --- |
-| ChatGPT subscription | OpenAI Codex sign-in with voice access | Your ChatGPT plan's voice allowance |
-| OpenAI API | OpenAI voice credentials | Separate API account usage |
-
-Both modes need the Wing plugin enabled in that same profile. Wing does not
-switch modes automatically. A change applies to the next call.
+Live conversations use the ChatGPT subscription in the chat's Hermes profile.
+Enable the Wing plugin there and sign in to OpenAI Codex with voice access.
+Voice requires a Wing plugin release that supports the v3 voice routes.
 
 Open a connected ordinary chat or Bot Chat and tap **Start voice conversation**, the waveform beside
 the dictation microphone inside the message field. Allow microphone and
@@ -50,12 +44,9 @@ Entering another conversation reveals captions and **Return to voice chat**;
 returning hides those controls and resets captions off without ending the call.
 Group discussions cannot start live calls.
 
-Choose **GPT-Live voice** below the mode selector in App settings. Wing remembers
-separate subscription and API choices on this phone; changes apply to the next
-call. With the current plugin, the chosen voice is used without changing the
-Hermes profile defaults. Preview subscription voices with the speaker beside the
-picker: bundled samples play offline without microphone access, a server
-connection or voice usage charges. API previews are not available yet.
+Choose **GPT-Live voice** in **App settings → Voice**. The choice applies to
+your next call and leaves the server profile settings intact. The speaker beside
+the picker plays a bundled sample offline.
 
 The voice service can delegate tasks to your Hermes agent. Handle approvals
 and questions in the originating chat. Ending voice does not stop accepted
@@ -71,10 +62,13 @@ See the [upstream proposals and their status](VOICE.md#why-the-full-spoken-conve
 
 ## Draft an email
 
-Enable the plugin's **wing_email** toolset for the profile and start a new chat.
+Grant Wing **conversation.cards** when Hermes prompts for consent, enable the
+profile's **wing_email** toolset, and start a new private chat. To review grants
+for an existing installation, run `hermes plugins enable wing` interactively
+in that profile.
 For example, ask: “Draft an email to Alex at alex@example.com asking to move
-our meeting to Thursday afternoon.” Hermes needs to use the draft tool and
-include its card reference for Wing to display a card.
+our meeting to Thursday afternoon.” When Hermes uses the draft tool, the
+in-process gateway posts its card after the turn.
 
 Review the card's recipients, subject and body. Tap the envelope-arrow action
 and choose an Android email app. The draft opens there with its fields filled
@@ -84,6 +78,8 @@ plugin do not send the email or need access to your email account.
 Ask Hermes to revise the draft to get a new version. Old cards keep the text
 and recipients they originally showed. Drafts stay in the selected Hermes
 profile. Email cards need neither an OpenAI account nor a voice subscription.
+If card posting fails, Hermes can still read the saved draft version. The
+isolated Hermes plugin host cannot post native cards.
 
 ## Update and recover
 

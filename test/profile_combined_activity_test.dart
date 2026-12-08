@@ -563,11 +563,18 @@ void main() {
                 )
                 .map((item) => item.value)
                 .toList();
-            expect(items, ['screen', 'outputs', 'find', 'git', 'account-usage', 'refresh']);
+            expect(items, [
+              'screen',
+              'items',
+              'find',
+              'git',
+              'account-usage',
+              'refresh',
+            ]);
             expect(find.byType(PopupMenuDivider), findsOneWidget);
             for (final label in [
               'View screen',
-              'Outputs',
+              'Chat items',
               'Git review',
               'Find in chat',
               'Account usage',

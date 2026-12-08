@@ -3,10 +3,16 @@ import 'dart:convert';
 import 'dart:io';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/profile_session_key.dart';
+import 'package:wing/core/models/reading_snapshot_message.dart';
+import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/models/transcript_presentation.dart';
+import 'package:wing/core/models/transcript_timeline.dart';
+import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'support/profile_history_fixture.dart';
 
 import 'package:flutter/material.dart';
@@ -17,6 +23,7 @@ import 'package:wing/core/services/email_composer.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/email_draft_card.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
+import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'helpers/pump_markdown_widget.dart';
@@ -27,12 +34,57 @@ class _RealHttp extends HttpOverrides {}
 const reference = EmailDraftReference('d_0123456789abcdef0123456789abcdef', 1);
 const card =
     '```wing-email-draft\n{"id":"d_0123456789abcdef0123456789abcdef","version":1}\n```';
+const nativeReference = EmailDraftReference(
+  'd_0123456789abcdef0123456789abcdef',
+  2,
+);
+Map<String, dynamic> nativeEvent({
+  String plugin = 'wing',
+  String? cardId,
+  Object version = '2',
+  String text = 'Email draft',
+}) => {
+  'plugin_id': plugin,
+  'card_id': cardId ?? '${nativeReference.id}-v2',
+  'text': text,
+  'directive': {
+    'name': 'wing-email-draft',
+    'attrs': {'id': nativeReference.id, 'version': version},
+  },
+};
+
+Map<String, dynamic> nativeRow(Map<String, dynamic> event) => {
+  'id': 3,
+  'role': 'user',
+  'content': '[wing posted a card 568f8840db377a11]',
+  'display_kind': 'plugin_card',
+  'display_metadata': {
+    'display_text': event['text'],
+    'plugin_card': {
+      for (final entry in event.entries)
+        if (entry.key != 'text') entry.key: entry.value,
+    },
+  },
+};
+
+class _PluginCardHistory extends ProfileHistoryFixture {
+  Map<String, dynamic>? storedCard;
+
+  @override
+  List<Map<String, dynamic>> historyRows(String profile, String id) => [
+    {'id': 1, 'role': 'user', 'content': 'Draft an email'},
+    {'id': 2, 'role': 'assistant', 'content': 'I saved your draft.'},
+    ?storedCard,
+  ];
+}
+
 EmailDraft draft({
+  EmailDraftReference target = reference,
   String body =
       'Hello Alex,\n\nCould you review the project notes before our meeting?\n\nThank you.',
-}) => EmailDraft.fromJson(reference, {
-  'id': reference.id,
-  'version': 1,
+}) => EmailDraft.fromJson(target, {
+  'id': target.id,
+  'version': target.version,
   'fields': {
     'to': ['alex@example.com'],
     'cc': ['team+review@example.com'],
@@ -50,6 +102,7 @@ Future<void> show(
   Object owner = 'alice',
   Brightness brightness = Brightness.light,
   double scale = 1,
+  Widget? content,
 }) => tester.pumpMarkdownWidget(
   MaterialApp(
     theme: wingTheme(brightness),
@@ -70,7 +123,9 @@ Future<void> show(
             read: read,
             child: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
-              child: MarkdownMessageContent(data: data, streaming: streaming),
+              child:
+                  content ??
+                  MarkdownMessageContent(data: data, streaming: streaming),
             ),
           ),
         ),
@@ -192,6 +247,171 @@ void main() {
     expect(uri.toString(), contains('%20'));
     expect(uri.toString(), startsWith('mailto:alex@example.com?'));
   });
+
+  test('stock cards require the registered producer and exact version', () {
+    final stored = nativeRow(nativeEvent());
+    final projected = TranscriptMessage.fromRow(stored);
+    expect(projected.kind, TranscriptMessageKind.notice);
+    expect(projected.emailDraft, nativeReference);
+    expect(projected.copyText, isEmpty);
+    expect(
+      TranscriptMessage.fromRow(
+        projectReadingSnapshotMessage(captureReadingSnapshotMessage(stored)),
+      ).emailDraft,
+      nativeReference,
+    );
+    for (final payload in [
+      nativeEvent(plugin: 'other'),
+      nativeEvent(cardId: 'different-card'),
+      nativeEvent(version: '02'),
+      nativeEvent(version: 2),
+    ]) {
+      final message = TranscriptMessage.fromRow(nativeRow(payload));
+      expect(message.emailDraft, isNull);
+      expect(message.text, 'Email draft');
+    }
+    final spoofed = TranscriptMessage.fromRow({
+      ...stored,
+      'display_kind': null,
+      'content': 'Ordinary message',
+    });
+    expect(spoofed.emailDraft, isNull);
+    expect(spoofed.kind, TranscriptMessageKind.dialogue);
+    expect(
+      TranscriptMessage.fromRow(nativeRow(nativeEvent(text: 'x' * 2001))).kind,
+      TranscriptMessageKind.hidden,
+    );
+  });
+
+  testWidgets(
+    'native event and saved row show one retryable draft in the transcript',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final settings = AppPreferences(prefs);
+      final host = _PluginCardHistory();
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'card-fixture',
+            label: 'Fixture',
+            host: 'localhost',
+            port: 9119,
+            apiKey: 'fixture',
+          ),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'card-fixture',
+        preferences: prefs,
+        appPreferences: settings,
+        gatewayFactory: host.gateway,
+      );
+      addTearDown(() {
+        controller.dispose();
+        settings.dispose();
+      });
+      await controller.initialize();
+      final chat = (await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'chat-0'),
+      ))!;
+      final gateway = controller.current!.gateway;
+      final runtime = chat.runtime.runtimeId;
+      final reads = <EmailDraftReference>[];
+      final first = Completer<EmailDraft>();
+      final retry = Completer<EmailDraft>();
+      final payload = nativeEvent();
+      void emitCard() {
+        final authority = gateway.canonical.session(runtime)!;
+        gateway.onEvent!(
+          StreamEvent(
+            type: 'plugin.card',
+            sessionId: runtime,
+            data: payload,
+            envelope: {
+              'seq': authority.sequence + 1,
+              'replay_epoch': authority.replayEpoch,
+              'authority_epoch': authority.authorityEpoch,
+              'execution_generation': authority.generation,
+            },
+          ),
+        );
+      }
+
+      await tester.pumpMarkdownWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: EmailDraftScope(
+              owner: chat.key,
+              read: (ref) {
+                reads.add(ref);
+                return reads.length == 1 ? first.future : retry.future;
+              },
+              child: ListenableBuilder(
+                listenable: controller,
+                builder: (context, _) => ProfileTranscript(
+                  presentation: TranscriptPresentation.capture(
+                    identity: chat.key,
+                    reader: chat.reading,
+                    timeline: TranscriptTimeline.project(
+                      chat.reading.messages,
+                      presentationId: chat.reading.messagePresentationId,
+                    ),
+                    needsInput: false,
+                    turnAdmissionBlocked: false,
+                  ),
+                  onRefreshHistory: () => controller.refreshHistory(chat),
+                  messageBuilder: (entry) => ProfileMessage(
+                    key: ValueKey(entry.presentationId),
+                    message: entry.message,
+                  ),
+                  tail: const [],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(EmailDraftCard), findsNothing);
+
+      emitCard();
+      emitCard();
+      await tester.pump();
+      expect(find.byType(EmailDraftCard), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(reads, [nativeReference]);
+
+      // A read captured before the card does not retire the live receipt.
+      await controller.refreshHistory(chat);
+      await tester.pump();
+      expect(find.byType(EmailDraftCard), findsOneWidget);
+      expect(reads, [nativeReference]);
+
+      first.completeError(StateError('Draft read unavailable'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not load this draft'), findsOneWidget);
+      await tester.tap(find.byTooltip('Retry loading draft'));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      retry.complete(draft(target: nativeReference));
+      await tester.pumpAndSettle();
+      expect(find.text('Project update'), findsOneWidget);
+      expect(find.byTooltip('Open in email app'), findsOneWidget);
+
+      host.storedCard = nativeRow(payload);
+      await controller.refreshHistory(chat);
+      emitCard();
+      await tester.pumpAndSettle();
+      expect(find.byType(EmailDraftCard), findsOneWidget);
+      expect(find.text('Project update'), findsOneWidget);
+      expect(find.textContaining('posted a card'), findsNothing);
+      expect(reads, [nativeReference, nativeReference]);
+      final rows = chat.reading.messages.where(
+        (row) => row['display_kind'] == 'plugin_card',
+      );
+      expect(rows.single['id'], 3);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
   testWidgets(
     'production markdown loads exact reference and opens complete fields',
     (tester) async {
@@ -327,23 +547,31 @@ void main() {
   });
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 1.6]) {
-      testWidgets('phone draft ${brightness.name} text $scale', (tester) async {
+      testWidgets('phone native draft ${brightness.name} text $scale', (
+        tester,
+      ) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.resetPhysicalSize);
         addTearDown(tester.view.resetDevicePixelRatio);
         await show(
           tester,
-          (_) async => draft(),
+          (ref) async {
+            expect(ref, nativeReference);
+            return draft(target: ref);
+          },
           brightness: brightness,
           scale: scale,
+          content: ProfileMessage(
+            message: TranscriptMessage.fromRow(nativeRow(nativeEvent())),
+          ),
         );
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         expect(find.byTooltip('Open in email app'), findsOneWidget);
         await captureFormFamily(
           tester,
-          'email-draft-${brightness.name}-$scale',
+          'email-draft-native-${brightness.name}-$scale',
         );
       });
     }

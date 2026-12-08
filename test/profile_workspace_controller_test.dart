@@ -1,5 +1,4 @@
 import 'support/wing_client_identity_fixture.dart';
-import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/live_voice_session.dart';
 import 'support/live_voice_fixture.dart';
 import 'package:wing/core/models/gateway_approval.dart';
@@ -258,7 +257,7 @@ class Host {
   Object? heldHistoryFailure;
   Object? liveVoiceStatusFailure;
   Object? liveVoiceSessionFailure;
-  bool liveVoiceApiAvailable = true;
+  bool liveVoiceAvailable = true;
   String? voiceCachedPrompt;
   String? voiceSavedPrompt = 'Native saved prompt';
   Completer<void>? heldVoiceContext;
@@ -313,17 +312,16 @@ class Host {
             StateError('Creation retired'),
           );
         }
-        if (endpoint == 'plugins/wing/voice/v2/session?profile=$name') {
+        if (endpoint == 'plugins/wing/voice/v3/session?profile=$name') {
           onDispatched();
           voiceEndpoints.add(endpoint);
           calls.add((name, 'voice.negotiate', Map.of(body)));
           await heldVoiceSession?.future;
           if (liveVoiceSessionFailure case final failure?) throw failure;
           return {
-            'contractVersion': 2,
+            'contractVersion': 3,
             'answer': 'SDP',
-            'mode': body['mode'],
-            'protocol': body['mode'] == 'api' ? 'openai-live' : 'codex-live-v3',
+            'protocol': 'codex-live-v3',
             'handoff': 'client',
           };
         }
@@ -397,18 +395,15 @@ class Host {
         );
       },
       get: (path, query) async {
-        if (path == 'plugins/wing/voice/v2/status') {
+        if (path == 'plugins/wing/voice/v3/status') {
           reads.add((path, query));
           await heldVoiceStatus?.future;
           if (liveVoiceStatusFailure case final failure?) throw failure;
           return {
-            'contractVersion': 2,
-            'available': query['mode'] == 'api' ? liveVoiceApiAvailable : true,
+            'contractVersion': 3,
+            'available': liveVoiceAvailable,
             'authOwner': 'hermes-profile',
-            'modes': ['subscription', 'api'],
-            'voices': query['mode'] == 'api'
-                ? ['marin', 'cedar']
-                : ['cove', 'breeze'],
+            'voices': ['cove', 'breeze'],
           };
         }
 
@@ -996,7 +991,7 @@ void main() {
       final chat = await controller.createChat(canDispatch: () => true);
       host.liveVoiceStatusFailure = const DashboardHttpException(
         404,
-        'plugins/wing/voice/v2/status',
+        'plugins/wing/voice/v3/status',
       );
       final transport = VoiceTransportFixture();
       final session = LiveVoiceSession(
@@ -1007,7 +1002,7 @@ void main() {
       await settleVoice();
       expect(
         session.error,
-        'The Wing plugin is not installed or enabled on this Hermes profile. Install and enable it for live voice.',
+        'Install or update the Wing plugin and enable it on this Hermes profile to start live voice.',
       );
       expect(host.calls.where((c) => c.$2 == 'voice.negotiate'), isEmpty);
       expect(transport.closed, isTrue);
@@ -1016,32 +1011,24 @@ void main() {
   );
 
   test(
-    'live voice captures billing and chat scope without consuming draft',
+    'live voice captures its selection and chat scope without consuming draft',
     () async {
       final chat = await controller.createChat(canDispatch: () => true);
       await controller.updateDraft(chat, 'Keep my typed draft');
-      await appPreferences.setLiveVoiceMode(LiveVoiceMode.api);
-      await appPreferences.setLiveApiVoice('cedar');
+      await appPreferences.setLiveSubscriptionVoice('breeze');
       final voice = controller.liveVoiceConversation(chat);
-      await appPreferences.setLiveApiVoice('marin');
-      expect(voice.mode, LiveVoiceMode.api);
-      await appPreferences.setLiveVoiceMode(LiveVoiceMode.subscription);
+      await appPreferences.setLiveSubscriptionVoice('cove');
       final result = await voice.negotiate('offer');
-      expect(result['protocol'], 'openai-live');
-      expect(result['mode'], 'api');
+      expect(result['protocol'], 'codex-live-v3');
       final negotiation = host.calls.singleWhere(
         (call) => call.$2 == 'voice.negotiate',
       );
       expect(negotiation.$1, chat.key.workspace.profileName);
       expect(negotiation.$3['offer'], 'offer');
-      expect(negotiation.$3['voice'], 'cedar');
+      expect(negotiation.$3['voice'], 'breeze');
       expect(host.voiceEndpoints, [
-        'plugins/wing/voice/v2/session?profile=${chat.key.workspace.profileName}',
+        'plugins/wing/voice/v3/session?profile=${chat.key.workspace.profileName}',
       ]);
-      expect(
-        host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3['mode'],
-        'api',
-      );
       await voice.delegate(
         'request',
         'Spoken request',
@@ -1089,22 +1076,21 @@ void main() {
     final chat = await controller.createChat(canDispatch: () => true);
     final voice = controller.liveVoiceConversation(chat);
     final result = await voice.negotiate('offer');
-    expect(result['mode'], 'subscription');
+    expect(result['contractVersion'], 3);
     expect(host.voiceEndpoints, [
-      'plugins/wing/voice/v2/session?profile=${chat.key.workspace.profileName}',
+      'plugins/wing/voice/v3/session?profile=${chat.key.workspace.profileName}',
     ]);
     expect(host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3, {
       'offer': 'offer',
       'voice': 'breeze',
-      'mode': 'subscription',
       'system_prompt':
           'Native saved prompt for ${chat.key.workspace.profileName}',
       'cwd': '/${chat.key.workspace.profileName}/workspace',
       'history': voice.context,
     });
     final reads = host.reads.where((r) => r.$1.contains('voice/')).toList();
-    expect(reads.single.$1, 'plugins/wing/voice/v2/status');
-    expect(reads.single.$2['profile'], chat.key.workspace.profileName);
+    expect(reads.single.$1, 'plugins/wing/voice/v3/status');
+    expect(reads.single.$2, {'profile': chat.key.workspace.profileName});
     voice.release();
   });
 
@@ -1473,10 +1459,9 @@ void main() {
     },
   );
 
-  test('live voice API unavailable stops before negotiating', () async {
+  test('live voice unavailable status stops before negotiating', () async {
     final chat = await controller.createChat(canDispatch: () => true);
-    await appPreferences.setLiveVoiceMode(LiveVoiceMode.api);
-    host.liveVoiceApiAvailable = false;
+    host.liveVoiceAvailable = false;
     final voice = controller.liveVoiceConversation(chat);
     await expectLater(
       voice.negotiate('offer'),
@@ -1484,7 +1469,7 @@ void main() {
         isA<LiveVoiceStartException>().having(
           (e) => e.message,
           'message',
-          contains('Configure OpenAI API credentials'),
+          contains('lacks the Wing voice dependencies'),
         ),
       ),
     );
@@ -1492,11 +1477,11 @@ void main() {
     voice.release();
   });
 
-  test('live voice provider failure never changes billing mode', () async {
+  test('live voice rate limit does not retry or switch providers', () async {
     final chat = await controller.createChat(canDispatch: () => true);
     host.liveVoiceSessionFailure = const DashboardHttpException(
       429,
-      'plugins/wing/voice/v2/session',
+      'plugins/wing/voice/v3/session',
     );
     final voice = controller.liveVoiceConversation(chat);
     await expectLater(

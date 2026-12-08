@@ -90,7 +90,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   python3 scripts/test_nightly_native.py queue-editing --output build/feature-verification/chat-inputs
   ```
 
-The waveform action starts live voice using the saved subscription/API choice. New queued voice work carries Hermes’s native voice surface and recent spoken context through the durable outbox. Voice work is independently queued or steered without consuming the typed draft; dictation is unavailable during a call. See [voice](voice.md).
+The waveform action starts live voice with the saved GPT-Live voice. New queued voice work carries Hermes’s native voice surface and recent spoken context through the durable outbox. Voice work is independently queued or steered without consuming the typed draft; dictation is unavailable during a call. See [voice](voice.md).
 
 Secure-input replies are covered by
 `flutter test --no-pub test/profile_prompt_reply_transport_test.dart test/sensitive_server_request_test.dart test/profile_sensitive_prompt_delivery_test.dart test/profile_vault_server_request_test.dart test/gateway_sensitive_prompt_panel_test.dart`.

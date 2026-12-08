@@ -1,9 +1,5 @@
 import 'dart:convert';
 
-import 'package:uuid/uuid.dart';
-
-import '../models/app_preferences.dart';
-
 sealed class VoiceProtocolEvent {}
 
 final class VoiceReady extends VoiceProtocolEvent {}
@@ -30,15 +26,10 @@ final class VoiceDelegation extends VoiceProtocolEvent {
   final String text;
 }
 
-/// These are two distinct GPT-Live APIs. No legacy Realtime events or fallback.
+/// The GPT-Live subscription data channel.
 class LiveVoiceProtocol {
-  LiveVoiceProtocol(this.mode);
-  final LiveVoiceMode mode;
   final _seen = <String>{};
   final _transcripts = <String>{};
-  String _pendingInput = '';
-  bool _assistantSinceInput = false;
-  bool get _api => mode == LiveVoiceMode.api;
 
   VoiceProtocolEvent? accept(Map<String, dynamic> event) {
     final type = event['type'];
@@ -48,37 +39,6 @@ class LiveVoiceProtocol {
       return VoiceClosed(
         event['reason'] is String ? event['reason'] as String : null,
       );
-    }
-    if (_api) {
-      if (type == 'session.input_transcript.delta' ||
-          type == 'session.output_transcript.delta') {
-        final delta = event['delta'];
-        if (delta is! String) return null;
-        final user = type == 'session.input_transcript.delta';
-        if (user) {
-          if (_assistantSinceInput) _pendingInput = '';
-          _assistantSinceInput = false;
-          _pendingInput = _tail(_pendingInput + delta, 16000);
-        } else if (delta.isNotEmpty) {
-          // Keep this request through a spoken preamble before delegation;
-          // retire it when the user begins the next conversational segment.
-          _assistantSinceInput = true;
-        }
-        return VoiceTranscript(user, delta);
-      }
-      if (type != 'session.delegation.created') return null;
-      final delegation = event['delegation'];
-      if (delegation is! Map ||
-          delegation['type'] != 'delegation' ||
-          delegation['target'] != 'client' ||
-          delegation['id'] is! String) {
-        return null;
-      }
-      final id = delegation['id'] as String;
-      if (!_seen.add(id)) return null;
-      final text = _pendingInput.trim();
-      _pendingInput = '';
-      return _request(id, text);
     }
     final item = event['item'];
     if (type == 'input_transcript.added' || type == 'output_transcript.added') {
@@ -126,8 +86,8 @@ class LiveVoiceProtocol {
     return _request(id, raw.trim());
   }
 
-  // Both providers delegate prose. Only a whole explicit command controls work;
-  // quoted commands and JSON are ordinary requests for Hermes to interpret.
+  // Only a whole explicit command controls work. Quoted commands and JSON
+  // remain requests for Hermes to interpret.
   static VoiceDelegation _request(String id, String text) {
     if (text.isEmpty || text.length > 32000) {
       return VoiceDelegation(id, 'invalid', '');
@@ -144,57 +104,31 @@ class LiveVoiceProtocol {
     return VoiceDelegation(id, action, text);
   }
 
-  List<Map<String, dynamic>> begin(String context) => _api
-      ? [
-          _apiAppend(
-            'instructions',
-            'Use the current Hermes chat for delegated work. Always delegate explicit requests to stop work or ask for task status. Talking over you stops speech, never the task. Do not claim completion until Hermes reports it.',
-            null,
-          ),
-        ]
-      : this.context(context);
-
   List<Map<String, dynamic>> result(String id, String text) => [
     for (final chunk in _chunks(text))
-      _api
-          ? _apiAppend('commentary', chunk, id)
-          : {
-              'type': 'delegation.context.append',
-              'delegation_item_id': id,
-              'channel': 'speakable',
-              'content': [
-                {'type': 'input_text', 'text': chunk},
-              ],
-            },
+      {
+        'type': 'delegation.context.append',
+        'delegation_item_id': id,
+        'channel': 'speakable',
+        'content': [
+          {'type': 'input_text', 'text': chunk},
+        ],
+      },
   ];
+
   List<Map<String, dynamic>> context(String text, {bool speak = false}) => [
     for (final chunk in _chunks(text))
-      _api
-          ? _apiAppend(speak ? 'commentary' : 'thinking', chunk, null)
-          : {
-              'type': 'session.context.append',
-              'channel': speak ? 'speakable' : 'commentary',
-              'content': [
-                {'type': 'input_text', 'text': chunk},
-              ],
-            },
+      {
+        'type': 'session.context.append',
+        'channel': speak ? 'speakable' : 'commentary',
+        'content': [
+          {'type': 'input_text', 'text': chunk},
+        ],
+      },
   ];
-  Map<String, dynamic>? mute(bool value) => _api
-      ? {
-          'type': value
-              ? 'session.input_audio.mute'
-              : 'session.input_audio.unmute',
-          'event_id': const Uuid().v4(),
-        }
-      : null;
-  Map<String, dynamic> _apiAppend(String kind, String text, String? id) => {
-    'type': 'session.$kind.append',
-    'event_id': const Uuid().v4(),
-    'delegation_id': id,
-    'content': text,
-  };
-  // Both providers reject appends above 500 tokens. UTF-8 bytes bound tokens
-  // conservatively; retain every character and split only at rune boundaries.
+
+  // Appends have a 500-token ceiling. UTF-8 bytes conservatively bound tokens
+  // and allow splitting at rune boundaries without losing text.
   static Iterable<String> _chunks(String text) sync* {
     var chunk = StringBuffer(), bytes = 0;
     for (final rune in text.runes) {
@@ -210,7 +144,4 @@ class LiveVoiceProtocol {
     }
     if (chunk.isNotEmpty) yield chunk.toString();
   }
-
-  static String _tail(String text, int limit) =>
-      text.length <= limit ? text : text.substring(text.length - limit);
 }

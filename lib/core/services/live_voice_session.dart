@@ -5,14 +5,14 @@ import 'package:flutter/foundation.dart';
 
 import '../models/profile_session_key.dart';
 import '../models/live_voice_turn.dart';
-import '../models/app_preferences.dart';
 import 'live_voice_protocol.dart';
+
+const liveVoiceContractVersion = 3;
 
 /// The canonical conversation owner supplies all work commands and observations.
 /// A call never discovers or switches its target after start.
 abstract interface class LiveVoiceConversation implements Listenable {
   ProfileSessionKey get key;
-  LiveVoiceMode get mode;
   String get title;
   String get context;
   Map<String, String> get completedReplies;
@@ -87,20 +87,6 @@ class LiveVoiceSession extends ChangeNotifier {
     final key = _conversation!.key;
     final turns = _transcripts.putIfAbsent(key, () => []);
     var index = _pendingSpeech[event.user];
-    // API deltas have no turn.done. A speaker change closes its previous segment.
-    if (_conversation!.mode == LiveVoiceMode.api) {
-      final other = _pendingSpeech.remove(!event.user);
-      if (other != null) {
-        final turn = turns[other];
-        turns[other] = LiveVoiceTurn(
-          id: turn.id,
-          user: turn.user,
-          text: turn.text,
-          timestamp: turn.timestamp,
-          complete: true,
-        );
-      }
-    }
     final previous = index == null ? null : turns[index];
     final accumulated = previous?.text ?? '';
     // Subscription turn.done may contain only a suffix of the spoken turn.
@@ -193,7 +179,7 @@ class LiveVoiceSession extends ChangeNotifier {
     _pendingReplies.clear();
     _muted = false;
     _speaker = true;
-    _protocol = LiveVoiceProtocol(conversation.mode);
+    _protocol = LiveVoiceProtocol();
     _replies
       ..clear()
       ..addAll(conversation.completedReplies);
@@ -261,12 +247,8 @@ class LiveVoiceSession extends ChangeNotifier {
           'Could not reach Hermes to start voice. Check the connection and try again.';
       final response = await conversation.negotiate(offer);
       if (!current()) return;
-      if (response['mode'] != conversation.mode.name ||
-          response['protocol'] !=
-              (conversation.mode == LiveVoiceMode.api
-                  ? 'openai-live'
-                  : 'codex-live-v3') ||
-          response['contractVersion'] != 2 ||
+      if (response['protocol'] != 'codex-live-v3' ||
+          response['contractVersion'] != liveVoiceContractVersion ||
           response['handoff'] != 'client' ||
           response['answer'] is! String) {
         throw const LiveVoiceStartException(
@@ -309,7 +291,7 @@ class LiveVoiceSession extends ChangeNotifier {
         _replies
           ..clear()
           ..addAll(_conversation!.completedReplies);
-        unawaited(_send(_protocol.begin(_conversation!.workStatus)));
+        unawaited(_send(_protocol.context(_conversation!.workStatus)));
         _changed();
       case VoiceTranscript():
         final spoken = _recordSpeech(parsed);
@@ -470,8 +452,6 @@ class LiveVoiceSession extends ChangeNotifier {
     final next = !_muted;
     await _transport?.mute(next);
     _muted = next;
-    final event = _protocol.mute(next);
-    if (event != null) await _send([event]);
     await background.muted(next);
   });
   Future<void> toggleSpeaker() => _audioChange(() async {

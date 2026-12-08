@@ -1,5 +1,4 @@
 import 'dart:convert';
-import 'package:wing/core/models/app_preferences.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -82,27 +81,24 @@ void main() {
     again.dispose();
   });
 
-  test('API speaker boundaries and disconnect retain both sides', () async {
-    chat.dispose();
-    chat = VoiceChatFixture(mode: LiveVoiceMode.api);
+  test('disconnect completes pending speech from both speakers', () async {
     await voice.start(chat);
-    void delta(bool user, String text) => transport.event({
-      'type': 'session.${user ? 'input' : 'output'}_transcript.delta',
-      'delta': text,
+    transport.event({
+      'type': 'input_transcript.added',
+      'item': {'id': 'user', 'text': 'Hello there'},
     });
-    delta(true, 'Hello');
-    delta(true, ' there');
-    delta(false, 'Hi');
-    delta(true, 'Again');
-    expect(voice.transcript(chat.key).map((t) => t.text), [
+    transport.event({
+      'type': 'output_transcript.added',
+      'item': {'id': 'answer', 'text': 'Hi'},
+    });
+    expect(voice.transcript(chat.key).map((turn) => turn.text), [
       'Hello there',
       'Hi',
-      'Again',
     ]);
-    expect(voice.transcript(chat.key).last.complete, isFalse);
+    expect(voice.transcript(chat.key).every((turn) => !turn.complete), isTrue);
     transport.disconnected();
     await settleVoice();
-    expect(voice.transcript(chat.key).every((t) => t.complete), isTrue);
+    expect(voice.transcript(chat.key).every((turn) => turn.complete), isTrue);
     expect(chat.calls, isEmpty);
   });
 
@@ -215,32 +211,15 @@ void main() {
   });
 
   test(
-    'API session uses API events without subscription event fallback',
+    'mute uses the local audio transport without a provider update',
     () async {
-      chat.dispose();
-      chat = VoiceChatFixture(mode: LiveVoiceMode.api);
       await voice.start(chat);
-      expect(voice.phase, LiveVoicePhase.listening);
-      transport.event({
-        'type': 'session.input_transcript.delta',
-        'delta': 'Do the task',
-      });
-      transport.event({
-        'type': 'session.delegation.created',
-        'delegation': {'id': 'api1', 'type': 'delegation', 'target': 'client'},
-      });
       await settleVoice();
-      expect(chat.calls, ['request:Do the task']);
-      expect(
-        transport.sent.any((e) => e['type'] == 'session.commentary.append'),
-        isTrue,
-      );
-      expect(
-        transport.sent.any((e) => e['type'] == 'delegation.context.append'),
-        isFalse,
-      );
+      final updates = transport.sent.length;
       await voice.toggleMute();
-      expect(transport.sent.last['type'], 'session.input_audio.mute');
+      expect(transport.isMuted, isTrue);
+      expect(voice.muted, isTrue);
+      expect(transport.sent, hasLength(updates));
     },
   );
 
@@ -271,9 +250,8 @@ void main() {
       expect(chat.released, isTrue);
       expect(voice.phase, LiveVoicePhase.ending);
       chat.negotiation!.complete({
-        'mode': 'subscription',
         'protocol': 'codex-live-v3',
-        'contractVersion': 2,
+        'contractVersion': 3,
         'handoff': 'client',
         'answer': 'late',
       });

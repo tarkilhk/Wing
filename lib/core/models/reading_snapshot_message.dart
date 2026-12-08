@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'answer_versions.dart';
 import 'user_message_content.dart';
 import 'composer_reference.dart';
+import 'transcript_notice.dart';
 
 /// Fields that describe a saved row's reading presentation, never live state.
 /// Capture is shallow: large content is validated by the snapshot encoder after
@@ -51,6 +52,9 @@ Map<String, dynamic> captureReadingSnapshotMessage(Map<String, dynamic> row) =>
             'content_refused': {
               if (refused['notice'] is String) 'notice': refused['notice'],
             },
+          if (row['display_kind'] == TranscriptPluginCard.kind &&
+              metadata['plugin_card'] is Map)
+            'plugin_card': metadata['plugin_card'],
         },
       if (row['submitted_attachments'] is List)
         'submitted_attachments': [
@@ -149,6 +153,15 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
   }
   if (metadata['model_only'] case final bool modelOnly) {
     displayMetadata['model_only'] = modelOnly;
+  }
+  if (result['display_kind'] == TranscriptPluginCard.kind) {
+    final card = TranscriptPluginCard.fromRow(row);
+    final text = TranscriptPluginCard.displayText(metadata['display_text']);
+    if (card != null) {
+      displayMetadata.addAll(card.displayMetadata);
+    } else if (text != null) {
+      displayMetadata['display_text'] = text;
+    }
   }
   if (const {
     'async_delegation_complete',

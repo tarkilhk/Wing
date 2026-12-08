@@ -481,7 +481,12 @@ final class TranscriptReading implements TranscriptReader {
 
   @override
   Object messagePresentationId(Map<String, dynamic> row) =>
-      _messagePresentations[row] ??= Object();
+      _messagePresentations[row] ??= switch (TranscriptPluginCard.fromRow(
+        row,
+      )) {
+        final card? => ('plugin-card', card.identity),
+        null => Object(),
+      };
 
   @override
   void recordReading(TranscriptBookmark? resume, {int? readThrough}) {
@@ -534,6 +539,11 @@ final class TranscriptReading implements TranscriptReader {
   void resetHistorySegment() {
     if (_closed) return;
     cancelReads();
+    if (_messages.any(isLivePluginCard)) {
+      _messages = List.unmodifiable(
+        _messages.where((row) => !isLivePluginCard(row)),
+      );
+    }
     _historySessionId = null;
     _nextHistoryOffset = null;
     _historyError = null;
@@ -636,6 +646,23 @@ final class TranscriptReading implements TranscriptReader {
       'content': text,
       '_review_notice': identity,
       'timestamp': timestamp ?? DateTime.now().millisecondsSinceEpoch / 1000,
+    });
+  }
+
+  void appendPluginCard(Map<String, dynamic> data) {
+    if (_closed) return;
+    final card = TranscriptPluginCard.fromEvent(data);
+    if (card == null ||
+        _messages.any(
+          (row) => TranscriptPluginCard.fromRow(row)?.identity == card.identity,
+        )) {
+      return;
+    }
+    _append({
+      'role': 'user',
+      'display_kind': TranscriptPluginCard.kind,
+      'display_metadata': card.displayMetadata,
+      'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
     });
   }
 
@@ -764,6 +791,11 @@ final class TranscriptReading implements TranscriptReader {
     _messages = List.unmodifiable(
       _historySessionId == page.sessionId
           ? retainLocalTranscriptMessages(_messages, projected)
+          : _historySessionId == null
+          ? retainLocalTranscriptMessages(
+              _messages.where(isLivePluginCard).toList(),
+              projected,
+            )
           : projected,
     );
     if (_replyAdmission != null &&
@@ -965,6 +997,10 @@ final class TranscriptReading implements TranscriptReader {
           answerMessageDisplayMetadata(row)['submission_id']: row,
     };
     for (final row in refreshed) {
+      if (row['display_kind'] == TranscriptPluginCard.kind) {
+        messagePresentationId(row);
+        continue;
+      }
       final previous =
           previousById[row['id']] ??
           (row['role'] == 'user'
@@ -1171,7 +1207,7 @@ final class TranscriptReading implements TranscriptReader {
         if (older.isEmpty && olderPage.nextOffset != null) {
           throw StateError('History did not advance');
         }
-        _messages = List.unmodifiable([...older.map(_freezeRow), ..._messages]);
+        _prependSavedRows(older);
         _nextHistoryOffset = olderPage.nextOffset;
       }
       // Authoritative history owns loading and refresh completion. Optional
@@ -1265,7 +1301,7 @@ final class TranscriptReading implements TranscriptReader {
                 (oldest == null || (r['id'] as int) < oldest),
           )
           .toList();
-      _messages = List.unmodifiable([...older.map(_freezeRow), ..._messages]);
+      _prependSavedRows(older);
       _nextHistoryOffset = page.nextOffset;
     } catch (_) {
       if (valid()) {
@@ -1279,6 +1315,21 @@ final class TranscriptReading implements TranscriptReader {
         if (canPublish()) onChanged();
       }
     }
+  }
+
+  void _prependSavedRows(List<Map<String, dynamic>> rows) {
+    final cards = {
+      for (final row in rows)
+        if (TranscriptPluginCard.fromRow(row) case final card?) card.identity,
+    };
+    _messages = List.unmodifiable([
+      ...rows.map(_freezeRow),
+      for (final row in _messages)
+        if (cards.isEmpty ||
+            !isLivePluginCard(row) ||
+            !cards.contains(TranscriptPluginCard.fromRow(row)?.identity))
+          row,
+    ]);
   }
 
   Map<String, dynamic> _freezeRow(Map<String, dynamic> source) {

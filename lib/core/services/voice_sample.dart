@@ -5,9 +5,8 @@ import '../models/app_preferences.dart';
 const voiceSampleText =
     'Hello, welcome to Wing. A familiar face, now with a voice to match.';
 
-/// Packaged auditions exist only for the subscription catalog.
-String? liveVoiceSampleAsset(LiveVoiceMode? mode, String? voice) =>
-    mode == LiveVoiceMode.subscription && mode!.voices.contains(voice)
+String? liveVoiceSampleAsset(String? voice) =>
+    liveSubscriptionVoices.contains(voice)
     ? 'assets/voice_samples/subscription/$voice.m4a'
     : null;
 

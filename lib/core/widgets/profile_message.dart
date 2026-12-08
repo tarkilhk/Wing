@@ -15,6 +15,7 @@ import '../models/chat_output.dart';
 import '../models/user_message_content.dart';
 import '../models/bots.dart';
 import '../models/transcript_message.dart';
+import 'email_draft_card.dart';
 import 'markdown_message_content.dart';
 import 'profile_tool_activity.dart';
 import 'profile_review_notice_card.dart';
@@ -573,6 +574,10 @@ class ProfileMessage extends StatelessWidget {
   Widget build(BuildContext context) {
     if (message.kind == TranscriptMessageKind.hidden) {
       return const SizedBox.shrink();
+    }
+    if (message.emailDraft case final draft?
+        when EmailDraftScope.maybeOf(context) != null) {
+      return EmailDraftCard(reference: draft);
     }
 
     final theme = Theme.of(context);

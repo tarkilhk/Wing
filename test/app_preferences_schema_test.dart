@@ -93,12 +93,14 @@ void main() {
       'connection_visibility.host': 'all',
       'profile_color_v1_identity_work': 8,
       'chat_notification_state': 'opaque journal',
+      'voice.live_mode': 'api',
+      'voice.live_api_voice': 'cedar',
     });
     expect(read.issues, isEmpty);
     expect(read.values, AppPreferencesSchema.read({}).values);
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
-      hasLength(16),
+      hasLength(14),
     );
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
@@ -122,9 +124,7 @@ void main() {
       'completion_notifications': true,
       'attention_notifications': true,
       'notification_message_previews': true,
-      'voice.live_mode': 'subscription',
       'voice.live_subscription_voice': 'cove',
-      'voice.live_api_voice': 'marin',
       'voice.input': 'local',
       'voice.output': 'local',
       'voice.android_language': '',

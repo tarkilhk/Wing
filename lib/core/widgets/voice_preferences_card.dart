@@ -175,65 +175,47 @@ class _VoicePreferencesCardState extends State<VoicePreferencesCard>
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
-          _select('Live conversation', state.liveMode, const [
-            (value: LiveVoiceMode.subscription, label: 'ChatGPT subscription'),
-            (value: LiveVoiceMode.api, label: 'OpenAI API'),
-          ], 'voice.live_mode'),
-          const SizedBox(height: 12),
-          Text(
-            state.liveMode.selected == LiveVoiceMode.api
-                ? 'Uses the Hermes profile’s OpenAI API key. Voice usage is billed to that API account.'
-                : 'Uses the Hermes profile’s ChatGPT sign-in and subscription voice limits.',
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: _select(
+                  'GPT-Live voice',
+                  state.liveVoice,
+                  state.liveVoices,
+                  'voice.live_voice',
+                ),
+              ),
+              const SizedBox(width: 8),
+              StudioButtonPress(
+                child: IconButton(
+                  tooltip: state.livePreviewActive
+                      ? 'Stop GPT-Live preview'
+                      : 'Preview GPT-Live voice',
+                  onPressed: state.livePreview,
+                  icon: state.livePreviewPreparing
+                      ? const SizedBox.square(
+                          dimension: 24,
+                          child: CircularProgressIndicator(
+                            semanticsLabel: 'Preparing voice preview',
+                            strokeWidth: 2,
+                          ),
+                        )
+                      : Icon(
+                          state.livePreviewActive
+                              ? Icons.stop
+                              : Icons.volume_up_outlined,
+                        ),
+                ),
+              ),
+            ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Requires the Wing plugin enabled in this Hermes profile. Changes apply to your next call.',
+          Text(
+            'Calls require the Wing plugin and a ChatGPT subscription in the chat’s profile.',
+            style: Theme.of(context).textTheme.bodySmall,
           ),
-          if (state.liveVoice case final voice?) ...[
-            const SizedBox(height: 12),
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  child: _select(
-                    'GPT-Live voice',
-                    voice,
-                    state.liveVoices,
-                    'voice.live_voice',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: state.livePreviewActive
-                        ? 'Stop GPT-Live preview'
-                        : 'Preview GPT-Live voice',
-                    onPressed: state.livePreview,
-                    icon: state.livePreviewPreparing
-                        ? const SizedBox.square(
-                            dimension: 24,
-                            child: CircularProgressIndicator(
-                              semanticsLabel: 'Preparing voice preview',
-                              strokeWidth: 2,
-                            ),
-                          )
-                        : Icon(
-                            state.livePreviewActive
-                                ? Icons.stop
-                                : Icons.volume_up_outlined,
-                          ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              state.liveMode.selected == LiveVoiceMode.api
-                  ? 'API voice previews are not available yet.'
-                  : 'Preview plays a saved sample offline.',
-            ),
-            if (state.livePreviewError case final error?) StudioError(error),
-          ],
+          if (state.livePreviewError case final error?) StudioError(error),
           const SizedBox(height: 24),
           _select('Voice input', state.input, _engines, 'voice.input'),
           const SizedBox(height: 12),

@@ -67,26 +67,6 @@ void main() {
       await loader.load();
     }
   });
-  test(
-    'live conversation billing choice persists and invalid values require repair',
-    () async {
-      SharedPreferences.setMockInitialValues({});
-      final preferences = await SharedPreferences.getInstance();
-      final owner = AppPreferences(preferences);
-      expect(owner.current.liveVoiceMode.selected, LiveVoiceMode.subscription);
-      await owner.setLiveVoiceMode(LiveVoiceMode.api);
-      await owner.reload();
-      expect(owner.current.liveVoiceMode.selected, LiveVoiceMode.api);
-      await preferences.setString('voice.live_mode', 'automatic');
-      await owner.reload();
-      expect(owner.current.liveVoiceMode.selected, isNull);
-      expect(owner.current.liveVoiceMode.notice, isNotNull);
-      await owner.setLiveVoiceMode(LiveVoiceMode.subscription);
-      expect(owner.current.liveVoiceMode.selected, LiveVoiceMode.subscription);
-      owner.dispose();
-    },
-  );
-
   Future<void> screenshot(WidgetTester tester, String name) async {
     if (!capture) return;
     final boundary = tester.renderObject<RenderRepaintBoundary>(
@@ -237,26 +217,10 @@ void main() {
     device.playbackDelay!.complete();
     await tester.pumpAndSettle();
     expect(preview.hitTestable(), findsOneWidget);
-    await owner.setLiveVoiceMode(LiveVoiceMode.api);
-    await tester.pumpAndSettle();
-    expect(
-      tester
-          .widget<IconButton>(
-            find.byWidgetPredicate(
-              (w) => w is IconButton && w.tooltip == 'Preview GPT-Live voice',
-            ),
-          )
-          .onPressed,
-      isNull,
-    );
-    expect(
-      find.text('API voice previews are not available yet.'),
-      findsOneWidget,
-    );
   });
 
   testWidgets(
-    'GPT-Live voices persist separately through mode switches and reopen',
+    'GPT-Live voice persists on reopening independently of Android speech',
     (tester) async {
       final prefs = await SharedPreferences.getInstance();
       final owner = AppPreferences(prefs);
@@ -281,36 +245,26 @@ void main() {
 
       await pick('Breeze');
       expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
-      await owner.setLiveVoiceMode(LiveVoiceMode.api);
-      await tester.pumpAndSettle();
-      await pick('Cedar');
-      await owner.setLiveVoiceMode(LiveVoiceMode.subscription);
-      await tester.pumpAndSettle();
       expect(find.text('Breeze'), findsOneWidget);
       await tester.pumpWidget(const SizedBox());
       final reopened = AppPreferences(prefs);
       addTearDown(reopened.dispose);
       expect(reopened.current.liveSubscriptionVoice.selected, 'breeze');
-      expect(reopened.current.liveApiVoice.selected, 'cedar');
       expect(reopened.current.values.voice, '');
     },
   );
 
-  test(
-    'invalid GPT-Live voices are explicit and repairable per mode',
-    () async {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString('voice.live_api_voice', 'cove');
-      final owner = AppPreferences(prefs);
-      addTearDown(owner.dispose);
-      expect(owner.current.liveApiVoice.selected, isNull);
-      expect(owner.current.liveApiVoice.notice, isNotNull);
-      expect(owner.current.liveSubscriptionVoice.selected, 'cove');
-      await owner.setLiveApiVoice('cedar');
-      await owner.reload();
-      expect(owner.current.liveApiVoice.selected, 'cedar');
-    },
-  );
+  test('invalid GPT-Live voice is explicit and repairable', () async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString('voice.live_subscription_voice', 'invalid');
+    final owner = AppPreferences(prefs);
+    addTearDown(owner.dispose);
+    expect(owner.current.liveSubscriptionVoice.selected, isNull);
+    expect(owner.current.liveSubscriptionVoice.notice, isNotNull);
+    await owner.setLiveSubscriptionVoice('breeze');
+    await owner.reload();
+    expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
+  });
 
   testWidgets('GPT-Live choice shows saving, failure and retry', (
     tester,
@@ -370,7 +324,7 @@ void main() {
     );
   });
 
-  testWidgets('live conversation setting explicitly selects API billing', (
+  testWidgets('GPT-Live settings offer one subscription voice picker', (
     tester,
   ) async {
     final owner = AppPreferences(await SharedPreferences.getInstance());
@@ -379,17 +333,19 @@ void main() {
     addTearDown(device.stream.close);
     await show(tester, owner, device);
     final field = find.byWidgetPredicate(
-      (widget) => widget is StudioSelect<LiveVoiceMode>,
+      (widget) =>
+          widget is StudioSelect<String> && widget.label == 'GPT-Live voice',
     );
+    expect(field, findsOneWidget);
+    expect(find.text('Live conversation'), findsNothing);
+    expect(find.textContaining('ChatGPT subscription'), findsOneWidget);
     await tester.tap(
       find.descendant(of: field, matching: find.byType(TextField)),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('OpenAI API').hitTestable().last);
-    await tester.pumpAndSettle();
-    expect(owner.current.liveVoiceMode.selected, LiveVoiceMode.api);
-    expect(find.textContaining('Voice usage is billed'), findsOneWidget);
-    await screenshot(tester, 'live-api-choice');
+    expect(find.text('Breeze').hitTestable(), findsOneWidget);
+    expect(find.text('OpenAI API'), findsNothing);
+    expect(find.text('Cedar'), findsNothing);
   });
 
   testWidgets(

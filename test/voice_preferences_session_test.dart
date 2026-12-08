@@ -76,8 +76,6 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(session.current.livePreviewActive, isFalse);
       expect(storage.writes, isEmpty);
-      await session.current.liveMode.choose!(LiveVoiceMode.api);
-      expect(session.current.livePreview, isNull);
     },
   );
 
@@ -93,7 +91,7 @@ void main() {
           case 'stop':
             session.current.livePreview!();
           case 'voice':
-            await session.current.liveVoice!.choose!('breeze');
+            await session.current.liveVoice.choose!('breeze');
           case 'background':
             session.lifecycle(AppLifecycleState.paused);
           case 'close':
@@ -173,19 +171,22 @@ void main() {
     },
   );
 
-  test('GPT-Live save stays bound to its mode while settings change', () async {
-    await open({});
-    storage.hold = true;
-    final save = session.current.liveVoice!.choose!('breeze');
-    await storage.started.future;
-    expect(session.current.liveVoice!.busy, isTrue);
-    final modeChange = owner.setLiveVoiceMode(LiveVoiceMode.api);
-    storage.release.complete();
-    expect(await save, isTrue);
-    await modeChange;
-    expect(session.current.liveVoice!.selected, 'marin');
-    expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
-  });
+  test(
+    'GPT-Live saving pauses preview until the new voice is confirmed',
+    () async {
+      await open({});
+      storage.hold = true;
+      final save = session.current.liveVoice.choose!('breeze');
+      await storage.started.future;
+      expect(session.current.liveVoice.busy, isTrue);
+      expect(session.current.livePreview, isNull);
+      storage.release.complete();
+      expect(await save, isTrue);
+      expect(session.current.livePreview, isNotNull);
+      expect(session.current.liveVoice.selected, 'breeze');
+      expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
+    },
+  );
 
   test(
     'invalid inactive local fields remain repairable without blocking valid Hermes processing',

@@ -3,6 +3,7 @@ import 'bot_exchange.dart';
 import 'bots.dart';
 
 import 'answer_versions.dart';
+import 'email_draft.dart';
 import 'gateway_activity.dart';
 import 'review_notice.dart';
 import 'transcript_notice.dart';
@@ -34,6 +35,7 @@ final class TranscriptMessage {
     this.text = '',
     this.copyText = '',
     this.noticeResult,
+    this.emailDraft,
     this.noticeDisclosure = 'View result',
     this.noticePlainText = false,
     this.noticeMonospace = false,
@@ -61,6 +63,7 @@ final class TranscriptMessage {
   final String text;
   final String copyText;
   final String? noticeResult;
+  final EmailDraftReference? emailDraft;
   final String noticeDisclosure;
   final bool noticePlainText;
   final bool noticeMonospace;
@@ -163,12 +166,16 @@ final class TranscriptMessage {
     if (notice != null) {
       return TranscriptMessage._(
         streaming: streaming,
-        kind: row['display_kind'] == 'content_refused'
-            ? TranscriptMessageKind.refused
-            : TranscriptMessageKind.notice,
+        kind: switch (row['display_kind']) {
+          'content_refused' => TranscriptMessageKind.refused,
+          TranscriptPluginCard.kind when notice.isEmpty =>
+            TranscriptMessageKind.hidden,
+          _ => TranscriptMessageKind.notice,
+        },
         role: role,
         id: id,
         text: notice,
+        emailDraft: TranscriptPluginCard.fromRow(row)?.emailDraft,
         noticeResult: transcriptNoticeResult(row),
         noticeDisclosure:
             row['display_kind'] == 'process_complete' ||

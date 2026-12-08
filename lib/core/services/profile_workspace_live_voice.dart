@@ -30,13 +30,7 @@ extension WorkspaceLiveVoice on ProfileWorkspaceController {
         chat.runtime.opening) {
       throw StateError('Connect to this chat before starting voice.');
     }
-    final mode = appPreferences.current.liveVoiceMode.selected;
-    if (mode == null || appPreferences.current.liveVoiceMode.busy) {
-      throw StateError(
-        'Choose a live conversation mode in Voice settings first.',
-      );
-    }
-    final choice = appPreferences.current.liveVoiceFor(mode);
+    final choice = appPreferences.current.liveSubscriptionVoice;
     final voice = choice.selected;
     if (voice == null || choice.busy) {
       throw StateError('Choose a GPT-Live voice in Voice settings first.');
@@ -45,7 +39,6 @@ extension WorkspaceLiveVoice on ProfileWorkspaceController {
       this,
       resource,
       chat,
-      mode,
       voice,
     );
     (_liveVoiceChats[chat] ??= {}).add(conversation);
@@ -59,7 +52,6 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
     this.owner,
     this.resource,
     this.chat,
-    this.mode,
     this.voice,
   ) : key = chat.key,
       _runtime = chat.runtime.runtimeId;
@@ -110,8 +102,6 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
     }
   }
 
-  @override
-  final LiveVoiceMode mode;
   bool _released = false;
   @override
   final ProfileSessionKey key;
@@ -170,27 +160,20 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
   @override
   Future<Map<String, dynamic>> negotiate(String offer) async {
     _requireAvailable();
-    final subscription = mode == LiveVoiceMode.subscription;
-    const route = 'plugins/wing/voice/v2';
+    const route = 'plugins/wing/voice/v3';
     var negotiating = false;
     try {
-      final status = await resource.gateway.read('$route/status', {
-        'mode': mode.name,
-      });
+      final status = await resource.gateway.read('$route/status');
       _requireAvailable();
-      if (status['contractVersion'] != 2 ||
-          status['authOwner'] != 'hermes-profile' ||
-          status['modes'] is! List ||
-          !(status['modes'] as List).contains(mode.name)) {
+      if (status['contractVersion'] != liveVoiceContractVersion ||
+          status['authOwner'] != 'hermes-profile') {
         throw const LiveVoiceStartException(
           'The Wing plugin is incompatible with this build. Update the plugin.',
         );
       }
       if (status['available'] != true) {
-        throw LiveVoiceStartException(
-          subscription
-              ? 'This Hermes installation lacks the Wing voice dependencies. Update Hermes.'
-              : 'API voice is unavailable. Configure OpenAI API credentials in this Hermes profile.',
+        throw const LiveVoiceStartException(
+          'This Hermes installation lacks the Wing voice dependencies. Update Hermes.',
         );
       }
       if (status['voices'] is! List ||
@@ -215,7 +198,6 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
             '$route/session',
             {
               'offer': offer,
-              'mode': mode.name,
               'voice': voice,
               'system_prompt': prompt,
               'cwd': info['cwd'] as String? ?? '',
@@ -231,7 +213,7 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       // Never display provider bodies: they may contain account or key details.
       final message = switch (error.statusCode) {
         404 =>
-          'The Wing plugin is not installed or enabled on this Hermes profile. Install and enable it for live voice.',
+          'Install or update the Wing plugin and enable it on this Hermes profile to start live voice.',
         424 =>
           'Hermes could not prepare this profile’s voice context. Check its logs and try again.',
         400 || 413 =>
@@ -239,17 +221,11 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
         401 || 403 when !negotiating =>
           'Wing could not access live voice on Hermes. Reconnect this server in Connection settings.',
         401 || 403 =>
-          mode == LiveVoiceMode.subscription
-              ? 'ChatGPT did not authorize this voice session. Check this Hermes profile’s ChatGPT sign-in and voice access.'
-              : 'OpenAI did not authorize API voice. Check this Hermes profile’s OpenAI API credentials and model access.',
+          'ChatGPT did not authorize this voice session. Check this Hermes profile’s ChatGPT sign-in and voice access.',
         429 =>
-          mode == LiveVoiceMode.subscription
-              ? 'ChatGPT voice is limited right now. Check your subscription’s voice allowance before trying again.'
-              : 'OpenAI API voice is limited right now. Check API credits and rate limits before trying again.',
+          'ChatGPT voice is limited right now. Check your subscription’s voice allowance before trying again.',
         503 =>
-          subscription
-              ? 'Wing subscription voice is unavailable. Check the plugin and Hermes version.'
-              : 'Hermes API voice is unavailable. Check this profile’s API configuration.',
+          'Wing subscription voice is unavailable. Check the plugin and Hermes version.',
         _ =>
           'Hermes could not establish the voice connection. Check its logs and try again.',
       };

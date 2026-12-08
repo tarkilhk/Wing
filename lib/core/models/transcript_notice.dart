@@ -1,5 +1,80 @@
 import 'answer_versions.dart';
+import 'email_draft.dart';
 import 'user_message_delivery.dart';
+
+/// A committed stock plugin card carries the same identity live and in history.
+/// The only actionable directive Wing understands is its own exact draft version.
+final class TranscriptPluginCard {
+  const TranscriptPluginCard._(this.identity, this.text, this.emailDraft);
+
+  static const kind = 'plugin_card';
+  static const _emailDirective = 'wing-email-draft';
+  static final _pluginPattern = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._/@:-]{0,127}$',
+  );
+  static final _cardPattern = RegExp(r'^[A-Za-z0-9_-]{1,64}$');
+
+  final (String, String) identity;
+  final String text;
+  final EmailDraftReference? emailDraft;
+
+  static String? displayText(Object? value) =>
+      value is String &&
+          value.length <= 4000 &&
+          value.runes.length <= 2000 &&
+          value.trim().isNotEmpty
+      ? value
+      : null;
+
+  static TranscriptPluginCard? fromRow(Map row) {
+    if (row['role'] != 'user' || row['display_kind'] != kind) return null;
+    final metadata = row['display_metadata'];
+    return metadata is Map
+        ? _fromWire(metadata['plugin_card'], metadata['display_text'])
+        : null;
+  }
+
+  static TranscriptPluginCard? fromEvent(Map<String, dynamic> data) =>
+      _fromWire(data, data['text']);
+
+  static TranscriptPluginCard? _fromWire(Object? descriptor, Object? display) {
+    final text = displayText(display);
+    if (text == null || descriptor is! Map) return null;
+    final plugin = descriptor['plugin_id'], id = descriptor['card_id'];
+    if (plugin is! String ||
+        plugin.length > 128 ||
+        !_pluginPattern.hasMatch(plugin) ||
+        id is! String ||
+        id.length > 64 ||
+        !_cardPattern.hasMatch(id)) {
+      return null;
+    }
+    EmailDraftReference? draft;
+    if (descriptor['directive'] case {
+      'name': _emailDirective,
+      'attrs': final Map attributes,
+    } when plugin == 'wing') {
+      final candidate = EmailDraftReference.fromCardAttributes(attributes);
+      if (candidate != null && id == '${candidate.id}-v${candidate.version}') {
+        draft = candidate;
+      }
+    }
+    return TranscriptPluginCard._((plugin, id), text, draft);
+  }
+
+  Map<String, dynamic> get displayMetadata => {
+    'display_text': text,
+    'plugin_card': {
+      'plugin_id': identity.$1,
+      'card_id': identity.$2,
+      if (emailDraft case final draft?)
+        'directive': {
+          'name': _emailDirective,
+          'attrs': {'id': draft.id, 'version': draft.version.toString()},
+        },
+    },
+  };
+}
 
 /// Hermes display kinds distinguish timeline events and display-only prompts.
 /// Keep this projection separate from the stored history and its row IDs.
@@ -17,6 +92,7 @@ UserMessageDelivery? transcriptUserDelivery(Map<String, dynamic> message) =>
     : null;
 
 const _noticeKinds = {
+  TranscriptPluginCard.kind,
   'content_refused',
   'async_delegation_complete',
   'process_complete',
@@ -46,6 +122,11 @@ String? contentRefusedNotice(Map<String, dynamic> message) {
 
 String? transcriptNoticeText(Map<String, dynamic> message) {
   switch (transcriptNoticeKind(message)) {
+    case TranscriptPluginCard.kind:
+      return TranscriptPluginCard.displayText(
+            answerMessageDisplayMetadata(message)['display_text'],
+          ) ??
+          '';
     case 'content_refused':
       return contentRefusedNotice(message);
     case 'model_switch':

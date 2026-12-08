@@ -22,32 +22,15 @@ Live conversations are available in ordinary chats and Bot Chats. Group
 discussions cannot start a live call; browsing a group keeps an existing call
 connected to its original chat.
 
-In **App settings → Voice → Live conversation**, choose **ChatGPT subscription**
-or **OpenAI API**. Subscription uses the selected Hermes profile's ChatGPT sign-in
-and plan voice limits. API uses that profile's OpenAI voice API key and bills
-usage to its API account. Wing never switches billing modes automatically. A
-changed choice applies to the next call.
+In **App settings → Voice**, choose a **GPT-Live voice** for your next call.
+Live voice uses the ChatGPT subscription in the chat's Hermes profile. Enable
+the Wing plugin in that profile and sign in to OpenAI Codex there. Your plan's
+voice limits apply. Wing saves the voice choice on your phone without changing
+the server profile.
 
-Choose **GPT-Live voice** below the mode selector. Wing remembers separate
-subscription and API voices on this phone, including in settings backups. This
-choice does not change Android read-aloud voices or the Hermes profile defaults.
-Use the current Wing plugin to enable voice selection.
-
-Tap the speaker beside **GPT-Live voice** to preview any subscription voice,
-then tap Stop to end the sample. These recordings use the same sentence as
-Android voice previews and play offline, without a microphone, server connection
-or voice usage charge. API voice previews are not available yet. Changing a
-setting or leaving the page stops playback.
-
-Both live modes require the **Wing plugin** (`wing`) installed and enabled
-for the chat's Hermes profile. Enabling it in `default` does not enable it in
-other profiles. The plugin uses current stock Hermes and, for subscription mode, the profile's
-`openai-codex` login; it requires no core patch. Live conversations use the
-standalone [Wing plugin](https://github.com/tarkilhk/wing-hermes-plugin).
-
-API mode uses the plugin to add the native context to voice startup. Its
-configuration comes from the profile's `voice.gpt_live` settings and Hermes's
-supported OpenAI key resolver. Credentials stay on the server in both modes.
+Tap the speaker beside **GPT-Live voice** to hear a bundled sample. Tap Stop
+to end the sample. It plays offline without microphone access or voice usage.
+Changing a setting or leaving the page stops playback.
 
 Open a connected chat and tap **Start voice conversation** (the waveform icon beside the microphone in the message field).
 The floating call card stays above the app while you navigate. Its compact row
@@ -70,7 +53,7 @@ end voice; start a new call when ready.
 
 Voice requests use the original chat's queue and steering controls, preserving
 any typed draft. Review approvals and other required input in that chat. Talking
-over speech or ending the call leaves Hermes work running. In either mode, say
+over speech or ending the call leaves Hermes work running. Say
 **“stop the task”**, **“cancel the task”** or **“stop working”** to explicitly request
 cancellation; the chat's existing Stop control is also available. Requests delegated by GPT-Live
 are passed as text to the normal Hermes agent, which owns tool execution.

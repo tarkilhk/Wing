@@ -81,7 +81,6 @@ import 'remote_files_client.dart';
 import 'owned_remote_files.dart';
 import 'hermes_voice.dart';
 import 'live_voice_session.dart';
-import '../models/app_preferences.dart' show LiveVoiceMode;
 import '../models/voice_processing_settings.dart';
 import 'connection_manager.dart';
 import 'connection_access.dart';
@@ -9739,6 +9738,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
             ...Map<String, dynamic>.from(event.data['usage'] as Map),
           ...event.data,
         });
+      case 'plugin.card':
+        chat.reading.appendPluginCard(event.data);
       case 'message.start':
         final admissionId = event.envelope['admission_id'];
         final pending = resource.gateway.canonical

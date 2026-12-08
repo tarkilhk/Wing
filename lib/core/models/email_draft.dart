@@ -10,19 +10,35 @@ final class EmailDraftReference {
     try {
       final data = jsonDecode(source);
       if (data is! Map<String, dynamic> || data.length != 2) return null;
-      final id = data['id'], version = data['version'];
-      if (id is! String ||
-          !RegExp(r'^d_[0-9a-f]{32}$').hasMatch(id) ||
-          version is! int ||
-          version < 1 ||
-          version > 10000) {
-        return null;
-      }
-      return EmailDraftReference(id, version);
+      return _validated(data['id'], data['version']);
     } on FormatException {
       return null;
     }
   }
+
+  static EmailDraftReference? fromCardAttributes(Map attributes) {
+    final version = attributes['version'];
+    if (attributes.length != 2 || version is! String || version.length > 5) {
+      return null;
+    }
+    final number = int.tryParse(version);
+    if (number == null || number.toString() != version) return null;
+    return _validated(attributes['id'], number);
+  }
+
+  static EmailDraftReference? _validated(Object? id, Object? version) {
+    if (id is! String ||
+        id.length != 34 ||
+        !_idPattern.hasMatch(id) ||
+        version is! int ||
+        version < 1 ||
+        version > 10000) {
+      return null;
+    }
+    return EmailDraftReference(id, version);
+  }
+
+  static final _idPattern = RegExp(r'^d_[0-9a-f]{32}$');
 
   @override
   bool operator ==(Object other) =>

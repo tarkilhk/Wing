@@ -14,7 +14,7 @@ Feature ID: `app-preferences-backup`.
 
 ## How to get to it (user POV)
 
-Open App settings from the drawer. Change theme, accent or text size. Under Voice, select a GPT-Live voice for each live conversation mode; these phone-owned choices are included in settings backups. Tap the adjacent speaker to preview subscription voices offline; API previews are unavailable. Use its export/restore controls to back up connections/preferences with an optional passphrase, then review a restore result.
+Open App settings from the drawer. Change theme, accent or text size. Under Voice, select a GPT-Live voice. Settings backups include this phone-owned choice. Tap the adjacent speaker for an offline preview. Use its export/restore controls to back up connections/preferences with an optional passphrase, then review a restore result.
 
 Under **About → Diagnostic logs**, tap the Share icon. Wing prepares a ZIP,
 then opens Android's share sheet so you can choose where to save or send it.

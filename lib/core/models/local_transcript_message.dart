@@ -1,10 +1,18 @@
 import 'answer_versions.dart';
 import 'review_notice.dart';
+import 'transcript_notice.dart';
 
 bool isLocalTranscriptMessage(Map<String, dynamic> message) =>
-    isLocalReviewMessage(message) || message['_command_notice'] == true;
+    isLocalReviewMessage(message) ||
+    message['_command_notice'] == true ||
+    isLivePluginCard(message);
 
-/// Client-only feedback stays between its neighboring transcript rows when
+/// A committed event row without a durable history row ID yet.
+bool isLivePluginCard(Map<String, dynamic> row) =>
+    row['display_kind'] == TranscriptPluginCard.kind &&
+    answerMessageId(row) == null;
+
+/// Local feedback stays between its neighboring transcript rows when
 /// authoritative history replaces live rows. It never counts toward pagination.
 List<Map<String, dynamic>> retainLocalTranscriptMessages(
   List<Map<String, dynamic>> previous,
@@ -20,6 +28,13 @@ List<Map<String, dynamic>> retainLocalTranscriptMessages(
       (candidate) => identical(candidate, row),
     );
     if (retained >= 0) return retained;
+    final card = TranscriptPluginCard.fromRow(row);
+    if (card != null) {
+      return result.indexWhere(
+        (candidate) =>
+            TranscriptPluginCard.fromRow(candidate)?.identity == card.identity,
+      );
+    }
     return result.indexWhere((candidate) {
       if (isLocalReviewMessage(row)) {
         return isLocalReviewMessage(candidate)
@@ -35,6 +50,8 @@ List<Map<String, dynamic>> retainLocalTranscriptMessages(
   for (var i = 0; i < previous.length; i++) {
     final local = previous[i];
     if (!isLocalTranscriptMessage(local)) continue;
+    final liveCard = isLivePluginCard(local);
+    if (liveCard && locate(local) >= 0) continue;
     if (isLocalReviewMessage(local) &&
         result.any(
           (row) =>
@@ -58,7 +75,7 @@ List<Map<String, dynamic>> retainLocalTranscriptMessages(
         break;
       }
     }
-    result.insert(insertion ?? 0, local);
+    result.insert(insertion ?? (liveCard ? result.length : 0), local);
   }
   return result;
 }

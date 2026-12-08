@@ -25,16 +25,14 @@ void main() {
     tester,
   ) async {
     await launch(tester);
-    for (final voice in LiveVoiceMode.subscription.voices) {
+    for (final voice in liveSubscriptionVoices) {
       final owner = 'native-preview-$voice';
       var started = false;
       final subscription = device.events.listen((event) {
         if (event['id'] == owner && event['playing'] == true) started = true;
       });
       try {
-        final audio = await loadVoiceSample(
-          liveVoiceSampleAsset(LiveVoiceMode.subscription, voice)!,
-        );
+        final audio = await loadVoiceSample(liveVoiceSampleAsset(voice)!);
         await device.play(owner, audio).timeout(const Duration(seconds: 15));
         expect(started, isTrue, reason: voice);
       } finally {

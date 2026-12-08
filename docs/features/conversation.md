@@ -17,7 +17,7 @@ Feature ID: `conversation`.
 - Normal chats, canonical Bot Chats and group discussions share the conversation frame and reading layout. Passive Recents cards use the same frame and composer presentation.
 - Automated updates stored by Hermes as `user` + `internal_notification` appear as assistant messages, including formatted content, Copy and the assistant identity in Find. Their stored role stays unchanged; these updates are not editable human prompts or regeneratable answers.
 - `conversation.reading-mode` — Use a table’s full-screen icon to hide the composer and portrait context row without leaving the conversation. The same icon or Android Back restores it; drafts remain intact. Landscape puts title and scope in one header row.
-- `conversation.email-draft` — With Wing plugin 0.3.0 enabled in the selected Hermes profile and its email tools available, ask Hermes to draft an email. A returned `wing-email-draft` card shows To, optional Cc/Bcc, subject and full body. Tap the envelope-arrow icon (Open in email app) to choose a composer with those exact fields. Sending and final edits happen there. Older cards keep their original version after revisions. Missing drafts show Retry; ordinary email prose is not interpreted as a draft.
+- `conversation.email-draft` — Enable the Wing plugin and grant its conversation-card capability in the selected Hermes profile. Ask Hermes to draft an email. The native **Email draft** card appears after the turn and shows To, optional Cc/Bcc, subject and full body. Tap **Open in email app** to choose a composer with those exact fields. Sending and final edits happen there. Old cards keep their original version after revisions. A failed draft read offers Retry.
 - `conversation.search` — Find and open older content.
 - Async delegation completion flags keep model-facing wake text out of conversation bubbles and Find. Useful completion results remain in Activity and searchable; quoted examples stay readable.
 - `conversation.position` — Page and return without losing reading position. Leaving for another thread or app keeps the current reading location, including at Latest. After sending and leaving before the reply, return to the sent message and the beginning of the reply. Opening a popup or changing a chat's decoration keeps the current viewport without starting another history restoration.
@@ -274,16 +274,19 @@ successful acknowledgement in both themes at normal and enlarged text sizes.
 flutter test --no-pub test/email_draft_test.dart test/profile_conversation_ui_test.dart test/selection_viewport_test.dart
 ```
 
-The production Markdown/card path checks exact version references, complete long
-Unicode payloads, waiting reads/chooser feedback, failed reads and retry, missing
-email apps, profile replacement, departure, malformed references and completion
-of streaming fences. Phone layouts cover light/dark themes and enlarged text.
+The production transcript receives the native Hermes card once per draft version,
+keeps it through an older history read, and adopts the matching saved row when
+it arrives. Only a valid Wing directive can open a draft. The card checks exact
+version references, complete long Unicode payloads, waiting reads and chooser
+feedback, retry, missing email apps, profile replacement and departure. Historical
+Markdown card references still resolve their exact versions. Phone layouts cover
+light/dark themes and enlarged text.
 Subject and body selection use the shared viewport owner so hidden selection
 handles cannot escape the conversation's visible reading area.
-The chooser payload is a platform-channel fixture; third-party composer handling
-requires a device with an email app. The plugin must be installed/enabled per
-profile; its draft tool must produce the reference. No account or voice provider
-credentials are required for drafts. Plain chat continues to use ordinary links.
+The chooser payload is a platform-channel fixture. Third-party composer handling
+requires a device with an email app. Native cards require Wing plugin 0.4.0, the
+`conversation.cards` grant and stock Hermes's in-process gateway plugin execution
+in that profile. Email drafts work independently of the voice provider.
 
 Replies to voice-submitted Hermes work are folded under “Hermes task details”
 while the original chat reading is retained. Expand to inspect the native result

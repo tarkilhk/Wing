@@ -2,15 +2,11 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart';
 import 'package:wing/core/models/hermes_profile.dart';
-import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/live_voice_session.dart';
 
 class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
-  VoiceChatFixture({
-    this.mode = LiveVoiceMode.subscription,
-    this.profile = 'work',
-  });
+  VoiceChatFixture({this.profile = 'work'});
   final String profile;
   final calls = <String>[];
   final replies = <String, String>{};
@@ -29,8 +25,6 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
   @override
   String get title => 'Voice task';
   @override
-  final LiveVoiceMode mode;
-  @override
   String get context => 'Earlier chat history';
   @override
   Map<String, String> get completedReplies => replies;
@@ -42,9 +36,8 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
   Future<Map<String, dynamic>> negotiate(String offer) =>
       negotiation?.future ??
       Future.value({
-        'mode': mode.name,
-        'protocol': mode == LiveVoiceMode.api ? 'openai-live' : 'codex-live-v3',
-        'contractVersion': 2,
+        'protocol': 'codex-live-v3',
+        'contractVersion': 3,
         'handoff': 'client',
         'answer': 'answer',
       });

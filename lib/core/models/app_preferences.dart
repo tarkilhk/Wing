@@ -20,40 +20,18 @@ enum AppVoiceProcessing { local, hermes }
 
 enum WebLinkDestination { wing, externalBrowser }
 
-enum LiveVoiceMode {
-  subscription([
-    'arbor',
-    'breeze',
-    'cove',
-    'ember',
-    'juniper',
-    'maple',
-    'sol',
-    'spruce',
-    'vale',
-  ]),
-  api([
-    'marin',
-    'cedar',
-    'quartz',
-    'ripple',
-    'vesper',
-    'willow',
-    'stone',
-    'gleam',
-    'meridian',
-    'bossa',
-    'tempo',
-    'beacon',
-    'delta',
-    'cinder',
-  ]);
-
-  const LiveVoiceMode(this.voices);
-
-  /// Offered built-in voices; provider availability is checked at call startup.
-  final List<String> voices;
-}
+/// Built-in GPT-Live voices. The plugin confirms availability at startup.
+const liveSubscriptionVoices = [
+  'arbor',
+  'breeze',
+  'cove',
+  'ember',
+  'juniper',
+  'maple',
+  'sol',
+  'spruce',
+  'vale',
+];
 
 enum AppVoiceRate {
   slower('0.8', .8),
@@ -76,9 +54,7 @@ enum AppPreferenceField {
   completedNotifications('completion_notifications'),
   attentionNotifications('attention_notifications'),
   notificationPreviews('notification_message_previews'),
-  liveVoiceMode('voice.live_mode'),
   liveSubscriptionVoice('voice.live_subscription_voice'),
-  liveApiVoice('voice.live_api_voice'),
   voiceInput('voice.input'),
   voiceOutput('voice.output'),
   voiceLanguage('voice.android_language'),
@@ -99,9 +75,7 @@ class AppPreferencesSnapshot {
     required this.completedNotifications,
     required this.attentionNotifications,
     required this.notificationPreviews,
-    required this.liveVoiceMode,
     required this.liveSubscriptionVoice,
-    required this.liveApiVoice,
     required this.voiceInput,
     required this.voiceOutput,
     required this.voiceLanguage,
@@ -117,9 +91,7 @@ class AppPreferencesSnapshot {
   final bool completedNotifications;
   final bool attentionNotifications;
   final bool notificationPreviews;
-  final LiveVoiceMode liveVoiceMode;
   final String liveSubscriptionVoice;
-  final String liveApiVoice;
   final AppVoiceProcessing voiceInput;
   final AppVoiceProcessing voiceOutput;
   final String voiceLanguage;
@@ -136,9 +108,7 @@ class AppPreferencesSnapshot {
     completedNotifications: true,
     attentionNotifications: true,
     notificationPreviews: true,
-    liveVoiceMode: LiveVoiceMode.subscription,
     liveSubscriptionVoice: 'cove',
-    liveApiVoice: 'marin',
     voiceInput: AppVoiceProcessing.local,
     voiceOutput: AppVoiceProcessing.local,
     voiceLanguage: '',
@@ -157,9 +127,7 @@ class AppPreferencesSnapshot {
     AppPreferenceField.attentionNotifications.storageKey:
         attentionNotifications,
     AppPreferenceField.notificationPreviews.storageKey: notificationPreviews,
-    AppPreferenceField.liveVoiceMode.storageKey: liveVoiceMode.name,
     AppPreferenceField.liveSubscriptionVoice.storageKey: liveSubscriptionVoice,
-    AppPreferenceField.liveApiVoice.storageKey: liveApiVoice,
     AppPreferenceField.voiceInput.storageKey: voiceInput.name,
     AppPreferenceField.voiceOutput.storageKey: voiceOutput.name,
     AppPreferenceField.voiceLanguage.storageKey: voiceLanguage,
@@ -219,12 +187,8 @@ class AppPreferencesValues {
       _values[AppPreferenceField.attentionNotifications] as bool?;
   bool? get notificationPreviews =>
       _values[AppPreferenceField.notificationPreviews] as bool?;
-  LiveVoiceMode? get liveVoiceMode =>
-      _named(AppPreferenceField.liveVoiceMode, LiveVoiceMode.values);
   String? get liveSubscriptionVoice =>
       _values[AppPreferenceField.liveSubscriptionVoice] as String?;
-  String? get liveApiVoice =>
-      _values[AppPreferenceField.liveApiVoice] as String?;
   AppVoiceProcessing? get voiceInput =>
       _named(AppPreferenceField.voiceInput, AppVoiceProcessing.values);
   AppVoiceProcessing? get voiceOutput =>
@@ -276,14 +240,8 @@ class AppPreferencesSchema {
         AppPreferenceField.completedNotifications ||
         AppPreferenceField.attentionNotifications ||
         AppPreferenceField.notificationPreviews => value is bool,
-        AppPreferenceField.liveVoiceMode => LiveVoiceMode.values.any(
-          (choice) => choice.name == value,
-        ),
         AppPreferenceField.liveSubscriptionVoice =>
-          LiveVoiceMode.subscription.voices.contains(value),
-        AppPreferenceField.liveApiVoice => LiveVoiceMode.api.voices.contains(
-          value,
-        ),
+          liveSubscriptionVoices.contains(value),
         AppPreferenceField.voiceInput || AppPreferenceField.voiceOutput =>
           AppVoiceProcessing.values.any((choice) => choice.name == value),
         AppPreferenceField.voiceLanguage ||

@@ -7,7 +7,6 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/recent_conversation.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -50,8 +49,6 @@ class _UiConversation implements LiveVoiceConversation {
   final Future<Map<String, dynamic>> handshake;
   @override
   ProfileSessionKey get key => owner.key;
-  @override
-  LiveVoiceMode get mode => owner.mode;
   @override
   String get title => owner.title;
   @override
@@ -373,8 +370,7 @@ void main() {
                 return;
               }
               session.handshake.complete({
-                'contractVersion': 2,
-                'mode': 'subscription',
+                'contractVersion': 3,
                 'protocol': 'codex-live-v3',
                 'handoff': 'client',
                 'answer': 'SDP',
