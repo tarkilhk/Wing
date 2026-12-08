@@ -58,37 +58,41 @@ const cases = [
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   WidgetController.hitTestWarningShouldBeFatal = true;
-  var pluginInstalled = false;
+  setUpAll(() async {
+    expect(_nonce, startsWith('wing-qa-'));
+    expect(_profile, _nonce);
+    expect(_ref, matches(RegExp(r'^[0-9a-f]{40}$')));
+    final setup = await productionWorkspace(
+      'wing-a2ui-install-$_nonce',
+      profile: _profile,
+    );
+    final gateway = setup.current!.gateway;
+    bool ownsProfile() => setup.current?.scope.profileName == _nonce;
+    final installed = await gateway.installPlugin(
+      'https://github.com/tarkilhk/wing-hermes-plugin',
+      ref: _ref,
+      replaceExisting: false,
+      canDispatch: ownsProfile,
+      onDispatched: () {},
+    );
+    expect(installed['ok'], isTrue);
+    expect(installed['enabled'], isTrue);
+    final toggled = await gateway.putOwned(
+      'tools/toolsets/wing_answers',
+      {'enabled': true},
+      canDispatch: ownsProfile,
+      onDispatched: () {},
+    );
+    expect(toggled['enabled'], isTrue);
+    expect(toggled['name'], 'wing_answers');
+  });
   for (final sample in cases) {
     testJourney('Production A2UI ${sample.kind}', (tester) async {
-      expect(_nonce, startsWith('wing-qa-'));
-      expect(_profile, _nonce);
-      expect(_ref, matches(RegExp(r'^[0-9a-f]{40}$')));
       final owner = await productionWorkspace(
         'wing-a2ui-$_nonce',
         profile: _profile,
       );
       final gateway = owner.current!.gateway;
-      if (!pluginInstalled) {
-        final installed = await gateway.installPlugin(
-          'https://github.com/tarkilhk/wing-hermes-plugin',
-          ref: _ref,
-          replaceExisting: false,
-          canDispatch: () => owner.current?.scope.profileName == _nonce,
-          onDispatched: () {},
-        );
-        expect(installed['ok'], isTrue);
-        expect(installed['enabled'], isTrue);
-        final toggled = await gateway.putOwned(
-          'tools/toolsets/wing_answers',
-          {'enabled': true},
-          canDispatch: () => owner.current?.scope.profileName == _nonce,
-          onDispatched: () {},
-        );
-        expect(toggled['enabled'], isTrue);
-        expect(toggled['name'], 'wing_answers');
-        pluginInstalled = true;
-      }
       await showProductionWorkspace(tester, owner);
       await ownedProductionJourney(
         tester,
@@ -114,31 +118,35 @@ void main() {
                 chat.runtime.pendingQuestion != null,
             'Hermes returns a completed reply for ${sample.kind}',
           );
-          if (chat.runtime.pendingQuestion != null) {
+          final clarification = chat.runtime.pendingQuestion != null;
+          if (clarification) {
             debugPrint('WING_A2UI_EVAL ${sample.kind} clarification=true');
-            fail('Hermes opened a clarification request for ${sample.kind}.');
           }
           expect(chat.runtime.error, isNull);
           final history = await gateway.history(chat.key.sessionId);
-          final presentations = [
+          final callIds = {
             for (final row in history.rows)
               if (row['role'] == 'assistant' && row['tool_calls'] is List)
                 for (final call in row['tool_calls'] as List)
                   if (call is Map &&
                       call['function']?['name'] == 'wing_present_ui')
-                    call,
-          ];
+                    call['id'] as String,
+            // Hermes records the underlying tool on a deferred tool_call result.
+            for (final row in history.rows)
+              if (row['role'] == 'tool' &&
+                  row['tool_name'] == 'wing_present_ui')
+                row['tool_call_id'] as String,
+          };
           debugPrint(
-            'WING_A2UI_EVAL ${sample.kind} tool_calls=${presentations.length}',
+            'WING_A2UI_EVAL ${sample.kind} tool_calls=${callIds.length}',
           );
           expect(
-            presentations,
+            callIds,
             sample.form ? isNotEmpty : isEmpty,
             reason:
                 'Measure the model decision independently of whether a card could be delivered.',
           );
           if (sample.form) {
-            final callIds = presentations.map((call) => call['id']).toSet();
             for (final row in history.rows.where(
               (row) =>
                   row['role'] == 'tool' &&
@@ -167,6 +175,11 @@ void main() {
               }
             }
           }
+          expect(
+            clarification,
+            isFalse,
+            reason: 'Hermes opened a clarification request for ${sample.kind}.',
+          );
           if (sample.form) {
             await waitForProductionState(
               tester,
