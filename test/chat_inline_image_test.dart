@@ -11,6 +11,7 @@ import 'package:image/image.dart' as img;
 import 'package:wing/core/models/chat_output.dart';
 import 'package:wing/core/screens/chat_outputs_screen.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/services/remote_files_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_image_preview.dart';
@@ -170,7 +171,9 @@ void main() {
               chatTitle: 'Original chat',
               initialOutput: output,
               createSession: () => ChatOutputsSession(
-                loadHistory: (_) async => fail('Unexpected history read'),
+                history: ChatReadingSource(
+                  read: (_, _) async => fail('Unexpected history read'),
+                ),
                 readText: (_) async => fail('Unexpected text read'),
                 download: (path) {
                   viewerReads.add(path);

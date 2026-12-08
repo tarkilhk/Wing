@@ -82,7 +82,11 @@ class _FileReadController extends ProfileWorkspaceController {
         storedSessionId: key.sessionId,
         release: files.close,
       ),
-      loadHistory: (offset) => gateway.history(key.sessionId, offset: offset),
+      readHistory: (offset, beforeCursor) => gateway.history(
+        key.sessionId,
+        offset: offset,
+        beforeCursor: beforeCursor,
+      ),
       createSkillReader: gateway.skillReader,
     );
   }

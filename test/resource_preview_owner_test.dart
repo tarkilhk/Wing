@@ -62,7 +62,7 @@ void main() {
           storedSessionId: 'nested-session',
           release: () => releases++,
         ),
-        loadHistory: (offset) async => ProfileHistoryPage(
+        readHistory: (offset, _) async => ProfileHistoryPage(
           'nested-session',
           [],
           offset,
@@ -106,7 +106,7 @@ void main() {
           storedSessionId: 'nested-session',
           release: () {},
         ),
-        loadHistory: (offset) {
+        readHistory: (offset, _) {
           offsets.add(offset);
           return history.future;
         },

@@ -115,6 +115,8 @@ class _Fixture {
                     'offset': int.parse(query['offset'] ?? '0'),
                     'limit': int.parse(query['limit'] ?? '50'),
                     'returned': messages.length,
+                    'has_more': false,
+                    'next_cursor': null,
                     'order': 'latest',
                   },
                 };

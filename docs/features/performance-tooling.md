@@ -61,6 +61,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   what the user reached. Local failure events carry only the stage, outcome and
   an optional process-local open attempt number.
 
+  Find and Chat items emit `history.source.offset.*` and `history.source.cursor.*`
+  in the same opt-in capture. Each event measures one saved-page read through
+  immutable window admission and records whether it returned, failed or was
+  retired during the read. Event fields carry only timing and outcome.
+
 - **Device/external entry:** follow the user path on an authorized instance and capture its trigger/result. The host command does not establish that boundary. Report the attempted route and any missing driver or prerequisite.
 
 ## Gotchas

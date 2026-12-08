@@ -3,6 +3,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:wing/core/screens/chat_outputs_screen.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/services/remote_files_client.dart';
 import 'package:wing/core/services/owned_remote_files.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -116,8 +117,10 @@ void main() {
                       chatTitle: 'Original chat',
                       initialOutput: output,
                       createSession: () => ChatOutputsSession(
-                        loadHistory: (_) async =>
-                            throw StateError('Unexpected history read'),
+                        history: ChatReadingSource(
+                          read: (_, _) async =>
+                              throw StateError('Unexpected history read'),
+                        ),
                         readText: files.readText,
                         download: files.download,
                       ),

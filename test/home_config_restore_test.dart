@@ -118,6 +118,8 @@ ProfileWorkspaceController profileController(
             'offset': 0,
             'limit': int.parse(query['limit']!),
             'returned': 0,
+            'has_more': false,
+            'next_cursor': null,
             'order': 'latest',
           },
         },

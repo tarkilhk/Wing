@@ -81,6 +81,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   Find identity, cached-row projection and unchanged stored roles/action rights.
   `message_timestamp_test.dart` also covers notification layout in Bot Chats.
 
+  `flutter test --no-pub test/profile_saved_history_test.dart test/large_chat_outputs_test.dart`
+  checks that an older Find page follows the accepted cursor when a reply
+  arrives during the visit. A result opens its captured saved window. Switching
+  the chat or retiring its history prevents that result from opening a reader.
+
   The reading-position suite covers thread departure, covered conversations,
   app return and local prompts becoming saved history. The row-action suite
   opens a saved answer without an extra swipe, holds its read receipt, then

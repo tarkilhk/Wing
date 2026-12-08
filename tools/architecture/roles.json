@@ -131,6 +131,11 @@
       "feature": "outputs-and-viewers",
       "library": "lib/core/models/chat_output.dart"
     },
+    "lib/core/models/chat_output_extraction.dart": {
+      "role": "domain",
+      "feature": "outputs-and-viewers",
+      "library": "lib/core/models/chat_output_extraction.dart"
+    },
     "lib/core/models/chat_reading.dart": {
       "role": "domain",
       "feature": "conversation",
@@ -1325,6 +1330,11 @@
       "role": "application",
       "feature": "conversation",
       "library": "lib/core/services/chat_reading_session.dart"
+    },
+    "lib/core/services/chat_reading_source.dart": {
+      "role": "application",
+      "feature": "conversation",
+      "library": "lib/core/services/chat_reading_source.dart"
     },
     "lib/core/services/chat_runtime.dart": {
       "role": "application",

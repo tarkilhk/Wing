@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_output.dart';
+import 'package:wing/core/models/chat_output_extraction.dart';
 
 void main() {
   test('API request suffix in inline code is not a generated file', () {

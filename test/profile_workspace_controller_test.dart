@@ -476,6 +476,8 @@ class Host {
             'offset': 0,
             'order': 'latest',
             'returned': historyMessages?.length ?? 1,
+            'has_more': false,
+            'next_cursor': null,
           },
           'messages':
               historyMessages ??

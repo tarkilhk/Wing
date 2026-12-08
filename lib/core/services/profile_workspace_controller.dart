@@ -69,6 +69,7 @@ import '../models/review_notice.dart';
 import 'transcript_reading.dart';
 import '../models/chat_reading.dart';
 import 'chat_reading_session.dart';
+import 'chat_reading_source.dart';
 import '../models/session_control.dart';
 import '../models/profile_supervision.dart';
 import '../models/side_question_delivery.dart';
@@ -3485,16 +3486,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
   ChatReadingSession openReadingSession(ProfileChat chat) =>
       ChatReadingSession(_captureChatReading(chat, ChatReadingOrigin.find));
 
-  _WorkspaceChatReading _captureChatReading(
+  ChatReadingSource _captureChatReading(
     ProfileChat chat,
-    ChatReadingOrigin origin,
-  ) => _WorkspaceChatReading(
-    this,
-    _owned(chat),
-    chat,
-    ++_readingRequestGeneration,
-    origin,
-  );
+    ChatReadingOrigin origin, {
+    bool Function()? isVisitCurrent,
+  }) {
+    final visit = _WorkspaceChatReading(
+      this,
+      _owned(chat),
+      chat,
+      ++_readingRequestGeneration,
+      origin,
+    );
+    return ChatReadingSource(
+      read: visit.read,
+      isCurrent: () => visit.current && (isVisitCurrent?.call() ?? true),
+      changes: this,
+      reveal: visit.show,
+    );
+  }
 
   _ChatReadingWindow? _readingWindow(ProfileChat chat) {
     final window = _activeReadingWindow;
@@ -3545,11 +3555,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<ProfileHistoryPage> savedHistoryPage(
     ProfileChat chat, {
     int offset = 0,
+    String? beforeCursor,
   }) {
     _owned(chat);
     return chat.reading.savedPage(
       chat.reading.historySessionId ?? chat._key.sessionId,
       offset: offset,
+      beforeCursor: beforeCursor,
     );
   }
 
@@ -3589,17 +3601,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
       ),
       // Mounted chats retain their authoritative reading workflow, including
       // a live turn whose rows are not durable yet. Child visits stay passive.
-      loadHistory: chat == null
-          ? (offset) => resource.gateway.history(
+      readHistory: chat == null
+          ? (offset, cursor) => resource.gateway.history(
               key.sessionId,
               offset: offset,
+              beforeCursor: cursor,
               inlineImages: false,
             )
-          : (offset) => savedHistoryPage(chat, offset: offset),
+          : (offset, cursor) =>
+                savedHistoryPage(chat, offset: offset, beforeCursor: cursor),
+      createSkillReader: resource.gateway.skillReader,
       openItemsReading: chat == null
           ? null
-          : () => _captureChatReading(chat, ChatReadingOrigin.item),
-      createSkillReader: resource.gateway.skillReader,
+          : (isVisitCurrent) => _captureChatReading(
+              chat,
+              ChatReadingOrigin.item,
+              isVisitCurrent: isVisitCurrent,
+            ),
     );
   }
 
@@ -11478,8 +11496,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 }
 
-/// Captured read access for Find, Chat items and the adopted reader window.
-final class _WorkspaceChatReading implements ChatReadingSource {
+/// Captured read access, retained only by its Find route or adopted reader window.
+final class _WorkspaceChatReading {
   _WorkspaceChatReading(
     this.controller,
     this.resource,
@@ -11511,41 +11529,14 @@ final class _WorkspaceChatReading implements ChatReadingSource {
   bool get _sameHistory =>
       _ownsHistory && identical(controller.current?.chat, chat);
 
-  @override
   bool get current =>
       _sameHistory && controller._readingRequestGeneration == request;
 
-  @override
-  void addListener(VoidCallback listener) => controller.addListener(listener);
+  Future<ProfileHistoryPage> read(int offset, String? beforeCursor) => chat
+      .reading
+      .savedPage(sessionId, offset: offset, beforeCursor: beforeCursor);
 
-  @override
-  void removeListener(VoidCallback listener) =>
-      controller.removeListener(listener);
-
-  @override
-  Future<ProfileHistoryPage> load(int offset) async {
-    if (!current) {
-      throw StateError('The captured chat changed');
-    }
-    final page = await chat.reading.savedPage(sessionId, offset: offset);
-    if (!current) {
-      throw StateError('The captured chat changed');
-    }
-    if (page.sessionId != sessionId) {
-      throw const FormatException(
-        'The server returned a different chat history.',
-      );
-    }
-    return page;
-  }
-
-  @override
-  bool show(ProfileHistoryPage page, int rowId) {
-    if (!current ||
-        page.sessionId != sessionId ||
-        !page.rows.any((row) => row['id'] == rowId)) {
-      return false;
-    }
+  bool show(SavedHistoryWindow page, int rowId) {
     controller._activeReadingWindow = _ChatReadingWindow(this, page, rowId);
     controller._changed();
     return current;
@@ -11560,7 +11551,7 @@ final class _ChatReadingWindow {
         origin: source.origin,
       );
   final _WorkspaceChatReading source;
-  final ProfileHistoryPage page;
+  final SavedHistoryWindow page;
   final ChatReadingFocus focus;
 }
 

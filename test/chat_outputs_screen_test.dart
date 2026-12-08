@@ -1,7 +1,7 @@
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/screens/html_preview_screen.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
-import 'package:wing/core/services/chat_reading_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -61,50 +61,6 @@ class _MediaPreview extends MediaPreviewService {
   }) => play(file, title, mimeType);
 }
 
-class ItemTestReading implements ChatReadingSource {
-  const ItemTestReading({
-    required this.read,
-    this.reveal,
-    this.isCurrent,
-    this.changes,
-  });
-
-  final Future<ProfileHistoryPage> Function(int) read;
-  final bool Function(ProfileHistoryPage, int)? reveal;
-  final bool Function()? isCurrent;
-  final Listenable? changes;
-
-  @override
-  bool get current => isCurrent?.call() ?? true;
-  @override
-  void addListener(VoidCallback listener) => changes?.addListener(listener);
-  @override
-  void removeListener(VoidCallback listener) =>
-      changes?.removeListener(listener);
-  @override
-  Future<ProfileHistoryPage> load(int offset) => read(offset);
-  @override
-  bool show(ProfileHistoryPage page, int rowId) =>
-      reveal?.call(page, rowId) ?? false;
-}
-
-ChatOutputsSession itemTestSession({
-  required ItemTestReading history,
-  required Future<RemoteFileDownload> Function(String) download,
-  required Future<RemoteTextPreview> Function(String) readText,
-  Future<void> Function(RemoteFileDownload)? deliver,
-  AndroidFileDeliveryService fileDelivery = const AndroidFileDeliveryService(),
-  MediaPreviewService mediaPreview = const MediaPreviewService(),
-}) => ChatOutputsSession(
-  loadHistory: history.load,
-  source: history,
-  download: download,
-  readText: readText,
-  deliver: deliver,
-  fileDelivery: fileDelivery,
-  mediaPreview: mediaPreview,
-);
-
 Widget _screen({
   required Future<List<Map<String, dynamic>>> Function() loadHistory,
   required Future<RemoteFileDownload> Function(String path) download,
@@ -115,9 +71,9 @@ Widget _screen({
 }) => MaterialApp(
   home: ChatOutputsScreen(
     chatTitle: 'Only this chat',
-    createSession: () => itemTestSession(
-      history: ItemTestReading(
-        read: (offset) async => ProfileHistoryPage(
+    createSession: () => ChatOutputsSession(
+      history: ChatReadingSource(
+        read: (offset, _) async => ProfileHistoryPage(
           'chat',
           await loadHistory(),
           offset,
@@ -163,9 +119,9 @@ void main() {
         MaterialApp(
           home: ChatOutputsScreen(
             chatTitle: 'This chat',
-            createSession: () => itemTestSession(
-              history: ItemTestReading(
-                read: (offset) async => offset == 0
+            createSession: () => ChatOutputsSession(
+              history: ChatReadingSource(
+                read: (offset, _) async => offset == 0
                     ? ProfileHistoryPage(
                         'chat',
                         [
@@ -228,11 +184,11 @@ void main() {
         MaterialApp(
           home: ChatOutputsScreen(
             chatTitle: 'This chat',
-            createSession: () => itemTestSession(
-              history: ItemTestReading(
+            createSession: () => ChatOutputsSession(
+              history: ChatReadingSource(
                 isCurrent: () => current.value,
                 changes: current,
-                read: (offset) async {
+                read: (offset, _) async {
                   reads++;
                   if (offset != 0) return older.future;
                   return const ProfileHistoryPage(
@@ -359,9 +315,9 @@ void main() {
                       MaterialPageRoute<void>(
                         builder: (_) => ChatOutputsScreen(
                           chatTitle: 'Website launch',
-                          createSession: () => itemTestSession(
-                            history: ItemTestReading(
-                              read: (_) => history.future,
+                          createSession: () => ChatOutputsSession(
+                            history: ChatReadingSource(
+                              read: (_, _) => history.future,
                               reveal: (page, rowId) {
                                 expect(page.sessionId, 'launch');
                                 openedRow = rowId;
@@ -603,9 +559,9 @@ void main() {
                   url: null,
                   label: '2026-10-08-perth-return-hotel-flight-gate.md',
                 ),
-                createSession: () => itemTestSession(
-                  history: ItemTestReading(
-                    read: (offset) async => ProfileHistoryPage(
+                createSession: () => ChatOutputsSession(
+                  history: ChatReadingSource(
+                    read: (offset, _) async => ProfileHistoryPage(
                       'fixture',
                       const [],
                       offset,
@@ -808,9 +764,9 @@ void main() {
             url: null,
             label: 'report.txt',
           ),
-          createSession: () => itemTestSession(
-            history: ItemTestReading(
-              read: (_) async {
+          createSession: () => ChatOutputsSession(
+            history: ChatReadingSource(
+              read: (_, _) async {
                 historyLoads++;
                 throw StateError('history must not load');
               },
@@ -845,9 +801,9 @@ void main() {
             url: null,
             label: 'report.txt',
           ),
-          createSession: () => itemTestSession(
-            history: ItemTestReading(
-              read: (_) async => throw StateError('Unexpected history'),
+          createSession: () => ChatOutputsSession(
+            history: ChatReadingSource(
+              read: (_, _) async => throw StateError('Unexpected history'),
             ),
             readText: (path) async {
               attempts++;
@@ -885,9 +841,9 @@ void main() {
             url: null,
             label: 'report.md',
           ),
-          createSession: () => itemTestSession(
-            history: ItemTestReading(
-              read: (_) async => throw StateError('Unexpected history'),
+          createSession: () => ChatOutputsSession(
+            history: ChatReadingSource(
+              read: (_, _) async => throw StateError('Unexpected history'),
             ),
             readText: (_) async =>
                 throw const DashboardHttpException(403, 'files/read'),
@@ -999,9 +955,9 @@ void main() {
                       url: null,
                       label: 'report.txt',
                     ),
-                    createSession: () => itemTestSession(
-                      history: ItemTestReading(
-                        read: (_) async =>
+                    createSession: () => ChatOutputsSession(
+                      history: ChatReadingSource(
+                        read: (_, _) async =>
                             throw StateError('Unexpected history'),
                       ),
                       readText: (_) async => throw StateError('gone'),
@@ -1052,9 +1008,9 @@ void main() {
                       url: null,
                       label: 'report.txt',
                     ),
-                    createSession: () => itemTestSession(
-                      history: ItemTestReading(
-                        read: (_) async =>
+                    createSession: () => ChatOutputsSession(
+                      history: ChatReadingSource(
+                        read: (_, _) async =>
                             throw StateError('Unexpected history'),
                       ),
                       readText: (_) {
@@ -1981,9 +1937,9 @@ void main() {
           data: const MediaQueryData(textScaler: TextScaler.linear(2)),
           child: ChatOutputsScreen(
             chatTitle: 'Only this chat',
-            createSession: () => itemTestSession(
-              history: ItemTestReading(
-                read: (offset) async => ProfileHistoryPage(
+            createSession: () => ChatOutputsSession(
+              history: ChatReadingSource(
+                read: (offset, _) async => ProfileHistoryPage(
                   'chat',
                   [
                     {

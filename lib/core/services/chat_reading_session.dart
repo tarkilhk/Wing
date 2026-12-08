@@ -3,15 +3,7 @@ import 'package:flutter/foundation.dart';
 import '../models/answer_versions.dart';
 import '../models/chat_reading.dart';
 import '../models/transcript_notice.dart';
-import 'profile_gateway.dart';
-
-/// Captured saved-history access. It grants no live execution authority.
-/// The workspace adapter owns scope validation and nearby-page installation.
-abstract interface class ChatReadingSource implements Listenable {
-  bool get current;
-  Future<ProfileHistoryPage> load(int offset);
-  bool show(ProfileHistoryPage page, int rowId);
-}
+import 'chat_reading_source.dart';
 
 /// The sole writer of a Find route's loaded pages, search and retry state.
 /// Disposing it revokes publication and selection; it does not close its source.
@@ -23,8 +15,9 @@ final class ChatReadingSession extends ChangeNotifier {
   final ChatReadingSource _source;
   final _history = <_ReadingRow>[];
   String _query = '';
-  int? _nextOffset = 0;
-  int? _retryOffset;
+  ChatReadingContinuation? _next;
+  ChatReadingContinuation? _retryAfter;
+  bool _hasPage = false;
   bool _loading = false;
   String? _error;
   bool _disposed = false;
@@ -38,7 +31,7 @@ final class ChatReadingSession extends ChangeNotifier {
       query: _query.trim(),
       hasLoadedMessages: _history.isNotEmpty,
       loading: _loading,
-      hasMore: _nextOffset != null,
+      hasMore: !_hasPage || _next != null,
       error: _error,
       retired: !_current,
     );
@@ -61,16 +54,16 @@ final class ChatReadingSession extends ChangeNotifier {
     _emit();
   }
 
-  Future<void> start() => _load(0);
+  Future<void> start() => _load(null);
 
   Future<void> loadOlder() async {
-    final offset = _nextOffset;
-    if (offset != null && _error == null) {
-      await _load(offset);
+    final after = _next;
+    if (after != null && _error == null) {
+      await _load(after);
     }
   }
 
-  Future<void> retry() => _load(_retryOffset ?? 0);
+  Future<void> retry() => _load(_retryAfter);
 
   bool select(ChatReadingMatch match) {
     if (!_current || !match.canSelect) {
@@ -79,10 +72,8 @@ final class ChatReadingSession extends ChangeNotifier {
     final entry = _matches
         .where((entry) => identical(entry.match, match))
         .firstOrNull;
-    if (entry == null || entry.id is! int) {
-      return false;
-    }
-    return _source.show(entry.page, entry.id as int);
+    final position = entry?.position;
+    return position != null && _source.show(position);
   }
 
   bool _owns(int generation) => !_disposed && generation == _generation;
@@ -96,7 +87,7 @@ final class ChatReadingSession extends ChangeNotifier {
     _emit();
   }
 
-  Future<void> _load(int offset) async {
+  Future<void> _load(ChatReadingContinuation? after) async {
     if (_disposed || _loading) {
       return;
     }
@@ -108,13 +99,13 @@ final class ChatReadingSession extends ChangeNotifier {
     final generation = ++_generation;
     _loading = true;
     _error = null;
-    _retryOffset = null;
+    _retryAfter = null;
     _emit();
     try {
       if (!_owns(generation) || !_current) {
         return;
       }
-      final supplied = await _source.load(offset);
+      final page = await _source.load(after);
       if (!_owns(generation)) {
         return;
       }
@@ -122,32 +113,19 @@ final class ChatReadingSession extends ChangeNotifier {
         _error = 'This chat changed. Close Find and open it again.';
         return;
       }
-      // Capture the supplied values once. The transport/fixture must not be able
-      // to mutate an issued match or the page later installed into the reader.
-      final page = ProfileHistoryPage(
-        supplied.sessionId,
-        List.unmodifiable(supplied.rows.map(_freezeRow)),
-        supplied.offset,
-        supplied.limit,
-        isComplete: supplied.isComplete,
-      );
-      if (offset == 0) {
+      if (after == null) {
         _history.clear();
       }
       final ids = _history.map((entry) => entry.id).toSet();
-      final rows = [
+      _history.insertAll(0, [
         for (final row in page.rows)
           if (ids.add(row['id'])) _ReadingRow(page, row),
-      ];
-      if (offset == 0) {
-        _history.addAll(rows);
-      } else {
-        _history.insertAll(0, rows);
-      }
-      _nextOffset = page.nextOffset;
+      ]);
+      _next = page.next;
+      _hasPage = true;
     } catch (_) {
       if (_owns(generation)) {
-        _retryOffset = offset;
+        _retryAfter = after;
         _error = !_current
             ? 'This chat changed. Close Find and open it again.'
             : _history.isEmpty
@@ -193,7 +171,10 @@ final class ChatReadingSession extends ChangeNotifier {
 }
 
 final class _ReadingRow {
-  _ReadingRow(this.page, Map<String, dynamic> row)
+  _ReadingRow(ChatReadingPage page, Map<String, dynamic> row)
+    : this._(row, row['id'] is int ? page.positionFor(row['id'] as int) : null);
+
+  _ReadingRow._(Map<String, dynamic> row, this.position)
     : id = row['id'],
       match = ChatReadingMatch(
         text: _searchText(row),
@@ -202,10 +183,10 @@ final class _ReadingRow {
             : transcriptNoticeKind(row) != null
             ? 'system'
             : answerMessageDisplayRole(row) ?? 'message',
-        canSelect: row['id'] is int,
+        canSelect: position != null,
       );
 
-  final ProfileHistoryPage page;
+  final ChatReadingPosition? position;
   final Object? id;
   final ChatReadingMatch match;
 }
@@ -224,16 +205,3 @@ String _searchText(Map<String, dynamic> row) {
   final content = row['content'] ?? row['text'] ?? row['message'];
   return content is String ? content : content?.toString() ?? '';
 }
-
-Map<String, dynamic> _freezeRow(Map<String, dynamic> row) =>
-    Map<String, dynamic>.unmodifiable({
-      for (final entry in row.entries) entry.key: _freezeValue(entry.value),
-    });
-
-Object? _freezeValue(Object? value) => switch (value) {
-  Map value => Map.unmodifiable({
-    for (final entry in value.entries) entry.key: _freezeValue(entry.value),
-  }),
-  List value => List.unmodifiable(value.map(_freezeValue)),
-  _ => value,
-};

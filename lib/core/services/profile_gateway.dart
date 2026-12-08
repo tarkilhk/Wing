@@ -89,12 +89,14 @@ class ProfileHistoryPage {
   final int offset;
   final int limit;
   final bool isComplete;
+  final String? nextCursor;
   const ProfileHistoryPage(
     this.sessionId,
     this.rows,
     this.offset,
     this.limit, {
     this.isComplete = false,
+    this.nextCursor,
   });
   int? get nextOffset =>
       !isComplete && rows.length == limit ? offset + rows.length : null;
@@ -1606,18 +1608,25 @@ class ProfileGateway {
   Future<ProfileHistoryPage> history(
     String id, {
     int offset = 0,
+    String? beforeCursor,
     int limit = historyPageSize,
     bool inlineImages = true,
     String? runtimeId,
   }) async {
-    if (id.isEmpty || offset < 0 || limit < 1 || limit > 500) {
+    if (id.isEmpty ||
+        offset < 0 ||
+        beforeCursor == '' ||
+        (beforeCursor != null && offset != 0) ||
+        limit < 1 ||
+        limit > 500) {
       throw ArgumentError('Invalid history page');
     }
     final Map<String, dynamic> result;
     try {
       result = await read('sessions/${Uri.encodeComponent(id)}/messages', {
         'limit': '$limit',
-        'offset': '$offset',
+        if (beforeCursor == null) 'offset': '$offset',
+        'before_cursor': ?beforeCursor,
         'order': 'latest',
         'include_compacted': 'true',
         'inline_images': '$inlineImages',
@@ -1625,6 +1634,7 @@ class ProfileGateway {
     } on DashboardHttpException catch (error) {
       if (error.statusCode != 404 ||
           offset != 0 ||
+          beforeCursor != null ||
           runtimeId == null ||
           runtimeId.isEmpty) {
         rethrow;
@@ -1649,11 +1659,28 @@ class ProfileGateway {
         pagination['offset'] != offset ||
         pagination['order'] != 'latest' ||
         pagination['returned'] != rows.length ||
+        pagination['has_more'] is! bool ||
+        (result.containsKey('profile') &&
+            result['profile'] != scope.profileName) ||
         rows.length > limit ||
         rows.any((row) => row['id'] is! int)) {
       throw const FormatException('Invalid history page');
     }
-    return ProfileHistoryPage(resolved, rows, offset, limit);
+    final cursor = pagination['next_cursor'];
+    final more = pagination['has_more'] as bool;
+    if ((more &&
+            (cursor is! String || cursor.isEmpty || cursor == beforeCursor)) ||
+        (!more && cursor != null)) {
+      throw const FormatException('History did not advance');
+    }
+    return ProfileHistoryPage(
+      resolved,
+      rows,
+      offset,
+      limit,
+      isComplete: !more,
+      nextCursor: cursor as String?,
+    );
   }
 
   /// Exact, read-only ownership observation. Search is a discovery surface:

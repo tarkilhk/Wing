@@ -108,7 +108,12 @@ class CommandHost extends Host {
         return {
           ...result,
           'messages': <Map<String, dynamic>>[],
-          'pagination': {...result['pagination'] as Map, 'returned': 0},
+          'pagination': {
+            ...result['pagination'] as Map,
+            'returned': 0,
+            'has_more': false,
+            'next_cursor': null,
+          },
         };
       },
       serverResponse: (id, result) async {

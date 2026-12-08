@@ -7,6 +7,7 @@ import '../models/transcript_reader.dart';
 import '../models/gateway_activity.dart';
 import '../models/answer_versions.dart';
 import '../models/hermes_profile.dart';
+import '../models/chat_reading.dart';
 import '../models/local_transcript_message.dart';
 import '../models/reading_snapshot_message.dart';
 import '../models/transcript_notice.dart';
@@ -711,14 +712,17 @@ final class TranscriptReading implements TranscriptReader {
 
   /// Adopts a saved page through the same paging and presentation policy used
   /// by a latest read. Local feedback remains in the resolved history segment.
-  void installSavedPage(ProfileHistoryPage page) =>
-      _installSavedPage(page, replace: false);
+  void installSavedPage(ProfileHistoryPage page) => _installSavedRows(
+    page.sessionId,
+    page.rows,
+    hasMore: page.nextOffset != null,
+  );
 
   /// Replace the complete supplied window; a matching first row cannot retain
   /// an obsolete prefix. Local notices and admission/refusal projection still
   /// pass through the same saved-history policy as ordinary chat reads.
-  void replaceSavedWindow(ProfileHistoryPage page) =>
-      _installSavedPage(page, replace: true);
+  void replaceSavedWindow(SavedHistoryWindow window) =>
+      _installSavedRows(window.sessionId, window.rows, replace: true);
 
   /// Whether a replacement keeps the current reading location. Compare saved
   /// identity or the existing presentation token, never prose or numeric order.
@@ -734,20 +738,24 @@ final class TranscriptReading implements TranscriptReader {
     );
   }
 
-  void _installSavedPage(ProfileHistoryPage page, {required bool replace}) {
+  void _installSavedRows(
+    String sessionId,
+    List<Map<String, dynamic>> rows, {
+    bool hasMore = false,
+    bool replace = false,
+  }) {
     if (_closed) return;
-    final anchor =
-        replace || page.rows.isEmpty || _historySessionId != page.sessionId
+    final anchor = replace || rows.isEmpty || _historySessionId != sessionId
         ? -1
-        : _messages.indexWhere((row) => row['id'] == page.rows.first['id']);
+        : _messages.indexWhere((row) => row['id'] == rows.first['id']);
     final prefix = anchor > 0
         ? _messages.take(anchor)
         : const <Map<String, dynamic>>[];
     final refreshed = [
       ...prefix.where((row) => !isLocalTranscriptMessage(row)),
-      ...page.rows.map(_freezeRow),
+      ...rows.map(_freezeRow),
     ];
-    _retainMessagePresentations(refreshed, page.sessionId);
+    _retainMessagePresentations(refreshed, sessionId);
     final committedIds = refreshed.map((row) => row['id']).toSet();
     final journal = _messages.where((row) {
       final turn = row['_reply_turn'];
@@ -762,7 +770,7 @@ final class TranscriptReading implements TranscriptReader {
     }).toList();
     final projected = [...refreshed, ...journal];
     _messages = List.unmodifiable(
-      _historySessionId == page.sessionId
+      _historySessionId == sessionId
           ? retainLocalTranscriptMessages(_messages, projected)
           : projected,
     );
@@ -771,8 +779,8 @@ final class TranscriptReading implements TranscriptReader {
         !_pendingReplyAdmissions!.contains(_replyAdmission)) {
       updateStreaming('');
     }
-    _historySessionId = page.sessionId;
-    _nextHistoryOffset = page.nextOffset == null ? null : refreshed.length;
+    _historySessionId = sessionId;
+    _nextHistoryOffset = hasMore ? refreshed.length : null;
   }
 
   /// Issues fixed-field passive rows without recopying owned content. Large
@@ -1062,12 +1070,14 @@ final class TranscriptReading implements TranscriptReader {
   /// install rows or revive execution from a saved transcript.
   Future<ProfileHistoryPage> savedPage(
     String sessionId, {
-    int offset = 0,
+    required int offset,
+    required String? beforeCursor,
   }) async {
     if (_closed) throw StateError('This chat reading owner is closed.');
     final page = await _transport.history(
       sessionId,
       offset: offset,
+      beforeCursor: beforeCursor,
       limit: 500,
     );
     if (_closed) throw StateError('This chat reading owner is closed.');
@@ -1082,6 +1092,7 @@ final class TranscriptReading implements TranscriptReader {
       page.offset,
       page.limit,
       isComplete: page.isComplete,
+      nextCursor: page.nextCursor,
     );
   }
 
@@ -1297,45 +1308,11 @@ final class TranscriptReading implements TranscriptReader {
       if (seconds != null) source = {...source, 'duration_s': seconds};
     }
     if (source['role'] == 'tool') _retainToolDuration(source);
-    final row = Map<String, dynamic>.unmodifiable({
-      for (final entry in source.entries) entry.key: _freezeValue(entry.value),
-    });
+    final row = SavedHistoryWindow.freezeRow(source);
     _ownedRows[row] = true;
     final token = _messagePresentations[source];
     if (token != null) _messagePresentations[row] = token;
     return row;
-  }
-
-  Object? _freezeValue(Object? value) {
-    if (value is Map) {
-      return Map<Object?, Object?>.unmodifiable({
-        for (final entry in value.entries) entry.key: _freezeValue(entry.value),
-      });
-    }
-    if (value is List<UserMessageAttachment>) {
-      return List<UserMessageAttachment>.unmodifiable([
-        for (final attachment in value)
-          UserMessageAttachment(
-            name: attachment.name,
-            target: attachment.target,
-            isImage: attachment.isImage,
-          ),
-      ]);
-    }
-    if (value is List) {
-      return List<Object?>.unmodifiable(value.map(_freezeValue));
-    }
-    if (value is UserMessageAttachment) {
-      return UserMessageAttachment(
-        name: value.name,
-        target: value.target,
-        isImage: value.isImage,
-      );
-    }
-    if (value == null || value is String || value is num || value is bool) {
-      return value;
-    }
-    throw const FormatException('Unsupported transcript value.');
   }
 }
 

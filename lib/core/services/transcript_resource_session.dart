@@ -2,7 +2,7 @@ import 'dart:typed_data';
 
 import '../models/skill_reader.dart';
 import 'chat_outputs_session.dart';
-import 'chat_reading_session.dart';
+import 'chat_reading_source.dart';
 import 'owned_remote_files.dart';
 import 'profile_gateway.dart';
 import 'skill_reader_session.dart';
@@ -12,15 +12,15 @@ import 'skill_reader_session.dart';
 final class TranscriptResourceSession {
   TranscriptResourceSession({
     required this.files,
-    required this._loadHistory,
+    required this._readHistory,
     required this._createSkillReader,
     this._openItemsReading,
   });
 
   final OwnedRemoteFiles files;
-  final Future<ProfileHistoryPage> Function(int) _loadHistory;
+  final Future<ProfileHistoryPage> Function(int, String?) _readHistory;
   final SkillReaderSession Function(SkillReaderTarget) _createSkillReader;
-  final ChatReadingSource Function()? _openItemsReading;
+  final ChatReadingSource Function(bool Function())? _openItemsReading;
   bool _closed = false;
 
   void _requireActive() {
@@ -30,28 +30,19 @@ final class TranscriptResourceSession {
   Future<Uint8List> loadImage(String path) async =>
       (await files.download(path)).bytes;
 
-  Future<ProfileHistoryPage> _history(
-    int offset,
-    Future<ProfileHistoryPage> Function(int) load,
-  ) async {
-    _requireActive();
-    final page = await load(offset);
-    _requireActive();
-    return page;
-  }
-
-  ChatOutputsSession createOutputsSession() => _outputs();
+  ChatOutputsSession createOutputsSession() => _outputs(null);
 
   ChatOutputsSession createChatItemsSession() {
     _requireActive();
-    return _outputs(_openItemsReading?.call());
+    return _outputs(_openItemsReading?.call(() => !_closed));
   }
 
-  ChatOutputsSession _outputs([ChatReadingSource? reader]) {
+  ChatOutputsSession _outputs(ChatReadingSource? reading) {
     _requireActive();
     return ChatOutputsSession(
-      loadHistory: (offset) => _history(offset, reader?.load ?? _loadHistory),
-      source: reader,
+      history:
+          reading ??
+          ChatReadingSource(read: _readHistory, isCurrent: () => !_closed),
       download: files.download,
       readText: files.readText,
     );

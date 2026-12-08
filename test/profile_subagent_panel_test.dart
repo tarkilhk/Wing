@@ -101,6 +101,8 @@ class _SubagentFixture extends ProfileActionsFixture {
               'offset': int.parse(query['offset']!),
               'limit': int.parse(query['limit']!),
               'returned': messages?.length ?? 1,
+              'has_more': false,
+              'next_cursor': null,
               'order': 'latest',
             },
           };
@@ -411,7 +413,11 @@ void main() {
         storedSessionId: key.sessionId,
         release: client.close,
       ),
-      loadHistory: (offset) => gateway.history(key.sessionId, offset: offset),
+      readHistory: (offset, beforeCursor) => gateway.history(
+        key.sessionId,
+        offset: offset,
+        beforeCursor: beforeCursor,
+      ),
       createSkillReader: gateway.skillReader,
     );
   }

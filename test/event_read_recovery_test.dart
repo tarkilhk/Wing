@@ -1,4 +1,5 @@
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'package:wing/core/services/usage_analytics.dart';
 import 'package:wing/core/services/usage_analytics_session.dart';
 import 'package:wing/core/models/provider_inventory.dart';
@@ -205,22 +206,24 @@ void main() {
           home: ChatOutputsScreen(
             chatTitle: 'Chat',
             createSession: () => ChatOutputsSession(
-              loadHistory: (offset) async {
-                offsets.add(offset);
-                if (offset == 1 && fail) throw TimeoutException('offline');
-                return ProfileHistoryPage(
-                  'chat',
-                  [
-                    {
-                      'role': 'assistant',
-                      'content': '[file$offset](/tmp/file$offset.txt)',
-                    },
-                  ],
-                  offset,
-                  1,
-                  isComplete: offset == 1,
-                );
-              },
+              history: ChatReadingSource(
+                read: (offset, _) async {
+                  offsets.add(offset);
+                  if (offset == 1 && fail) throw TimeoutException('offline');
+                  return ProfileHistoryPage(
+                    'chat',
+                    [
+                      {
+                        'role': 'assistant',
+                        'content': '[file$offset](/tmp/file$offset.txt)',
+                      },
+                    ],
+                    offset,
+                    1,
+                    isComplete: offset == 1,
+                  );
+                },
+              ),
               download: (_) => throw StateError('Unexpected download'),
               readText: (_) => throw StateError('Unexpected preview'),
               deliver: (_) => throw StateError('Unexpected share'),
@@ -299,10 +302,12 @@ void main() {
         home: ChatOutputsScreen(
           chatTitle: 'Chat',
           createSession: () => ChatOutputsSession(
-            loadHistory: (_) async {
-              calls++;
-              throw DashboardHttpException(401, 'Unauthorized');
-            },
+            history: ChatReadingSource(
+              read: (_, _) async {
+                calls++;
+                throw DashboardHttpException(401, 'Unauthorized');
+              },
+            ),
             download: (_) => throw StateError('Unexpected download'),
             readText: (_) => throw StateError('Unexpected preview'),
           ),

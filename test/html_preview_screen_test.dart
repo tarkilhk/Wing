@@ -1,4 +1,5 @@
 import 'package:wing/core/services/chat_outputs_session.dart';
+import 'package:wing/core/services/chat_reading_source.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -86,7 +87,9 @@ void main() {
                       label: 'index.html',
                     ),
                     createSession: () => ChatOutputsSession(
-                      loadHistory: (_) => throw StateError('Unneeded history'),
+                      history: ChatReadingSource(
+                        read: (_, _) => throw StateError('Unneeded history'),
+                      ),
                       readText: (_) => throw StateError(
                         'HTML must bypass the text-preview limit',
                       ),

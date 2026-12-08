@@ -46,6 +46,8 @@ void main() {
                   'limit': 50,
                   'order': 'latest',
                   'returned': 1,
+                  'has_more': false,
+                  'next_cursor': null,
                 },
               }),
             );
