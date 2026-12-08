@@ -7099,6 +7099,24 @@
       "source": "docs/features/multi-surface-journeys.md; integration_test/task_wrapping_prod_test.dart",
       "status": "supported",
       "selector": "main"
+    },
+    {
+      "id": "device-or-live-test-integration_test/interactive_answer_android_test.dart",
+      "kind": "device-or-live-test",
+      "path": "integration_test/interactive_answer_android_test.dart",
+      "purpose": "Verify native interactive answers",
+      "source": "docs/features/conversation.md",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
+      "id": "device-or-live-test-integration_test/interactive_answers_prod_test.dart",
+      "kind": "device-or-live-test",
+      "path": "integration_test/interactive_answers_prod_test.dart",
+      "purpose": "Evaluate real Hermes form decisions and action delivery in an owned QA profile",
+      "source": "docs/features/conversation.md",
+      "status": "supported",
+      "selector": "main"
     }
   ],
   "files": [
@@ -16731,6 +16749,31 @@
       "path": "integration_test/task_wrapping_prod_test.dart",
       "area": "integration_test",
       "provenance": "task-authored"
+    },
+    {
+      "path": "lib/core/models/interactive_answer.dart",
+      "area": "lib",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "lib/core/widgets/interactive_answer_card.dart",
+      "area": "lib",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "integration_test/interactive_answer_android_test.dart",
+      "area": "integration_test",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "integration_test/interactive_answers_prod_test.dart",
+      "area": "integration_test",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "test/interactive_answer_test.dart",
+      "area": "test",
+      "provenance": "task-authored"
     }
   ],
   "direct_dependencies": {
@@ -17248,7 +17291,10 @@
         "tools/performance/streaming_replay.dart",
         "tools/performance/workspace_navigation_soak.dart",
         "tools/performance/workspace_streaming_replay.dart",
-        "tools/website/capture_app_test.dart"
+        "tools/website/capture_app_test.dart",
+        "lib/core/widgets/interactive_answer_card.dart",
+        "integration_test/interactive_answer_android_test.dart",
+        "test/interactive_answer_test.dart"
       ],
       "status": "retain",
       "dynamic_evidence": "Current authored header import/export directive consumers; SDK/build registration where applicable"
@@ -17859,7 +17905,9 @@
         "integration_test/slash_completion_native_test.dart",
         "integration_test/voice_native_test.dart",
         "integration_test/voice_permission_native_test.dart",
-        "test_driver/roadmap_emulator_driver.dart"
+        "test_driver/roadmap_emulator_driver.dart",
+        "integration_test/interactive_answer_android_test.dart",
+        "integration_test/interactive_answers_prod_test.dart"
       ],
       "status": "retain",
       "dynamic_evidence": "Current authored header import/export directive consumers; SDK/build registration where applicable"
@@ -18369,7 +18417,10 @@
         "test/workspace_snapshot_limits_test.dart",
         "test/workspace_snapshot_work_budget_test.dart",
         "test/workspace_streaming_replay_test.dart",
-        "tools/website/capture_app_test.dart"
+        "tools/website/capture_app_test.dart",
+        "integration_test/interactive_answer_android_test.dart",
+        "integration_test/interactive_answers_prod_test.dart",
+        "test/interactive_answer_test.dart"
       ],
       "status": "retain",
       "dynamic_evidence": "Current authored header import/export directive consumers; SDK/build registration where applicable"
@@ -18478,6 +18529,22 @@
       ],
       "status": "retain",
       "dynamic_evidence": "Native WebRTC microphone/playback, peer connection and GPT-Live data channel; generated Flutter plugin registration"
+    },
+    "a2ui_core": {
+      "kind": "dependencies",
+      "import_consumers": [
+        "lib/core/widgets/interactive_answer_card.dart"
+      ],
+      "status": "retain",
+      "dynamic_evidence": "Wing private chat A2UI v1.0 document processing and native form rendering"
+    },
+    "a2ui_flutter": {
+      "kind": "dependencies",
+      "import_consumers": [
+        "lib/core/widgets/interactive_answer_card.dart"
+      ],
+      "status": "retain",
+      "dynamic_evidence": "Wing private chat A2UI v1.0 document processing and native form rendering"
     }
   }
 }

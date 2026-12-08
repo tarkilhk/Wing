@@ -1,4 +1,5 @@
 import '../models/email_draft.dart';
+import '../models/interactive_answer.dart';
 import '../models/chat_account_usage.dart';
 import 'chat_account_usage_session.dart';
 import '../models/model_catalog_details.dart';
@@ -3562,6 +3563,89 @@ class ProfileWorkspaceController extends ChangeNotifier {
       offset: offset,
       beforeCursor: beforeCursor,
     );
+  }
+
+  String _interactiveAnswerPath(ProfileChat chat, String id) {
+    if (interactiveAnswerId({'id': id}, id) == null) {
+      throw const FormatException('Invalid interactive answer reference');
+    }
+    return 'plugins/wing/answers/v1/${Uri.encodeComponent(chat.key.sessionId)}/$id';
+  }
+
+  Future<InteractiveAnswer> readInteractiveAnswer(
+    ProfileChat chat,
+    String id,
+  ) async {
+    final resource = _owned(chat);
+    final result = await resource.gateway.read(
+      _interactiveAnswerPath(chat, id),
+    );
+    return InteractiveAnswer.fromJson(id, result);
+  }
+
+  Future<void> sendInteractiveAnswer(
+    ProfileChat chat,
+    String id,
+    Map<String, dynamic> event,
+  ) async {
+    final resource = _commandOwner(chat);
+    final runtime = chat.runtime.runtimeId;
+    final key = chat.key;
+    final path = _interactiveAnswerPath(chat, id);
+    final gateway = resource.gateway;
+    bool current() =>
+        !_closed &&
+        _current?.chat == chat &&
+        !chat.readingInboxResult &&
+        chat.key == key &&
+        chat.runtime.runtimeId == runtime &&
+        gateway.canonical.session(runtime) != null;
+    void requireCurrent() {
+      if (!current()) {
+        throw StateError('Reopen this chat to send your choices.');
+      }
+      _commandOwner(chat);
+    }
+
+    requireCurrent();
+    final recorded = await gateway.postOwned(
+      '$path/action',
+      event,
+      canDispatch: current,
+      onDispatched: () {},
+    );
+    final text = recorded['text'];
+    if (recorded['submission_id'] != id ||
+        text is! String ||
+        text.isEmpty ||
+        recorded['event']?['action']?['surfaceId'] != id) {
+      throw const FormatException('Unexpected interactive answer receipt');
+    }
+    if (recorded['admission_id'] is String) return;
+    requireCurrent();
+    final sequence = gateway.canonical.session(runtime)!.sequence;
+    // Identical persisted choices keep one canonical submission through lost receipts.
+    final receipt = await gateway.submitPrompt(
+      sessionId: runtime,
+      submissionId: id,
+      text: text,
+    );
+    await gateway.postOwned(
+      '$path/receipt',
+      {'admission_id': receipt.id},
+      canDispatch: current,
+      onDispatched: () {},
+    );
+    if (!_closed && chat.key == key && chat.runtime.runtimeId == runtime) {
+      gateway.canonical.admission(
+        receipt,
+        inputId: id,
+        text: text,
+        observedSequence: sequence,
+      );
+      _observeCanonicalPending(chat);
+      _changed();
+    }
   }
 
   Future<EmailDraft> readEmailDraft(

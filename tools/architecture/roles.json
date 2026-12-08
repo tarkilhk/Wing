@@ -2800,6 +2800,16 @@
       "role": "view",
       "feature": "app-shell",
       "library": "lib/main.dart"
+    },
+    "lib/core/models/interactive_answer.dart": {
+      "role": "domain",
+      "feature": "conversation",
+      "library": "lib/core/models/interactive_answer.dart"
+    },
+    "lib/core/widgets/interactive_answer_card.dart": {
+      "role": "presentation",
+      "feature": "conversation",
+      "library": "lib/core/widgets/interactive_answer_card.dart"
     }
   }
 }

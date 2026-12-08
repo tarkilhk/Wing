@@ -1,11 +1,17 @@
 import 'answer_versions.dart';
 import 'email_draft.dart';
+import 'interactive_answer.dart';
 import 'user_message_delivery.dart';
 
 /// A committed stock plugin card carries the same identity live and in history.
-/// The only actionable directive Wing understands is its own exact draft version.
+/// Only recognized Wing directives can create a native interactive control.
 final class TranscriptPluginCard {
-  const TranscriptPluginCard._(this.identity, this.text, this.emailDraft);
+  const TranscriptPluginCard._(
+    this.identity,
+    this.text,
+    this.emailDraft,
+    this.answerId,
+  );
 
   static const kind = 'plugin_card';
   static const _emailDirective = 'wing-email-draft';
@@ -17,6 +23,7 @@ final class TranscriptPluginCard {
   final (String, String) identity;
   final String text;
   final EmailDraftReference? emailDraft;
+  final String? answerId;
 
   static String? displayText(Object? value) =>
       value is String &&
@@ -59,7 +66,14 @@ final class TranscriptPluginCard {
         draft = candidate;
       }
     }
-    return TranscriptPluginCard._((plugin, id), text, draft);
+    final directive = descriptor['directive'];
+    final answer =
+        plugin == 'wing' &&
+            directive is Map &&
+            directive['name'] == 'wing-interactive-answer'
+        ? interactiveAnswerId(directive['attrs'], id)
+        : null;
+    return TranscriptPluginCard._((plugin, id), text, draft, answer);
   }
 
   Map<String, dynamic> get displayMetadata => {
@@ -67,6 +81,11 @@ final class TranscriptPluginCard {
     'plugin_card': {
       'plugin_id': identity.$1,
       'card_id': identity.$2,
+      if (answerId case final id?)
+        'directive': {
+          'name': 'wing-interactive-answer',
+          'attrs': {'id': id},
+        },
       if (emailDraft case final draft?)
         'directive': {
           'name': _emailDirective,

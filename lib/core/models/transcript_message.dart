@@ -36,6 +36,7 @@ final class TranscriptMessage {
     this.copyText = '',
     this.noticeResult,
     this.emailDraft,
+    this.interactiveAnswerId,
     this.noticeDisclosure = 'View result',
     this.noticePlainText = false,
     this.noticeMonospace = false,
@@ -64,6 +65,7 @@ final class TranscriptMessage {
   final String copyText;
   final String? noticeResult;
   final EmailDraftReference? emailDraft;
+  final String? interactiveAnswerId;
   final String noticeDisclosure;
   final bool noticePlainText;
   final bool noticeMonospace;
@@ -164,6 +166,7 @@ final class TranscriptMessage {
     }
     final notice = transcriptNoticeText(row);
     if (notice != null) {
+      final card = TranscriptPluginCard.fromRow(row);
       return TranscriptMessage._(
         streaming: streaming,
         kind: switch (row['display_kind']) {
@@ -175,7 +178,8 @@ final class TranscriptMessage {
         role: role,
         id: id,
         text: notice,
-        emailDraft: TranscriptPluginCard.fromRow(row)?.emailDraft,
+        emailDraft: card?.emailDraft,
+        interactiveAnswerId: card?.answerId,
         noticeResult: transcriptNoticeResult(row),
         noticeDisclosure:
             row['display_kind'] == 'process_complete' ||

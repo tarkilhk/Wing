@@ -1,0 +1,203 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:wing/core/models/answer_versions.dart';
+import 'package:wing/core/models/chat_runtime.dart';
+import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/widgets/interactive_answer_card.dart';
+
+import '../test/helpers/journey_controls.dart';
+import 'hermes_next_conversation_prod_test.dart'
+    show
+        ownedProductionJourney,
+        productionWorkspace,
+        sendProductionText,
+        showProductionWorkspace,
+        waitForProductionState;
+import 'support/journey_capture.dart';
+
+const _nonce = String.fromEnvironment('WING_QA_NONCE');
+const _profile = String.fromEnvironment('WING_QA_PROFILE');
+const _ref = String.fromEnvironment('WING_QA_PLUGIN_REF');
+
+const cases = [
+  (
+    kind: 'facts',
+    prompt: 'What does a canary rollout mean? Answer in one sentence.',
+    form: false,
+  ),
+  (
+    kind: 'advice',
+    prompt:
+        'For a critical service with good monitoring, which rollout strategy would you recommend and why?',
+    form: false,
+  ),
+  (
+    kind: 'prose',
+    prompt:
+        'Explain the trade-offs between a daily and a weekly status report in plain text only.',
+    form: false,
+  ),
+  (
+    kind: 'rollout',
+    prompt:
+        'Let me choose a rollout strategy (canary or phased) and the signals to monitor (latency, errors, or saturation). Then summarize my selections.',
+    form: true,
+  ),
+  (
+    kind: 'report',
+    prompt:
+        'I need to pick the cadence of my report, daily or weekly, and choose which sections to include from progress, costs and risks. Use my choices to summarize the report settings.',
+    form: true,
+  ),
+];
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  WidgetController.hitTestWarningShouldBeFatal = true;
+  var pluginInstalled = false;
+  for (final sample in cases) {
+    testJourney('Production A2UI ${sample.kind}', (tester) async {
+      expect(_nonce, startsWith('wing-qa-'));
+      expect(_profile, _nonce);
+      expect(_ref, matches(RegExp(r'^[0-9a-f]{40}$')));
+      final owner = await productionWorkspace(
+        'wing-a2ui-$_nonce',
+        profile: _profile,
+      );
+      final gateway = owner.current!.gateway;
+      if (!pluginInstalled) {
+        final installed = await gateway.installPlugin(
+          'https://github.com/tarkilhk/wing-hermes-plugin',
+          ref: _ref,
+          replaceExisting: false,
+          canDispatch: () => owner.current?.scope.profileName == _nonce,
+          onDispatched: () {},
+        );
+        expect(installed['ok'], isTrue);
+        expect(installed['enabled'], isTrue);
+        final toggled = await gateway.putOwned(
+          'tools/toolsets/wing_answers',
+          {'enabled': true},
+          canDispatch: () => owner.current?.scope.profileName == _nonce,
+          onDispatched: () {},
+        );
+        expect(toggled['enabled'], isTrue);
+        expect(toggled['name'], 'wing_answers');
+        pluginInstalled = true;
+      }
+      await showProductionWorkspace(tester, owner);
+      await ownedProductionJourney(
+        tester,
+        owner,
+        sample.kind,
+        'Wing A2UI ${sample.kind} $_nonce',
+        (chat, checkpoint) async {
+          await sendProductionText(tester, sample.prompt);
+          String? cardId(Map<String, dynamic> row) =>
+              TranscriptMessage.fromRow(row).interactiveAnswerId;
+          List<String> replies() => chat.reading.messages
+              .where((row) => row['role'] == 'assistant' && cardId(row) == null)
+              .map(answerMessageText)
+              .where((text) => text.trim().isNotEmpty)
+              .toList();
+          bool done() =>
+              !chat.runtime.blocksTurnAdmission &&
+              chat.runtime.execution == ChatExecution.completed;
+          await waitForProductionState(
+            tester,
+            () => done() && replies().isNotEmpty,
+            'Hermes returns a completed reply for ${sample.kind}',
+          );
+          expect(chat.runtime.error, isNull);
+          if (sample.form) {
+            await waitForProductionState(
+              tester,
+              () => find.byTooltip('Send choices').evaluate().isNotEmpty,
+              'Hermes posts an interactive card and Wing renders its controls for ${sample.kind}',
+            );
+          }
+          final history = await gateway.history(chat.key.sessionId);
+          final presentations = [
+            for (final row in history.rows)
+              if (row['role'] == 'assistant' && row['tool_calls'] is List)
+                for (final call in row['tool_calls'] as List)
+                  if (call is Map &&
+                      call['function']?['name'] == 'wing_present_ui')
+                    call,
+          ];
+          expect(
+            presentations,
+            sample.form ? isNotEmpty : isEmpty,
+            reason:
+                'Measure the model decision independently of whether a card could be delivered.',
+          );
+          final ids = history.rows.map(cardId).whereType<String>().toList();
+          expect(ids.length, sample.form ? 1 : 0, reason: sample.prompt);
+          expect(
+            find.byType(InteractiveAnswerCard),
+            sample.form ? findsOneWidget : findsNothing,
+          );
+          if (!sample.form) {
+            await captureJourney(tester, 'a2ui-${sample.kind}');
+            return;
+          }
+          final id = ids.single;
+          final answer = await owner.readInteractiveAnswer(chat, id);
+          final fields =
+              (answer.document['createSurface']['components'] as List).where(
+                (field) => field['component'] == 'ChoicePicker',
+              );
+          expect(fields.length, 2);
+          final selected = <String, List<String>>{};
+          final labels = <String>[];
+          for (final field in fields) {
+            final options = (field['options'] as List).cast<Map>();
+            final count = field['variant'] == 'multipleSelection' ? 2 : 1;
+            final values = <String>[];
+            for (final option in options.take(count)) {
+              final label = option['label'] as String;
+              final tile = find.descendant(
+                of: find.byType(InteractiveAnswerCard),
+                matching: find.text(label),
+              );
+              await revealJourneyControl(tester, tile);
+              await tapJourneyControl(tester, tile);
+              values.add(option['value'] as String);
+              labels.add(label);
+            }
+            selected[field['id'] as String] = values;
+          }
+          await captureJourney(tester, 'a2ui-${sample.kind}-selected');
+          final initial = replies().length;
+          final send = find.byTooltip('Send choices');
+          await revealJourneyControl(tester, send);
+          await tapJourneyControl(tester, send);
+          await waitForProductionState(
+            tester,
+            () => done() && replies().length > initial,
+            'Hermes completes a second turn after the user submits ${sample.kind}',
+          );
+          final result = (await owner.readInteractiveAnswer(
+            chat,
+            id,
+          )).response!;
+          expect(result['event']['version'], '1.0');
+          expect(result['event']['action']['surfaceId'], id);
+          expect(result['event']['action']['context']['answers'], selected);
+          expect(result['admission_id'], isNotEmpty);
+          expect(
+            labels.any(
+              (label) =>
+                  replies().last.toLowerCase().contains(label.toLowerCase()),
+            ),
+            isTrue,
+            reason:
+                'The follow-up mentions a choice the person actually selected.',
+          );
+          await captureJourney(tester, 'a2ui-${sample.kind}-received');
+          await checkpoint();
+        },
+      );
+    });
+  }
+}
