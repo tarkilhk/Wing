@@ -8,7 +8,7 @@ Feature ID: `outputs-and-viewers`.
 
 - `outputs-and-viewers.discover` — Find images, files and links belonging to the chat, including sent attachments and generated results. Explicit Markdown links, `MEDIA:` references and producer receipts count. Literal code paths and code examples are excluded from implicit discovery.
 - `outputs-and-viewers.source` — Open the exact saved message that supplied an item. Repeated references use the newest loaded occurrence.
-- `outputs-and-viewers.preview` — Open readable original content.
+- `outputs-and-viewers.preview` — Open readable original content. Pinch images to enlarge them across the full viewer area, including the space around the fitted image; pan while zoomed. Single images and attachment galleries share this behavior.
 - `outputs-and-viewers.export` — Copy, save or share the intended result. File downloads have no fixed size cap in Wing.
 
 ## How to get to it (user POV)
@@ -41,6 +41,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   ```sh
   flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart
   flutter test --no-pub test/remote_files_client_test.dart test/remote_file_saver_test.dart test/deliverable_attachment_test.dart test/chat_inline_image_test.dart test/workspace_file_read_disposal_test.dart
+  flutter test --no-pub test/chat_image_preview_test.dart test/user_message_attachment_test.dart
   ```
 
   The large-chat case enters through Chat actions, holds the first read, retries
@@ -51,6 +52,9 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   asks the user to close and reopen it.
   The Chat items layout cases check compact rows, a filename popup with the exact
   locator, and icon order and reachability at standard and doubled text.
+  The image-preview cases pinch landscape and portrait originals and inspect
+  pixels beyond their initial bounds in both themes at normal and doubled text.
+  Gallery cases cover paging, pinch, panning, retained zoom and failed previews.
 
 - **Android `file-transfer`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
 

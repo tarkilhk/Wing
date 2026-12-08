@@ -1,16 +1,119 @@
 import 'package:wing/core/models/transcript_message.dart';
 import 'dart:async';
 import 'dart:typed_data';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:wing/core/widgets/chat_image_preview.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'helpers/pump_markdown_widget.dart';
+import 'support/form_family_capture.dart';
+import 'package:wing/core/theme/wing_theme.dart';
 
 void main() {
+  setUpAll(loadFormFamilyFonts);
+  for (final brightness in Brightness.values) {
+    for (final textScale in [1.0, 2.0]) {
+      for (final portrait in [false, true]) {
+        testWidgets(
+          'pinch paints beyond original ${portrait ? 'portrait' : 'landscape'} image bounds ${brightness.name} ${textScale}x',
+          (tester) async {
+            tester.view.physicalSize = Size(textScale == 1 ? 390 : 320, 844);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+            final boundary = GlobalKey();
+            final source = img.Image(
+              width: portrait ? 300 : 600,
+              height: portrait ? 900 : 300,
+            );
+            img.fill(source, color: img.ColorRgb8(230, 110, 30));
+            await tester.pumpWidget(
+              RepaintBoundary(
+                key: boundary,
+                child: MaterialApp(
+                  debugShowCheckedModeBanner: false,
+                  theme: wingTheme(brightness),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(textScale)),
+                    child: child!,
+                  ),
+                  home: ChatImagePreview(
+                    bytes: Uint8List.fromList(img.encodePng(source)),
+                    title: 'Zoom reference',
+                  ),
+                ),
+              ),
+            );
+            final image = find.byType(Image);
+            await tester.runAsync(
+              () => precacheImage(
+                tester.widget<Image>(image).image,
+                tester.element(image),
+              ),
+            );
+            await tester.pumpAndSettle();
+            final bounds = tester.getRect(image);
+            final sample = portrait
+                ? Offset(bounds.left - 20, bounds.center.dy)
+                : Offset(bounds.center.dx, bounds.top - 20);
+
+            Future<List<int>> pixels(String state) async {
+              return (await tester.runAsync(() async {
+                final render =
+                    boundary.currentContext!.findRenderObject()!
+                        as RenderRepaintBoundary;
+                final frame = await render.toImage();
+                final data = await frame.toByteData();
+                final offset =
+                    (sample.dy.floor() * frame.width + sample.dx.floor()) * 4;
+                final pixel = data!.buffer.asUint8List(offset, 4).toList();
+                if (const bool.fromEnvironment('CAPTURE_IMAGE_ZOOM')) {
+                  final png = await frame.toByteData(
+                    format: ui.ImageByteFormat.png,
+                  );
+                  final file = File(
+                    'build/feature-verification/image-zoom/${portrait ? 'portrait' : 'landscape'}-${brightness.name}-$textScale-$state.png',
+                  );
+                  await file.parent.create(recursive: true);
+                  await file.writeAsBytes(png!.buffer.asUint8List());
+                }
+                frame.dispose();
+                return pixel;
+              }))!;
+            }
+
+            expect(await pixels('fit'), isNot([230, 110, 30, 255]));
+            final center = bounds.center;
+            final left = await tester.startGesture(
+              center - const Offset(30, 0),
+              pointer: 1,
+            );
+            final right = await tester.startGesture(
+              center + const Offset(30, 0),
+              pointer: 2,
+            );
+            await tester.pump();
+            await left.moveBy(const Offset(-70, 0));
+            await right.moveBy(const Offset(70, 0));
+            await tester.pump();
+            await left.up();
+            await right.up();
+            await tester.pumpAndSettle();
+            expect(await pixels('zoom'), [230, 110, 30, 255]);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+  }
+
   testWidgets('image preview opens on tap and returns to the conversation', (
     tester,
   ) async {

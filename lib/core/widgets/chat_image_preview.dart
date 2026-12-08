@@ -168,39 +168,43 @@ class _ChatImageViewportState extends State<ChatImageViewport> {
       _pointers.remove(event.pointer);
       _reportNavigation();
     },
-    child: Center(
+    // The zoom surface fills the route; only the fitted image hugs its pixels.
+    // An image-sized surface clips zooming to the original letterboxed bounds.
+    child: SizedBox.expand(
       child: InteractiveViewer(
         transformationController: _transform,
         panEnabled: _zoomed,
         minScale: 0.5,
         maxScale: 5,
-        child: Image(
-          image: widget.bytes == null
-              ? NetworkImage(widget.uri.toString())
-              : MemoryImage(widget.bytes!),
-          semanticLabel: widget.title,
-          fit: BoxFit.contain,
-          frameBuilder: (context, child, frame, synchronouslyLoaded) =>
-              frame != null || synchronouslyLoaded
-              ? _imageFrame(context, child)
-              : _loading,
-          loadingBuilder: (_, child, progress) =>
-              progress == null ? child : _loading,
-          errorBuilder: (_, _, _) =>
-              widget.failureContent ??
-              SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    const StudioError('This image could not be previewed.'),
-                    if (widget.failureAction case final action?) ...[
-                      const SizedBox(height: 12),
-                      action,
+        child: Center(
+          child: Image(
+            image: widget.bytes == null
+                ? NetworkImage(widget.uri.toString())
+                : MemoryImage(widget.bytes!),
+            semanticLabel: widget.title,
+            fit: BoxFit.contain,
+            frameBuilder: (context, child, frame, synchronouslyLoaded) =>
+                frame != null || synchronouslyLoaded
+                ? _imageFrame(context, child)
+                : _loading,
+            loadingBuilder: (_, child, progress) =>
+                progress == null ? child : _loading,
+            errorBuilder: (_, _, _) =>
+                widget.failureContent ??
+                SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const StudioError('This image could not be previewed.'),
+                      if (widget.failureAction case final action?) ...[
+                        const SizedBox(height: 12),
+                        action,
+                      ],
                     ],
-                  ],
+                  ),
                 ),
-              ),
+          ),
         ),
       ),
     ),

@@ -30,6 +30,10 @@ PDF, audio, and video also offer Open in app. Save or share remains available if
 an in-app format fails or a compatible viewer is unavailable. Returning to a
 media preview resumes at the last position, paused.
 
+Pinch an image to enlarge it across the available viewer area, then drag to pan.
+This works in both individual image previews and attachment galleries. While an
+image is zoomed, dragging pans it rather than switching to another gallery image.
+
 Markdown's toolbar offers raw/formatted switching, Copy content, Share file,
 and Download. Relative document links and images resolve from the open file's
 directory. Heading links scroll within that file; Back returns from a linked
