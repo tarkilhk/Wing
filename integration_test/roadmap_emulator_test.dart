@@ -2456,11 +2456,15 @@ void main() {
       findsOneWidget,
     );
     await tapJourneyControl(tester, inputJump);
-    await _settle(tester);
-
-    expect(chat.reading.readingPosition.resume, isNull);
+    final vaultPrompt = find.text('Unlock Roadmap Vault');
+    await _pumpUntil(
+      tester,
+      () =>
+          inputJump.evaluate().isEmpty &&
+          chat.reading.readingPosition.resume == null &&
+          vaultPrompt.hitTestable().evaluate().isNotEmpty,
+    );
     expect(chat.runtime.secureInput?.requestId, 'roadmap-vault-unlock');
-    expect(find.text('Unlock Roadmap Vault'), findsOneWidget);
     await captureJourney(tester, 'vault-unlock');
     const vaultPassword = 'isolated-roadmap-vault-secret';
     await tester.enterText(
