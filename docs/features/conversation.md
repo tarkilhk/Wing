@@ -6,7 +6,7 @@ Feature ID: `conversation`.
 
 ## Sub-features
 
-- `conversation.interactive-answers` — In a private Wing chat, Hermes can ask you to choose one or several options. Select an answer for each question and tap the send icon on the card. The card shows delivery progress, confirmation or a retry action. Reopening restores confirmed choices.
+- `conversation.interactive-answers` — Check card setup for your profile in [Wing plugin settings](app-preferences-backup.md). In a private Wing chat, Hermes can ask you to choose one or several options. Select an answer for each question and tap the send icon on the card. The card shows delivery progress, confirmation or a retry action. Reopening restores confirmed choices.
 
 - `conversation.read` — Reconcile live and saved messages. Steering becomes a normal user bubble when it appears in saved history, including on reopen and cached reading; see the [steering recipe](chat-inputs.md#gotchas). Saved history opens independently of runtime attachment; an attachment refusal keeps messages and drafts visible, with Retry to enable sending.
   Wing retries temporary reopen failures while the conversation remains visible.

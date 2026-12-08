@@ -6,7 +6,7 @@ Feature ID: `app-preferences-backup`.
 
 ## Sub-features
 
-- `app-preferences-backup.wing-plugin` — See the latest GitHub release and each backend profile’s installed Wing plugin version. Install, update and enable Wing in one profile or across all profiles through Hermes.
+- `app-preferences-backup.wing-plugin` — See the latest GitHub release and each backend profile’s installed Wing plugin version. Install, update and enable Wing in one profile or across all profiles through Hermes. Check interactive-card setup and enable the answers toolset for an individual profile.
 - `app-preferences-backup.diagnostics` — Export recent local diagnostic events and device context as a ZIP through Android sharing, including while offline.
 - `app-preferences-backup.personalize` — Save and preview device preferences.
 - `app-preferences-backup.export` — Write the chosen backup through Android.
@@ -42,6 +42,8 @@ Under Hermes, tap the compact Wing plugin card to open its dedicated page. It
 explains the optional server plugin and links to its GitHub repository. Below
 that, it shows the connected server, installed versions, latest GitHub release
 and overall status. Open Profiles for individual versions, enablement and operation results.
+For an enabled Wing plugin 0.5.0 or later, **Interactive cards** shows whether the answers toolset is on and whether the profile grants permission to post cards. Tap the power icon to enable the toolset. If consent is missing, tap the chat icon to open a prepared request in that profile. Sending it authorizes Hermes to run its local interactive CLI for the cards permission. Reopen Profiles to read back the grant. An unavailable check offers a refresh.
+
 Each profile row has its own install/update icon. It installs missing Wing copies,
 updates older ones or enables a disabled copy in that selected profile. Current
 profiles have a disabled action. Unknown or failed rows need Refresh; another
@@ -71,6 +73,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
   ```sh
   flutter test --no-pub test/wing_plugin_settings_test.dart test/profile_plugins_session_test.dart
+  flutter test --no-pub test/scheduled_task_investigation_test.dart --plain-name "cards permission opens"
   flutter test --no-pub test/app_preferences_schema_test.dart test/app_preferences_test.dart test/app_preferences_pending_authority_test.dart test/backup_restore_outcomes_test.dart test/config_backup_exact_credentials_test.dart
   flutter test --no-pub test/app_preferences_settings_test.dart test/app_preferences_composition_test.dart test/app_settings_design_test.dart test/config_backup_service_test.dart test/web_preview_test.dart
   ```

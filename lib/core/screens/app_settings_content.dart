@@ -1,4 +1,5 @@
 import '../services/administration_repository.dart';
+import '../models/hermes_profile.dart';
 import '../services/wing_plugin_session.dart';
 import '../widgets/wing_plugin_settings_card.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -32,6 +33,7 @@ class AppSettingsContent extends StatefulWidget {
     required this.pluginServer,
     required this.createVoiceSession,
     required this.onChanged,
+    this.openCardsChat,
     this.enableNotifications,
     this.backgroundMonitoringState,
     this.retryBackgroundMonitoring,
@@ -40,6 +42,7 @@ class AppSettingsContent extends StatefulWidget {
 
   final AppPreferences preferences;
   final AdministrationRepository? pluginServer;
+  final ValueChanged<WorkspaceScope>? openCardsChat;
   final VoicePreferencesSession Function() createVoiceSession;
   final VoidCallback onChanged;
   final Future<void> Function()? enableNotifications;
@@ -464,6 +467,7 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
                   title: 'Hermes',
                   child: WingPluginSettingsCard(
                     key: ObjectKey(widget.pluginServer),
+                    openCardsChat: widget.openCardsChat,
                     createSession: widget.pluginServer == null
                         ? null
                         : () => WingPluginSession(widget.pluginServer!),

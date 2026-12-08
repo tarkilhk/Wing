@@ -137,25 +137,27 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
       }
       await _gateway.requireProfile();
       if (!active()) return;
-      final result = await _gateway.putOwned(
-        kind == ProfileCapabilityKind.skills
-            ? 'skills/toggle'
-            : 'tools/toolsets/${Uri.encodeComponent(name)}',
-        {
-          if (kind == ProfileCapabilityKind.skills) 'name': name,
-          'enabled': enabled,
-        },
-        canDispatch: active,
-        onDispatched: () => dispatched = true,
-      );
-      if (result['ok'] != true ||
-          result['name'] != name ||
-          result['enabled'] != enabled ||
-          (kind == ProfileCapabilityKind.tools &&
-              ((row.platform != null && result['platform'] != row.platform) ||
-                  (result['post_setup_started'] != null &&
-                      result['post_setup_started'] is! String)))) {
-        throw const FormatException('The change was not acknowledged');
+      final Map<String, dynamic> result;
+      if (kind == ProfileCapabilityKind.tools) {
+        result = await _gateway.toggleToolset(
+          name,
+          enabled,
+          platform: row.platform,
+          canDispatch: active,
+          onDispatched: () => dispatched = true,
+        );
+      } else {
+        result = await _gateway.putOwned(
+          'skills/toggle',
+          {'name': name, 'enabled': enabled},
+          canDispatch: active,
+          onDispatched: () => dispatched = true,
+        );
+        if (result['ok'] != true ||
+            result['name'] != name ||
+            result['enabled'] != enabled) {
+          throw const FormatException('The skill change was not acknowledged');
+        }
       }
       if (!active()) return;
       _publish(

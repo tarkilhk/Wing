@@ -5,6 +5,7 @@ import 'web_link_scope.dart';
 import '../services/wing_plugin_session.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
+import '../models/hermes_profile.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
 import 'wing_app_bar.dart';
@@ -16,10 +17,12 @@ class WingPluginPage extends StatefulWidget {
     required this.session,
     required this.profiles,
     required this.openProfiles,
+    required this.askForCards,
   });
   final WingPluginSession session;
   final bool profiles;
   final VoidCallback openProfiles;
+  final ValueChanged<HermesProfile>? askForCards;
 
   @override
   State<WingPluginPage> createState() => _WingPluginPageState();
@@ -202,6 +205,63 @@ class _WingPluginPageState extends State<WingPluginPage> {
     ];
   }
 
+  Widget _cards(
+    BuildContext context,
+    WingPluginProfile row,
+    WingCardsSetup setup,
+  ) {
+    final tool = setup.tool;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Interactive cards'),
+          subtitle: Text(
+            tool == null
+                ? 'Hermes has not listed the answers toolset. Restart Hermes if required, then refresh.'
+                : !tool.enabled
+                ? 'Answers toolset is off'
+                : setup.granted
+                ? 'Answers toolset on · Cards permission granted'
+                : 'Answers toolset is on',
+          ),
+          trailing: tool?.enabled == false
+              ? StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Enable answers toolset in ${row.profile.label}',
+                    onPressed: session.canEnableCards(row)
+                        ? () => unawaited(session.enableCards(row))
+                        : null,
+                    icon: const Icon(Icons.power_settings_new),
+                  ),
+                )
+              : null,
+        ),
+        if (!setup.granted)
+          ListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Cards permission needed'),
+            subtitle: const Text(
+              'Ask Hermes to grant permission in a new chat. Review the request and tap Send.',
+            ),
+            trailing: StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Ask Hermes to enable cards in ${row.profile.label}',
+                icon: const Icon(Icons.chat_bubble_outline),
+                onPressed:
+                    widget.askForCards == null ||
+                        session.busy ||
+                        session.reviewRelease != null
+                    ? null
+                    : () => widget.askForCards!(row.profile),
+              ),
+            ),
+          ),
+      ],
+    );
+  }
+
   List<Widget> _profileRows(BuildContext context) => [
     if (session.reviewRelease != null && session.reviewProfileName != null)
       _review(context),
@@ -274,6 +334,8 @@ class _WingPluginPageState extends State<WingPluginPage> {
           ),
         ],
       ),
+      if (row.cards case final setup?) _cards(context, row, setup),
+      if (row.cardsError case final message?) StudioError(message),
       const Divider(height: 24),
     ],
   ];

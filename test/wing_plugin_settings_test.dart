@@ -63,6 +63,11 @@ class Fixture {
   };
   final calls = <Map<String, dynamic>>[];
   final failedReads = <String>{};
+  final answerTools = <String, bool>{};
+  final cardGrants = <String>{};
+  final cardWrites = <String>[];
+  Completer<void>? cardWriteGate;
+  bool loseCardReceipt = false;
   String? failWrite, failReadback, refuseUpdate;
   String refusal = 'Pinned installation';
   Completer<void>? readGate, writeGate, connectGate, releaseGate, readbackGate;
@@ -75,7 +80,34 @@ class Fixture {
     connectionId: 'fixture',
     connectionIdentity: 'fixture-backend',
     connectionLabel: 'Home Hermes',
-    request: (_, endpoint, _, _) async {
+    request: (_, endpoint, query, _) async {
+      final name = query['profile'];
+      if (endpoint == 'tools/toolsets') {
+        return {
+          'data': [
+            if (answerTools.containsKey(name))
+              {
+                'name': 'wing_answers',
+                'enabled': answerTools[name],
+                'configured': true,
+                'platform': 'cli',
+              },
+          ],
+        };
+      }
+      if (endpoint == 'config') {
+        return {
+          'plugins': {
+            'entries': {
+              'wing': {
+                'granted_capabilities': [
+                  if (cardGrants.contains(name)) 'conversation.cards',
+                ],
+              },
+            },
+          },
+        };
+      }
       if (endpoint == 'profiles') {
         if (failDiscovery) throw StateError('Profiles unavailable');
         return {
@@ -96,6 +128,22 @@ class Fixture {
       () => ProfileGateway(
         scope: WorkspaceScope(connectionId: 'fixture', profileName: name),
         get: (_, _) async => throw StateError('Unexpected get'),
+        ownedPut: (endpoint, body, active, dispatched) async {
+          expect(endpoint, 'tools/toolsets/wing_answers?profile=$name');
+          expect(body, {'enabled': true});
+          expect(active(), isTrue);
+          dispatched();
+          cardWrites.add(name);
+          await cardWriteGate?.future;
+          answerTools[name] = true;
+          if (loseCardReceipt) throw StateError('Lost receipt');
+          return {
+            'ok': true,
+            'enabled': true,
+            'name': 'wing_answers',
+            'platform': 'cli',
+          };
+        },
         discover: () => server.discover(),
         connect: () async {
           await connectGate?.future;
@@ -207,6 +255,7 @@ Future<void> frame(
   double scale = 1,
   Object key = 'server',
   AppPreferences? preferences,
+  ValueChanged<WorkspaceScope>? openCardsChat,
 }) async {
   await tester.pumpWidget(
     RepaintBoundary(
@@ -242,6 +291,7 @@ Future<void> frame(
                   const Text('Hermes'),
                   WingPluginSettingsCard(
                     key: ValueKey(key),
+                    openCardsChat: openCardsChat,
                     createSession: () => session,
                   ),
                 ],
@@ -271,6 +321,152 @@ const apply = 'Install or update Wing in all profiles';
 
 void main() {
   setUpAll(loadFormFamilyFonts);
+  for (final appearance in [
+    (Brightness.light, 1.0),
+    (Brightness.light, 1.6),
+    (Brightness.dark, 1.0),
+    (Brightness.dark, 1.6),
+  ]) {
+    testWidgets(
+      'cards setup checks permission and enables only one profile ${appearance.$1} ${appearance.$2}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.resetPhysicalSize);
+        addTearDown(tester.view.resetDevicePixelRatio);
+        final fixture = Fixture()
+          ..names.replaceRange(0, 3, ['personal', 'work']);
+        for (final name in fixture.names) {
+          fixture.rows[name] = plugin('0.5.0');
+          fixture.answerTools[name] = false;
+        }
+        final session = fixture.session();
+        await frame(
+          tester,
+          session,
+          brightness: appearance.$1,
+          scale: appearance.$2,
+        );
+        await openManager(tester);
+        await tester.ensureVisible(find.text('Profiles'));
+        await tester.tap(find.text('Profiles'));
+        await flush(tester);
+        expect(fixture.cardWrites, isEmpty);
+        final button = find.byTooltip('Enable answers toolset in personal');
+        await tester.ensureVisible(button);
+        expect(find.text('Answers toolset is off'), findsWidgets);
+        expect(
+          find.byTooltip('Ask Hermes to enable cards in personal'),
+          findsOneWidget,
+        );
+        await captureFormFamily(
+          tester,
+          'wing-cards-off-${appearance.$1.name}-${appearance.$2}',
+        );
+        fixture.cardWriteGate = Completer<void>();
+        await tester.tap(button);
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsOneWidget);
+        fixture.cardWriteGate!.complete();
+        await flush(tester);
+        expect(fixture.cardWrites, ['personal']);
+        expect(find.text('Answers toolset is on'), findsOneWidget);
+        expect(session.profiles.first.cards!.granted, isFalse);
+        expect(session.profiles.last.cards!.tool!.enabled, isFalse);
+        fixture.cardGrants.add('personal');
+        await tester.tap(find.byTooltip(refresh));
+        await flush(tester);
+        expect(
+          find.text('Answers toolset on · Cards permission granted'),
+          findsOneWidget,
+        );
+        expect(
+          find.byTooltip('Ask Hermes to enable cards in personal'),
+          findsNothing,
+        );
+        await captureFormFamily(
+          tester,
+          'wing-cards-enabled-${appearance.$1.name}-${appearance.$2}',
+        );
+      },
+    );
+  }
+  test(
+    'cards recheck skips changed plugins and prevents replay after an uncertain write',
+    () async {
+      final fixture = Fixture();
+      fixture.rows['work'] = plugin('0.5.0');
+      fixture.answerTools['work'] = false;
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      await session.refresh();
+      final old = session.profiles.last;
+      fixture.rows['work'] = plugin('0.5.0', enabled: false);
+      await session.enableCards(old);
+      expect(fixture.cardWrites, isEmpty);
+      expect(session.profiles.last.cards, isNull);
+      fixture.rows['work'] = plugin('0.5.0');
+      await session.refresh();
+      fixture.loseCardReceipt = true;
+      await session.enableCards(session.profiles.last);
+      expect(session.profiles.last.cardsError, contains('Refresh'));
+      await session.enableCards(old);
+      await session.enableCards(session.profiles.last);
+      expect(fixture.cardWrites, ['work']);
+      await session.refresh();
+      expect(session.profiles.last.cards!.tool!.enabled, isTrue);
+      expect(session.profiles.last.cards!.granted, isFalse);
+    },
+  );
+  testWidgets(
+    'permission control opens the selected profile and closes setup pages',
+    (tester) async {
+      final fixture = Fixture();
+      fixture.rows['work'] = plugin('0.5.0');
+      fixture.answerTools['work'] = true;
+      WorkspaceScope? target;
+      await frame(
+        tester,
+        fixture.session(),
+        openCardsChat: (scope) => target = scope,
+      );
+      await openManager(tester);
+      await tester.ensureVisible(find.text('Profiles'));
+      await tester.tap(find.text('Profiles'));
+      await flush(tester);
+      final ask = find.byTooltip('Ask Hermes to enable cards in work');
+      await tester.ensureVisible(ask);
+      await tester.tap(ask);
+      await flush(tester);
+      expect(target, fixture.server.profile('work').scope);
+      expect(find.text('App settings'), findsOneWidget);
+      expect(find.byTooltip(refresh), findsNothing);
+      expect(fixture.cardWrites, isEmpty);
+      final prompt = WingCardsSetup.permissionRequest(target!.profileName);
+      expect(prompt, contains('hermes --profile work plugins enable wing'));
+      expect(
+        prompt,
+        contains('hermes --profile work plugins capabilities wing'),
+      );
+      expect(prompt, contains('conversation.cards alone'));
+    },
+  );
+  test('cards distinguish missing tools and reject malformed grants', () {
+    final inventory = {'data': <Object>[]};
+    expect(WingCardsSetup.decode(inventory, {}).granted, isFalse);
+    expect(WingCardsSetup.decode(inventory, {}).tool, isNull);
+    expect(
+      () => WingCardsSetup.decode(inventory, {
+        'plugins': {
+          'entries': {
+            'wing': {'granted_capabilities': 'conversation.cards'},
+          },
+        },
+      }),
+      throwsFormatException,
+    );
+  });
   test('backend refusal preserves its actionable reason', () async {
     final fixture = Fixture()..failWrite = 'default';
     final session = fixture.session();

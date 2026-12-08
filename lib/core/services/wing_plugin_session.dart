@@ -70,7 +70,10 @@ class WingPluginSession extends ChangeNotifier {
     updating: _updating,
     unavailable: _error != null || _releaseError != null,
   );
-  String get progressLabel => _updating
+  String? _cardsProfile;
+  String get progressLabel => _cardsProfile != null
+      ? 'Enabling interactive cards in $_cardsProfile'
+      : _updating
       ? 'Updating Wing plugin in ${_activeProfile ?? 'all profiles'}'
       : 'Checking Wing plugin versions';
 
@@ -142,6 +145,100 @@ class WingPluginSession extends ChangeNotifier {
     return matches.firstOrNull;
   }
 
+  Future<WingPluginProfile> _observedProfile(
+    HermesProfile profile,
+    ProfilePlugin? plugin, {
+    String? result,
+  }) async {
+    WingCardsSetup? cards;
+    String? cardsError;
+    if (!_disposed && WingCardsSetup.supported(plugin)) {
+      final owner = server.profile(profile.name);
+      try {
+        final responses = await Future.wait([
+          owner.read('tools/toolsets'),
+          owner.config(),
+        ]);
+        cards = WingCardsSetup.decode(responses.first, responses.last);
+      } catch (_) {
+        cardsError = 'Could not check interactive cards. Refresh to try again.';
+      }
+    }
+    return WingPluginProfile(
+      profile: profile,
+      plugin: plugin,
+      observed: true,
+      result: result,
+      cards: cards,
+      cardsError: cardsError,
+    );
+  }
+
+  bool canEnableCards(WingPluginProfile row) =>
+      !_disposed &&
+      !_busy &&
+      _reviewRelease == null &&
+      _error == null &&
+      row.error == null &&
+      _profiles.contains(row) &&
+      row.cardsError == null &&
+      row.cards?.tool?.enabled == false;
+
+  Future<void> enableCards(WingPluginProfile row) async {
+    if (!canEnableCards(row)) return;
+    final profile = row.profile;
+    final owner = server.profile(profile.name);
+    _busy = _explicit = true;
+    _cardsProfile = profile.label;
+    server.retain();
+    bool dispatched = false;
+    try {
+      _notify();
+      if (_disposed) return;
+      await owner.requireProfile();
+      if (_disposed) return;
+      final fresh = await _observedProfile(profile, await _read(profile));
+      if (_disposed) return;
+      final tool = fresh.cards?.tool;
+      if (tool == null || tool.enabled) {
+        _put(fresh);
+        return;
+      }
+      await owner.gateway.toggleToolset(
+        tool.name,
+        true,
+        platform: tool.platform,
+        canDispatch: () => !_disposed,
+        onDispatched: () => dispatched = true,
+      );
+      if (_disposed) return;
+      final checked = await _observedProfile(profile, await _read(profile));
+      if (_disposed) return;
+      if (checked.cards?.tool?.enabled != true) {
+        throw const FormatException(
+          'Cards toolset enablement was not verified',
+        );
+      }
+      _put(checked);
+    } catch (_) {
+      _put(
+        WingPluginProfile(
+          profile: profile,
+          plugin: row.plugin,
+          observed: row.observed,
+          cardsError: dispatched
+              ? 'Could not confirm the cards change. Refresh to check this profile.'
+              : 'Could not enable interactive cards. Refresh to check this profile.',
+        ),
+      );
+    } finally {
+      _cardsProfile = null;
+      _busy = _explicit = false;
+      _notify();
+      server.release();
+    }
+  }
+
   String _readError(Object error) => error is FormatException
       ? 'The server returned an invalid plugin response.'
       : administrationError(error);
@@ -205,9 +302,7 @@ class WingPluginSession extends ChangeNotifier {
         try {
           final plugin = await _read(profile);
           if (_disposed) return;
-          _put(
-            WingPluginProfile(profile: profile, plugin: plugin, observed: true),
-          );
+          _put(await _observedProfile(profile, plugin));
         } catch (error) {
           if (_disposed) return;
           _put(
@@ -428,10 +523,9 @@ class WingPluginSession extends ChangeNotifier {
         );
       }
       _put(
-        WingPluginProfile(
-          profile: profile,
-          plugin: current,
-          observed: true,
+        await _observedProfile(
+          profile,
+          current,
           result: restart
               ? 'Updated. Restart Hermes to finish activation.'
               : changed

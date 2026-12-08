@@ -52,6 +52,7 @@ import '../services/completion_diagnostics.dart';
 import '../models/transcript_timeline.dart';
 import '../models/transcript_message.dart';
 import '../models/profile_session_key.dart';
+import '../models/wing_plugin.dart';
 import '../models/hermes_profile.dart';
 import 'package:wing/core/models/model_choice.dart';
 import '../models/side_question_delivery.dart';
@@ -297,6 +298,32 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       owner: request.owner,
       resumeStoredChat: false,
       origin: _destination,
+    );
+  }
+
+  Future<void> _openCardsPermissionChat(WorkspaceScope owner) {
+    final workspace = controller;
+    ProfileChat? prepared;
+    return _openConversationDestination(
+      (current) async {
+        if (owner.connectionId != workspace.connection.id ||
+            owner.connectionIdentity != workspace.connectionIdentity) {
+          throw StateError(
+            'The connection changed. Reopen Wing plugin settings.',
+          );
+        }
+        prepared ??= await workspace.createBrowserChat(
+          profileName: owner.profileName,
+          initialDraft: WingCardsSetup.permissionRequest(owner.profileName),
+          canDispatch: current,
+        );
+        return prepared!.key;
+      },
+      title: 'Cards permission',
+      label: 'Opening cards permission chat',
+      owner: owner,
+      resumeStoredChat: false,
+      origin: AppDestination.settings,
     );
   }
 
@@ -4440,6 +4467,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 ),
                 AppDestination.settings => AppSettingsContent(
                   pluginServer: controller.administration(),
+                  openCardsChat: (scope) =>
+                      unawaited(_openCardsPermissionChat(scope)),
                   key: ValueKey(_settingsRevision),
                   preferences: controller.appPreferences,
                   createVoiceSession: () => VoicePreferencesSession(
