@@ -129,7 +129,6 @@ class _Fixture {
         };
       }
       if (method == 'POST' && path == 'mcp/servers/example/test') {
-        expect(query['refresh'], 'true');
         if (checkConnector != null) return checkConnector!(query['profile']!);
         return {'ok': status != 'problems'};
       }
@@ -516,8 +515,8 @@ void main({
       expect(
         fixture.scopedRequests
             .where((r) => r.$1 == 'POST' && r.$2 == 'mcp/servers/example/test')
-            .map((r) => r.$3['profile']),
-        ['default'],
+            .map((r) => (r.$3['profile'], r.$3['refresh'])),
+        [('default', 'true')],
       );
       expect(find.textContaining('Connections not tested'), findsNothing);
       final before = fixture.scopedRequests.length;
@@ -543,8 +542,8 @@ void main({
       expect(
         fixture.scopedRequests
             .where((r) => r.$1 == 'POST' && r.$2 == 'mcp/servers/example/test')
-            .map((r) => r.$3['profile']),
-        ['default', 'client-work'],
+            .map((r) => (r.$3['profile'], r.$3['refresh'])),
+        [('default', 'true'), ('client-work', 'true')],
       );
       await tester.ensureVisible(find.byTooltip('Refresh profile status'));
       await tester.tap(find.byTooltip('Refresh profile status'));
