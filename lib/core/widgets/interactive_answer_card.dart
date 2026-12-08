@@ -11,18 +11,20 @@ class InteractiveAnswerScope extends InheritedWidget {
   const InteractiveAnswerScope({
     super.key,
     required this.owner,
+    required this.enabled,
     required this.read,
     required this.send,
     required super.child,
   });
   final Object owner;
+  final bool enabled;
   final Future<InteractiveAnswer> Function(String id) read;
   final Future<void> Function(String id, Map<String, dynamic> event) send;
   static InteractiveAnswerScope? maybeOf(BuildContext context) =>
       context.dependOnInheritedWidgetOfExactType<InteractiveAnswerScope>();
   @override
   bool updateShouldNotify(InteractiveAnswerScope oldWidget) =>
-      owner != oldWidget.owner;
+      owner != oldWidget.owner || enabled != oldWidget.enabled;
 }
 
 final _answerCatalog = CatalogImplementation(

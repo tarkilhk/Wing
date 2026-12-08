@@ -84,6 +84,7 @@ void main() {
         home: Scaffold(
           body: InteractiveAnswerScope(
             owner: id,
+            enabled: true,
             read: (_) async => InteractiveAnswer({
               'version': '1.0',
               'createSurface': body,
@@ -132,6 +133,7 @@ void main() {
         home: Scaffold(
           body: InteractiveAnswerScope(
             owner: id,
+            enabled: true,
             read: (_) async => InteractiveAnswer(document, response),
             send: (_, _) =>
                 throw StateError('Reading a form attempted to submit'),
@@ -162,6 +164,7 @@ void main() {
           home: Scaffold(
             body: InteractiveAnswerScope(
               owner: id,
+              enabled: true,
               read: (_) async =>
                   InteractiveAnswer.fromJson(id, {'document': document}),
               send: (_, event) {

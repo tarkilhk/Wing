@@ -577,7 +577,7 @@ class ProfileMessage extends StatelessWidget {
       return const SizedBox.shrink();
     }
     if (message.interactiveAnswerId case final id?
-        when InteractiveAnswerScope.maybeOf(context) != null) {
+        when InteractiveAnswerScope.maybeOf(context)?.enabled == true) {
       return InteractiveAnswerCard(
         key: ValueKey(id),
         id: id,

@@ -313,10 +313,11 @@ voice entry. Correlation uses native IDs, never matching prose.
 ### Interactive answer verification
 
 Run the focused Flutter test for incomplete selections and an uncertain receipt.
+The reading test checks that opening a menu preserves the mounted transcript and draft.
 The Android test renders the same catalog with Wing's native selection controls.
 
 ```sh
-flutter test --no-pub test/interactive_answer_test.dart
+flutter test --no-pub test/interactive_answer_test.dart test/phone_reading_test.dart
 flutter test --no-pub -d EMULATOR integration_test/interactive_answer_android_test.dart
 ```
 

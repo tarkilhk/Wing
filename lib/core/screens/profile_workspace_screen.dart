@@ -2990,15 +2990,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       child: EmailDraftScope(
         owner: chat.key,
         read: (reference) => controller.readEmailDraft(chat, reference),
-        child: chat.readingInboxResult || !_hasChatFocus
-            ? content
-            : InteractiveAnswerScope(
-                owner: chat.key,
-                read: (id) => controller.readInteractiveAnswer(chat, id),
-                send: (id, event) =>
-                    controller.sendInteractiveAnswer(chat, id, event),
-                child: content,
-              ),
+        child: InteractiveAnswerScope(
+          owner: chat.key,
+          enabled: _hasChatFocus && !chat.readingInboxResult,
+          read: (id) => controller.readInteractiveAnswer(chat, id),
+          send: (id, event) =>
+              controller.sendInteractiveAnswer(chat, id, event),
+          child: content,
+        ),
       ),
     );
   }

@@ -24,6 +24,7 @@ void main() {
                 children: [
                   InteractiveAnswerScope(
                     owner: id,
+                    enabled: true,
                     read: (_) async =>
                         InteractiveAnswer.fromJson(id, {'document': document}),
                     send: (_, event) async {
