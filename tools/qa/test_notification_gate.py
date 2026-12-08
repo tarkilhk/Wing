@@ -875,6 +875,8 @@ class RestoredFixtureLifecycleTest(unittest.TestCase):
         def command(argv, **kwargs):
             nonlocal frozen, stopped
             args = argv[3:]
+            if args == ['shell', 'getprop', 'ro.kernel.qemu']:
+                return '1\n'
             if args == ['forward', '--no-rebind', 'tcp:0', 'tcp:18766']:
                 return '34819\n'
             if args[:3] == ['shell', 'am', 'force-stop']:
@@ -892,29 +894,20 @@ class RestoredFixtureLifecycleTest(unittest.TestCase):
             nonlocal frozen
             frozen = True
 
-        class Response:
-            def __enter__(self):
-                return self
-
-            def __exit__(self, *args):
-                pass
-
-            def read(self):
-                return b'{}'
-
-        def request(value, **kwargs):
+        def state(path='/', data=None):
             nonlocal answer
-            if frozen:
-                raise TimeoutError('Android froze the background QA server')
-            if value.full_url.endswith('/reply'):
-                answer = json.loads(value.data)['text']
-            if value.full_url.endswith('/list'):
+            self.assertFalse(frozen, 'Android froze the background QA server')
+            if path == '/ready':
+                return {'ready': True, 'lifecycle': 'resumed'}
+            if path == '/reply':
+                answer = data['text']
+            if path == '/list':
                 raise RuntimeError('Foreground list preparation reached')
-            return Response()
+            return {}
 
         with patch.object(sys, 'argv', [str(path), '--serial', 'emulator-5562']), \
              patch.object(module.subprocess, 'check_output', side_effect=command), \
-             patch.object(module.urllib.request, 'urlopen', side_effect=request), \
+             patch.object(module.native, 'state', side_effect=state), \
              patch.object(module.native, 'shown_notification', side_effect=shown), \
              patch.object(module.time, 'sleep'):
             with self.assertRaisesRegex(RuntimeError, 'Foreground list preparation reached'):
@@ -939,17 +932,26 @@ class NotificationForwardOwnershipTest(unittest.TestCase):
                 def command(argv, **kwargs):
                     arguments = argv[3:]
                     calls.append(arguments)
+                    if arguments == ['shell', 'getprop', 'ro.kernel.qemu']:
+                        return '1\n'
                     if arguments == ['shell', 'dumpsys', 'deviceidle', 'whitelist']:
                         return module.PACKAGE
                     if arguments == ['forward', '--no-rebind', 'tcp:0', 'tcp:18766']:
                         return '34819\n'
                     if arguments == ['forward', '--remove', 'tcp:34819']:
                         return ''
-                    raise RuntimeError('Fixture failed after forward acquisition')
+                    if arguments[:2] in (['shell', 'pm'], ['shell', 'am']):
+                        return ''
+                    raise AssertionError(f'Unexpected Android command: {arguments}')
+
+                failure = RuntimeError('Fixture failed after forward acquisition')
+                failed_read = (patch.object(module.native, 'state', side_effect=failure)
+                               if name == 'test_native_notification_restore'
+                               else patch.object(module.urllib.request, 'urlopen', side_effect=failure))
 
                 with patch.object(sys, 'argv', [name, '--serial', 'emulator-5562']), \
                      patch.object(subprocess, 'check_output', side_effect=command), \
-                     patch.object(module.urllib.request, 'urlopen', side_effect=RuntimeError('Fixture failed')):
+                     failed_read:
                     with self.assertRaisesRegex(RuntimeError, 'Fixture failed'):
                         module.main()
                 removed = [args for args in calls if args[:2] == ['forward', '--remove']]
@@ -962,6 +964,8 @@ class NotificationForwardOwnershipTest(unittest.TestCase):
 
                 def collision(argv, **kwargs):
                     calls.append(argv[3:])
+                    if argv[3:] == ['shell', 'getprop', 'ro.kernel.qemu']:
+                        return '1\n'
                     if argv[3:] == ['shell', 'dumpsys', 'deviceidle', 'whitelist']:
                         return module.PACKAGE
                     raise subprocess.CalledProcessError(1, argv)
