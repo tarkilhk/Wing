@@ -1,3 +1,11 @@
+const wingCardsRestartMessage =
+    'Restart the Hermes gateway to activate the updated cards API.';
+
+class InteractiveAnswerLoadFailure implements Exception {
+  const InteractiveAnswerLoadFailure(this.message);
+  final String message;
+}
+
 /// A Wing plugin card references an immutable, content-addressed surface.
 const wingAnswerCatalog = 'https://tarkilhk.github.io/Wing/catalogs/answers/v1';
 final _answerId = RegExp(r'^ui_[a-f0-9]{40}$');

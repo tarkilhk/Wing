@@ -155,9 +155,13 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
         _event = event;
         _sent = answer.response?['admission_id'] is String;
       });
-    } catch (_) {
+    } catch (error) {
       if (mounted && generation == _generation) {
-        setState(() => _error = 'Could not load this answer.');
+        setState(
+          () => _error = error is InteractiveAnswerLoadFailure
+              ? error.message
+              : 'Could not load this answer.',
+        );
       }
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);

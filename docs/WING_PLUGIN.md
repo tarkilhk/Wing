@@ -19,8 +19,11 @@ The plugin's version is separate from Wing's Android version.
 3. Use the action beside the profile where you want voice or email drafts. You
    can instead use the all-profiles action to install or update across the server.
    Review any confirmation before continuing.
-4. Read the result for each profile. Restart the serving Hermes process if its
-   result requires it. Open a new chat so newly enabled tools are available.
+4. Read the result for each profile. If Hermes needs to restart, Wing opens a
+   confirmation naming the gateway and warning that active work will be interrupted.
+   Confirm to restart directly from Wing. Wing checks that the cards API is active
+   afterward. You can also use the restart icon beside **Gateway restart required**.
+   Open a new chat so newly enabled tools are available.
 
 Install and enable the plugin in every profile where you want these features.
 Enabling it in `default` alone does not enable it in your other profiles.

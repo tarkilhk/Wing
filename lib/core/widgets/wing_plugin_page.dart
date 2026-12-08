@@ -34,6 +34,32 @@ class _WingPluginPageState extends State<WingPluginPage> {
   WingPluginSession get session => widget.session;
   bool get profiles => widget.profiles;
   bool _openingGitHub = false, _githubFailed = false;
+  bool _wasUpdating = false, _restartDialogOpen = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _wasUpdating = session.updating;
+    session.addListener(_operationChanged);
+  }
+
+  void _operationChanged() {
+    final finishedUpdate = _wasUpdating && !session.updating;
+    _wasUpdating = session.updating;
+    if (finishedUpdate && session.canRestart) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_restartGateway());
+        }
+      });
+    }
+  }
+
+  @override
+  void dispose() {
+    session.removeListener(_operationChanged);
+    super.dispose();
+  }
 
   Future<void> _openGitHub() async {
     if (_openingGitHub) return;
@@ -51,6 +77,54 @@ class _WingPluginPageState extends State<WingPluginPage> {
       _githubFailed = !opened;
     });
   }
+
+  Future<void> _restartGateway() async {
+    if (!session.canRestart || _restartDialogOpen) return;
+    _restartDialogOpen = true;
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StudioDialog(
+        title: const Text('Restart Hermes gateway?'),
+        content: Text(
+          'Restart ${session.server.connectionLabel} to activate the updated Wing plugin. '
+          'This interrupts active work and briefly disconnects connected clients.',
+        ),
+        actions: [
+          StudioFormActions(
+            onCancel: () => Navigator.of(context).pop(false),
+            onConfirm: () => Navigator.of(context).pop(true),
+            confirmLabel: 'Restart gateway',
+          ),
+        ],
+      ),
+    );
+    _restartDialogOpen = false;
+    if (mounted && approved == true) await session.restartGateway();
+  }
+
+  Widget _restartNotice(BuildContext context) => Padding(
+    padding: const EdgeInsets.only(top: 16),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        const Expanded(
+          child: StudioError(
+            'Gateway restart required',
+            detail:
+                'Activate the updated Wing plugin, then Wing will check that cards can load.',
+          ),
+        ),
+        const SizedBox(width: 8),
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            tooltip: 'Restart Hermes gateway',
+            onPressed: session.canRestart ? _restartGateway : null,
+            icon: const Icon(Icons.restart_alt),
+          ),
+        ),
+      ],
+    ),
+  );
 
   Widget _introduction(BuildContext context) => Column(
     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -186,6 +260,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
           padding: const EdgeInsets.only(top: 16),
           child: StudioError(error),
         ),
+      if (session.restartRequired) _restartNotice(context),
       const Divider(height: 40),
       Row(
         children: [
@@ -310,6 +385,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
     if (session.reviewRelease != null && session.reviewProfileName != null)
       _review(context),
     if (session.error case final error?) StudioError(error),
+    if (session.restartRequired) _restartNotice(context),
     Text(
       'Wing plugin · ${session.server.connectionLabel}',
       style: Theme.of(context).textTheme.bodySmall,

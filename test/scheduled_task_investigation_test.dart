@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/scheduled_task.dart';
+import 'package:wing/core/models/interactive_answer.dart';
 import 'package:wing/core/widgets/app_drawer.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/bots_session.dart';
@@ -50,6 +51,7 @@ class _Fixture {
   Completer<void>? createGate, sendGate, historyGate;
   bool failCreate = false, failHistory = false;
   bool includeDefault = false;
+  bool missingCardsApi = false;
 
   Future<void> initialize() async {
     SharedPreferences.setMockInitialValues({});
@@ -99,6 +101,14 @@ class _Fixture {
                 : discovery;
           },
           get: (path, query) async {
+            if (missingCardsApi &&
+                path.startsWith('plugins/wing/answers/v1/')) {
+              throw DashboardHttpException(
+                404,
+                path,
+                responseDetail: 'Not Found',
+              );
+            }
             if (path == 'model/options') {
               return {'providers': <Object>[], 'models': <Object>[]};
             }
@@ -347,6 +357,33 @@ void main() {
           .evaluate()
           .isNotEmpty &&
       !preparing(tester);
+
+  testWidgets(
+    'missing live cards route reaches the card as a restart diagnosis',
+    (tester) async {
+      fixture.missingCardsApi = true;
+      ProfileChat? chat;
+      unawaited(
+        fixture.workspace
+            .createBrowserChat(profileName: 'personal', canDispatch: () => true)
+            .then((value) => chat = value),
+      );
+      await waitFor(tester, () => chat != null);
+      await expectLater(
+        fixture.workspace.readInteractiveAnswer(
+          chat!,
+          'ui_0123456789abcdef0123456789abcdef01234567',
+        ),
+        throwsA(
+          isA<InteractiveAnswerLoadFailure>().having(
+            (e) => e.message,
+            'message',
+            wingCardsRestartMessage,
+          ),
+        ),
+      );
+    },
+  );
 
   for (final bulk in [false, true]) {
     testWidgets(

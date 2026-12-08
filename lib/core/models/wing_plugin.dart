@@ -152,11 +152,13 @@ final class WingPluginProfile {
     this.cards,
     this.cardsError,
     this.cardsGranted,
+    this.restartRequired = false,
   });
   final HermesProfile profile;
   final ProfilePlugin? plugin;
   final WingCardsSetup? cards;
   final bool? cardsGranted;
+  final bool restartRequired;
   final String? cardsError;
   final bool observed;
   final String? error, result;

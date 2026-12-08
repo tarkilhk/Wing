@@ -10,6 +10,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/wing_plugin.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/wing_plugin_session.dart';
@@ -68,6 +69,10 @@ class Fixture {
   final cardWrites = <String>[];
   Completer<void>? cardWriteGate;
   bool loseCardReceipt = false;
+  bool missingCardsApi = false;
+  bool updateNeedsRestart = false;
+  int restarts = 0;
+  Completer<void>? restartGate;
   String? failWrite, failReadback, refuseUpdate;
   String refusal = 'Pinned installation';
   Completer<void>? readGate, writeGate, connectGate, releaseGate, readbackGate;
@@ -82,6 +87,15 @@ class Fixture {
     connectionLabel: 'Home Hermes',
     request: (_, endpoint, query, _) async {
       final name = query['profile'];
+      if (endpoint.startsWith('plugins/wing/answers/v1/wing-api-probe/')) {
+        throw DashboardHttpException(
+          404,
+          endpoint,
+          responseDetail: missingCardsApi
+              ? 'Not Found'
+              : 'Interactive answer unavailable in this chat.',
+        );
+      }
       if (endpoint == 'tools/toolsets') {
         return {
           'data': [
@@ -120,8 +134,17 @@ class Fixture {
       throw StateError('Unexpected read $endpoint');
     },
     settingsWrite: (_, _, _, _) async => throw StateError('Unexpected write'),
-    ownedMutation: (_, _, _, _, _, _) async =>
-        throw StateError('Unexpected write'),
+    ownedMutation: (method, endpoint, query, body, active, dispatched) async {
+      expect(method, 'POST');
+      expect(endpoint, 'gateway/restart');
+      expect(query, isEmpty);
+      expect(active(), isTrue);
+      dispatched();
+      restarts++;
+      await restartGate?.future;
+      missingCardsApi = false;
+      return {'ok': true, 'name': 'gateway-restart', 'pid': 1234};
+    },
     close: () => closed = true,
     gateway: (name) => gateways.putIfAbsent(
       name,
@@ -214,7 +237,7 @@ class Fixture {
               'ok': true,
               'name': 'wing',
               'unchanged': false,
-              'restart_required': false,
+              'restart_required': updateNeedsRestart,
             };
           }
           expect(params, {
@@ -559,6 +582,94 @@ void main() {
       });
     }
   }
+  for (final appearance in [
+    (Brightness.light, 1.0),
+    (Brightness.light, 1.6),
+    (Brightness.dark, 1.0),
+    (Brightness.dark, 1.6),
+  ]) {
+    testWidgets(
+      'installed plugin with stale API prompts for restart and verifies activation ${appearance.$1} ${appearance.$2}',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final fixture = Fixture()..missingCardsApi = true;
+        fixture.rows['default'] = plugin('0.5.0');
+        fixture.answerTools['default'] = true;
+        fixture.cardGrants.add('default');
+        final session = fixture.session();
+        await frame(
+          tester,
+          session,
+          brightness: appearance.$1,
+          scale: appearance.$2,
+        );
+        await openManager(tester);
+        expect(session.restartRequired, isTrue);
+        expect(session.cardsGrantedCount, 1);
+        expect(find.text('Gateway restart required'), findsOneWidget);
+        final restart = find.byTooltip('Restart Hermes gateway');
+        await tester.ensureVisible(restart);
+        await flush(tester);
+        await captureFormFamily(
+          tester,
+          'wing-cards-restart-notice-${appearance.$1.name}-${appearance.$2}',
+        );
+        await tester.tap(restart);
+        await flush(tester);
+        await captureFormFamily(
+          tester,
+          'wing-cards-restart-dialog-${appearance.$1.name}-${appearance.$2}',
+        );
+        expect(fixture.restarts, 0);
+        await tester.tap(find.byTooltip('Cancel'));
+        await flush(tester);
+        expect(fixture.restarts, 0);
+        await tester.tap(restart);
+        await flush(tester);
+        fixture.restartGate = Completer<void>();
+        await tester.tap(find.byTooltip('Restart gateway'));
+        await tester.pump();
+        await tester.pump();
+        expect(fixture.restarts, 1);
+        expect(find.byType(StudioLoading), findsOneWidget);
+        await flush(tester);
+        await captureFormFamily(
+          tester,
+          'wing-cards-restart-pending-${appearance.$1.name}-${appearance.$2}',
+        );
+        await session.restartGateway();
+        expect(fixture.restarts, 1);
+        fixture.restartGate!.complete();
+        await flush(tester);
+        expect(session.restartRequired, isFalse);
+        expect(session.error, isNull);
+        expect(find.text('Gateway restart required'), findsNothing);
+        expect(fixture.restarts, 1);
+      },
+    );
+  }
+
+  testWidgets(
+    'an updated plugin prompts for its required restart immediately',
+    (tester) async {
+      final fixture = Fixture()..updateNeedsRestart = true;
+      fixture.names.replaceRange(0, 3, ['default']);
+      final session = fixture.session();
+      await frame(tester, session);
+      await openManager(tester);
+      await tester.tap(find.byTooltip(apply));
+      await flush(tester);
+      expect(find.text('Restart Hermes gateway?'), findsOneWidget);
+      expect(fixture.restarts, 0);
+      await tester.tap(find.byTooltip('Cancel'));
+      await flush(tester);
+      expect(find.text('Gateway restart required'), findsOneWidget);
+      expect(fixture.restarts, 0);
+    },
+  );
+
   test('cards distinguish missing tools and reject malformed grants', () {
     final inventory = {'data': <Object>[]};
     expect(WingCardsSetup.decode(inventory, {}).granted, isFalse);
