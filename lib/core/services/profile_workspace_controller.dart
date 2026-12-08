@@ -377,6 +377,7 @@ class ProfileWorkspaceData {
   int _projectMembershipGeneration = 0;
   int _projectMembershipLimit = 0;
   bool _projectMembershipCoverageChecked = false;
+  ({String epoch, int sequence})? _projectSessionNotice;
   final Map<String, ProfileChat> _chats = {};
   String? _selectedSession;
   Map<String, dynamic>? _selectedProject;
@@ -1456,12 +1457,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         ? _recentUnreadAnswer(page.rows, watermark, readThrough: localRead)
         : false;
     while ((preview == null || unread == null) &&
-        page.nextOffset != null &&
+        page.nextCursor != null &&
         !_closed &&
         generation == _recentsGeneration) {
       page = await resource.gateway.history(
         id,
-        offset: page.nextOffset!,
+        beforeCursor: page.nextCursor,
         limit: 20,
         inlineImages: false,
       );
@@ -2567,6 +2568,38 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  bool _sessionNoticeKeepsProjectMembership(
+    ProfileWorkspaceData resource,
+    Map<String, dynamic> payload,
+  ) {
+    final changes = payload['changes'];
+    if (changes is! List) return false;
+    final delta = changes
+        .whereType<Map>()
+        .where((row) => row['profile'] == resource.scope.profileName)
+        .singleOrNull;
+    final sequence = delta?['seq'];
+    final id = payload['broadcast_id'];
+    final split = id is String ? id.lastIndexOf(':') : -1;
+    if (sequence is! int || sequence < 1 || id is! String || split < 1) {
+      resource._projectSessionNotice = null;
+      return false;
+    }
+    final epoch = id.substring(0, split);
+    final previous = resource._projectSessionNotice;
+    if (previous?.epoch == epoch && sequence <= previous!.sequence) {
+      return true;
+    }
+    resource._projectSessionNotice = (epoch: epoch, sequence: sequence);
+    // A skipped notice could have changed the tree even when this later
+    // notice contains only updated chat content. Refresh the affected scope.
+    return previous?.epoch == epoch &&
+        sequence == previous!.sequence + 1 &&
+        payload['full_refresh'] != true &&
+        delta?['full_refresh'] != true &&
+        delta?['tree_changed'] == false;
+  }
+
   void _invalidateProjectMembership(ProfileWorkspaceData resource) {
     resource._projectMembershipGeneration++;
     // Stale membership is still the last confirmed display observation.
@@ -3669,6 +3702,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
     } finally {
       client.close();
     }
+  }
+
+  Future<TranscriptToolResult> readFullToolOutput(
+    ProfileChat chat,
+    TranscriptToolResult preview,
+  ) async {
+    final resource = _owned(chat);
+    final key = chat.key;
+    final stored = chat.reading.historySessionId;
+    final id = preview.id;
+    if (!preview.outputPreview || id is! int || stored == null) {
+      throw StateError('This tool has no saved output to load.');
+    }
+    final row = await resource.gateway.savedToolOutput(stored, id);
+    if (!identical(_owned(chat), resource) ||
+        chat.key != key ||
+        chat.reading.historySessionId != stored ||
+        resource.blocksSession(key.sessionId)) {
+      throw StateError('The conversation changed while loading tool output.');
+    }
+    return preview.withFullOutput(row);
   }
 
   TranscriptResourceSession traceResources(ProfileSessionKey key) {
@@ -6045,11 +6099,24 @@ class ProfileWorkspaceController extends ChangeNotifier {
     resource._projectSessionsLoading = true;
     _changed();
     try {
-      final rows = await resource.gateway.projectSessions(
-        project['id'] as String,
-      );
-      if (_closed || generation != resource._projectGeneration) return;
-      resource._projectSessions = _readonlyWorkspaceRows(rows);
+      final rows = <String, Map<String, dynamic>>{};
+      final cursors = <String>{};
+      String? cursor;
+      do {
+        final page = await resource.gateway.projectSessions(
+          project['id'] as String,
+          cursor: cursor,
+        );
+        if (_closed || generation != resource._projectGeneration) return;
+        for (final row in page.rows) {
+          rows[row['id'] as String] = row;
+        }
+        cursor = page.cursor;
+        if (cursor != null && !cursors.add(cursor)) {
+          throw const FormatException('Project page did not advance');
+        }
+      } while (cursor != null);
+      resource._projectSessions = _readonlyWorkspaceRows(rows.values);
       resource._projectSessionsError = null;
     } catch (e) {
       if (_closed || generation != resource._projectGeneration) return;
@@ -7504,7 +7571,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required Future<bool> Function(String message) confirmModelChange,
   }) async {
     final gateway = _commandOwner(chat).gateway;
-    if (!WsClient.validReasoningEfforts.contains(selection.reasoningEffort)) {
+    if (!reasoningEffortLadder.contains(selection.reasoningEffort)) {
       throw ArgumentError('Unsupported reasoning effort');
     }
     final runtime = chat.runtime.runtimeId;
@@ -7557,16 +7624,30 @@ class ProfileWorkspaceController extends ChangeNotifier {
         (pending?.choice.model ?? chat.model) != selection.choice.model ||
         (pending?.choice.provider ?? chat.provider) !=
             selection.choice.provider;
-    var modelChangeAccepted = false;
-    if (routeChanged ||
+    final targetControls =
+        gateway.modelCatalog.snapshot
+            ?.choice(selection.choice.provider, selection.choice.model)
+            ?.controls ??
+        selection.choice.controls;
+    final changedEffort =
         (pending?.reasoningEffort ?? chat.reasoningEffort) !=
-            selection.reasoningEffort) {
+        selection.reasoningEffort;
+    final acceptsEffort =
+        targetControls?.reasoningChoices.contains(selection.reasoningEffort) ??
+        true;
+    if (changedEffort && !acceptsEffort) {
+      throw StateError(
+        'Choose one of the reasoning levels available for this model.',
+      );
+    }
+    var modelChangeAccepted = false;
+    if (routeChanged || changedEffort) {
       final operation = routeChanged ? 'model' : 'reasoning';
       final payload = <String, dynamic>{
         if (routeChanged) ...{
           'model': selection.choice.model,
           'provider': selection.choice.provider,
-          'reasoning': selection.reasoningEffort,
+          if (acceptsEffort) 'reasoning': selection.reasoningEffort,
         } else
           'effort': selection.reasoningEffort,
       };
@@ -7606,7 +7687,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
           model: selection.choice.model,
           provider: selection.choice.provider,
         );
-        chat._reasoningEffort = selection.reasoningEffort;
+        final effort = result['effort'];
+        if (effort is String && reasoningEffortLadder.contains(effort)) {
+          chat._reasoningEffort = effort;
+        } else if (acceptsEffort) {
+          chat._reasoningEffort = selection.reasoningEffort;
+        }
         // Publish route retirement before the separately awaited Fast write.
         _changed();
       }
@@ -8513,7 +8599,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final work = chat.composer.observation;
     final admittingQueue =
         queuedPrompt != null && chat.runtime.blocksTurnAdmission;
-    if (chat._readOnlyReason != null ||
+    if (chat.readOnlyReason != null ||
         chat._replacingExpiredRuntime ||
         (commandPrompt == null
             ? (!admittingQueue && chat.runtime.blocksTurnAdmission)
@@ -9831,10 +9917,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
   void _event(ProfileWorkspaceData resource, StreamEvent event) {
     if (_closed) return;
-    if (event.type == 'sessions.changed') {
-      if (onAttention != null) unawaited(_groupNotifications.refresh());
+    if (event.type == 'sessions.changed' || event.type == 'projects.changed') {
+      final sessions = event.type == 'sessions.changed';
+      if (sessions && onAttention != null) {
+        unawaited(_groupNotifications.refresh());
+      }
+      final names = event.data['profiles'];
+      final profile = resource.scope.profileName;
+      if (names is List && names.isNotEmpty && !names.contains(profile)) {
+        return;
+      }
+      if (sessions) {
+        unawaited(_scheduleNotificationReconciliation(resource));
+        if (_sessionNoticeKeepsProjectMembership(resource, event.data)) return;
+      }
       _invalidateProjectMembership(resource);
-      unawaited(_scheduleNotificationReconciliation(resource));
       return;
     }
     final chat = resource._chats.values

@@ -103,7 +103,7 @@ void main() {
   test('opening a tool-heavy chat includes its latest conversation', () async {
     final chat = await open();
     expectLatestConversation(chat);
-    expect(chat.reading.nextHistoryOffset, 100);
+    expect(chat.reading.hasOlderHistory, isTrue);
     await controller.loadOlderMessages(chat);
     expect(chat.reading.messages.first['id'], 545);
     expect(
@@ -128,7 +128,7 @@ void main() {
       host.toolCount = 90;
       await open();
       expectLatestConversation(chat);
-      expect(chat.reading.nextHistoryOffset, 200);
+      expect(chat.reading.hasOlderHistory, isTrue);
     },
   );
 
@@ -154,7 +154,7 @@ void main() {
     host.includeConversation = false;
     final chat = await open();
     expect(chat.reading.messages, hasLength(72));
-    expect(chat.reading.nextHistoryOffset, isNull);
+    expect(chat.reading.hasOlderHistory, isFalse);
     expect(chat.reading.historyError, isNull);
   });
 
@@ -162,7 +162,7 @@ void main() {
     final delay = host.historyDelays[('chat-0', 50)] = Completer<void>();
     final pending = open();
     while (!host.reads.any(
-      (read) => read.$2['offset'] == '50' && read.$1.endsWith('/messages'),
+      (read) => read.$2.containsKey('before_cursor') && read.$1.endsWith('/messages'),
     )) {
       await Future<void>.delayed(Duration.zero);
     }
@@ -171,7 +171,7 @@ void main() {
     final chat = await pending;
     expect(chat.reading.messages, hasLength(50));
     expect(chat.reading.historyError, isNotNull);
-    expect(chat.reading.nextHistoryOffset, 50);
+    expect(chat.reading.hasOlderHistory, isTrue);
     host.failHistory = false;
     await controller.refreshHistory(chat);
     expectLatestConversation(chat);
@@ -184,7 +184,7 @@ void main() {
       ProfileSessionKey(controller.current!.scope, 'chat-0'),
     );
     while (!host.reads.any(
-      (read) => read.$2['offset'] == '50' && read.$1.endsWith('/messages'),
+      (read) => read.$2.containsKey('before_cursor') && read.$1.endsWith('/messages'),
     )) {
       await Future<void>.delayed(Duration.zero);
     }

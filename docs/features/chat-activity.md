@@ -128,6 +128,11 @@ It requires isolated QA mutations and the stated provider prerequisites.
 
 ## Gotchas
 
+Saved chat history can include a bounded tool output. Open that tool in Activity
+and use the **Load full output** icon to fetch its exact saved result. The control
+shows progress, then opens the result or offers Retry. Copy and resource actions
+appear with the complete result.
+
 Child refresh rebuilds at most the number of pages already loaded; it does not
 crawl an expanding archive to retain an old message. If an automatic refresh
 would remove the current reading point, Wing keeps the displayed window and

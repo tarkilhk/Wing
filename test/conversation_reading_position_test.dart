@@ -31,7 +31,7 @@ class _PagedReading extends ChangeNotifier implements TranscriptReader {
   @override
   String get historySessionId => 'paged';
   @override
-  int? nextHistoryOffset = 10;
+  bool hasOlderHistory = true;
   @override
   bool historyLoading = false;
   @override
@@ -196,7 +196,7 @@ void main() {
             ...paged.messages,
           ];
           paged.historyLoading = false;
-          paged.nextHistoryOffset = null;
+          paged.hasOlderHistory = false;
           paged.publish();
         }
 
@@ -504,7 +504,7 @@ void main() {
           paged.historyError = 'Older messages could not be loaded.';
         } else {
           paged.messages = rows(1);
-          paged.nextHistoryOffset = null;
+          paged.hasOlderHistory = false;
         }
         paged.publish();
       }

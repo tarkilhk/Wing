@@ -139,7 +139,11 @@ class ModelDefaultsFixture extends AdministrationFixture {
               if (availableModels.contains('after')) 'after',
             ],
             'capabilities': {
-              'before': {'reasoning': true, 'fast': true},
+              'before': {
+                'reasoning': true,
+                'fast': true,
+                'reasoning_efforts': ['low', 'high'],
+              },
             },
           },
           {

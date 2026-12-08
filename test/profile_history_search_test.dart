@@ -113,12 +113,12 @@ void main() {
       final pageLimit = (host.messageCount / 50).ceil();
       for (
         var attempt = 0;
-        attempt < pageLimit && chat.reading.nextHistoryOffset != null;
+        attempt < pageLimit && chat.reading.hasOlderHistory;
         attempt++
       ) {
         await controller.loadOlderMessages(chat);
       }
-      expect(chat.reading.nextHistoryOffset, isNull);
+      expect(chat.reading.hasOlderHistory, isFalse);
       expect(chat.reading.messages.length, 620);
       expect(
         chat.reading.messages.map((r) => r['id']).toList(),
@@ -144,16 +144,23 @@ void main() {
   );
 
   test(
-    'overlapping pages after new persisted rows deduplicate and advance',
+    'an intervening append leaves older rows adjacent to the loaded page',
     () async {
       final chat = await open();
       host.messageCount += 5;
       await controller.loadOlderMessages(chat);
-      expect(chat.reading.messages.length, 95);
-      expect(chat.reading.nextHistoryOffset, 100);
+      expect(
+        chat.reading.messages.map((r) => r['id']),
+        List.generate(100, (i) => i + 521),
+      );
+      expect(host.reads.last.$2['before_cursor'], 'before-571');
+      expect(host.reads.last.$2, isNot(contains('offset')));
+      expect(chat.reading.hasOlderHistory, isTrue);
       await controller.loadOlderMessages(chat);
-      expect(chat.reading.messages.length, 145);
-      expect(chat.reading.messages.map((r) => r['id']).toSet().length, 145);
+      expect(
+        chat.reading.messages.map((r) => r['id']),
+        List.generate(150, (i) => i + 471),
+      );
     },
   );
 
@@ -162,25 +169,39 @@ void main() {
     () async {
       final chat = await open();
       await controller.loadOlderMessages(chat);
-      chat.reading.installSavedHistory([
-        ...chat.reading.messages,
-        {'role': 'user', 'content': 'optimistic'},
-      ]);
+      chat.reading.appendPrompt(text: 'optimistic');
       host.messageCount += 2;
       await controller.refreshHistory(chat);
       expect(chat.reading.messages.first['id'], 521);
       expect(chat.reading.messages.last['id'], 622);
       expect(chat.reading.messages.length, 102);
-      expect(chat.reading.nextHistoryOffset, 102);
+      expect(chat.reading.hasOlderHistory, isTrue);
+      await controller.loadOlderMessages(chat);
+      expect(host.reads.last.$2['before_cursor'], 'before-521');
     },
   );
 
-  test('failed page preserves history and retries its offset', () async {
+  test(
+    'an undispatched revision can restore its original paging window',
+    () async {
+      final chat = await open();
+      final previous = chat.reading.captureBranch();
+      chat.reading.stageRegeneration(chat.reading.messages, 3);
+      expect(chat.reading.hasOlderHistory, isFalse);
+      chat.reading.restoreBranch(previous, restoreStreaming: true);
+      await controller.loadOlderMessages(chat);
+      expect(host.reads.last.$2['before_cursor'], 'before-571');
+      expect(chat.reading.messages.first['id'], 521);
+      expect(chat.reading.messages.last['id'], 620);
+    },
+  );
+
+  test('failed page preserves history and retries its cursor', () async {
     final chat = await open();
     host.failHistory = true;
     await controller.loadOlderMessages(chat);
     expect(chat.reading.messages.length, 50);
-    expect(chat.reading.nextHistoryOffset, 50);
+    expect(chat.reading.hasOlderHistory, isTrue);
     expect(chat.reading.historyError, isNotNull);
     host.failHistory = false;
     await controller.loadOlderMessages(chat);
@@ -197,7 +218,7 @@ void main() {
     delay.complete();
     await pending;
     expect(chat.reading.messages.length, 50);
-    expect(chat.reading.nextHistoryOffset, 50);
+    expect(chat.reading.hasOlderHistory, isTrue);
   });
 
   test('A B A and chat navigation discard old history responses', () async {

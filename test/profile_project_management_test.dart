@@ -145,7 +145,13 @@ class _ProjectHost {
           return {'projects': projects[scope.profileName]};
         case 'projects.project_sessions':
           return {
-            'project': {'id': params['project_id'], 'repos': const []},
+            'project': {
+              'id': params['project_id'],
+              'repos': const [],
+              'shelfSessions': const [],
+              'hasMore': false,
+              'nextCursor': null,
+            },
           };
         case 'projects.update':
           if (rejectUpdateAck) return {};

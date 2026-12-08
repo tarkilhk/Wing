@@ -23,6 +23,7 @@ final class ToolCallPresentation {
     required this.arguments,
     required this.result,
     required this.labels,
+    this.outputPreview = false,
     this.callId,
     this.requestId,
     this.disclosureId,
@@ -54,6 +55,7 @@ final class ToolCallPresentation {
   final String? filenameTarget;
   final String? arguments;
   final String? result;
+  final bool outputPreview;
   final List<ToolCallLabel> labels;
   final double? durationSeconds;
   final Duration? startedAt;
@@ -118,6 +120,7 @@ final class ToolCallPresentation {
     context: result.context,
     summary: result.summary,
     exchangeReceipts: result.exchangeReceipts,
+    outputPreview: result.outputPreview,
   );
 
   factory ToolCallPresentation.question(HermesQuestion question) {
@@ -161,6 +164,7 @@ final class ToolCallPresentation {
     String? summary,
     GatewayToolProgress? progress,
     List<BotExchangeReceipt> exchangeReceipts = const [],
+    bool outputPreview = false,
   }) {
     final input = decodeToolPayload(arguments);
     final output = decodeToolPayload(result);
@@ -276,6 +280,7 @@ final class ToolCallPresentation {
       activityDetails: activityDetails,
       arguments: arguments,
       result: result,
+      outputPreview: outputPreview,
       labels: labels,
       durationSeconds: durationSeconds,
       startedAt: completed ? null : startedAt,

@@ -658,7 +658,7 @@ final class SubagentTimelineSession extends ChangeNotifier
   @override
   String? get historySessionId => _readingId;
   @override
-  int? get nextHistoryOffset => _cursor == null ? null : _rows.length;
+  bool get hasOlderHistory => _cursor != null;
   @override
   bool get historyLoading => _loading;
   @override

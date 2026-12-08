@@ -37,6 +37,7 @@ final class TranscriptReading implements TranscriptReader {
   ConversationReadingMemory readingMemory;
 
   static const _observedToolLimit = 256;
+  static const _toolPreviewChars = 4096;
 
   HermesQuestionHistory? questionHistory;
 
@@ -57,7 +58,8 @@ final class TranscriptReading implements TranscriptReader {
       _gateway ?? (throw StateError('Passive reading has no transport'));
   List<Map<String, dynamic>> _messages = const [];
   String? _historySessionId;
-  int? _nextHistoryOffset;
+  String? _nextHistoryCursor;
+  bool _hasSavedCursor = false;
   int _historyGeneration = 0;
   bool _historyLoading = false;
   bool _historyPaging = false;
@@ -461,7 +463,7 @@ final class TranscriptReading implements TranscriptReader {
   @override
   String? get historySessionId => _historySessionId;
   @override
-  int? get nextHistoryOffset => _nextHistoryOffset;
+  bool get hasOlderHistory => _nextHistoryCursor != null;
   int get historyGeneration => _historyGeneration;
   @override
   bool get historyLoading => _historyLoading;
@@ -546,7 +548,8 @@ final class TranscriptReading implements TranscriptReader {
       );
     }
     _historySessionId = null;
-    _nextHistoryOffset = null;
+    _nextHistoryCursor = null;
+    _hasSavedCursor = false;
     _historyError = null;
   }
 
@@ -683,12 +686,16 @@ final class TranscriptReading implements TranscriptReader {
   /// Input containers never remain writable aliases of the owned transcript.
   void installSavedHistory(Iterable<Map<String, dynamic>> rows) {
     if (_closed) return;
+    // A server cursor belongs to the window that issued it. A branch, local
+    // revision, or restored snapshot cannot page from a replaced window.
+    cancelReads();
+    _nextHistoryCursor = null;
+    _hasSavedCursor = false;
     _messages = List.unmodifiable(rows.map(_freezeRow));
   }
 
   void installSnapshot(TranscriptReadingSnapshot snapshot) {
     if (_closed) return;
-    cancelReads();
     // An index write can finish before its preview write. A stale preview must
     // not replace a newer independently persisted measurement after a restart.
     final rows = snapshot.messages.map(_snapshotToolDuration).toList();
@@ -724,7 +731,6 @@ final class TranscriptReading implements TranscriptReader {
     }
 
     _historySessionId = snapshot.historySessionId;
-    _nextHistoryOffset = null;
   }
 
   Map<String, dynamic> _snapshotToolDuration(Map<String, dynamic> row) {
@@ -739,11 +745,8 @@ final class TranscriptReading implements TranscriptReader {
 
   /// Adopts a saved page through the same paging and presentation policy used
   /// by a latest read. Local feedback remains in the resolved history segment.
-  void installSavedPage(ProfileHistoryPage page) => _installSavedRows(
-    page.sessionId,
-    page.rows,
-    hasMore: page.nextOffset != null,
-  );
+  void installSavedPage(ProfileHistoryPage page) =>
+      _installSavedRows(page.sessionId, page.rows, nextCursor: page.nextCursor);
 
   /// Replace the complete supplied window; a matching first row cannot retain
   /// an obsolete prefix. Local notices and admission/refusal projection still
@@ -768,7 +771,7 @@ final class TranscriptReading implements TranscriptReader {
   void _installSavedRows(
     String sessionId,
     List<Map<String, dynamic>> rows, {
-    bool hasMore = false,
+    String? nextCursor,
     bool replace = false,
   }) {
     if (_closed) return;
@@ -812,7 +815,10 @@ final class TranscriptReading implements TranscriptReader {
       updateStreaming('');
     }
     _historySessionId = sessionId;
-    _nextHistoryOffset = hasMore ? refreshed.length : null;
+    if (anchor <= 0 || !_hasSavedCursor) {
+      _nextHistoryCursor = nextCursor;
+    }
+    _hasSavedCursor = true;
   }
 
   /// Issues fixed-field passive rows without recopying owned content. Large
@@ -852,11 +858,17 @@ final class TranscriptReading implements TranscriptReader {
   }
 
   /// Captures only reading facts; status and dispatch remain coordinator-owned.
-  TranscriptBranchCapture captureBranch() =>
-      TranscriptBranchCapture._(this, _messages, _streaming, _streamingMessage);
+  TranscriptBranchCapture captureBranch() => TranscriptBranchCapture._(
+    this,
+    _messages,
+    _streaming,
+    _streamingMessage,
+    _historySessionId,
+    _nextHistoryCursor,
+    _hasSavedCursor,
+  );
 
   void stageRegeneration(List<Map<String, dynamic>> history, int promptIndex) {
-    cancelReads();
     installSavedHistory(
       answerHistoryRows(history.take(promptIndex + 1).toList()),
     );
@@ -868,7 +880,6 @@ final class TranscriptReading implements TranscriptReader {
     int promptIndex,
     String text,
   ) {
-    cancelReads();
     installSavedHistory(answerHistoryRows(history.take(promptIndex).toList()));
     appendPrompt(text: text);
     updateStreaming('');
@@ -879,7 +890,11 @@ final class TranscriptReading implements TranscriptReader {
     required bool restoreStreaming,
   }) {
     if (_closed || !identical(capture._owner, this)) return;
+    cancelReads();
     _messages = capture._messages;
+    final sameSegment = _historySessionId == capture._historySessionId;
+    _nextHistoryCursor = sameSegment ? capture._nextHistoryCursor : null;
+    _hasSavedCursor = sameSegment && capture._hasSavedCursor;
     if (restoreStreaming) {
       _streaming = capture._streaming;
       _streamingMessage = capture._streamingMessage;
@@ -1158,7 +1173,11 @@ final class TranscriptReading implements TranscriptReader {
       return false;
     }
     try {
-      final historyRead = _transport.history(sessionId, runtimeId: runtimeId);
+      final historyRead = _transport.history(
+        sessionId,
+        runtimeId: runtimeId,
+        toolPreviewChars: _toolPreviewChars,
+      );
       // The REST transcript omits durations. Recover actual completion receipts
       // alongside the page, including calls completed while Wing was detached.
       final toolRead = runtimeId == null
@@ -1190,7 +1209,7 @@ final class TranscriptReading implements TranscriptReader {
         );
       }
       while (needsConversationContext &&
-          _nextHistoryOffset != null &&
+          _nextHistoryCursor != null &&
           !_messages.any(
             (row) => isAnswerPrompt(row) && !isHiddenAnswerMessage(row),
           )) {
@@ -1198,28 +1217,15 @@ final class TranscriptReading implements TranscriptReader {
         if (!valid()) return false;
         final olderPage = await _transport.history(
           _historySessionId!,
-          offset: _nextHistoryOffset!,
+          beforeCursor: _nextHistoryCursor,
+          toolPreviewChars: _toolPreviewChars,
         );
         if (!valid()) return false;
         if (olderPage.sessionId != _historySessionId) {
           throw StateError('History moved to a new segment');
         }
-        final ids = _messages.map((row) => row['id']).toSet();
-        final oldest =
-            _messages.where((row) => row['id'] is int).firstOrNull?['id']
-                as int?;
-        final older = olderPage.rows
-            .where(
-              (row) =>
-                  !ids.contains(row['id']) &&
-                  (oldest == null || (row['id'] as int) < oldest),
-            )
-            .toList();
-        if (older.isEmpty && olderPage.nextOffset != null) {
-          throw StateError('History did not advance');
-        }
-        _prependSavedRows(older);
-        _nextHistoryOffset = olderPage.nextOffset;
+        _prependSavedRows(olderPage);
+        _nextHistoryCursor = olderPage.nextCursor;
       }
       // Authoritative history owns loading and refresh completion. Optional
       // replay may span many runtime rings; publish the page without waiting.
@@ -1277,12 +1283,12 @@ final class TranscriptReading implements TranscriptReader {
   }) async {
     if (_closed ||
         _historyLoading ||
-        _nextHistoryOffset == null ||
+        _nextHistoryCursor == null ||
         !canPublish()) {
       return;
     }
     final generation = _historyGeneration;
-    final offset = _nextHistoryOffset!;
+    final cursor = _nextHistoryCursor!;
     _historyLoading = true;
     _historyPaging = true;
     _historyError = null;
@@ -1297,23 +1303,17 @@ final class TranscriptReading implements TranscriptReader {
       return;
     }
     try {
-      final page = await _transport.history(_historySessionId!, offset: offset);
+      final page = await _transport.history(
+        _historySessionId!,
+        beforeCursor: cursor,
+        toolPreviewChars: _toolPreviewChars,
+      );
       if (!valid()) return;
       if (page.sessionId != _historySessionId) {
         throw StateError('History moved to a new segment');
       }
-      final ids = _messages.map((r) => r['id']).toSet();
-      final oldest =
-          _messages.where((r) => r['id'] is int).firstOrNull?['id'] as int?;
-      final older = page.rows
-          .where(
-            (r) =>
-                !ids.contains(r['id']) &&
-                (oldest == null || (r['id'] as int) < oldest),
-          )
-          .toList();
-      _prependSavedRows(older);
-      _nextHistoryOffset = page.nextOffset;
+      _prependSavedRows(page);
+      _nextHistoryCursor = page.nextCursor;
     } catch (_) {
       if (valid()) {
         _historyError =
@@ -1328,13 +1328,19 @@ final class TranscriptReading implements TranscriptReader {
     }
   }
 
-  void _prependSavedRows(List<Map<String, dynamic>> rows) {
+  void _prependSavedRows(ProfileHistoryPage page) {
+    final ids = _messages.map((row) => row['id']).toSet();
+    final older = page.rows
+        .where((row) => ids.add(row['id']))
+        .map(_freezeRow)
+        .toList();
+    if (older.isEmpty) return;
     final cards = {
-      for (final row in rows)
+      for (final row in older)
         if (TranscriptPluginCard.fromRow(row) case final card?) card.identity,
     };
     _messages = List.unmodifiable([
-      ...rows.map(_freezeRow),
+      ...older,
       for (final row in _messages)
         if (cards.isEmpty ||
             !isLivePluginCard(row) ||
@@ -1374,9 +1380,15 @@ final class TranscriptBranchCapture {
     this._messages,
     this._streaming,
     this._streamingMessage,
+    this._historySessionId,
+    this._nextHistoryCursor,
+    this._hasSavedCursor,
   );
   final TranscriptReading _owner;
   final List<Map<String, dynamic>> _messages;
   final String _streaming;
   final Map<String, dynamic>? _streamingMessage;
+  final String? _historySessionId;
+  final String? _nextHistoryCursor;
+  final bool _hasSavedCursor;
 }

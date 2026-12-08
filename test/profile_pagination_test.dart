@@ -122,6 +122,31 @@ void main() {
     },
   );
 
+  test('project pages use stock cursors and deduplicate shelf rows', () async {
+    final data = controller.current!;
+    await controller.selectProject(data.projects.first);
+    expect(data.projectSessionsError, isNull);
+    expect(data.visibleSessions, hasLength(125));
+    expect(
+      data.visibleSessions.map((row) => row['id']).toSet(),
+      hasLength(125),
+    );
+    final requests = host.calls
+        .where((call) => call.$2 == 'projects.project_sessions')
+        .map((call) => call.$3)
+        .toList();
+    expect(requests.map((params) => params['limit']), [50, 50, 50]);
+    expect(requests.map((params) => params['cursor']), [
+      null,
+      'after-chat-49',
+      'after-chat-99',
+    ]);
+    expect(
+      requests.any((params) => params.containsKey('session_limit')),
+      isFalse,
+    );
+  });
+
   test('project navigation rejects root pages and Back can retry', () async {
     final data = controller.current!;
     final delay = host.pageDelays[('personal', 50)] = Completer<void>();

@@ -719,12 +719,12 @@ void main() {
         },
       );
       await session.refresh();
-      expect(session.nextHistoryOffset, isNotNull);
+      expect(session.hasOlderHistory, isTrue);
       await session.loadOlder();
       expect(session.messages.map((r) => r['id']), [99, 4, 20, 3]);
       await session.refresh();
       expect(session.messages.map((r) => r['id']), [99, 4, 20, 3]);
-      expect(session.nextHistoryOffset, isNull);
+      expect(session.hasOlderHistory, isFalse);
       expect(reads, [null, 'older', null, 'older']);
     },
   );
@@ -800,17 +800,17 @@ void main() {
       await session.refresh();
       expect(session.historyAvailable, isTrue);
       expect(session.historyUnavailable, isFalse);
-      expect(session.nextHistoryOffset, isNotNull);
+      expect(session.hasOlderHistory, isTrue);
       expect(session.resourceKey?.sessionId, 'A');
       await session.loadOlder();
-      expect(session.nextHistoryOffset, isNull);
+      expect(session.hasOlderHistory, isFalse);
       fixture.pages[null] = fixture.page([], available: false);
       await session.refresh();
       expect(session.historyAvailable, isFalse);
       expect(session.historyUnavailable, isTrue);
       expect(session.messages, isEmpty);
       expect(session.resourceKey, isNull);
-      expect(session.nextHistoryOffset, isNull);
+      expect(session.hasOlderHistory, isFalse);
     },
   );
 
@@ -849,7 +849,7 @@ void main() {
         expect(fixture.reads, hasLength(3));
         expect(session.messages.map((r) => r['id']), [60, 70, 80]);
         expect(session.resourceKey?.sessionId, 'B');
-        expect(session.nextHistoryOffset, isNotNull);
+        expect(session.hasOlderHistory, isTrue);
         expect(session.historyError, isNull);
       },
     );

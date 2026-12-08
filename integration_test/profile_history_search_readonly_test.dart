@@ -157,7 +157,7 @@ void main() {
           expect(chat.reading.historyError, isNull);
           final tail = chat.reading.messages.map((m) => m['id']).toSet();
           var historyPages = 1;
-          while (chat.reading.nextHistoryOffset != null &&
+          while (chat.reading.hasOlderHistory &&
               chat.reading.messages.length <= 550 &&
               historyPages < 15) {
             await loadOlderReading();
@@ -174,7 +174,7 @@ void main() {
           );
           if (chat.reading.messages.length > 500) longHistories++;
           debugPrint(
-            '[history-search-readonly] profile ${index + 1}: history_pages=$historyPages messages=${chat.reading.messages.length} older_available=${chat.reading.nextHistoryOffset != null}',
+            '[history-search-readonly] profile ${index + 1}: history_pages=$historyPages messages=${chat.reading.messages.length} older_available=${chat.reading.hasOlderHistory}',
           );
           await tester.pumpWidget(
             MaterialApp(

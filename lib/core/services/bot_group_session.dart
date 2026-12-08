@@ -1463,7 +1463,7 @@ final class BotGroupTranscriptReading implements TranscriptReader {
   String? get historySessionId =>
       _session.loading && messages.isEmpty ? null : _session.group.id;
   @override
-  int? get nextHistoryOffset => null;
+  bool get hasOlderHistory => false;
   @override
   bool get historyLoading => _session.loading;
   @override

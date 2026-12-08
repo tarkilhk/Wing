@@ -129,6 +129,7 @@ class _Fixture {
         };
       }
       if (method == 'POST' && path == 'mcp/servers/example/test') {
+        expect(query['refresh'], 'true');
         if (checkConnector != null) return checkConnector!(query['profile']!);
         return {'ok': status != 'problems'};
       }

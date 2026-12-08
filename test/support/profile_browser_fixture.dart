@@ -26,6 +26,12 @@ class ProfileBrowserFixture {
   String? historySessionIdOverride;
   bool failSearch = false;
   final historyDelays = <(String, int), Completer<void>>{};
+  Future<Map<String, dynamic>> Function(
+    String profile,
+    String session,
+    int row,
+  )?
+  storedToolOutput;
   final searchDelays = <String, Completer<void>>{};
   final sessionMetadataDelays = <(String, String), Completer<void>>{};
   final liveSessions = <String, List<Map<String, dynamic>>>{};
@@ -201,6 +207,15 @@ class ProfileBrowserFixture {
       if (path == 'model/info') return <String, dynamic>{};
       final offset = int.parse(query['offset'] ?? '0');
       final limit = int.parse(query['limit'] ?? '50');
+      if (RegExp(r'^sessions/[^/]+/messages/\d+$').hasMatch(path) &&
+          storedToolOutput != null) {
+        final segments = path.split('/');
+        return storedToolOutput!(
+          scope.profileName,
+          Uri.decodeComponent(segments[1]),
+          int.parse(segments.last),
+        );
+      }
       if (path.endsWith('/messages')) {
         final id = Uri.decodeComponent(path.split('/')[1]);
         final all = historyRows(scope.profileName, id);
@@ -394,18 +409,28 @@ class ProfileBrowserFixture {
         };
       }
       if (method == 'projects.project_sessions') {
+        final projectId = params['project_id'] as String;
+        final all = projectSessions(scope.profileName, projectId);
+        final cursor = params['cursor'] as String?;
+        final offset = cursor == null
+            ? 0
+            : all.indexWhere((row) => cursor == 'after-${row['id']}') + 1;
+        final limit = params['limit'] as int;
+        final rows = all.skip(offset).take(limit).toList();
+        final more = offset + rows.length < all.length;
         return {
           'project': {
-            'id': params['project_id'],
+            'id': projectId,
+            'hasMore': more,
+            'nextCursor': more ? 'after-${rows.last['id']}' : null,
+            'shelfSessions': [
+              if (cursor == null)
+                ...all.skip(limit).where((row) => row['pinned'] == true),
+            ],
             'repos': [
               {
                 'groups': [
-                  {
-                    'sessions': projectSessions(
-                      scope.profileName,
-                      params['project_id'] as String,
-                    ),
-                  },
+                  {'sessions': rows},
                 ],
               },
             ],

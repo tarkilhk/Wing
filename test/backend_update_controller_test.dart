@@ -1041,6 +1041,130 @@ void main() {
   });
 
   test(
+    'wait observes one action and only scoped exit settles cancellation',
+    () async {
+      final host = _UpdateHost()
+        ..statusResponse = {
+          'running': true,
+          'action_id': 'action-1',
+          'pid': 41,
+          'lines': <String>[],
+          'waiting_for_idle': true,
+          'can_cancel': true,
+          'wait_remaining_s': 75,
+          'active_work': [
+            {'title': 'Prepare report'},
+          ],
+        };
+      final controller = await _started(host);
+      addTearDown(controller.dispose);
+      await controller.refreshStatus();
+      expect(controller.waitingForIdle, isTrue);
+      expect(controller.canCancel, isTrue);
+      expect(controller.status?.activeWork, ['Prepare report']);
+      expect(controller.status?.waitRemainingSeconds, 75);
+
+      host.pendingPost = Completer<Map<String, dynamic>>();
+      final cancelling = controller.cancelUpdate();
+      expect(controller.cancellationPending, isTrue);
+      await controller.cancelUpdate();
+      expect(host.posts.last.$1, startsWith('hermes/update/cancel?'));
+      expect(host.posts.last.$2, {'action_id': 'action-1'});
+      expect(host.posts, hasLength(2));
+      host.pendingPost!.complete({
+        'ok': true,
+        'cancelled': true,
+        'pending_exit': true,
+      });
+      await cancelling;
+      expect(controller.requestOutstanding, isTrue);
+
+      host.statusResponse = {
+        'running': true,
+        'action_id': 'action-2',
+        'lines': ['A different update'],
+        'cancelled': true,
+      };
+      await controller.refreshStatus();
+      expect(host.reads.lastWhere((read) => read.$1.endsWith('/status')).$2, {
+        'profile': 'work',
+        'action_id': 'action-1',
+      });
+      expect(controller.phase, BackendUpdatePhase.cancelled);
+      expect(controller.requestOutstanding, isFalse);
+    },
+  );
+
+  test(
+    'a late cancellation response cannot keep or clear another action pending',
+    () async {
+      final host = _UpdateHost()
+        ..statusResponse = {
+          'running': true,
+          'action_id': 'action-1',
+          'pid': 41,
+          'lines': <String>[],
+          'can_cancel': true,
+        };
+      final controller = await _started(host);
+      addTearDown(controller.dispose);
+      await controller.refreshStatus();
+
+      final firstResponse = host.pendingPost =
+          Completer<Map<String, dynamic>>();
+      final firstCancel = controller.cancelUpdate();
+      expect(controller.cancellationPending, isTrue);
+      host.statusResponse = {
+        'running': false,
+        'action_id': 'action-1',
+        'lines': <String>[],
+        'cancelled': true,
+      };
+      await controller.refreshStatus();
+      expect(controller.requestOutstanding, isFalse);
+      expect(controller.cancellationPending, isFalse);
+
+      host
+        ..pendingPost = null
+        ..postResponse = {
+          'ok': true,
+          'name': 'hermes-update',
+          'pid': 42,
+          'action_id': 'action-2',
+        }
+        ..statusResponse = {
+          'running': true,
+          'action_id': 'action-2',
+          'pid': 42,
+          'lines': <String>[],
+          'can_cancel': true,
+        };
+      expect(
+        await controller.startUpdate(
+          approvedChannel: host.source.approved,
+          canDispatch: () => true,
+        ),
+        isTrue,
+      );
+      await controller.refreshStatus();
+      expect(controller.cancellationPending, isFalse);
+      expect(controller.canCancel, isTrue);
+
+      final secondResponse = host.pendingPost =
+          Completer<Map<String, dynamic>>();
+      final secondCancel = controller.cancelUpdate();
+      expect(controller.cancellationPending, isTrue);
+      firstResponse.complete({'ok': true, 'cancelled': true});
+      await firstCancel;
+      expect(controller.cancellationPending, isTrue);
+      secondResponse.complete({'ok': true, 'cancelled': true});
+      await secondCancel;
+      expect(controller.cancellationPending, isTrue);
+      expect(host.source.updates.current?.actionId, 'action-2');
+    },
+  );
+
+  test(
     'a status read started before a new request cannot overwrite it',
     () async {
       final host = _UpdateHost();

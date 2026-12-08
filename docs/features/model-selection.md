@@ -7,6 +7,11 @@ Feature ID: `model-selection`.
 ## Sub-features
 
 - `model-selection.choose` — Browse and inspect supplied model options.
+- `model-selection.reasoning` — The picker, composer scrubber and profile
+  defaults offer the levels declared for the selected model. When Hermes
+  leaves the list unset, Wing offers its full effort ladder. Off follows the
+  model's separate thinking toggle capability. Server default remains
+  available in profile settings.
 - `model-selection.apply` — Confirm the captured model and reasoning in one canonical mutation. While a turn is running, an accepted deferred choice appears as Next turn; the effective model remains unchanged until the server applies it. Reopening the picker starts from the pending choice.
 - `model-selection.reject` — Retain the previous setting after cancellation or rejection,
   and show the supplied managed-policy field and explanation. If the model was
@@ -44,6 +49,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
   ```sh
   flutter test --no-pub test/model_chooser_test.dart test/profile_model_edit_session_test.dart test/chat_model_confirmation_test.dart test/profile_intelligence_test.dart
+  flutter test --no-pub test/chat_intelligence_picker_test.dart test/profile_model_defaults_session_test.dart test/profile_model_catalog_test.dart
   ```
 
 - **Current-chat account report:** focused host checks cover exact profile/runtime
@@ -114,6 +120,12 @@ the normal confirmation flow, retaining the draft without resending it.
 `turn_failure_test.dart` covers held, failed and duplicate recovery actions.
 
 Conversation model changes and profile defaults have different scopes. A selected picker row is not a confirmed backend change; handle an explicit confirmation or rejection.
+
+An effort already observed on a chat stays visible when its model offers
+different choices. Switching to a model with a narrower ladder leaves an
+incompatible inherited effort to Hermes. Choose one of the offered levels to
+set it explicitly. The picker and controller suites check a declared subset,
+an unchanged observed level and dispatch with an unsupported new level.
 
 In a conversation, open More model options → Use profile default to remove the
 conversation's explicit model selection. Hermes resolves the current profile

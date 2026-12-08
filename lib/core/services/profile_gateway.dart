@@ -98,8 +98,6 @@ class ProfileHistoryPage {
     this.isComplete = false,
     this.nextCursor,
   });
-  int? get nextOffset =>
-      !isComplete && rows.length == limit ? offset + rows.length : null;
 }
 
 DashboardClient _dashboardFor(ConnectionAccess access) {
@@ -1347,7 +1345,7 @@ class ProfileGateway {
 
   Future<List<Map<String, dynamic>>> projects() async {
     final rows = records(
-      (await call('projects.tree', {'preview_limit': 0}))['projects'],
+      (await call('projects.tree', {'per_project_limit': 1}))['projects'],
     );
     final projects = <Map<String, dynamic>>[];
     for (final row in rows) {
@@ -1365,29 +1363,51 @@ class ProfileGateway {
     return projects;
   }
 
-  Future<List<Map<String, dynamic>>> projectSessions(String projectId) async {
+  Future<({List<Map<String, dynamic>> rows, String? cursor})> projectSessions(
+    String projectId, {
+    String? cursor,
+  }) async {
     await requireProfile();
     final result = await call('projects.project_sessions', {
       'project_id': projectId,
-      'session_limit': projectSessionScanLimit,
+      'limit': sessionPageSize,
+      'cursor': ?cursor,
     });
     final project = result['project'];
     if (project is! Map || project['id'] != projectId) {
       throw StateError('Project is no longer available');
     }
+    final next = project['nextCursor'];
+    final more = project['hasMore'];
+    if (more is! bool ||
+        (more && (next is! String || next.isEmpty || next == cursor)) ||
+        (!more && next != null) ||
+        project['shelfSessions'] is! List) {
+      throw const FormatException('Invalid project page');
+    }
     final rows = <String, Map<String, dynamic>>{};
-    for (final repo in records(project['repos'])) {
-      for (final group in records(repo['groups'])) {
-        for (final session in records(group['sessions'])) {
-          if (session['profile'] != scope.profileName ||
-              session['id'] is! String) {
-            throw const FormatException('Invalid project session owner');
-          }
-          rows[session['id'] as String] = session;
+    void addRows(Iterable<Map<String, dynamic>> sessions) {
+      for (final session in sessions) {
+        final id = session['id'];
+        if (session['profile'] != scope.profileName ||
+            id is! String ||
+            id.isEmpty) {
+          throw const FormatException('Invalid project session owner');
         }
+        rows[id] = session;
       }
     }
-    return rows.values.toList();
+
+    addRows(records(project['shelfSessions']));
+    for (final repo in records(project['repos'])) {
+      for (final group in records(repo['groups'])) {
+        addRows(records(group['sessions']));
+      }
+    }
+    return (
+      rows: List<Map<String, dynamic>>.unmodifiable(rows.values),
+      cursor: next as String?,
+    );
   }
 
   Future<Map<String, dynamic>> createSession({
@@ -1639,6 +1659,7 @@ class ProfileGateway {
     int limit = historyPageSize,
     bool inlineImages = true,
     String? runtimeId,
+    int? toolPreviewChars,
   }) async {
     if (id.isEmpty ||
         offset < 0 ||
@@ -1657,6 +1678,7 @@ class ProfileGateway {
         'order': 'latest',
         'include_compacted': 'true',
         'inline_images': '$inlineImages',
+        if (toolPreviewChars != null) 'tool_preview_chars': '$toolPreviewChars',
       });
     } on DashboardHttpException catch (error) {
       if (error.statusCode != 404 ||
@@ -1708,6 +1730,23 @@ class ProfileGateway {
       isComplete: !more,
       nextCursor: cursor as String?,
     );
+  }
+
+  Future<Map<String, dynamic>> savedToolOutput(String sessionId, int id) async {
+    final response = await read(
+      'sessions/${Uri.encodeComponent(sessionId)}/messages/$id',
+      {'inline_images': 'false'},
+    );
+    final row = response['message'];
+    if (response['session_id'] != sessionId ||
+        response['profile'] != scope.profileName ||
+        row is! Map<String, dynamic> ||
+        row['id'] != id ||
+        row['role'] != 'tool' ||
+        row['content_truncated'] == true) {
+      throw const FormatException('Invalid full tool output');
+    }
+    return row;
   }
 
   /// Exact, read-only ownership observation. Search is a discovery surface:

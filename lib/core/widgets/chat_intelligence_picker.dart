@@ -32,7 +32,7 @@ class ChatIntelligenceButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
-    final reasoning = observation?.controls?.reasoning == true;
+    final reasoning = observation?.controls?.reasoningChoices ?? const [];
     final fast = observation?.controls?.fast == true && fastMode != null;
     final buttonStyle = TextButton.styleFrom(
       minimumSize: const Size(24, 32),
@@ -67,11 +67,11 @@ class ChatIntelligenceButton extends StatelessWidget {
       ),
     );
     final controls = <Widget>[
-      if (reasoning) ...[
+      if (reasoning.isNotEmpty) ...[
         const SizedBox(width: 4),
         ChatReasoningScrubControl(
           effort: reasoningEffort,
-          canDisable: observation!.controls!.canDisableReasoning,
+          choices: reasoning,
           onChanged: onPressed == null ? null : onReasoningChanged,
         ),
       ],
@@ -235,7 +235,12 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
     ).withChoice(choice);
     setState(() {
       _selectedChoice = next.choice;
-      _selectedEffort = next.reasoningEffort;
+      final acceptsEffort = choice.controls?.reasoningChoices.contains(
+        next.reasoningEffort,
+      );
+      _selectedEffort = acceptsEffort == false
+          ? widget.initialReasoningEffort
+          : next.reasoningEffort;
       _fastMode = next.fastMode;
     });
   }
@@ -401,10 +406,10 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                       Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (controls?.reasoning == true)
+                          if (controls?.reasoningChoices.isNotEmpty == true)
                             ChatReasoningControl(
                               effort: _selectedEffort,
-                              canDisable: controls!.canDisableReasoning,
+                              choices: controls!.reasoningChoices,
                               onChanged: _applying
                                   ? null
                                   : (value) =>

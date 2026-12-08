@@ -169,6 +169,7 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                 BackendUpdatePhase.partial,
                 BackendUpdatePhase.failed,
                 BackendUpdatePhase.refused,
+                BackendUpdatePhase.cancelled,
               }.contains(controller.phase));
       final connectionLabel = widget.connectionLabel ?? 'Hermes backend';
       final busy =
@@ -200,6 +201,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
         active: busy || controller.requestOutstanding,
         label: controller.channelSaving
             ? 'Saving update channel'
+            : controller.cancellationPending
+            ? 'Cancelling backend update'
             : controller.starting
             ? 'Starting backend update'
             : controller.statusLoading
@@ -368,13 +371,26 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                     Text(_phaseLabel(controller.phase)),
                   if (controller.message case final message?
                       when message != checkMessage &&
-                          controller.phase != BackendUpdatePhase.refused)
+                          controller.phase != BackendUpdatePhase.refused &&
+                          !controller.waitingForIdle &&
+                          !controller.cancellationPending)
                     const {
                           BackendUpdatePhase.failed,
                           BackendUpdatePhase.partial,
                         }.contains(controller.phase)
                         ? StudioError(message)
                         : Text(message),
+                  if (controller.cancellationPending)
+                    const Text('Cancelling backend update…')
+                  else if (controller.waitingForIdle) ...[
+                    const Text('Waiting for active work to finish'),
+                    if (status?.waitRemainingSeconds case final seconds?)
+                      Text('Wait limit remaining: ${_waitLimit(seconds)}'),
+                    if (status case final work? when work.activeWork.isNotEmpty)
+                      Text(work.activeWork.join(' · ')),
+                  ],
+                  if (controller.cancelError case final message?)
+                    StudioError(message),
                   if (showUpdate)
                     ExpansionTile(
                       key: ValueKey((controller, controller.updateAttempt)),
@@ -476,6 +492,16 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                               ),
                             ),
                           ),
+                        if (controller.showCancel)
+                          StudioButtonPress(
+                            child: IconButton(
+                              tooltip: 'Cancel backend update',
+                              onPressed: controller.canCancel
+                                  ? controller.cancelUpdate
+                                  : null,
+                              icon: const Icon(Icons.close_rounded, size: 18),
+                            ),
+                          ),
                         StudioButtonPress(
                           child: IconButton(
                             tooltip:
@@ -551,8 +577,15 @@ String _phaseLabel(BackendUpdatePhase phase) => switch (phase) {
   BackendUpdatePhase.partial => 'Backend update partially completed',
   BackendUpdatePhase.refused => 'Backend update refused',
   BackendUpdatePhase.failed => 'Backend update failed',
+  BackendUpdatePhase.cancelled => 'Backend update cancelled',
   BackendUpdatePhase.unknown => 'Backend update state unknown',
 };
+
+String _waitLimit(int seconds) {
+  final minutes = seconds ~/ 60;
+  final remainder = seconds % 60;
+  return minutes == 0 ? '${remainder}s' : '${minutes}m ${remainder}s';
+}
 
 class _BackendChannelDialog extends StatefulWidget {
   const _BackendChannelDialog({

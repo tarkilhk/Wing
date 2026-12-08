@@ -21,7 +21,7 @@ final class TranscriptPresentation {
          paging: reader.historyPaging,
          unavailable: reader.historyUnavailable,
          error: reader.historyError,
-         hasOlder: reader.nextHistoryOffset != null,
+         hasOlder: reader.hasOlderHistory,
        ),
        segment = reader.historySessionId,
        streaming = reader.streaming,

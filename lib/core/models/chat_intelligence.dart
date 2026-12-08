@@ -21,21 +21,18 @@ class ChatIntelligenceSelection {
   final ChatFastMode fastMode;
   final bool useProfileDefault;
 
-  /// Switching routes keeps only controls the new catalog route offers.
-  ChatIntelligenceSelection withChoice(
-    ModelChoice next,
-  ) => ChatIntelligenceSelection(
-    choice: next,
-    reasoningEffort:
-        reasoningEffort == 'none' && next.controls?.canDisableReasoning == false
-        ? 'minimal'
-        : reasoningEffort,
-    fastMode: next.controls?.fast != true
-        ? ChatFastMode.normal
-        : fastMode == ChatFastMode.ultrafast && next.controls?.ultrafast != true
-        ? ChatFastMode.fast
-        : fastMode,
-  );
+  /// Carry the staged reasoning level and constrain Fast to the new route.
+  ChatIntelligenceSelection withChoice(ModelChoice next) =>
+      ChatIntelligenceSelection(
+        choice: next,
+        reasoningEffort: reasoningEffort,
+        fastMode: next.controls?.fast != true
+            ? ChatFastMode.normal
+            : fastMode == ChatFastMode.ultrafast &&
+                  next.controls?.ultrafast != true
+            ? ChatFastMode.fast
+            : fastMode,
+      );
 
   const ChatIntelligenceSelection({
     required this.choice,

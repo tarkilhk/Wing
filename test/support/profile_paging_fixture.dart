@@ -51,8 +51,5 @@ class ProfilePagingFixture extends ProfileBrowserFixture {
             'cwd': '/not-a-membership-filter',
           },
         ]
-      : [
-          for (final row in sessions(profile))
-            Map<String, dynamic>.from(row)..remove('pinned'),
-        ];
+      : [for (final row in sessions(profile)) Map<String, dynamic>.from(row)];
 }

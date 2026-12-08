@@ -142,7 +142,7 @@ Future<void> main() async {
         final latestIds = chat.reading.messages.map((m) => m['id']).toSet();
         for (
           var page = 1;
-          chat.reading.nextHistoryOffset != null &&
+          chat.reading.hasOlderHistory &&
               chat.reading.messages.length <= 550 &&
               page < 15;
           page++

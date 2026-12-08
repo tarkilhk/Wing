@@ -58,6 +58,7 @@ class _UpdateHost {
   Completer<Map<String, dynamic>>? pendingHealth;
   Completer<Map<String, dynamic>>? pendingCheck;
   Completer<Map<String, dynamic>>? pendingStatus;
+  Completer<Map<String, dynamic>>? pendingCancel;
   bool statusFails = false;
   bool receiptFails = false;
   final reads = <(String, Map<String, String>)>[];
@@ -100,6 +101,9 @@ class _UpdateHost {
       if (!canDispatch()) throw StateError('Retired');
       onDispatched();
       posts.add((endpoint, body));
+      if (Uri.parse(endpoint).path == 'hermes/update/cancel') {
+        return pendingCancel!.future;
+      }
       return postResponse;
     },
     rpc: (_, _) async => <String, dynamic>{},
@@ -1239,6 +1243,89 @@ void main() {
   Future<void> openConfirmation(WidgetTester tester) async {
     await tester.tap(find.byTooltip('Update backend'));
     await tester.pumpAndSettle();
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets('update wait and cancel ${brightness.name} $scale', (
+        tester,
+      ) async {
+        final host = _UpdateHost()
+          ..pendingCancel = Completer<Map<String, dynamic>>();
+        host.statusResponse = {
+          ...host.statusResponse,
+          'waiting_for_idle': true,
+          'can_cancel': true,
+          'wait_remaining_s': 75,
+          'active_work': [
+            {'title': 'Prepare the monthly report'},
+          ],
+        };
+        await showCard(
+          tester,
+          host,
+          size: Size(scale == 2 ? 320 : 390, 844),
+          textScale: scale,
+          brightness: brightness,
+        );
+        await check(tester);
+        await openConfirmation(tester);
+        await tester.tap(find.byTooltip('Update backend').last);
+        await settleTrackedUpdate(tester);
+        final cancel = find.byTooltip('Cancel backend update');
+        await tester.ensureVisible(cancel);
+        expect(find.text('Waiting for active work to finish'), findsOneWidget);
+        expect(find.text('Prepare the monthly report'), findsOneWidget);
+        await snapshot(tester, '${brightness.name}-$scale-update-wait');
+
+        await tester.tap(cancel);
+        await tester.pump();
+        expect(find.text('Cancelling backend update…'), findsOneWidget);
+        final cancelButton = tester.widget<IconButton>(
+          find.byWidgetPredicate(
+            (widget) =>
+                widget is IconButton &&
+                widget.tooltip == 'Cancel backend update',
+          ),
+        );
+        expect(cancelButton.onPressed, isNull);
+        expect(host.posts.last.$2, {'action_id': 'action-1'});
+        await snapshot(tester, '${brightness.name}-$scale-update-cancelling');
+
+        host.pendingCancel!.completeError(
+          const DashboardHttpException(409, 'hermes/update/cancel'),
+        );
+        await settleTrackedUpdate(tester);
+        expect(
+          find.text('Could not confirm cancellation. Check update progress.'),
+          findsOneWidget,
+        );
+        expect(host.source.updates.current, isNotNull);
+        await snapshot(tester, '${brightness.name}-$scale-update-cancel-error');
+
+        host.pendingCancel = Completer<Map<String, dynamic>>();
+        await tester.ensureVisible(cancel);
+        await tester.tap(cancel);
+        await tester.pump();
+        expect(find.text('Cancelling backend update…'), findsOneWidget);
+        host.statusResponse = {
+          ...host.statusResponse,
+          'running': false,
+          'waiting_for_idle': false,
+          'can_cancel': false,
+          'cancelled': true,
+        };
+        host.pendingCancel!.complete({
+          'ok': true,
+          'cancelled': true,
+          'pending_exit': true,
+        });
+        await settleTrackedUpdate(tester);
+        expect(find.text('The backend update was cancelled.'), findsOneWidget);
+        expect(cancel, findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
   }
 
   for (final brightness in Brightness.values) {

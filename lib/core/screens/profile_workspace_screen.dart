@@ -2752,6 +2752,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               controller.notificationAnswerRead(chat, target),
           onRefreshHistory: () => controller.refreshHistory(chat),
           onLoadOlder: () => controller.loadOlderMessages(chat),
+          loadFullToolOutput: (preview) =>
+              controller.readFullToolOutput(chat, preview),
           activityTrailingBuilder: (section) {
             if (bot != null) return null;
             final reply = activityReplies[section.presentationIds.last];

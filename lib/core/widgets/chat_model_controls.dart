@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/semantics.dart';
 import 'package:flutter/scheduler.dart';
@@ -33,11 +34,11 @@ class ChatReasoningControl extends StatelessWidget {
   const ChatReasoningControl({
     required this.effort,
     required this.onChanged,
-    required this.canDisable,
+    required this.choices,
     super.key,
   });
   final String effort;
-  final bool canDisable;
+  final List<String> choices;
   final ValueChanged<String>? onChanged;
 
   @override
@@ -54,7 +55,7 @@ class ChatReasoningControl extends StatelessWidget {
             visualDensity: VisualDensity.standard,
           ),
           tooltip: 'Reasoning: ${chatReasoningEffortLabel(effort)}',
-          onPressed: onChanged == null
+          onPressed: onChanged == null || choices.isEmpty
               ? null
               : () async {
                   final box = anchor.findRenderObject() as RenderBox;
@@ -65,7 +66,8 @@ class ChatReasoningControl extends StatelessWidget {
                     scale > 1.3 ? 272.0 : 218.0,
                     size.width - 16,
                   );
-                  final height = math.max(108.0, 108 * scale / 1.5);
+                  final rowHeight = math.max(50.0, 50 * scale / 1.5);
+                  final height = rowHeight * ((choices.length + 3) ~/ 4) + 8;
                   final left = (origin.dx - 8).clamp(
                     8.0,
                     math.max(8.0, size.width - width - 8),
@@ -98,62 +100,57 @@ class ChatReasoningControl extends StatelessWidget {
                               child: FocusTraversalGroup(
                                 child: Wrap(
                                   children: [
-                                    for (final entry in _shortEfforts.entries)
-                                      if (canDisable || entry.key != 'none')
-                                        SizedBox(
-                                          width: (width - 8) / 4,
-                                          height: (height - 8) / 2,
-                                          child: Semantics(
-                                            selected: entry.key == effort,
-                                            label:
-                                                'Reasoning ${chatReasoningEffortLabel(entry.key)}',
-                                            child: Tooltip(
-                                              message: chatReasoningEffortLabel(
-                                                entry.key,
-                                              ),
-                                              child: StudioButtonPress(
-                                                child: TextButton(
-                                                  key: Key(
-                                                    'reasoning-${entry.key}',
+                                    for (final option in choices)
+                                      SizedBox(
+                                        width: (width - 8) / 4,
+                                        height: rowHeight,
+                                        child: Semantics(
+                                          selected: option == effort,
+                                          label:
+                                              'Reasoning ${chatReasoningEffortLabel(option)}',
+                                          child: Tooltip(
+                                            message: chatReasoningEffortLabel(
+                                              option,
+                                            ),
+                                            child: StudioButtonPress(
+                                              child: TextButton(
+                                                key: Key('reasoning-$option'),
+                                                autofocus: option == effort,
+                                                style: TextButton.styleFrom(
+                                                  padding: EdgeInsets.zero,
+                                                  minimumSize: const Size(
+                                                    48,
+                                                    48,
                                                   ),
-                                                  autofocus:
-                                                      entry.key == effort,
-                                                  style: TextButton.styleFrom(
-                                                    padding: EdgeInsets.zero,
-                                                    minimumSize: const Size(
-                                                      48,
-                                                      48,
-                                                    ),
-                                                    foregroundColor:
-                                                        entry.key == effort
-                                                        ? tokens.accent
-                                                        : tokens.onSurface,
-                                                    backgroundColor:
-                                                        entry.key == effort
-                                                        ? tokens.accent
-                                                              .withValues(
-                                                                alpha: 0.12,
-                                                              )
-                                                        : Colors.transparent,
-                                                    textStyle:
-                                                        tokens.typography.label,
-                                                  ),
-                                                  onPressed: () =>
-                                                      Navigator.pop(
-                                                        menuContext,
-                                                        entry.key,
-                                                      ),
-                                                  child: Text(
-                                                    scale > 1.3 &&
-                                                            entry.key == 'xhigh'
-                                                        ? 'XHi'
-                                                        : entry.value,
-                                                  ),
+                                                  foregroundColor:
+                                                      option == effort
+                                                      ? tokens.accent
+                                                      : tokens.onSurface,
+                                                  backgroundColor:
+                                                      option == effort
+                                                      ? tokens.accent
+                                                            .withValues(
+                                                              alpha: 0.12,
+                                                            )
+                                                      : Colors.transparent,
+                                                  textStyle:
+                                                      tokens.typography.label,
+                                                ),
+                                                onPressed: () => Navigator.pop(
+                                                  menuContext,
+                                                  option,
+                                                ),
+                                                child: Text(
+                                                  scale > 1.3 &&
+                                                          option == 'xhigh'
+                                                      ? 'XHi'
+                                                      : _shortEfforts[option]!,
                                                 ),
                                               ),
                                             ),
                                           ),
                                         ),
+                                      ),
                                   ],
                                 ),
                               ),
@@ -263,12 +260,12 @@ class ChatFastControl extends StatelessWidget {
 class ChatReasoningScrubControl extends StatefulWidget {
   const ChatReasoningScrubControl({
     required this.effort,
-    required this.canDisable,
+    required this.choices,
     required this.onChanged,
     super.key,
   });
   final String effort;
-  final bool canDisable;
+  final List<String> choices;
   final ValueChanged<String>? onChanged;
   @override
   State<ChatReasoningScrubControl> createState() =>
@@ -285,10 +282,7 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
   RawDialogRoute<void>? _menuRoute;
   VoidCallback? _rebuildMenu;
 
-  List<String> get _efforts => [
-    for (final value in _shortEfforts.keys)
-      if (widget.canDisable || value != 'none') value,
-  ];
+  List<String> get _efforts => widget.choices;
 
   @override
   void initState() {
@@ -300,7 +294,7 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
   void didUpdateWidget(ChatReasoningScrubControl oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.effort != widget.effort ||
-        oldWidget.canDisable != widget.canDisable ||
+        !listEquals(oldWidget.choices, widget.choices) ||
         (oldWidget.onChanged == null) != (widget.onChanged == null)) {
       _close();
     }

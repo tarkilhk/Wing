@@ -110,9 +110,15 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub --no-uninstall -d <owned-api36-emulator> integration_test/unread_runtime_native_test.dart
   ```
 
-  Reopened chats also
-  load older pages when a swipe reaches the start of a short loaded page;
-  later replies stay available below the remembered reading position. The
+  Reopened chats follow Hermes's saved-history cursor when a swipe reaches the
+  start of a short loaded page. An answer arriving during that read keeps the
+  older rows adjacent to the existing window. A failed request retains the
+  visible history and retries its captured cursor. A staged revision drops the
+  previous window's cursor. Rolling back to that window restores its cursor.
+  The saved tool-output cases open an Activity row, verify that a partial result
+  cannot be copied, reject a response from the wrong profile, and observe the
+  held retry before showing the exact saved output.
+  Later replies stay available below the remembered reading position. The
   paging cases hold the read, complete it and continue scrolling into the
   newly loaded replies. For the real Send control
   and rendered reply beginning in both themes at normal and enlarged text:

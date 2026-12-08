@@ -7,7 +7,7 @@ abstract interface class TranscriptReader {
   List<Map<String, dynamic>> get messages;
   Iterable<PositionedHermesQuestion> get requestActivities;
   String? get historySessionId;
-  int? get nextHistoryOffset;
+  bool get hasOlderHistory;
   bool get historyLoading;
 
   /// Includes a successful observation that no conversation exists yet.

@@ -75,6 +75,12 @@ confirmation, naming the destination and keeping messages and drafts.
 Moving a saved chat prepares its Hermes execution policy automatically before
 changing the folder; opening or sending a message in the chat first is unnecessary.
 
+Project-only session reads follow Hermes's project cursor and merge pinned and
+running shelf rows by saved identity. A failed or retired page cannot publish
+rows into a different project. Session updates scoped to another profile leave
+confirmed project grouping intact. A missed change notice refreshes the affected
+profile when its membership is needed.
+
 Chat-list read failures place the icon-only Retry inside the error notice. Reloads keep the existing header progress cue and disable repeated recovery while reading. Browser, pagination and focus-recovery suites drive that action through the production view.
 
 ## Driving it with Wing harnesses
@@ -87,7 +93,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/chat_browser_transport_test.dart test/profile_workspace_browser_test.dart test/profile_row_actions_test.dart
   flutter test --no-pub test/workspace_activity_filters_test.dart test/profile_recents_test.dart test/app_shell_navigation_test.dart
   flutter test --no-pub test/profile_recents_visibility_test.dart
-  flutter test --no-pub test/profile_pagination_browser_test.dart
+  flutter test --no-pub test/profile_pagination_browser_test.dart test/profile_pagination_test.dart
   flutter test --no-pub test/chat_browser_data_test.dart test/chat_list_target_test.dart
   flutter test --no-pub test/project_picker_design_test.dart
   flutter test --no-pub test/server_files_repository_test.dart test/profile_project_management_test.dart test/profile_project_actions_test.dart test/project_folder_picker_test.dart test/project_icon_picker_test.dart

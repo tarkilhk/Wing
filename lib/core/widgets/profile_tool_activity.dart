@@ -84,6 +84,7 @@ class ProfileToolActivitySection extends StatelessWidget {
     this.tabs = const [],
     this.liveToolCount = 0,
     this.loadImage,
+    this.loadFullToolOutput,
     this.onOpenResource,
     this.onShareResource,
     this.noticeBuilder,
@@ -96,6 +97,8 @@ class ProfileToolActivitySection extends StatelessWidget {
   final List<ProfileActivityTab> tabs;
   final int liveToolCount;
   final Future<Uint8List> Function(String)? loadImage;
+  final Future<TranscriptToolResult> Function(TranscriptToolResult)?
+  loadFullToolOutput;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
   final Widget Function(TranscriptTimelineEntry)? noticeBuilder;
@@ -143,6 +146,7 @@ class ProfileToolActivitySection extends StatelessWidget {
         currentActivity: currentActivity,
         tabs: tabs,
         loadImage: loadImage,
+        loadFullToolOutput: loadFullToolOutput,
         onOpenResource: onOpenResource,
         onShareResource: onShareResource,
         noticeBuilder: noticeBuilder,
@@ -161,6 +165,7 @@ class ProfileActivityContents extends StatelessWidget {
     this.currentActivity = const [],
     this.tabs = const [],
     this.loadImage,
+    this.loadFullToolOutput,
     this.onOpenResource,
     this.onShareResource,
     this.noticeBuilder,
@@ -172,6 +177,8 @@ class ProfileActivityContents extends StatelessWidget {
   final List<Widget> currentActivity;
   final List<ProfileActivityTab> tabs;
   final Future<Uint8List> Function(String)? loadImage;
+  final Future<TranscriptToolResult> Function(TranscriptToolResult)?
+  loadFullToolOutput;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
   final Widget Function(TranscriptTimelineEntry)? noticeBuilder;
@@ -211,6 +218,7 @@ class ProfileActivityContents extends StatelessWidget {
               focusedMessageKey: focusedMessageKey,
               currentActivity: currentActivity,
               loadImage: loadImage,
+              loadFullToolOutput: loadFullToolOutput,
               onOpenResource: onOpenResource,
               onShareResource: onShareResource,
             ),
@@ -266,6 +274,7 @@ class ProfileActivityTimeline extends StatelessWidget {
     this.currentActivity = const [],
     this.newestFirst = false,
     this.loadImage,
+    this.loadFullToolOutput,
     this.onOpenResource,
     this.onShareResource,
   });
@@ -276,6 +285,8 @@ class ProfileActivityTimeline extends StatelessWidget {
   final List<Widget> currentActivity;
   final bool newestFirst;
   final Future<Uint8List> Function(String)? loadImage;
+  final Future<TranscriptToolResult> Function(TranscriptToolResult)?
+  loadFullToolOutput;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
 
@@ -332,6 +343,7 @@ class ProfileActivityTimeline extends StatelessWidget {
                 ? group.toolResults.toList().reversed
                 : group.toolResults,
             loadImage: loadImage,
+            loadFullToolOutput: loadFullToolOutput,
             onOpenResource: onOpenResource,
             onShareResource: onShareResource,
             initiallyExpanded:
@@ -419,6 +431,7 @@ class ProfileToolActivity extends StatelessWidget {
     this.focusedMessageId,
     this.focusedMessageKey,
     this.loadImage,
+    this.loadFullToolOutput,
     this.onOpenResource,
     this.onShareResource,
   }) : results = List.unmodifiable(results);
@@ -427,6 +440,8 @@ class ProfileToolActivity extends StatelessWidget {
   final int? focusedMessageId;
   final GlobalKey? focusedMessageKey;
   final Future<Uint8List> Function(String)? loadImage;
+  final Future<TranscriptToolResult> Function(TranscriptToolResult)?
+  loadFullToolOutput;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
 
@@ -457,6 +472,11 @@ class ProfileToolActivity extends StatelessWidget {
                   initiallyExpanded &&
                   (focusedMessageId == null || result.id == focusedMessageId),
               loadImage: loadImage,
+              loadFullOutput: loadFullToolOutput == null
+                  ? null
+                  : () async => ToolCallPresentation.saved(
+                      await loadFullToolOutput!(result),
+                    ),
               onOpenResource: onOpenResource,
               onShareResource: onShareResource,
             ),

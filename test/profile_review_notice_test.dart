@@ -628,13 +628,12 @@ void main() {
   });
 
   test(
-    'refresh retains review position and excludes it from history offsets',
+    'refresh retains review position outside the saved history cursor',
     () async {
       fixture.messageCount = 220;
       final scope = controller.current!.scope;
       await controller.openSession(ProfileSessionKey(scope, 'chat-0'));
       final chat = controller.current!.chat!;
-      final offset = chat.reading.nextHistoryOffset;
       fixture.event('personal', chat.runtime.runtimeId, {
         'text': 'First review',
       });
@@ -653,12 +652,12 @@ void main() {
         'Second review',
       );
       expect(chat.reading.messages[first + 2]['id'], 221);
-      expect(chat.reading.nextHistoryOffset, offset! + 2);
-      while (chat.reading.nextHistoryOffset != null) {
-        final before = chat.reading.nextHistoryOffset;
+      expect(chat.reading.hasOlderHistory, isTrue);
+      while (chat.reading.hasOlderHistory) {
+        final before = chat.reading.messages.first['id'];
         await controller.loadOlderMessages(chat);
         expect(chat.reading.historyError, isNull);
-        expect(chat.reading.nextHistoryOffset, isNot(before));
+        expect(chat.reading.messages.first['id'], isNot(before));
       }
       expect(
         chat.reading.messages.where((row) => row['id'] is int),

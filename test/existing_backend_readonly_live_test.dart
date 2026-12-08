@@ -161,6 +161,34 @@ void main() {
   );
 
   test(
+    'the configured profile exposes the stock Hermes Inbox',
+    () async {
+      final profile = Platform.environment['WING_HERMES_PROFILE'] ?? 'default';
+      expect(discovery.named(profile), isNotNull);
+      final gateway = ProfileGateway.forConnection(
+        ConnectionAccess(connection: connection, dashboardOAuth: null),
+        WorkspaceScope(connectionId: connection.id, profileName: profile),
+        loadClientIdentity: loadCandidateWingClientIdentity,
+      );
+      addTearDown(gateway.close);
+      await gateway.connect();
+      final items = await gateway.inbox();
+      var readable = 0;
+      for (final item in items.where((item) => !item.running).take(3)) {
+        final page = await gateway.history(item.sessionId, limit: 20);
+        if (page.rows.isNotEmpty) readable++;
+      }
+      // Counts only. Never acknowledge or log result contents.
+      // ignore: avoid_print
+      print(
+        'EXISTING_HERMES_INBOX ${jsonEncode({'items': items.length, 'readable': readable})}',
+      );
+    },
+    skip: !enabled,
+    timeout: const Timeout(Duration(minutes: 2)),
+  );
+
+  test(
     'requested saved conversation is readable independently of attachment',
     () async {
       final profile = Platform.environment['WING_HERMES_PROFILE'];

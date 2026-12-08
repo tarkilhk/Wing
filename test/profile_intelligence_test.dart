@@ -501,6 +501,39 @@ void main() {
   });
 
   test(
+    'declared reasoning restricts writes and preserves the observed level',
+    () async {
+      final chat = controller.current!.chat!;
+      host.declaredReasoning['gpt-5.6-sol'] = ['max', 'low'];
+      final choices = await controller.refreshModelChoices(chat);
+      final choice = choices.singleWhere((item) => item.model == 'gpt-5.6-sol');
+      expect(choice.controls?.reasoningChoices, ['none', 'low', 'max']);
+      await controller.loadIntelligence(chat);
+
+      Future<bool> select(String effort) => controller.setIntelligence(
+        chat,
+        ChatIntelligenceSelection(
+          choice: choice,
+          reasoningEffort: effort,
+          fastMode: ChatFastMode.normal,
+        ),
+        confirmModelChange: (_) async => fail('Unexpected confirmation'),
+      );
+
+      await expectLater(select('medium'), throwsStateError);
+      expect(host.writes, isEmpty);
+      expect(await select('high'), isTrue);
+      expect(host.writes.single['payload'], {
+        'model': 'gpt-5.6-sol',
+        'provider': 'openai-codex',
+      });
+      expect(chat.reasoningEffort, 'high');
+      expect(await select('low'), isTrue);
+      expect(host.writes.last['payload'], {'effort': 'low'});
+    },
+  );
+
+  test(
     'declining a model confirmation preserves the current settings',
     () async {
       final chat = controller.current!.chat!;

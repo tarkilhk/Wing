@@ -105,7 +105,7 @@ void main() {
               alignment: Alignment.bottomCenter,
               child: ChatReasoningScrubControl(
                 effort: 'high',
-                canDisable: false,
+                choices: const ['low', 'high'],
                 onChanged: enabled ? writes.add : null,
               ),
             ),
@@ -122,6 +122,10 @@ void main() {
       );
       expect(
         find.byKey(const Key('composer-reasoning-choice-none')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const Key('composer-reasoning-choice-medium')),
         findsNothing,
       );
       await held.moveTo(
@@ -154,7 +158,7 @@ void main() {
           alignment: Alignment.bottomCenter,
           child: ChatReasoningScrubControl(
             effort: 'high',
-            canDisable: false,
+            choices: const ['low', 'medium', 'high'],
             onChanged: enabled ? writes.add : null,
           ),
         ),
@@ -235,7 +239,7 @@ void main() {
               alignment: Alignment.bottomCenter,
               child: ChatReasoningScrubControl(
                 effort: 'high',
-                canDisable: false,
+                choices: const ['low', 'medium', 'high'],
                 onChanged: writes.add,
               ),
             ),

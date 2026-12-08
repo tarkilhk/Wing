@@ -12,6 +12,9 @@ Feature ID: `versions-updates`.
 - `versions-updates.channel` — Use the tune icon beside the channel to choose Stable releases or Main branch. The editor opens immediately during an availability refresh, shows progress until that shared read settles, and stays reachable after failed checks with retry before saving.
 - `versions-updates.confirm` — Main can advance on the same approved branch. Changed installation, channel, branch, rollback intent or release target requires review. A refused attempt shows a timed warning beside the update actions.
 - `versions-updates.follow` — Save the outstanding update on the device before dispatch, follow its progress through interruptions and reopen, and scroll newest-first logs in a viewer capped at 16 text rows. The single rightmost sync control checks progress while an update is outstanding and availability otherwise. Another update and channel changes stay unavailable until the matching server action reports a final result.
+- `versions-updates.cancel` — See the reported wait for active work and cancel
+  the tracked self-hosted update when Hermes offers cancellation. The card
+  follows cancellation until Hermes confirms the update has exited.
 
 The separate [Wing plugin section in App settings](app-preferences-backup.md)
 checks the companion plugin’s GitHub release and installed versions across profiles;
@@ -70,12 +73,18 @@ the marker and logs, show **Update ongoing. Waiting for the server to reconnect.
 and retry with delays capped at 30 seconds. Reopening Wing or Versions resumes
 progress checks before checking for another available update.
 
-Only a terminal receipt carrying the accepted action ID clears a tracked update:
-success, failure, partial completion or refusal. A missing/mismatched receipt,
+Success, failure, partial completion and refusal require a terminal receipt
+carrying the accepted action ID. Cancelled requires a terminal receipt or a
+confirmed cancellation in the status requested for that exact action. A missing/mismatched receipt,
 reused process ID, timeout or app restart never clears it. An unconfirmed request
 stays **Update outcome not yet confirmed** and is never submitted again
 automatically. A direct refusal or a request known not to have been sent can
 retire its marker. Failed local storage must not dispatch an untracked update.
+
+The card tests hold the cancel request through its immediate progress feedback
+and observe the terminal result in both themes and text sizes. The controller
+suite verifies that a newer update's status fields cannot become cancellation
+controls for the tracked action.
 
 Channel verification targets the current stock Hermes source-check protocol (3).
 The controller suite verifies that fresh stock metadata enables the exact target

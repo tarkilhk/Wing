@@ -212,7 +212,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
             label: field.label,
             options: [
               for (final v in choices)
-                (value: v, label: v.isEmpty ? 'Server default' : v),
+                (
+                  value: v,
+                  label: v.isEmpty
+                      ? 'Server default'
+                      : field.key == 'agent.reasoning_effort' && v == 'none'
+                      ? 'Off'
+                      : v,
+                ),
             ],
             onChanged: _saving ? null : (v) => session.setValue(field.key, v),
           ),

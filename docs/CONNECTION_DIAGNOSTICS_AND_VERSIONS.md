@@ -65,6 +65,10 @@ progress**, including retry after a restart or disconnection; this does not
 repeat the update request. Before an update and after it finishes, the same
 button offers **Check for updates**.
 
+If Hermes is waiting for active work, the card shows the reported work and time
+left when available. Use the **Cancel backend update** icon while Hermes offers
+it. Wing shows cancellation in progress until the server confirms the result.
+
 Leaving the screen does not cancel an accepted server update. If acknowledgement is lost, the outcome stays uncertain; check its status and version before repeating the request. Request acceptance alone does not mean the update completed.
 
 When updating several configured hosts, review the targets and each host's result separately. Different addresses can refer to the same physical server. A messaging-gateway restart is separate from a TUI restart; Wing does not offer a verified remote TUI restart action.

@@ -138,17 +138,7 @@ class ModelDefaultsObservation {
           ModelDefaultSetting(
             ModelDefaultSettingKind.reasoning,
             'agent.reasoning_effort',
-            [
-              '',
-              if (controls?.canDisableReasoning == true) 'none',
-              'minimal',
-              'low',
-              'medium',
-              'high',
-              'xhigh',
-              'max',
-              'ultra',
-            ],
+            ['', ...controls!.reasoningChoices],
           ),
         if (controls?.fast == true)
           ModelDefaultSetting(

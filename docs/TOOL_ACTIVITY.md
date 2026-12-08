@@ -35,6 +35,12 @@ returned. Controls use icons with accessible labels and tooltips. Long content
 can open in a fuller reader; reusable code, commands and output offer copying
 and wrap controls. Raw details retains exact received inputs and results.
 
+Saved history initially loads a bounded preview of large tool output. Expand
+the tool in Activity and tap the **Load full output** icon to fetch its complete
+saved result. The control shows progress while loading and offers Retry after
+a failure. Copying and resource actions become available with the complete
+result. Loading it reads the saved output without rerunning the tool.
+
 ## Timeline and reasoning
 
 For past answers, Timeline shows individual tool calls and reasoning in their received order.

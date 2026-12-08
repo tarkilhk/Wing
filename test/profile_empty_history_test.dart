@@ -95,7 +95,7 @@ void main() {
       expect(chat.reading.historyError, isNull);
       expect(chat.reading.messages, isEmpty);
       expect(chat.reading.historyLoading, isFalse);
-      expect(chat.reading.nextHistoryOffset, isNull);
+      expect(chat.reading.hasOlderHistory, isFalse);
       expect(durableReads.single.$1, 'sessions/new-chat/messages');
       expect(durableReads.single.$2['profile'], 'personal');
       expect(runtimeReads.single.$2, {
@@ -110,7 +110,7 @@ void main() {
     final chat = await controller.createChat(canDispatch: () => true);
     expect(chat.reading.historyError, isNull);
     expect(chat.reading.messages, isEmpty);
-    expect(chat.reading.nextHistoryOffset, isNull);
+    expect(chat.reading.hasOlderHistory, isFalse);
     expect(durableReads, hasLength(1));
     expect(runtimeReads, isEmpty);
   });
@@ -128,7 +128,7 @@ void main() {
       expect(chat.reading.historyError, isNull);
       expect(chat.reading.messages, hasLength(ProfileGateway.historyPageSize));
       expect(chat.reading.messages.last['content'], 'Live message 49');
-      expect(chat.reading.nextHistoryOffset, isNull);
+      expect(chat.reading.hasOlderHistory, isFalse);
     },
   );
 
@@ -139,10 +139,10 @@ void main() {
     await controller.refreshHistory(chat);
     expect(chat.reading.messages.first['id'], 11);
     expect(chat.reading.messages.last['id'], 60);
-    expect(chat.reading.nextHistoryOffset, 50);
+    expect(chat.reading.hasOlderHistory, isTrue);
     await controller.loadOlderMessages(chat);
     expect(chat.reading.messages, hasLength(60));
-    expect(chat.reading.nextHistoryOffset, isNull);
+    expect(chat.reading.hasOlderHistory, isFalse);
     expect(runtimeReads, hasLength(1));
   });
 
@@ -224,7 +224,7 @@ void main() {
       await controller.loadOlderMessages(chat);
       expect(chat.reading.historyError, isNotNull);
       expect(chat.reading.messages, hasLength(50));
-      expect(chat.reading.nextHistoryOffset, 50);
+      expect(chat.reading.hasOlderHistory, isTrue);
       expect(runtimeReads, isEmpty);
     },
   );

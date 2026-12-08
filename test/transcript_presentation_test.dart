@@ -18,7 +18,7 @@ class _Reading implements TranscriptReader {
   @override
   String? historySessionId;
   @override
-  int? nextHistoryOffset;
+  bool hasOlderHistory = false;
   @override
   bool historyLoading = true;
   @override
@@ -196,7 +196,7 @@ void main() {
       reader
         ..historyLoading = true
         ..historyError = 'Refresh failed'
-        ..nextHistoryOffset = 20;
+        ..hasOlderHistory = true;
       final refresh = reader.capture();
       expect(ready.history.loading, isFalse);
       expect(ready.history.error, isNull);

@@ -6,6 +6,7 @@ import '../presentation/tool_call_presentation.dart';
 import '../presentation/tool_activity_details.dart';
 import '../theme/wing_theme.dart';
 import 'activity_time.dart';
+import 'activity/activity_detail_actions.dart';
 import 'compact_activity_row.dart';
 import 'profile_transcript_disclosure.dart';
 import 'tool_activity_details.dart';
@@ -18,6 +19,7 @@ class ProfileToolCall extends StatelessWidget {
     required this.call,
     this.initiallyExpanded = false,
     this.loadImage,
+    this.loadFullOutput,
     this.onOpenResource,
     this.onShareResource,
   });
@@ -25,6 +27,7 @@ class ProfileToolCall extends StatelessWidget {
   final ToolCallPresentation call;
   final bool initiallyExpanded;
   final Future<Uint8List> Function(String)? loadImage;
+  final Future<ToolCallPresentation> Function()? loadFullOutput;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
 
@@ -143,56 +146,139 @@ class ProfileToolCall extends StatelessWidget {
           storage?.writeState(context, expanded, identifier: storageId);
         }
       },
-      details: [
-        ToolActivityDetailsView(
-          call: call,
-          loadImage: loadImage,
-          onOpenResource: onOpenResource,
-          onShareResource: onShareResource,
-        ),
-        ProfileTranscriptDisclosure(
-          label: 'Raw details',
-          icon: Icons.data_object,
-          maintainState: false,
+      details: call.outputPreview
+          ? [
+              _DeferredToolOutput(
+                key: ValueKey((identity, call.result)),
+                load: loadFullOutput,
+                buildDetails: _details,
+              ),
+            ]
+          : _details(call),
+    );
+  }
+
+  List<Widget> _details(ToolCallPresentation call) => [
+    ToolActivityDetailsView(
+      call: call,
+      loadImage: loadImage,
+      onOpenResource: onOpenResource,
+      onShareResource: onShareResource,
+    ),
+    ProfileTranscriptDisclosure(
+      label: 'Raw details',
+      icon: Icons.data_object,
+      maintainState: false,
+      children: [
+        ActivityDetailsCard(
           children: [
-            ActivityDetailsCard(
-              children: [
-                _RawToolValue(
-                  label: call.requestId == null ? 'Tool' : 'Request type',
-                  value: call.name,
-                ),
-                for (final label in call.labels.skip(1))
-                  _RawToolValue(label: label.text, value: label.preview),
-                if (call.callId case final id?)
-                  _RawToolValue(label: 'Call ID', value: id),
-                if (call.requestId case final id?)
-                  _RawToolValue(label: 'Request ID', value: id),
-                if (call.context case final context?)
-                  _RawToolValue(label: 'Context', value: context),
-                if (call.summary case final summary?)
-                  _RawToolValue(label: 'Summary', value: summary),
-                if (call.durationSeconds case final seconds?)
-                  _RawToolValue(
-                    label: 'Duration (seconds)',
-                    value: seconds.toString(),
-                  ),
-                if (call.arguments case final args?)
-                  _RawToolValue(
-                    label: call.requestId == null
-                        ? 'Inputs'
-                        : 'Request metadata',
-                    value: args,
-                  ),
-                if (call.result case final result?)
-                  _RawToolValue(label: 'Output', value: result),
-                for (final receipt in call.exchangeReceipts)
-                  _RawToolValue(
-                    label: 'Delivery notification',
-                    value: receipt.raw,
-                  ),
-              ],
+            _RawToolValue(
+              label: call.requestId == null ? 'Tool' : 'Request type',
+              value: call.name,
             ),
+            for (final label in call.labels.skip(1))
+              _RawToolValue(label: label.text, value: label.preview),
+            if (call.callId case final id?)
+              _RawToolValue(label: 'Call ID', value: id),
+            if (call.requestId case final id?)
+              _RawToolValue(label: 'Request ID', value: id),
+            if (call.context case final context?)
+              _RawToolValue(label: 'Context', value: context),
+            if (call.summary case final summary?)
+              _RawToolValue(label: 'Summary', value: summary),
+            if (call.durationSeconds case final seconds?)
+              _RawToolValue(
+                label: 'Duration (seconds)',
+                value: seconds.toString(),
+              ),
+            if (call.arguments case final args?)
+              _RawToolValue(
+                label: call.requestId == null ? 'Inputs' : 'Request metadata',
+                value: args,
+              ),
+            if (call.result case final result?)
+              _RawToolValue(label: 'Output', value: result),
+            for (final receipt in call.exchangeReceipts)
+              _RawToolValue(label: 'Delivery notification', value: receipt.raw),
           ],
+        ),
+      ],
+    ),
+  ];
+}
+
+class _DeferredToolOutput extends StatefulWidget {
+  const _DeferredToolOutput({
+    super.key,
+    required this.load,
+    required this.buildDetails,
+  });
+
+  final Future<ToolCallPresentation> Function()? load;
+  final List<Widget> Function(ToolCallPresentation) buildDetails;
+
+  @override
+  State<_DeferredToolOutput> createState() => _DeferredToolOutputState();
+}
+
+class _DeferredToolOutputState extends State<_DeferredToolOutput> {
+  ToolCallPresentation? _full;
+  bool _loading = false;
+  bool _failed = false;
+
+  Future<void> _load() async {
+    final load = widget.load;
+    if (load == null || _loading) return;
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    try {
+      final full = await load();
+      if (mounted) setState(() => _full = full);
+    } catch (_) {
+      if (mounted) setState(() => _failed = true);
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_full case final full?) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: widget.buildDetails(full),
+      );
+    }
+    final String label;
+    if (_failed) {
+      label = 'Could not load full output';
+    } else if (widget.load == null) {
+      label = 'Open the conversation to load full output';
+    } else {
+      label = 'Full output';
+    }
+    return ActivityDetailsCard(
+      children: [
+        Semantics(
+          liveRegion: _loading || _failed,
+          child: ActivityDetailStatus(
+            label: label,
+            icon: Icons.description_outlined,
+            error: _failed,
+            actions: [
+              if (widget.load != null)
+                ActivityDetailAction(
+                  label: _failed
+                      ? 'Retry loading full output'
+                      : 'Load full output',
+                  icon: _failed ? Icons.refresh : Icons.download_outlined,
+                  busy: _loading,
+                  onPressed: _load,
+                ),
+            ],
+          ),
         ),
       ],
     );

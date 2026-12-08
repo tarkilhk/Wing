@@ -7,6 +7,7 @@ enum BackendUpdatePhase {
   partial,
   refused,
   failed,
+  cancelled,
   unknown,
 }
 
@@ -152,6 +153,11 @@ class BackendUpdateReceipt {
     required this.terminal,
   });
 
+  const BackendUpdateReceipt.confirmedCancellation(String this.actionId)
+    : outcome = 'cancelled',
+      pid = null,
+      terminal = true;
+
   static BackendUpdateReceipt? fromJson(dynamic value) {
     if (value is! Map || value['outcome'] is! String) {
       return null;
@@ -181,6 +187,7 @@ class BackendUpdateReceipt {
                   'partial',
                   'failed',
                   'refused',
+                  'cancelled',
                 }.contains(outcome),
           );
   }
@@ -271,6 +278,12 @@ class BackendUpdateStatus {
   final String? actionId;
   final List<String> lines;
   final BackendUpdateReceipt? receipt;
+  final bool waitingForIdle;
+  final bool canCancel;
+  final bool cancelling;
+  final bool cancelled;
+  final int? waitRemainingSeconds;
+  final List<String> activeWork;
 
   const BackendUpdateStatus({
     required this.running,
@@ -279,6 +292,12 @@ class BackendUpdateStatus {
     required this.actionId,
     required this.lines,
     required this.receipt,
+    required this.waitingForIdle,
+    required this.canCancel,
+    required this.cancelling,
+    required this.cancelled,
+    required this.waitRemainingSeconds,
+    required this.activeWork,
   });
 
   static BackendUpdateStatus? fromJson(Map<String, dynamic> value) {
@@ -295,6 +314,9 @@ class BackendUpdateStatus {
       return raw is int ? raw : null;
     }
 
+    final remaining = integer('wait_remaining_s');
+    final work = value['active_work'];
+
     final actionId = rawId as String?;
     final lines = rawLines
         .cast<String>()
@@ -310,6 +332,27 @@ class BackendUpdateStatus {
       actionId: actionId,
       lines: lines,
       receipt: BackendUpdateReceipt.fromJson(value['receipt']),
+      waitingForIdle: value['waiting_for_idle'] == true,
+      canCancel: value['can_cancel'] == true,
+      cancelling: value['cancelling'] == true,
+      cancelled: value['cancelled'] == true,
+      waitRemainingSeconds: remaining != null && remaining >= 0
+          ? remaining
+          : null,
+      activeWork: List.unmodifiable([
+        if (work is List)
+          for (final row in work.whereType<Map>().take(5))
+            if (row['title'] case final String title
+                when title.trim().isNotEmpty)
+              title.trim()
+            else if (row['kind'] case final String kind when kind.isNotEmpty)
+              switch (kind) {
+                'cron' => 'Scheduled task',
+                'subagent' => 'Subagent',
+                'process' => 'Background process',
+                _ => 'Active session',
+              },
+      ]),
     );
   }
 }

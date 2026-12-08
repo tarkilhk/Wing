@@ -31,7 +31,10 @@ Saved messages show their user-facing attachment references without repeating ex
 
 ## Models, context and reading
 
-The model selector offers the connected server's models and supported reasoning options. Session controls apply to the current chat; model defaults in Administration apply to new chats.
+The model selector offers the connected server's models and supported reasoning
+options. The composer and model picker use the levels Hermes declares for that
+model. Session controls apply to the current chat. Model defaults in
+Administration apply to new chats.
 
 While settings are being saved, the header shows progress and Send waits for
 confirmation. You can keep editing your draft. Fast and reasoning changes keep

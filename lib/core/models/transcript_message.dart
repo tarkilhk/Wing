@@ -283,6 +283,7 @@ final class TranscriptToolResult {
     required this.name,
     required this.text,
     required this.rawResult,
+    this.outputPreview = false,
     this.callId,
     this.arguments,
     this.context,
@@ -296,6 +297,7 @@ final class TranscriptToolResult {
   final String name;
   final String text;
   final String rawResult;
+  final bool outputPreview;
   final String? callId;
   final String? arguments;
   final String? context;
@@ -314,6 +316,7 @@ final class TranscriptToolResult {
       name: row['tool_name']?.toString() ?? 'Tool result',
       text: (row['display_content'] ?? row['content'] ?? '').toString(),
       rawResult: (row['content'] ?? '').toString(),
+      outputPreview: row['content_truncated'] == true,
       callId: row['tool_call_id'] as String?,
       context: row['context'] as String?,
       summary: row['summary'] as String?,
@@ -330,6 +333,25 @@ final class TranscriptToolResult {
           : null,
       labels: ToolCallLabel.parse(row['labels']),
       exchangeReceipts: List.unmodifiable(exchangeReceipts),
+    );
+  }
+
+  TranscriptToolResult withFullOutput(Map<String, dynamic> row) {
+    if (row['tool_name'] != name || row['tool_call_id'] != callId) {
+      throw const FormatException('Tool output changed');
+    }
+    return TranscriptToolResult._(
+      id: id,
+      name: name,
+      text: (row['display_content'] ?? row['content'] ?? '').toString(),
+      rawResult: (row['content'] ?? '').toString(),
+      callId: callId,
+      arguments: arguments,
+      context: context,
+      summary: summary,
+      durationSeconds: durationSeconds,
+      labels: labels,
+      exchangeReceipts: exchangeReceipts,
     );
   }
 }

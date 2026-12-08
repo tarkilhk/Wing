@@ -754,6 +754,9 @@ class Host {
           return {
             'project': {
               'id': params['project_id'],
+              'hasMore': false,
+              'nextCursor': null,
+              'shelfSessions': const [],
               'repos': [
                 {
                   'groups': [
@@ -4246,7 +4249,7 @@ void main() {
       expect(controller.current!.visibleSessions.single['id'], 'project-chat');
       expect(host.calls.last.$3, {
         'project_id': 'same',
-        'session_limit': 5000,
+        'limit': 50,
         'profile': 'a',
       });
       final draft = await controller.createChat(canDispatch: () => true);

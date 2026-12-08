@@ -65,18 +65,53 @@ class ModelPrices {
   }
 }
 
-/// Picker control availability, not inferred model capabilities.
+const reasoningEffortLadder = [
+  'none',
+  'minimal',
+  'low',
+  'medium',
+  'high',
+  'xhigh',
+  'max',
+  'ultra',
+];
+
+/// Picker control availability reported for one model route.
 class ModelControls {
   const ModelControls({
     required this.reasoning,
     required this.fast,
     required this.ultrafast,
     required this.canDisableReasoning,
+    this.declaredReasoningEfforts,
   });
   final bool reasoning;
   final bool fast;
   final bool ultrafast;
   final bool canDisableReasoning;
+  final List<String>? declaredReasoningEfforts;
+
+  List<String> get reasoningChoices => [
+    if (reasoning)
+      for (final effort in reasoningEffortLadder)
+        if (effort == 'none'
+            ? canDisableReasoning
+            : declaredReasoningEfforts?.contains(effort) ?? true)
+          effort,
+  ];
+
+  static ModelControls fromJson(Map<dynamic, dynamic> control) {
+    final declared = control['reasoning_efforts'];
+    return ModelControls(
+      reasoning: control['reasoning'] == true,
+      fast: control['fast'] == true,
+      ultrafast: control['ultrafast'] == true,
+      canDisableReasoning: control['can_disable_reasoning'] != false,
+      declaredReasoningEfforts: declared is List && declared.isNotEmpty
+          ? List.unmodifiable(declared.whereType<String>())
+          : null,
+    );
+  }
 }
 
 class AccountUsageWindow {

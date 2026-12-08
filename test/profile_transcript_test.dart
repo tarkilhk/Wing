@@ -179,6 +179,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
                 onRefreshHistory: () => controller.refreshHistory(chat),
                 onLoadOlder:
                     loadOlder ?? () => controller.loadOlderMessages(chat),
+                loadFullToolOutput: (preview) =>
+                    controller.readFullToolOutput(chat, preview),
                 messageBuilder: (m) => realisticMessages
                     ? ProfileMessage(message: m.message)
                     : SizedBox(
@@ -223,6 +225,115 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
         image.dispose();
       }
     });
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'saved tool output loads on demand ${brightness.name} $scale',
+        (tester) async {
+          final stored = chat.reading.historySessionId!;
+          final currentProfile = chat.key.workspace.profileName;
+          final row = {
+            'id': 2,
+            'role': 'tool',
+            'tool_name': 'terminal',
+            'tool_call_id': 'tool-2',
+            'content': '{"output":"full result body","exit_code":0}',
+          };
+          chat.reading.installSnapshot(
+            TranscriptReadingSnapshot(
+              historySessionId: stored,
+              messages: [
+                {'id': 1, 'role': 'user', 'content': 'What happened?'},
+                {
+                  ...row,
+                  'content': 'partial result',
+                  'content_truncated': true,
+                },
+                {
+                  'id': 3,
+                  'role': 'assistant',
+                  'content': 'Here are the results.',
+                },
+              ],
+            ),
+          );
+          var requests = 0;
+          final finish = Completer<Map<String, dynamic>>();
+          host.storedToolOutput = (profile, session, id) async {
+            expect((profile, session, id), (currentProfile, stored, 2));
+            requests++;
+            if (requests == 1) {
+              return {'profile': 'other', 'session_id': stored, 'message': row};
+            }
+            return finish.future;
+          };
+          await show(
+            tester,
+            brightness: brightness,
+            scale: scale,
+            surfaceSize: Size(scale > 1 ? 320 : 390, 844),
+          );
+          Future<void> tapDetail(Finder target) async {
+            await Scrollable.ensureVisible(
+              tester.element(target),
+              alignment: 0.5,
+            );
+            await tester.pumpAndSettle();
+            expect(target.hitTestable(), findsOneWidget);
+            await tester.tap(target);
+          }
+
+          final activity = find.text('Activity · 1 tool');
+          await tapDetail(activity);
+          await tester.pumpAndSettle();
+          final terminal = find.byType(ProfileToolCall);
+          final header = find.descendant(
+            of: terminal,
+            matching: find.byType(ListTile),
+          );
+          await tapDetail(header);
+          await tester.pumpAndSettle();
+          expect(requests, 0);
+          expect(find.text('partial result'), findsNothing);
+          final load = find.byTooltip('Load full output');
+          await tapDetail(load);
+          await tester.pumpAndSettle();
+          expect(find.text('Could not load full output'), findsOneWidget);
+          final fullResult = find.byWidgetPredicate(
+            (widget) =>
+                widget is SourceCodeText && widget.text == 'full result body',
+          );
+          expect(fullResult, findsNothing);
+          final retry = find.byTooltip('Retry loading full output');
+          await tapDetail(retry);
+          await tester.pump();
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          expect(requests, 2);
+          expect(find.text('Loading full output'), findsNothing);
+          expect(find.byTooltip('Load full output'), findsOneWidget);
+          await captureHistory(
+            tester,
+            'tool-full-output-pending-${brightness.name}-$scale',
+          );
+          finish.complete({
+            'profile': currentProfile,
+            'session_id': stored,
+            'message': row,
+          });
+          await tester.pumpAndSettle();
+          await captureHistory(
+            tester,
+            'tool-full-output-ready-${brightness.name}-$scale',
+          );
+          expect(find.text('Could not load full output'), findsNothing);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          expect(fullResult, findsOneWidget);
+          expect(host.reads.last.$1, 'sessions/$stored/messages/2');
+        },
+      );
+    }
   }
 
   for (final brightness in Brightness.values) {
@@ -453,12 +564,11 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
     'older history keeps its blocked-action pulse and accessible name',
     (tester) async {
       await show(tester);
-      final offset = chat.reading.nextHistoryOffset!;
       final gate = Completer<void>();
       addTearDown(() {
         if (!gate.isCompleted) gate.complete();
       });
-      host.historyDelays[('chat-0', offset)] = gate;
+      host.historyDelays[('chat-0', 50)] = gate;
       final older = controller.loadOlderMessages(chat);
       final scroll = tester.widget<ListView>(list).controller!;
       scroll.jumpTo(scroll.position.maxScrollExtent);
@@ -497,8 +607,7 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
         if (!olderGate.isCompleted) olderGate.complete();
         if (!refreshGate.isCompleted) refreshGate.complete();
       });
-      host.historyDelays[('chat-0', chat.reading.nextHistoryOffset!)] =
-          olderGate;
+      host.historyDelays[('chat-0', 50)] = olderGate;
       final older = controller.loadOlderMessages(chat);
       expect(chat.reading.historyPaging, isTrue);
       host.historyDelays[('chat-0', 0)] = refreshGate;

@@ -43,6 +43,9 @@ class BackendUpdateController extends ChangeNotifier {
   bool checking = false;
   bool starting = false;
   bool statusLoading = false;
+  ({String requestId, String actionId})? _pendingCancellation;
+  String? _acceptedCancellation;
+  String? cancelError;
 
   bool _disposed = false;
   bool get _requestOutstanding => store.current != null;
@@ -54,6 +57,7 @@ class BackendUpdateController extends ChangeNotifier {
   int updateAttempt = 0;
   Future<bool>? _trackingRead;
   int _statusFailures = 0;
+  bool _statusMatchesTrackedAction = false;
   String? _observedRequestId;
 
   BackendUpdateController(
@@ -101,6 +105,8 @@ class BackendUpdateController extends ChangeNotifier {
     if (attempt != null) {
       if (_observedRequestId != attempt.requestId) {
         _observedRequestId = attempt.requestId;
+        cancelError = null;
+        _acceptedCancellation = null;
         if (!starting) {
           updateAttempt++;
           _retireStatusRead();
@@ -121,6 +127,8 @@ class BackendUpdateController extends ChangeNotifier {
       if (!starting) _scheduleStatus(Duration.zero);
     } else if (store.completed case final receipt?) {
       _retireStatusRead();
+      cancelError = null;
+      _acceptedCancellation = null;
       check = null;
       channel = null;
       _applyOutcome(receipt.outcome);
@@ -150,9 +158,45 @@ class BackendUpdateController extends ChangeNotifier {
     _statusGeneration++;
     _statusRead = null;
     statusLoading = false;
+    _statusMatchesTrackedAction = false;
   }
 
   bool get requestOutstanding => _requestOutstanding;
+  bool get cancellationPending {
+    final current = store.current;
+    if (current == null) return false;
+    final pending = _pendingCancellation;
+    return pending != null &&
+            pending.requestId == current.requestId &&
+            pending.actionId == current.actionId ||
+        _acceptedCancellation != null &&
+            _acceptedCancellation == current.actionId ||
+        _trackedStatus?.cancelling == true;
+  }
+
+  BackendUpdateStatus? get _trackedStatus {
+    final actionId = store.current?.actionId;
+    return _statusMatchesTrackedAction &&
+            actionId != null &&
+            status?.actionId == actionId
+        ? status
+        : null;
+  }
+
+  bool get waitingForIdle =>
+      _trackedStatus?.waitingForIdle == true && _statusFailures == 0;
+
+  bool get showCancel =>
+      !cloudManaged &&
+      _requestOutstanding &&
+      (_trackedStatus?.canCancel == true || cancellationPending);
+
+  bool get canCancel =>
+      showCancel &&
+      _trackedStatus?.running == true &&
+      _statusFailures == 0 &&
+      !statusLoading &&
+      !cancellationPending;
   bool get canStart =>
       !cloudManaged &&
       store.loaded &&
@@ -539,6 +583,51 @@ class BackendUpdateController extends ChangeNotifier {
     return _statusRead ??= _refreshStatus(background: background);
   }
 
+  Future<void> cancelUpdate() async {
+    final attempt = store.current;
+    final actionId = attempt?.actionId;
+    if (!canCancel || actionId == null) return;
+    bool ownsAction() {
+      final current = store.current;
+      return !_disposed &&
+          current?.requestId == attempt!.requestId &&
+          current?.actionId == actionId;
+    }
+
+    final cancellation = (requestId: attempt!.requestId, actionId: actionId);
+    _pendingCancellation = cancellation;
+    cancelError = null;
+    _notify();
+    try {
+      final response = await gateway.postOwned(
+        'hermes/update/cancel',
+        {'action_id': actionId},
+        canDispatch: () =>
+            ownsAction() &&
+            _trackedStatus?.running == true &&
+            _trackedStatus?.canCancel == true &&
+            _statusFailures == 0,
+        onDispatched: () {},
+      );
+      if (!ownsAction()) return;
+      if (response['ok'] != true || response['cancelled'] != true) {
+        throw const FormatException('Update cancellation was not acknowledged');
+      }
+      _acceptedCancellation = actionId;
+    } catch (_) {
+      if (!ownsAction()) return;
+      cancelError = 'Could not confirm cancellation. Check update progress.';
+    } finally {
+      if (_pendingCancellation == cancellation) {
+        _pendingCancellation = null;
+      }
+      _notify();
+      if (ownsAction()) {
+        _scheduleStatus(Duration.zero);
+      }
+    }
+  }
+
   Future<void> _refreshStatus({required bool background}) async {
     _statusPoll?.cancel();
     final generation = ++_statusGeneration;
@@ -550,9 +639,12 @@ class BackendUpdateController extends ChangeNotifier {
     try {
       await store.persistAcceptance();
       if (!_currentStatus(generation)) return;
+      final actionId = store.current?.actionId;
       try {
         next = BackendUpdateStatus.fromJson(
-          await gateway.read('actions/hermes-update/status'),
+          await gateway.read('actions/hermes-update/status', {
+            'action_id': ?actionId,
+          }),
         );
         unavailable = next == null;
       } catch (_) {
@@ -566,8 +658,18 @@ class BackendUpdateController extends ChangeNotifier {
         // An unavailable receipt never certifies completion or clears tracking.
       }
       if (!_currentStatus(generation)) return;
-      if (next != null) status = next;
-      await _applyStatus(next, receipt, unavailable: unavailable);
+      _statusMatchesTrackedAction =
+          next?.actionId == actionId && actionId != null;
+      if (next != null && (actionId == null || next.actionId == actionId)) {
+        status = next;
+      }
+      if (_trackedStatus?.cancelling == true) cancelError = null;
+      await _applyStatus(
+        next,
+        receipt,
+        unavailable: unavailable,
+        queriedActionId: actionId,
+      );
       _statusFailures = unavailable ? _statusFailures + 1 : 0;
     } catch (_) {
       if (!_currentStatus(generation)) return;
@@ -595,10 +697,22 @@ class BackendUpdateController extends ChangeNotifier {
     BackendUpdateStatus? next,
     BackendUpdateReceipt? receipt, {
     required bool unavailable,
+    required String? queriedActionId,
   }) async {
     final attempt = store.current;
     if (attempt != null) {
       final actionId = attempt.actionId;
+      // Stock scopes cancellation to the query even when the active action
+      // fields and latest receipt belong to another update.
+      if (actionId != null &&
+          queriedActionId == actionId &&
+          next?.cancelled == true) {
+        await store.clear(
+          attempt.requestId,
+          receipt: BackendUpdateReceipt.confirmedCancellation(actionId),
+        );
+        return;
+      }
       // The stock action status can retain this exact action's receipt even
       // after a newer CLI update replaces the root-wide latest receipt.
       if (actionId != null &&
@@ -608,6 +722,7 @@ class BackendUpdateController extends ChangeNotifier {
       }
       final matching = actionId != null && receipt?.actionId == actionId;
       if (matching && receipt!.terminal) {
+        if (receipt.outcome != 'cancelled' && cancellationPending) return;
         await store.clear(attempt.requestId, receipt: receipt);
       } else if (unavailable) {
         phase = actionId == null
@@ -676,6 +791,9 @@ class BackendUpdateController extends ChangeNotifier {
     } else if (outcome == 'success') {
       phase = BackendUpdatePhase.succeeded;
       message = '$lead completed successfully.';
+    } else if (outcome == 'cancelled') {
+      phase = BackendUpdatePhase.cancelled;
+      message = '$lead was cancelled.';
     } else {
       phase = BackendUpdatePhase.unknown;
       message = '$lead has an unknown outcome.';

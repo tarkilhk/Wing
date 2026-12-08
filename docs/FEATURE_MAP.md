@@ -60,11 +60,11 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="conversation"></a>
 
-- [Read and search conversation history](features/conversation.md) — `conversation`; includes refused prompts, their explanations and interactive choices from Hermes.
+- [Read and search conversation history](features/conversation.md) — `conversation`; includes cursor-based saved history, refused prompts, their explanations and interactive choices from Hermes.
 
 <a id="chat-activity"></a>
 
-- [Inspect and supervise agent work](features/chat-activity.md) — `chat-activity`; includes typed command, folder and website approval review, plus saved child transcripts with bounded refresh and older-history reading.
+- [Inspect and supervise agent work](features/chat-activity.md) — `chat-activity`; includes full saved tool-output loading, typed command, folder and website approval review, plus saved child transcripts with bounded refresh and older-history reading.
 
 <a id="chat-inputs"></a>
 

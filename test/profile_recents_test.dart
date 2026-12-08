@@ -566,6 +566,57 @@ void main() {
     );
   });
 
+  test('project changes follow profile scope and notice continuity', () async {
+    fixture.recentProject = 'p2';
+    await controller.refreshRecents();
+    final resource = controller.current!;
+    final profile = resource.scope.profileName;
+    final key = ProfileSessionKey(resource.scope, 'shared-id');
+    int treeReads() =>
+        fixture.calls.where((call) => call.$2 == 'projects.tree').length;
+
+    void notice(String owner, int sequence, {bool treeChanged = false}) {
+      resource.gateway.onEvent!(
+        StreamEvent(
+          type: 'sessions.changed',
+          sessionId: '',
+          data: {
+            'profiles': [owner],
+            'changes': [
+              {
+                'profile': owner,
+                'seq': sequence,
+                'tree_changed': treeChanged,
+                'full_refresh': false,
+              },
+            ],
+            'broadcast_id': 'epoch:$sequence',
+          },
+        ),
+      );
+    }
+
+    notice(profile, 1);
+    final initial = (await controller.openSession(key))!;
+    await Future<void>.delayed(Duration.zero);
+    expect(initial.projectId, 'p2');
+    final known = treeReads();
+
+    notice('work', 1, treeChanged: true);
+    notice(profile, 2);
+    fixture.recentProject = 'p3';
+    final retained = (await controller.openSession(key))!;
+    await Future<void>.delayed(Duration.zero);
+    expect(treeReads(), known);
+    expect(retained.projectId, 'p2');
+
+    notice(profile, 4);
+    final refreshed = (await controller.openSession(key))!;
+    await Future<void>.delayed(Duration.zero);
+    expect(treeReads(), known + 1);
+    expect(refreshed.projectId, 'p3');
+  });
+
   test(
     'incomplete project membership keeps the known conversation project',
     () async {
@@ -1259,18 +1310,23 @@ void main() {
       );
       expect(item.messagePreview, 'Latest visible answer.');
       expect(item.lastActive, fixture.now - 600);
-      final offsets = fixture.reads
+      final requests = fixture.reads
           .where(
             (r) =>
                 r.$1 == 'sessions/shared-id/messages' &&
                 r.$2['profile'] == 'personal',
           )
-          .map((r) => int.parse(r.$2['offset']!))
+          .map((r) => r.$2)
           .toList();
-      expect(offsets.first, 0);
-      expect(offsets.any((offset) => offset > 0), isTrue);
-      expect(offsets.toSet(), hasLength(offsets.length));
-      expect(offsets, orderedEquals([...offsets]..sort()));
+      expect(requests.map((params) => params['before_cursor']), [
+        null,
+        'before-25',
+        'before-5',
+      ]);
+      expect(
+        requests.skip(1).any((params) => params.containsKey('offset')),
+        isFalse,
+      );
     },
   );
 

@@ -34,6 +34,12 @@ void main() {
         ModelDefaultSettingKind.reasoning,
         ModelDefaultSettingKind.serviceTier,
       ]);
+      expect(edit.observation!.settings.first.choices, [
+        '',
+        'none',
+        'low',
+        'high',
+      ]);
       fixture.provider = '';
       fixture.model = 'automatic-model';
       await edit.load();

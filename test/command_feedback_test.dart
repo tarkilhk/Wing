@@ -187,7 +187,7 @@ void main() {
         secondNotice,
         2,
       ]);
-      expect(chat.reading.nextHistoryOffset, isNull);
+      expect(chat.reading.hasOlderHistory, isFalse);
       expect(
         host.commandCalls.where((call) => call.$1 == 'prompt.submit'),
         isEmpty,

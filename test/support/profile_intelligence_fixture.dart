@@ -30,6 +30,7 @@ Confirm only if you intend to switch now.''';
   bool codexAppearsOnRefresh = false;
   bool mixedCatalog = false;
   final modelOptionReads = <Map<String, String>>[];
+  final declaredReasoning = <String, List<String>>{};
   Completer<void>? configGetStarted;
   Completer<void>? configGetDelay;
   Completer<void>? configSetDelay;
@@ -75,7 +76,12 @@ Confirm only if you intend to switch now.''';
                       'gpt-5.4-mini',
                       if (mixedCatalog) 'gpt-6.1-sol',
                     ])
-                      model: {'reasoning': true, 'fast': true},
+                      model: {
+                        'reasoning': true,
+                        'fast': true,
+                        if (declaredReasoning.containsKey(model))
+                          'reasoning_efforts': declaredReasoning[model],
+                      },
                   },
                 },
               if (codexAppearsOnRefresh && query['refresh'] != '1')

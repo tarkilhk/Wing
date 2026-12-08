@@ -36,6 +36,7 @@ Map<String, dynamic> captureReadingSnapshotMessage(Map<String, dynamic> row) =>
           'summary',
           'labels',
           'duration_s',
+          'content_truncated',
         ],
       ])
         if (row.containsKey(key)) key: row[key],
@@ -192,6 +193,7 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
     ];
   }
   if (result['role'] == 'tool') {
+    if (row['content_truncated'] == true) result['content_truncated'] = true;
     for (final key in ['tool_call_id', 'tool_name', 'context', 'summary']) {
       final value = row[key];
       if (value is String && value.trim().isNotEmpty) result[key] = value;

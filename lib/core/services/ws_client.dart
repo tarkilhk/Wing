@@ -10,6 +10,7 @@ import 'package:web_socket_channel/io.dart';
 
 import '../models/connection.dart';
 import '../models/gateway_sensitive_prompt.dart';
+import '../models/model_catalog_details.dart';
 import 'authenticated_web_socket.dart';
 import 'connection_diagnostics.dart';
 
@@ -627,20 +628,9 @@ class WsClient {
     }
   }
 
-  static const validReasoningEfforts = <String>{
-    'none',
-    'minimal',
-    'low',
-    'medium',
-    'high',
-    'xhigh',
-    'max',
-    'ultra',
-  };
-
   static String normalizeReasoningEffort(Object? value) {
     final normalized = value?.toString().trim().toLowerCase() ?? '';
-    return validReasoningEfforts.contains(normalized) ? normalized : 'medium';
+    return reasoningEffortLadder.contains(normalized) ? normalized : 'medium';
   }
 
   /// Builds the gateway `/model` value used for one live session.

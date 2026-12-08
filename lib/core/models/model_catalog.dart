@@ -139,15 +139,7 @@ class ModelCatalog {
             providerLabel: provider.name,
             providerInfo: provider,
             prices: _prices(slug, model, price, apiPrices),
-            controls: control is Map
-                ? ModelControls(
-                    reasoning: control['reasoning'] == true,
-                    fast: control['fast'] == true,
-                    ultrafast: control['ultrafast'] == true,
-                    canDisableReasoning:
-                        control['can_disable_reasoning'] != false,
-                  )
-                : null,
+            controls: control is Map ? ModelControls.fromJson(control) : null,
           ),
         );
       }

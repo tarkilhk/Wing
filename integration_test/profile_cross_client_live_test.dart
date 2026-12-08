@@ -2,13 +2,13 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
+import 'package:wing/core/models/model_catalog_details.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/backend_update.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
-import 'package:wing/core/services/ws_client.dart';
 
 /// Opt-in cross-client checks against a local, disposable Hermes profile.
 ///
@@ -94,7 +94,7 @@ void main() {
         );
         final originalReasoning = firstChat.reasoningEffort;
         expect(
-          WsClient.validReasoningEfforts,
+          reasoningEffortLadder,
           contains(originalReasoning),
           reason: 'The server must expose a supported session reasoning value',
         );
@@ -106,17 +106,26 @@ void main() {
         final differentModels = firstOptions.choices.where(
           (choice) =>
               choice.provider == originalSelection!.choice.provider &&
-              choice.model != originalSelection.choice.model,
+              choice.model != originalSelection.choice.model &&
+              choice.controls?.reasoningChoices.any(
+                    (effort) => effort != originalReasoning,
+                  ) ==
+                  true,
         );
         expect(
           differentModels,
           isNotEmpty,
           reason:
               'D03 needs two advertised models under the current provider so '
-              'the check does not depend on another provider credential',
+              'the check does not depend on another provider credential; '
+              'the target must offer a different reasoning level',
         );
-        final changedReasoning = originalReasoning == 'low' ? 'high' : 'low';
-        expect(WsClient.validReasoningEfforts, contains(changedReasoning));
+        final changedReasoning = differentModels
+            .first
+            .controls!
+            .reasoningChoices
+            .firstWhere((effort) => effort != originalReasoning);
+        expect(reasoningEffortLadder, contains(changedReasoning));
         final changed = ChatIntelligenceSelection(
           choice: differentModels.first,
           reasoningEffort: changedReasoning,

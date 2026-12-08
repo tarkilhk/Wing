@@ -56,6 +56,8 @@ class ProfileTranscript extends StatefulWidget {
   final Widget? emptyContent;
   final ConversationTranscriptController? controller;
   final Future<Uint8List> Function(String)? loadImage;
+  final Future<TranscriptToolResult> Function(TranscriptToolResult)?
+  loadFullToolOutput;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
   final int? focusedMessageId;
@@ -80,6 +82,7 @@ class ProfileTranscript extends StatefulWidget {
     this.emptyContent,
     this.controller,
     this.loadImage,
+    this.loadFullToolOutput,
     this.onOpenResource,
     this.onShareResource,
     this.focusedMessageId,
@@ -1234,6 +1237,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                                 section,
                               ),
                               loadImage: widget.loadImage,
+                              loadFullToolOutput: widget.loadFullToolOutput,
                               onOpenResource: widget.onOpenResource,
                               onShareResource: widget.onShareResource,
                               tabs: identical(section, joinCurrentActivity)
@@ -1590,6 +1594,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                                 section,
                               ),
                               loadImage: widget.loadImage,
+                              loadFullToolOutput: widget.loadFullToolOutput,
                               onOpenResource: widget.onOpenResource,
                               onShareResource: widget.onShareResource,
                               expandedMessageId: targetId,
