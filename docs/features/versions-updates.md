@@ -86,10 +86,10 @@ and observe the terminal result in both themes and text sizes. The controller
 suite verifies that a newer update's status fields cannot become cancellation
 controls for the tracked action.
 
-Channel verification targets the current stock Hermes source-check protocol (3).
+The source-check protocol number does not gate updates or channel changes.
 The controller suite verifies that fresh stock metadata enables the exact target
-and channel controls, while older/unknown protocols, stale records and mismatched
-installation identities leave updates unavailable.
+and channel controls regardless of its protocol number, while stale records and
+mismatched installation identities leave updates unavailable.
 
 Cloud ownership follows the captured saved instance or stock Cloud hostname,
 including staging. A model provider name never determines update ownership.

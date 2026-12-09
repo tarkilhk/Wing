@@ -357,9 +357,9 @@ void main() {
     },
   );
 
-  for (final protocol in [1, 2, 99]) {
+  for (final protocol in [4, 99, null]) {
     test(
-      'unsupported channel protocol $protocol cannot authorize writes',
+      'channel protocol $protocol does not block a valid update target',
       () async {
         final host = _UpdateHost();
         host.source.identityOverrides['channelProtocol'] = protocol;
@@ -371,9 +371,12 @@ void main() {
 
         await controller.checkForUpdate();
 
-        expect(controller.channel, isNull);
-        expect(controller.canStart, isFalse);
-        expect(controller.canSelectChannel, isFalse);
+        expect(controller.phase, BackendUpdatePhase.ready);
+        expect(controller.message, isNull);
+        expect(controller.channel?.name, 'main');
+        expect(controller.channel?.targetSha, host.source.targetSha);
+        expect(controller.canStart, isTrue);
+        expect(controller.canSelectChannel, isTrue);
         expect(controller.canOpenChannelEditor, isTrue);
         expect(host.posts, isEmpty);
         expect(host.source.writes, isEmpty);
@@ -619,7 +622,7 @@ void main() {
     );
   }
 
-  for (final malformed in ['stale', 'root', 'home', 'head', 'protocol']) {
+  for (final malformed in ['stale', 'root', 'home', 'head']) {
     test(
       '$malformed metadata cannot identify an update installation',
       () async {
@@ -633,8 +636,6 @@ void main() {
             host.source.identityOverrides['home'] = '/another/home';
           case 'head':
             host.source.statusOverrides['currentSha'] = 'bad';
-          case 'protocol':
-            host.source.identityOverrides['channelProtocol'] = 99;
         }
         final controller = BackendUpdateController(
           host.gateway,

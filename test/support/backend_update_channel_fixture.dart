@@ -91,7 +91,7 @@ class BackendUpdateChannelFixture {
           'home': home,
           'head': currentSha,
           'channel': channel,
-          'channelProtocol': 3,
+          'channelProtocol': 4,
           ...identityOverrides,
         },
         'status': {
