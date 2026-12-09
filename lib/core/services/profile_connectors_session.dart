@@ -14,6 +14,7 @@ import 'ws_client.dart';
 class ProfileConnectorsSession extends ChangeNotifier {
   ProfileConnectorsSession(this._profile) {
     _profile.server.retain();
+    _profile.server.connectorInventory.addListener(_emit);
   }
   final ProfileAdministration _profile;
   String get profileName => _profile.name;
@@ -527,6 +528,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     ++_generation;
+    _profile.server.connectorInventory.removeListener(_emit);
     _profile.server.release();
     if (_notificationDepth == 0) super.dispose();
   }

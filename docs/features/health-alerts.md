@@ -115,6 +115,9 @@ even when another profile is selected. This includes acknowledged and snoozed
 issues. Unavailable or incomplete reads retain the issue; deleting one of several
 failed connectors retains the others. Recovery persists across restart. These
 checks never run connection probes or launch connector programs.
+The same confirmed recovery updates an already-open connector list or detail
+and removes the saved runtime incident. A historical failed connection test
+retains its separate retest requirement.
 
 On activation, Wing also reads cached connector status for the connection's
 discovered profiles. A warning can appear for an unselected profile without a

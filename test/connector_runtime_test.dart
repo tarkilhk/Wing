@@ -10,6 +10,7 @@ import 'package:wing/core/models/profile_connectors.dart';
 import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/services/administration_overview.dart';
 import 'package:wing/core/services/connector_inventory.dart';
+import 'package:wing/core/services/health_alert_incident_store.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
 
 import 'helpers/journey_controls.dart';
@@ -185,6 +186,147 @@ void main() {
       expect(fixture.requests.every((request) => request.$1 == 'GET'), isTrue);
     },
   );
+
+  for (final detail in [false, true]) {
+    testWidgets(
+      'automatic runtime recovery updates the open ${detail ? 'detail' : 'list'}',
+      (tester) async {
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final fixture = AdministrationFixture();
+        var status = 'failed';
+        Completer<void>? runtimeGate;
+        fixture.override = (method, path, query, body) async {
+          if (path == 'system/stats') return hostStatsPayload();
+          if (path == 'status') return hostPressurePayload();
+          if (path == 'mcp/servers') {
+            return {
+              'servers': [_member('docs')],
+            };
+          }
+          throw StateError('Unexpected $method $path');
+        };
+        fixture.rpcOverride = (method, params) async {
+          expectSync(method, 'mcp.servers.status');
+          expectSync(params['profile'], 'work');
+          if (runtimeGate case final gate?) await gate.future;
+          return _status([_runtime('docs', status)]);
+        };
+        final alerts = HealthAlertsFixture(
+          preferences,
+          repository: fixture.server,
+        );
+        try {
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(Brightness.dark),
+              home: AdminConnectorsPage(
+                createSession: () =>
+                    ProfileConnectorsSession(fixture.server.profile('work')),
+                pushSetup: (_, _) async => throw StateError('Unexpected setup'),
+                pushDetail: (context, name, createRoute) =>
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => AdminConnectorDetail(
+                          createRoute: () => createRoute(name),
+                        ),
+                      ),
+                    ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          if (detail) {
+            await tester.tap(find.text('docs'));
+            await tester.pumpAndSettle();
+          }
+          final failed = detail
+              ? find.textContaining('Cached runtime: Connection failed')
+              : find.text('http · Cached: Connection failed');
+          expect(failed, findsOneWidget);
+          expect(
+            alerts.coordinator.alerts.single.connectorFinding,
+            isA<ConnectorRuntimeFinding>(),
+          );
+          expect(
+            HealthAlertIncidentStore(
+              preferences,
+            ).read(fixture.server.connectionIdentity),
+            hasLength(1),
+          );
+
+          // The existing alert watcher refreshes the shared inventory while the
+          // exact page remains mounted. No user refresh or route reopen occurs.
+          final reads = fixture.rpcRequests.length;
+          runtimeGate = Completer<void>();
+          status = 'connected';
+          await tester.pump(const Duration(seconds: 15));
+          expect(fixture.rpcRequests.length, greaterThan(reads));
+          expect(failed, findsOneWidget);
+          expect(find.byType(StudioLoading), findsNothing);
+          runtimeGate.complete();
+          await tester.pumpAndSettle();
+          expect(alerts.coordinator.alerts, isEmpty);
+          expect(
+            HealthAlertIncidentStore(
+              preferences,
+            ).read(fixture.server.connectionIdentity),
+            isEmpty,
+          );
+          expect(
+            detail
+                ? find.textContaining('Cached runtime: Connected · 3 tools')
+                : find.text('http · Cached: Connected'),
+            findsOneWidget,
+          );
+          expect(failed, findsNothing);
+
+          // Returning from the background must also refresh the same mounted
+          // page, including when the server recovered while Wing was paused.
+          runtimeGate = null;
+          status = 'failed';
+          await fixture.server.connectorInventory.refresh('work');
+          await tester.pumpAndSettle();
+          expect(failed, findsOneWidget);
+          alerts.coordinator.setForeground(false);
+          status = 'connected';
+          runtimeGate = Completer<void>();
+          final pausedReads = fixture.rpcRequests.length;
+          await tester.pump(const Duration(seconds: 15));
+          expect(fixture.rpcRequests.length, pausedReads);
+          alerts.coordinator.setForeground(true);
+          await tester.pump();
+          expect(fixture.rpcRequests.length, greaterThan(pausedReads));
+          expect(failed, findsOneWidget);
+          runtimeGate.complete();
+          await tester.pumpAndSettle();
+          expect(failed, findsNothing);
+          expect(
+            detail
+                ? find.textContaining('Cached runtime: Connected · 3 tools')
+                : find.text('http · Cached: Connected'),
+            findsOneWidget,
+          );
+          expect(alerts.coordinator.alerts, isEmpty);
+          expect(
+            HealthAlertIncidentStore(
+              preferences,
+            ).read(fixture.server.connectionIdentity),
+            isEmpty,
+          );
+          if (detail) expect(find.text('Not tested'), findsOneWidget);
+          expect(
+            fixture.requests.every((request) => request.$1 == 'GET'),
+            isTrue,
+          );
+          expect(tester.takeException(), isNull);
+        } finally {
+          await tester.pumpWidget(const SizedBox.shrink());
+          alerts.dispose();
+        }
+      },
+    );
+  }
 
   for (final oldPlugin in <String?>[null, 'plugin-a']) {
     testWidgets('held runtime cannot cross owner $oldPlugin to plugin-b', (
@@ -441,6 +583,7 @@ void main() {
         final fixture = AdministrationFixture();
         var gate = Completer<void>();
         var unavailable = false;
+        var runtimeStatus = 'failed', needsAuth = true;
         fixture.override = (method, path, query, body) async {
           if (path == 'mcp/servers') {
             return {
@@ -453,7 +596,7 @@ void main() {
           expect(method, 'mcp.servers.status');
           await gate.future;
           if (unavailable) throw TimeoutException('cached status unavailable');
-          return _status([_runtime('docs', 'failed', auth: true)]);
+          return _status([_runtime('docs', runtimeStatus, auth: needsAuth)]);
         };
         await tester.pumpWidget(
           MaterialApp(
@@ -560,6 +703,51 @@ void main() {
           findsOneWidget,
         );
         await captureFormFamily(tester, 'connector-cached-detail-$dark-$scale');
+        runtimeStatus = 'connected';
+        needsAuth = false;
+        await fixture.server.connectorInventory.refresh('work');
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Cached runtime: Connected · 3 tools'),
+          findsOneWidget,
+        );
+        expect(find.text('Not tested'), findsOneWidget);
+        await captureFormFamily(
+          tester,
+          'connector-cached-live-recovery-$dark-$scale',
+        );
+        unavailable = true;
+        await fixture.server.connectorInventory.refresh('work');
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Cached connector status is unavailable.'),
+          findsOneWidget,
+        );
+        expect(
+          find.textContaining('Cached runtime: Connected · 3 tools'),
+          findsOneWidget,
+        );
+        await captureFormFamily(
+          tester,
+          'connector-cached-live-unavailable-$dark-$scale',
+        );
+        unavailable = false;
+        runtimeStatus = 'failed';
+        needsAuth = true;
+        await fixture.server.connectorInventory.refresh('work');
+        await tester.pumpAndSettle();
+        expect(
+          find.text('Cached connector status is unavailable.'),
+          findsNothing,
+        );
+        expect(
+          find.textContaining('Cached runtime: Sign in again'),
+          findsOneWidget,
+        );
+        await captureFormFamily(
+          tester,
+          'connector-cached-live-failure-$dark-$scale',
+        );
         expect(fixture.requests.every((row) => row.$1 == 'GET'), isTrue);
         expect(
           fixture.rpcRequests.every((row) => row.$2 == 'mcp.servers.status'),

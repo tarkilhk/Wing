@@ -32,6 +32,9 @@ Test connection result. Sign in again identifies a cached authentication problem
 the existing sign-in action still requires a supported configured connector.
 Refresh connectors reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
+An open connector list or detail follows shared status updates, including the
+existing automatic recovery checks. Recovery replaces the old failure in place;
+leaving the screen or manually refreshing is not required.
 
 The enable switch saves the captured profile's connector setting and reloads
 its MCP tools before accepting another toggle. The header shows progress through
@@ -122,6 +125,10 @@ test passed. Cached reads never initiate a test or authorization and do not infe
 local versus remote from the transport name. Host runtime tests exercise the real
 connector list/detail controls, held refresh, unavailable status and recovery in
 both themes at normal/enlarged text, plus cross-profile alert recovery.
+The automatic-runtime-recovery cases keep the list or detail open while the
+15-second alert watcher refreshes, hold the read, then verify both the rendered
+recovery and removal of the saved runtime incident without a user refresh.
+They repeat recovery through foreground resume while keeping that same page open.
 
 Cached status belongs to the configured connector's exact source and plugin owner,
 not just its name. A late observation for a replaced same-name connector cannot
