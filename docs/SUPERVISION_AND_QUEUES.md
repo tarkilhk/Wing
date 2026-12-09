@@ -68,7 +68,7 @@ Check the displayed outcome when a response cannot be confirmed.
 
 ## Side questions
 
-`/btw`, `/bg`, and `/background` show the submitted question and any received
+`/btw` and `/bg` show the submitted question and any received
 result. Empty results are labelled explicitly. These cards are temporary; a cold
 restart may not recover the question or its linked result, and cancellation is
 not available through these cards.

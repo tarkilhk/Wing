@@ -67,10 +67,167 @@ class CommandHost extends Host {
         ],
       },
     ],
-    'canon': {'/short': '/$profile-skill'},
+    // Stock Hermes 724e7e92 metadata; each UI test controls its displayed rows.
+    'canon': {
+      '/short': '/$profile-skill',
+      '/reset': '/new',
+      '/compose': '/prompt',
+      '/fork': '/branch',
+      '/compact': '/compress',
+      '/tasks': '/agents',
+      '/learning': '/journey',
+      '/memory-graph': '/journey',
+      '/q': '/queue',
+      '/s': '/steer',
+      '/ctx': '/context',
+      '/sb': '/statusbar',
+      '/ts': '/timestamps',
+      '/suggest': '/suggestions',
+      '/bp': '/blueprint',
+      '/v': '/version',
+      '/exit': '/quit',
+    },
     'skills': {for (final name in extraSkillNames) name: <String, dynamic>{}},
     'commands': {
+      '/start': {'desktop': 'messaging'},
+      '/new': {'desktop': null},
+      '/reset': {'desktop': null},
+      '/topic': {'desktop': 'messaging'},
       '/clear': {'desktop': 'terminal'},
+      '/redraw': {'desktop': 'terminal'},
+      '/history': {'desktop': null},
+      '/save': {'desktop': null},
+      '/retry': {'desktop': null},
+      '/prompt': {'desktop': 'terminal'},
+      '/compose': {'desktop': 'terminal'},
+      '/undo': {'desktop': null},
+      '/rewind': {'desktop': 'terminal'},
+      '/title': {'desktop': null},
+      '/handoff': {'desktop': null},
+      '/branch': {'desktop': null},
+      '/fork': {'desktop': null},
+      '/worktree': {'desktop': 'terminal'},
+      '/compress': {'desktop': null},
+      '/compact': {'desktop': null},
+      '/rollback': {'desktop': null},
+      '/backup': {'desktop': null},
+      '/stop': {'desktop': null},
+      '/discard': {'desktop': 'terminal'},
+      '/pause': {'desktop': null},
+      '/approve': {'desktop': null},
+      '/deny': {'desktop': null},
+      '/bg': {'desktop': null},
+      '/btw': {'desktop': null},
+      '/agents': {'desktop': null},
+      '/tasks': {'desktop': null},
+      '/journey': {'desktop': null},
+      '/learning': {'desktop': null},
+      '/memory-graph': {'desktop': null},
+      '/queue': {'desktop': null},
+      '/q': {'desktop': null},
+      '/steer': {'desktop': null},
+      '/s': {'desktop': null},
+      '/goal': {'desktop': null},
+      '/refine': {'desktop': null},
+      '/review': {'desktop': null},
+      '/loop': {'desktop': null},
+      '/plan': {'desktop': null},
+      '/moa': {'desktop': null},
+      '/status': {'desktop': null},
+      '/context': {'desktop': null},
+      '/ctx': {'desktop': null},
+      '/whoami': {'desktop': null},
+      '/profile': {'desktop': null},
+      '/sethome': {'desktop': 'messaging'},
+      '/resume': {'desktop': null},
+      '/config': {'desktop': null},
+      '/model': {'desktop': 'hidden'},
+      '/personality': {'desktop': null},
+      '/statusbar': {'desktop': 'terminal'},
+      '/sb': {'desktop': 'terminal'},
+      '/timestamps': {'desktop': null},
+      '/ts': {'desktop': null},
+      '/diff': {'desktop': null},
+      '/verbose': {'desktop': 'terminal'},
+      '/footer': {'desktop': 'terminal'},
+      '/mute': {'desktop': 'messaging'},
+      '/yolo': {'desktop': null},
+      '/approvals': {'desktop': null},
+      '/reasoning': {'desktop': null},
+      '/fast': {'desktop': 'advanced'},
+      '/skin': {'desktop': null},
+      '/voice': {'desktop': 'composer-voice'},
+      '/wake': {'desktop': null},
+      '/busy': {'desktop': 'terminal'},
+      '/autoprune': {'desktop': null},
+      '/tools': {'desktop': 'terminal'},
+      '/mcp': {'desktop': 'terminal'},
+      '/toolsets': {'desktop': 'terminal'},
+      '/skills': {'desktop': null},
+      '/memory': {'desktop': null},
+      '/bundles': {'desktop': null},
+      '/pet': {'desktop': null},
+      '/learn': {'desktop': null},
+      '/init': {'desktop': null},
+      '/cron': {'desktop': 'terminal'},
+      '/suggestions': {'desktop': null},
+      '/suggest': {'desktop': null},
+      '/blueprint': {'desktop': null},
+      '/bp': {'desktop': null},
+      '/curator': {'desktop': 'advanced'},
+      '/kanban': {'desktop': 'advanced'},
+      '/reload': {'desktop': 'advanced'},
+      '/browser': {'desktop': null},
+      '/plugins': {'desktop': 'terminal'},
+      '/help': {'desktop': null},
+      '/palette': {'desktop': null},
+      '/restart': {'desktop': 'messaging'},
+      '/usage': {'desktop': null},
+      '/login': {'desktop': 'settings'},
+      '/billing': {'desktop': null},
+      '/insights': {'desktop': 'advanced'},
+      '/platforms': {'desktop': 'terminal'},
+      '/copy': {'desktop': 'terminal'},
+      '/paste': {'desktop': 'terminal'},
+      '/image': {'desktop': 'terminal'},
+      '/update': {'desktop': 'terminal'},
+      '/version': {'desktop': null},
+      '/v': {'desktop': null},
+      '/debug': {'desktop': null},
+      '/quit': {'desktop': 'terminal'},
+      '/exit': {'desktop': 'terminal'},
+      '/custom': {'desktop': null},
+      '/another': {'desktop': null},
+      '/cycle': {'desktop': null},
+    },
+    'retired': {
+      '/set-home': '/set-home has been renamed to /sethome.',
+      '/platform': '/platform has been renamed to /platforms.',
+      '/gateway': '/gateway has been renamed to /platforms.',
+      '/snapshot': '/snapshot has been renamed to /backup snapshot.',
+      '/snap': '/snap has been renamed to /backup snapshot.',
+      '/export': '/export has been renamed to /backup export.',
+      '/import': '/import has been renamed to /backup import.',
+      '/sessions': '/sessions has been renamed to /resume.',
+      '/session': '/session has been renamed to /resume.',
+      '/switch': '/switch has been renamed to /resume.',
+      '/reload-mcp': '/reload-mcp has been renamed to /reload mcp.',
+      '/reload-skills': '/reload-skills has been renamed to /reload skills.',
+      '/focus': '/focus has been renamed to /verbose focus.',
+      '/battery': '/battery has been renamed to /statusbar battery.',
+      '/indicator': '/indicator has been renamed to /statusbar indicator.',
+      '/egress': '/egress has been renamed to /status.',
+      '/codex-runtime': '/codex-runtime has been renamed to /model --runtime.',
+      '/hatch': '/hatch has been renamed to /pet hatch.',
+      '/generate-pet': '/generate-pet has been renamed to /pet hatch.',
+      '/subgoal': '/subgoal has been renamed to /goal add.',
+      '/commands': '/commands has been renamed to /help.',
+      '/topup': '/topup has been renamed to /billing topup.',
+      '/subscription': '/subscription has been renamed to /billing upgrade.',
+      '/upgrade': '/upgrade has been renamed to /billing upgrade.',
+      '/heartbeat': '/heartbeat has been renamed to /loop … --later --forever.',
+      '/hb': '/hb has been renamed to /loop … --later --forever.',
+      '/proactive': '/proactive has been renamed to /loop.',
     },
     'warning': warning,
   };
@@ -301,6 +458,281 @@ void main() {
   tearDown(() {
     if (!controllerDisposed) controller.dispose();
     appPreferences.dispose();
+  });
+
+  for (final path in ['/usr/local/report.txt', '/tmp/', '/']) {
+    test('leading slash path stays ordinary prompt text: $path', () async {
+      chat.composer.editText(path);
+      await controller.send(chat);
+      expect(chat.runtime.error, isNull);
+      expect(
+        host.commandCalls.where((call) => call.$1 == 'command.dispatch'),
+        isEmpty,
+      );
+      expect(
+        host.commandCalls
+            .singleWhere((call) => call.$1 == 'prompt.submit')
+            .$2['text'],
+        path,
+      );
+    });
+  }
+
+  for (final skill in ['/a-skill', '/short']) {
+    test(
+      'leading slash skill can queue and expands as prompt work: $skill',
+      () async {
+        await controller.commandCatalog(chat);
+        host.event('a', 'message.start');
+        host.respond = (_, params) async => {
+          'type': 'skill',
+          'message': 'Expanded ${params['arg']}',
+        };
+        final text = '$skill inspect this change';
+        await controller.queuePrompt(chat, text);
+        expect(
+          host.commandCalls
+              .singleWhere((call) => call.$1 == 'prompt.submit')
+              .$2['text'],
+          'Expanded inspect this change',
+        );
+        expect(chat.runtime.error, isNull);
+      },
+    );
+  }
+
+  for (final action in ['send', 'queue']) {
+    test(
+      'absolute filename matching a known command stays text: $action',
+      () async {
+        await controller.commandCatalog(chat);
+        expect(controller.isImmediateComposerCommand(chat, '/status'), isTrue);
+        await chat.composer.editText('/status.log');
+        if (action == 'send') {
+          await controller.send(chat);
+          expect(
+            host.commandCalls
+                .singleWhere((call) => call.$1 == 'prompt.submit')
+                .$2['text'],
+            '/status.log',
+          );
+        } else {
+          await chat.composer.pause();
+          await controller.queuePrompt(chat, '/status.log');
+          expect(chat.composer.observation.queue.single.text, '/status.log');
+        }
+        expect(
+          host.commandCalls.where((call) => call.$1 == 'command.dispatch'),
+          isEmpty,
+        );
+      },
+    );
+  }
+
+  test('leading slash path answers a clarification literally', () async {
+    host.event('a', 'clarify', {
+      'request_id': 'path-question',
+      'question': 'Which directory?',
+    });
+    chat.composer.editText('/usr/local/project');
+    expect(controller.canAnswerWithComposer(chat), isTrue);
+    await controller.answerWithComposer(chat);
+    expect(
+      host.calls.lastWhere((call) => call.$2 == 'request.answer').$3['result'],
+      {'answer': '/usr/local/project'},
+    );
+    expect(
+      host.commandCalls.where((call) => call.$1 == 'command.dispatch'),
+      isEmpty,
+    );
+  });
+
+  test('cold catalog prompt preserves a newer ABA draft', () async {
+    final requested = Completer<void>();
+    final catalog = Completer<Map<String, dynamic>>();
+    host.readCatalog = (_) {
+      if (!requested.isCompleted) requested.complete();
+      return catalog.future;
+    };
+    const original = '/unknown-directory';
+    await chat.composer.editText(original);
+    final sending = controller.send(chat);
+    await requested.future;
+    await chat.composer.editText('New work');
+    await chat.composer.editText(original);
+    catalog.complete(host.catalog('a'));
+    await sending;
+    expect(chat.composer.observation.text, original);
+    expect(
+      host.commandCalls
+          .singleWhere((call) => call.$1 == 'prompt.submit')
+          .$2['text'],
+      original,
+    );
+    expect(
+      host.commandCalls.where((call) => call.$1 == 'command.dispatch'),
+      isEmpty,
+    );
+  });
+
+  for (final invocation in ['/a-skill', '/short']) {
+    test(
+      'skill prompt can steer through current catalog: $invocation',
+      () async {
+        await controller.commandCatalog(chat);
+        host.event('a', 'message.start');
+        host.respond = (_, params) async => {
+          'type': 'skill',
+          'message': 'Expanded ${params['arg']}',
+        };
+        final text = '$invocation focus on this error';
+        await chat.composer.editText(text);
+        expect(await controller.steer(chat, text), isTrue);
+        expect(
+          host.commandCalls
+              .singleWhere((call) => call.$1 == 'session.steer')
+              .$2['text'],
+          'Expanded focus on this error',
+        );
+        expect(chat.reading.messages.last['content'], text);
+        expect(chat.composer.observation.text, isEmpty);
+      },
+    );
+  }
+
+  test('queued prompt editing accepts a path and a leading skill', () async {
+    await controller.commandCatalog(chat);
+    await chat.composer.pause();
+    await controller.queuePrompt(chat, 'Original queued message');
+    final id = chat.composer.observation.queue.single.id;
+    for (final text in ['/usr/local/project', '/a-skill inspect']) {
+      await controller.beginQueuedPromptEdit(chat, id);
+      controller.updateQueuedPromptEdit(chat, text);
+      await controller.saveQueuedPromptEdit(chat);
+      expect(chat.composer.observation.queue.single.text, text);
+    }
+  });
+
+  test(
+    'server queued skill edit expands before replacing its exact admission',
+    () async {
+      await controller.commandCatalog(chat);
+      host.event('a', 'message.start');
+      await controller.queuePrompt(chat, 'Original queued prompt');
+      final row = chat.composer.observation.queue.single;
+      expect(row.serverOwned, isTrue);
+      host.respond = (_, params) async => {
+        'type': 'skill',
+        'message': 'Expanded ${params['arg']}',
+      };
+      await controller.beginQueuedPromptEdit(chat, row.id);
+      controller.updateQueuedPromptEdit(chat, '/short inspect the edit');
+      await controller.saveQueuedPromptEdit(chat);
+      final replace = host.commandCalls
+          .singleWhere((call) => call.$1 == 'prompt.replace_queued')
+          .$2;
+      expect(replace['text'], 'Expanded inspect the edit');
+      expect(replace['admission_id'], isNotNull);
+      expect(
+        host.commandCalls.where((call) => call.$1 == 'prompt.submit'),
+        hasLength(1),
+      );
+    },
+  );
+
+  test('known immediate command cannot enter the prompt queue', () async {
+    await controller.commandCatalog(chat);
+    await expectLater(
+      controller.queuePrompt(chat, '/status'),
+      throwsStateError,
+    );
+    expect(chat.composer.observation.queue, isEmpty);
+    expect(
+      host.commandCalls.where((call) => call.$1 == 'prompt.submit'),
+      isEmpty,
+    );
+  });
+
+  for (final command in [
+    'sessions',
+    'switch',
+    'commands',
+    'proactive',
+    'reload_mcp',
+  ]) {
+    test(
+      'retired stock command answers its catalog notice: /$command',
+      () async {
+        await chat.composer.editText('/$command');
+        await controller.send(chat);
+        expect(controller.current!.chat, same(chat));
+        expect(
+          chat.reading.messages.single['content'],
+          contains('has been renamed'),
+        );
+        expect(chat.composer.observation.text, isEmpty);
+        expect(
+          host.commandCalls.where(
+            (call) => {
+              'command.dispatch',
+              'slash.exec',
+              'prompt.submit',
+            }.contains(call.$1),
+          ),
+          isEmpty,
+        );
+      },
+    );
+  }
+
+  test('catalog classification stays with the exact runtime owner', () async {
+    await controller.commandCatalog(chat);
+    expect(controller.isImmediateComposerCommand(chat, '/status'), isTrue);
+    final other = await controller.createChat(canDispatch: () => true);
+    expect(other.runtime.runtimeId, isNot(chat.runtime.runtimeId));
+    expect(controller.isImmediateComposerCommand(other, '/status'), isFalse);
+    await controller.commandCatalog(other);
+    expect(controller.isImmediateComposerCommand(other, '/status'), isTrue);
+    expect(controller.isImmediateComposerCommand(chat, '/status'), isFalse);
+    await controller.commandCatalog(chat);
+    expect(
+      host.commandCalls
+          .where((call) => call.$1 == 'commands.catalog')
+          .map((call) => call.$2['session_id']),
+      [chat.runtime.runtimeId, other.runtime.runtimeId, chat.runtime.runtimeId],
+    );
+  });
+
+  test('stock availability and retired precedence come from the catalog', () {
+    final catalog = SlashCatalog.fromJson({
+      ...host.catalog('a'),
+      'canon': {'/sessions': '/a-skill'},
+      'plugin_commands': {'hidden-plugin': 'Plugin omitted from display rows'},
+    });
+    expect(
+      SlashInput.classify('/sessions', catalog).kind,
+      SlashInputKind.command,
+    );
+    expect(
+      SlashInput.classify('/hidden-plugin', catalog).kind,
+      SlashInputKind.command,
+    );
+    expect(
+      SlashInput.classify('/usr/local/project', catalog).kind,
+      SlashInputKind.text,
+    );
+    expect(
+      SlashInput.classify('/status.log', catalog).kind,
+      SlashInputKind.text,
+    );
+    expect(
+      SlashInput.classify('/sessions.log', catalog).kind,
+      SlashInputKind.text,
+    );
+    expect(catalog.unavailable('tools'), contains('Hermes terminal'));
+    expect(catalog.unavailable('verbose'), contains('Hermes terminal'));
+    expect(catalog.unavailable('mute'), contains('messaging integration'));
+    expect(catalog.unavailable('model'), isNull);
   });
 
   for (final command in ['compress', 'compact']) {
@@ -955,7 +1387,7 @@ void main() {
       expect(prompt['session_id'], 'a-runtime');
       expect(
         chat.reading.messages.single['display_content'],
-        '/a-skill first\nsecond',
+        '/short first\nsecond',
       );
       expect(chat.composer.observation.text, isEmpty);
       expect(chat.runtime.execution, ChatExecution.running);
@@ -1101,7 +1533,7 @@ void main() {
             host.sensitiveResponseDelay!.complete();
           }
         });
-        await controller.updateDraft(chat, '/a-skill captured continuation');
+        await controller.updateDraft(chat, '/custom captured continuation');
         final sending = controller.send(chat);
         await Future<void>.delayed(Duration.zero);
         host.event('a', 'secret', {'request_id': 'preflight-a'});
@@ -1273,7 +1705,7 @@ void main() {
         '',
         expectedRequest: replacement,
       );
-      expect(chat.runtime.execution, ChatExecution.completed);
+      expect(chat.runtime.execution, ChatExecution.submitting);
 
       dispatch.complete({
         'type': 'skill',
@@ -1324,7 +1756,7 @@ void main() {
           'reason': 'timeout',
         });
         expect(chat.runtime.secureInput, isNull);
-        expect(chat.runtime.execution, ChatExecution.completed);
+        expect(chat.runtime.execution, ChatExecution.submitting);
         dispatch.complete({
           'type': 'skill',
           'message': 'Expanded after expiry $index',
@@ -1429,7 +1861,7 @@ void main() {
     );
   });
 
-  for (final command in ['/model', '/tools', '/reload-mcp']) {
+  for (final command in ['/model', '/approvals']) {
     for (final stalledMethod in ['command.dispatch', 'slash.exec']) {
       testWidgets(
         'all slash commands stop waiting when $stalledMethod is silent: $command',
@@ -1537,14 +1969,14 @@ void main() {
     final executing = Completer<Map<String, dynamic>>();
     host.respond = (method, _) =>
         method == 'command.dispatch' ? resolving.future : executing.future;
-    chat.composer.editText('/tools');
+    chat.composer.editText('/model');
     final sending = controller.send(chat);
     await tester.pump();
     await tester.pump(const Duration(seconds: 40));
     resolving.completeError(
       JsonRpcError(
         'command.dispatch',
-        'not a quick/plugin/bundle/skill command: tools',
+        'not a quick/plugin/bundle/skill command: model',
         code: 4018,
       ),
     );
@@ -1557,10 +1989,10 @@ void main() {
     await sending;
     expect(chat.runtime.commandRunning, isFalse);
     expect(chat.runtime.error, contains('uncertain'));
-    executing.complete({'output': 'Late tools'});
+    executing.complete({'output': 'Late model'});
     await tester.pump();
     expect(chat.reading.messages, isEmpty);
-    expect(chat.composer.observation.text, '/tools');
+    expect(chat.composer.observation.text, '/model');
   });
 
   testWidgets('a late command result cannot finish a newer command', (
@@ -1822,7 +2254,7 @@ void main() {
         return {'task_id': 'shared-task'};
       };
 
-      chat.composer.editText('/background Background work');
+      chat.composer.editText('/bg Background work');
       await controller.send(chat);
 
       expect(chat.sideQuestionDeliveries, hasLength(2));
@@ -2151,6 +2583,7 @@ void main() {
               ...host.catalog(profile),
               'canon': {'/shortcut': '/$name'},
               'commands': {
+                '/custom': {'desktop': null},
                 '/$name': {'desktop': restriction.key},
               },
             };
@@ -2240,10 +2673,10 @@ void main() {
   });
 
   test(
-    'interrupt while busy uses exact session and preserves turn status',
+    'stop while busy uses exact session and preserves turn status',
     () async {
       emitChatEvent(controller, chat, 'message.start');
-      chat.composer.editText('/interrupt');
+      chat.composer.editText('/stop');
       await controller.send(chat);
       expect(
         host.commandCalls
@@ -3680,7 +4113,11 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Send'));
       // The fixture and widget callbacks use different async zones.
-      for (var i = 0; i < 100 && chat.runtime.commandRunning; i++) {
+      for (
+        var i = 0;
+        i < 100 && !host.commandCalls.any((call) => call.$1 == 'prompt.submit');
+        i++
+      ) {
         await tester.pump(const Duration(milliseconds: 10));
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),

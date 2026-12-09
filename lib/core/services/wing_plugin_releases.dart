@@ -13,32 +13,13 @@ final class WingPluginReleaseFailure implements Exception {
 Future<WingPluginRelease> readWingPluginRelease() async {
   final client = http.Client();
   try {
-    final response = await client
-        .get(
-          Uri.parse(
-            'https://api.github.com/repos/tarkilhk/wing-hermes-plugin/releases/latest',
-          ),
-          headers: {'Accept': 'application/vnd.github+json'},
-        )
-        .timeout(const Duration(seconds: 20));
-    if (response.statusCode != 200) {
-      final status = response.statusCode;
-      final limited =
-          status == 429 ||
-          (status == 403 &&
-              (response.headers['x-ratelimit-remaining'] == '0' ||
-                  response.headers.containsKey('retry-after')));
-      throw WingPluginReleaseFailure(
-        limited
-            ? 'GitHub is limiting release checks. Try again later.'
-            : status == 404
-            ? 'The Wing plugin release could not be found on GitHub.'
-            : status >= 500
-            ? 'GitHub is unavailable (HTTP $status). Try again later.'
-            : 'GitHub refused the release check (HTTP $status).',
-      );
-    }
-    return WingPluginRelease.decode(jsonDecode(response.body));
+    final version = WingPluginRelease.decodeVersion(
+      await _readGitHub(client, 'releases/latest'),
+    );
+    // The commit-by-ref endpoint resolves lightweight and annotated tags alike.
+    // Release target_commitish describes tag creation, not the tag's identity.
+    final commit = await _readGitHub(client, 'commits/v${version.value}');
+    return WingPluginRelease.fromTagCommit(version, commit);
   } on TimeoutException {
     throw const WingPluginReleaseFailure(
       'GitHub did not respond in time. Refresh to try again.',
@@ -54,4 +35,33 @@ Future<WingPluginRelease> readWingPluginRelease() async {
   } finally {
     client.close();
   }
+}
+
+Future<Object?> _readGitHub(http.Client client, String path) async {
+  final response = await client
+      .get(
+        Uri.parse(
+          'https://api.github.com/repos/tarkilhk/wing-hermes-plugin/$path',
+        ),
+        headers: {'Accept': 'application/vnd.github+json'},
+      )
+      .timeout(const Duration(seconds: 20));
+  if (response.statusCode != 200) {
+    final status = response.statusCode;
+    final limited =
+        status == 429 ||
+        (status == 403 &&
+            (response.headers['x-ratelimit-remaining'] == '0' ||
+                response.headers.containsKey('retry-after')));
+    throw WingPluginReleaseFailure(
+      limited
+          ? 'GitHub is limiting release checks. Try again later.'
+          : status == 404
+          ? 'The Wing plugin release could not be found on GitHub.'
+          : status >= 500
+          ? 'GitHub is unavailable (HTTP $status). Try again later.'
+          : 'GitHub refused the release check (HTTP $status).',
+    );
+  }
+  return jsonDecode(response.body);
 }

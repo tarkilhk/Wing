@@ -34,7 +34,7 @@ final class WingPluginRelease {
   static const repository = 'https://github.com/tarkilhk/wing-hermes-plugin';
   final WingPluginVersion version;
   final String commitSha;
-  factory WingPluginRelease.decode(Object? value) {
+  static WingPluginVersion decodeVersion(Object? value) {
     if (value is! Map ||
         value['draft'] != false ||
         value['prerelease'] != false) {
@@ -47,9 +47,18 @@ final class WingPluginRelease {
     if (version == null) {
       throw const FormatException('Invalid Wing release version');
     }
-    final sha = value['target_commitish'];
+    return version;
+  }
+
+  factory WingPluginRelease.fromTagCommit(
+    WingPluginVersion version,
+    Object? commit,
+  ) {
+    final sha = commit is Map ? commit['sha'] : null;
     if (sha is! String || !RegExp(r'^[0-9a-f]{40}$').hasMatch(sha)) {
-      throw const FormatException('Wing release must name an exact commit');
+      throw const FormatException(
+        'Wing release tag did not resolve to a commit',
+      );
     }
     return WingPluginRelease(version, sha);
   }

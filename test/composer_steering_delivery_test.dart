@@ -73,6 +73,7 @@ void main() {
     ensureAvailable: () {},
     acknowledgedDeletion: () => false,
     onChanged: (_) {},
+    isImmediateCommand: (_) => false, // This fixture has no command catalog.
     runtime: () => ComposerRuntimeObservation(
       runtimeId: 'runtime',
       working: working,

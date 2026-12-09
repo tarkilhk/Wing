@@ -49,7 +49,14 @@ class _ScopedProcessHost extends Host {
       get: base.read,
       rpc: (method, params) async {
         if (method == 'commands.catalog') {
-          return {'pairs': <Object>[], 'categories': <Object>[]};
+          return {
+            'pairs': [
+              ['/stop', 'Stop the session turn and background work'],
+            ],
+            'commands': {
+              '/stop': {'desktop': null},
+            },
+          };
         }
         if (method == 'session.interrupt' || method.startsWith('process.')) {
           processCalls.add((method, Map.of(params)));
@@ -159,8 +166,8 @@ void main() {
     );
   });
 
-  test('/interrupt leaves background processes running', () async {
-    await send('/interrupt');
+  test('direct interruption leaves background processes running', () async {
+    await controller.stop(chat, holdQueue: false);
     expect(host.processCalls.map((call) => call.$1), ['session.interrupt']);
     expect(host.processCalls.single.$2.containsKey('hold_queue'), isFalse);
     expect(host.statuses['owned-1'], 'running');

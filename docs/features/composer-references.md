@@ -18,6 +18,12 @@ Feature ID: `composer-references`.
 
 Type @ for server references or bot mentions. Type / while writing for skills, or at the start for commands. Use a skill eye icon to inspect instructions without altering the draft.
 
+The command list comes from the current chat's Hermes catalog, including plugin
+commands, skills and aliases. Retired names show Hermes's rename notice instead
+of invoking an old Wing shortcut: `/sessions` and `/switch`, for example, have
+been replaced by `/resume`. A slash-prefixed path remains ordinary prompt text;
+a skill can be queued or steered as well as sent.
+
 Send `/reload mcp` after changing a connector's tools. Tap the refresh icon in
 the confirmation dialog to reload the profile's MCP servers and refresh the
 chat's tools. The transcript shows what Hermes applied or deferred. Cancel or a

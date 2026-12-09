@@ -352,8 +352,15 @@ class ProfileChat {
   );
 }
 
+final class _CommandCatalogRead {
+  _CommandCatalogRead(this.runtimeId);
+  final String runtimeId;
+  late final Future<SlashCatalog> future;
+  SlashCatalog? value;
+}
+
 class ProfileWorkspaceData {
-  Future<SlashCatalog>? _commandCatalog;
+  _CommandCatalogRead? _commandCatalog;
   final ProfileGateway gateway;
   List<Map<String, dynamic>> _sessions = const [];
   int? _nextSessionOffset;
@@ -6572,6 +6579,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   ?.confirmed ==
               true,
       runtime: () => _composerRuntime(chat()),
+      isImmediateCommand: (text) => isImmediateComposerCommand(chat(), text),
       onChanged: (change) {
         if (_closed) return;
         switch (change) {
@@ -7776,17 +7784,46 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  SlashInput _composerInput(ProfileChat chat, String text) {
+    final cached = _resources[chat.key.workspace]?._commandCatalog;
+    return SlashInput.classify(
+      text,
+      cached?.runtimeId == chat.runtime.runtimeId ? cached?.value : null,
+    );
+  }
+
+  bool isImmediateComposerCommand(ProfileChat chat, String text) =>
+      _composerInput(chat, text).isImmediateCommand;
+
   Future<SlashCatalog> commandCatalog(ProfileChat chat) {
     final resource = _owned(chat);
-    return resource._commandCatalog ??= (() async {
+    final runtime = chat.runtime.runtimeId;
+    final cached = resource._commandCatalog;
+    if (cached != null && cached.runtimeId == runtime) return cached.future;
+    final read = _CommandCatalogRead(runtime);
+    resource._commandCatalog = read;
+    return read.future = (() async {
       try {
-        return SlashCatalog.fromJson(
+        final catalog = SlashCatalog.fromJson(
           await resource.gateway.call('commands.catalog', {
-            'session_id': chat.runtime.runtimeId,
+            'session_id': runtime,
           }),
         );
+        if (_closed ||
+            !identical(_resources[chat.key.workspace], resource) ||
+            chat.runtime.runtimeId != runtime) {
+          throw StateError('Chat reconnected while loading commands.');
+        }
+        if (identical(resource._commandCatalog, read)) {
+          read.value = catalog;
+          _composerChanges.notifyListeners();
+          _changed();
+        }
+        return catalog;
       } catch (_) {
-        resource._commandCatalog = null;
+        if (identical(resource._commandCatalog, read)) {
+          resource._commandCatalog = null;
+        }
         rethrow;
       }
     })();
@@ -7869,7 +7906,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         switching) {
       return null;
     }
-    if (chat.composer.observation.text.trimLeft().startsWith('/')) {
+    final input = _composerInput(chat, chat.composer.observation.text);
+    final catalog = _resources[chat.key.workspace]?._commandCatalog;
+    final hasCatalog =
+        catalog?.runtimeId == chat.runtime.runtimeId && catalog?.value != null;
+    if (input.isImmediateCommand ||
+        !hasCatalog &&
+            input.invocation != null &&
+            !chat.runtime.opening &&
+            !chat.runtime.offline &&
+            !resource._recovering) {
       if (chat.runtime.opening ||
           chat.runtime.offline ||
           resource._recovering) {
@@ -7914,6 +7960,26 @@ class ProfileWorkspaceController extends ChangeNotifier {
       await resource.gateway.requireProfile();
       final catalog = await commandCatalog(chat);
       _commandOwner(chat);
+      final input = SlashInput.classify(original, catalog);
+      if (!input.isImmediateCommand) {
+        chat._runtime.finishCommand();
+        await _enqueuePrompt(
+          chat,
+          original,
+          fromSend: true,
+          draftRevision: draftRevision,
+        );
+        return;
+      }
+      final retired = catalog.retiredNotice(invocation.name);
+      if (retired != null) {
+        chat.reading.appendCommandNotice(
+          retired,
+          command: '/${invocation.name}',
+        );
+        await chat.composer.finishCommand(draftRevision);
+        return;
+      }
       var name = catalog.resolve(invocation.name);
       var argument = invocation.argument;
       final visited = <String>{};
@@ -8261,9 +8327,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         } else {
           throw StateError('Return to this chat to switch profiles.');
         }
-      case 'sessions':
       case 'resume':
-      case 'switch':
         if (_current != resource || _current?.chat != chat || switching) {
           throw StateError('Return to this chat to select a session.');
         }
@@ -8390,7 +8454,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
         await refreshHistory(chat);
         chat.reading.appendCommandNotice('Conversation history refreshed.');
       case 'bg':
-      case 'background':
         if (argument.isEmpty) throw StateError('Usage: /$name <message>');
         await _startTaskDelivery(
           chat,
@@ -8411,40 +8474,36 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         chat.reading.appendCommandNotice('Started /btw on the Hermes host.');
       case 'stop':
-      case 'interrupt':
         final runtime = chat.runtime.runtimeId;
-        await stop(chat, holdQueue: name == 'stop');
+        await stop(chat);
         chat.reading.appendCommandNotice('Interrupt requested.');
-        if (name == 'stop') {
-          // Stock process.stop kills the entire server registry. A chat-local
-          // command must use the session-owned list and individual kill RPCs.
-          if (chat.runtime.runtimeId != runtime ||
-              !await _refreshProcesses(chat, requireCurrentRead: true) ||
-              !_processOwnerIsCurrent(resource, chat, runtime)) {
-            throw StateError(
-              'Background processes could not be confirmed. Refresh before trying again.',
-            );
-          }
-          final running = chat._processes.where((p) => p.isRunning).toList();
-          var stopped = 0;
-          for (final process in running) {
-            if (chat.runtime.runtimeId != runtime ||
-                !await stopProcess(
-                  chat,
-                  process.id,
-                  canDispatch: () =>
-                      _processOwnerIsCurrent(resource, chat, runtime),
-                )) {
-              throw StateError(
-                'Background process stop could not be confirmed. Refresh before trying again.',
-              );
-            }
-            stopped++;
-          }
-          chat.reading.appendCommandNotice(
-            'Background processes stopped: $stopped',
+        // Stop only processes confirmed for this session.
+        if (chat.runtime.runtimeId != runtime ||
+            !await _refreshProcesses(chat, requireCurrentRead: true) ||
+            !_processOwnerIsCurrent(resource, chat, runtime)) {
+          throw StateError(
+            'Background processes could not be confirmed. Refresh before trying again.',
           );
         }
+        final running = chat._processes.where((p) => p.isRunning).toList();
+        var stopped = 0;
+        for (final process in running) {
+          if (chat.runtime.runtimeId != runtime ||
+              !await stopProcess(
+                chat,
+                process.id,
+                canDispatch: () =>
+                    _processOwnerIsCurrent(resource, chat, runtime),
+              )) {
+            throw StateError(
+              'Background process stop could not be confirmed. Refresh before trying again.',
+            );
+          }
+          stopped++;
+        }
+        chat.reading.appendCommandNotice(
+          'Background processes stopped: $stopped',
+        );
       case 'skills':
         if (argument.isNotEmpty && argument != 'list') return false;
         final catalog = await commandCatalog(chat);
@@ -8458,7 +8517,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat.reading.appendCommandNotice(catalog.warning);
         }
       case 'help':
-      case 'commands':
         final catalog = await commandCatalog(chat);
         chat.reading.appendCommandNotice(
           catalog.commands.map((c) => '${c.text}  ${c.description}').join('\n'),
@@ -8941,7 +8999,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'Reconnect to refresh the running turn before steering.',
       );
     }
-    final prepared = await _prepareReferences(chat, text, selected: selected);
+    final expanded = await _expandInlineSkills(chat, text, excluding: const {});
+    final prepared = await _prepareReferences(
+      chat,
+      expanded ?? text,
+      selected: selected,
+    );
     final current = resource.gateway.canonical.session(runtime);
     if (!identical(_commandOwner(chat), resource) ||
         chat.runtime.runtimeId != runtime ||
@@ -9105,7 +9168,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String text, {
     required Set<String> excluding,
   }) async {
-    if (!SlashSkillReference.hasInlineToken(text)) return null;
+    if (!SlashSkillReference.hasReference(text)) return null;
     final resource = _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
     void requireCaptured() {
@@ -9117,23 +9180,37 @@ class ProfileWorkspaceController extends ChangeNotifier {
 
     final catalog = await commandCatalog(chat);
     requireCaptured();
-    final references = catalog.skillReferences(text).where((r) => r.start > 0);
-    final names = references
-        .map((r) => r.text)
-        .where((name) => !excluding.contains(name))
-        .toSet();
+    final references = catalog.skillReferences(text);
+    final names = <String, int>{};
+    for (final reference in references) {
+      if (!excluding.contains(reference.text)) {
+        names.putIfAbsent(reference.text, () => reference.start);
+      }
+    }
     if (names.isEmpty) return null;
     final messages = <String>[];
-    for (final name in names) {
+    for (final entry in names.entries) {
+      final name = entry.key;
+      final argument = text.substring(0, entry.value).trim().isEmpty
+          ? SlashInvocation.parse(text)?.argument ?? text
+          : text;
       final result = await resource.gateway.call('command.dispatch', {
         'session_id': runtime,
         'name': name.substring(1),
-        'arg': text,
+        'arg': argument,
       });
       requireCaptured();
       final message = result['message'];
-      if (result['type'] != 'skill' || message is! String || message.isEmpty) {
+      if (!{'skill', 'send'}.contains(result['type']) ||
+          message is! String ||
+          message.isEmpty) {
         throw StateError('Could not load $name. Your message is kept.');
+      }
+      for (final key in ['notice', 'warning', 'output']) {
+        final line = result[key];
+        if (line is String && line.isNotEmpty) {
+          chat.reading.appendCommandNotice(line, command: name);
+        }
       }
       messages.add(message);
     }
@@ -9144,13 +9221,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     String rawText, {
     bool fromSend = false,
+    int? draftRevision,
   }) async {
     _commandOwner(chat);
     if (chat._replacingExpiredRuntime) {
       throw StateError('Another queued message is still being saved.');
     }
     try {
-      await chat.composer.enqueue(rawText, fromSend: fromSend);
+      await chat.composer.enqueue(
+        rawText,
+        fromSend: fromSend,
+        draftRevision: draftRevision,
+      );
     } finally {
       await _drainQueuedPrompts(chat);
     }
@@ -9185,11 +9267,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final row = editing == null ? null : chat.composer.serverAdmission(editing);
     if (row != null) {
       final text = chat.composer.observation.editText.trim();
+      final selected = chat.composer.observation.references;
       await chat.composer.serverQueueAction(() async {
-        final prepared = await _prepareReferences(
+        final expanded = await _expandInlineSkills(
           chat,
           text,
-          selected: chat.composer.observation.references,
+          excluding: const {},
+        );
+        final prepared = await _prepareReferences(
+          chat,
+          expanded ?? text,
+          selected: selected,
         );
         final submission = const Uuid().v4();
         final voiceContext = _prepareVoiceReplacement(chat, row.id, submission);
@@ -9738,8 +9826,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         work.editing == null &&
         work.attachments.isEmpty &&
         work.references.isEmpty &&
-        work.text.trim().isNotEmpty &&
-        !work.text.trimLeft().startsWith('/');
+        work.text.trim().isNotEmpty;
   }
 
   Future<void> answerWithComposer(ProfileChat chat) async {

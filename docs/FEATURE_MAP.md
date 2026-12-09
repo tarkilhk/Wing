@@ -40,7 +40,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="connections"></a>
 
-- [Connect to Hermes](features/connections.md) — `connections`.
+- [Connect to Hermes](features/connections.md) — `connections`; successful setup checks remain valid for unchanged connection details.
 
 <a id="cloud-access"></a>
 
@@ -72,7 +72,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="composer-references"></a>
 
-- [Reference files, skills and commands](features/composer-references.md) — `composer-references`.
+- [Reference files, skills and commands](features/composer-references.md) — `composer-references`; current Hermes catalog routing distinguishes commands, prompt-producing skills and literal paths.
 
 <a id="notifications"></a>
 
@@ -84,7 +84,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="outputs-and-viewers"></a>
 
-- [Find, open, save and share chat items](features/outputs-and-viewers.md) — `outputs-and-viewers`.
+- [Find, open, save and share chat items](features/outputs-and-viewers.md) — `outputs-and-viewers`; external file opening uses Android's installed handlers.
 
 <a id="markdown"></a>
 
@@ -148,7 +148,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="app-preferences-backup"></a>
 
-- [Personalize and back up Wing](features/app-preferences-backup.md) — `app-preferences-backup`; includes offline diagnostic ZIP sharing.
+- [Personalize and back up Wing](features/app-preferences-backup.md) — `app-preferences-backup`; includes offline diagnostic ZIP sharing and enabling an installed Wing plugin independently of release discovery.
 
 <a id="privacy"></a>
 

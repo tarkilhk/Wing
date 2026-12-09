@@ -44,6 +44,47 @@ class SlashInvocation {
   }
 }
 
+enum SlashInputKind { text, skill, command }
+
+/// The current session catalog distinguishes prompt text from command actions.
+final class SlashInput {
+  const SlashInput(this.kind, this.invocation);
+  final SlashInputKind kind;
+  final SlashInvocation? invocation;
+  bool get isImmediateCommand => kind == SlashInputKind.command;
+
+  static SlashInput classify(String text, SlashCatalog? catalog) {
+    final invocation = SlashInvocation.parse(text);
+    if (invocation == null || catalog == null) {
+      return SlashInput(SlashInputKind.text, invocation);
+    }
+    final tail = text.trim().substring(invocation.name.length + 1);
+    final commandForm = tail.isEmpty || tail.trimLeft().length < tail.length;
+    if (catalog.retiredNotice(invocation.name) != null) {
+      return SlashInput(
+        commandForm ? SlashInputKind.command : SlashInputKind.text,
+        invocation,
+      );
+    }
+    final name = catalog.resolve(invocation.name);
+    final item = catalog.commands
+        .where((item) => item.text == '/$name')
+        .firstOrNull;
+    if (item?.isSkill == true) {
+      return SlashInput(SlashInputKind.skill, invocation);
+    }
+    return SlashInput(
+      commandForm &&
+              (item != null ||
+                  catalog.metadata.containsKey('/$name') ||
+                  catalog.pluginCommands.contains(name))
+          ? SlashInputKind.command
+          : SlashInputKind.text,
+      invocation,
+    );
+  }
+}
+
 class SlashCommand {
   final String text;
   final String description;
@@ -59,11 +100,15 @@ class SlashCatalog {
   final Map<String, String> canonical;
   final Map<String, dynamic> metadata;
   final String warning;
+  final Map<String, String> retired;
+  final Set<String> pluginCommands;
   const SlashCatalog(
     this.commands,
     this.canonical,
     this.metadata,
     this.warning,
+    this.retired,
+    this.pluginCommands,
   );
 
   static String _withSlash(String name) =>
@@ -100,11 +145,16 @@ class SlashCatalog {
       ),
       Map<String, dynamic>.from(value['commands'] as Map? ?? {}),
       value['warning'] as String? ?? '',
+      Map<String, String>.from(value['retired'] as Map? ?? {}),
+      (value['plugin_commands'] as Map? ?? {}).keys.cast<String>().toSet(),
     );
   }
 
   String resolve(String name) =>
       (canonical['/${name.toLowerCase()}'] ?? '/$name').substring(1);
+
+  String? retiredNotice(String name) =>
+      retired['/${name.toLowerCase().replaceAll('_', '-')}'];
 
   String? unavailable(String name) {
     final entry = metadata['/$name'];
@@ -138,11 +188,20 @@ class SlashCatalog {
   }
 
   /// Exact skill references at prose boundaries; paths and URLs stay literal.
-  Iterable<SlashSkillReference> skillReferences(String text) =>
-      SlashSkillReference.inText(
-        text,
-        commands.where((c) => c.isSkill).map((c) => c.text),
+  Iterable<SlashSkillReference> skillReferences(String text) sync* {
+    final skills = commands.where((c) => c.isSkill).map((c) => c.text).toSet();
+    final names = {
+      ...skills,
+      ...canonical.keys.where((name) => skills.contains(canonical[name])),
+    };
+    for (final reference in SlashSkillReference.inText(text, names)) {
+      yield SlashSkillReference(
+        '/${resolve(reference.text.substring(1))}',
+        reference.start,
+        reference.end,
       );
+    }
+  }
 }
 
 class SlashSkillReference {
@@ -152,8 +211,7 @@ class SlashSkillReference {
   final int end;
 
   /// Catalog reads use the same boundaries as highlighting and dispatch.
-  static bool hasInlineToken(String text) =>
-      _slashReferences(text).any((match) => match.end - match[2]!.length > 0);
+  static bool hasReference(String text) => _slashReferences(text).isNotEmpty;
 
   static Iterable<SlashSkillReference> inText(
     String text,

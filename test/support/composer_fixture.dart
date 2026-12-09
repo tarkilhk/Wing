@@ -43,6 +43,8 @@ ProfileChat composeChat({
     },
     acknowledgedDeletion: () =>
         capturedResource?.deletedSessions.contains(key.sessionId) == true,
+    isImmediateCommand: (text) =>
+        controller.isImmediateComposerCommand(chat, text),
     runtime: () => ComposerRuntimeObservation(
       runtimeId: chat.runtime.runtimeId,
       working: chat.runtime.blocksTurnAdmission,

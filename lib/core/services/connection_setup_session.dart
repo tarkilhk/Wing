@@ -82,12 +82,10 @@ class ConnectionSetupSession extends ChangeNotifier {
     required ConnectionProbe Function(ConnectionAccess) createProbe,
     required Future<SavedConnection> Function(SavedConnection) onSave,
     required Future<void> Function(ConnectionIcon)? onSaveIcon,
-    DateTime Function()? now,
   }) : _initialAccess = initialAccess,
        _saved = savedConnections,
        _onSaveIcon = onSaveIcon,
-       _now = now ?? DateTime.now,
-       _probe = ConnectionSetupProbe(createProbe: createProbe, now: now) {
+       _probe = ConnectionSetupProbe(createProbe: createProbe) {
     _cloud = cloud;
     _onSave = onSave;
     if (initialAccess != null && onSaveIcon == null) {
@@ -141,7 +139,6 @@ class ConnectionSetupSession extends ChangeNotifier {
   late final Future<SavedConnection> Function(SavedConnection) _onSave;
   final Future<void> Function(ConnectionIcon)? _onSaveIcon;
   final ConnectionSetupProbe _probe;
-  final DateTime Function() _now;
   late ConnectionSetupDraft _draft;
   late ConnectionSetupStep _step;
   late bool _cloudRoute;
@@ -227,13 +224,6 @@ class ConnectionSetupSession extends ChangeNotifier {
     _publish();
   }
 
-  bool get _hasRecentCheck {
-    final checkedAt = _probe.checkedAt;
-    if (checkedAt == null || _probe.checking) return false;
-    final age = _now().difference(checkedAt);
-    return !age.isNegative && age < const Duration(minutes: 5);
-  }
-
   void continueVerified() {
     if (_closed ||
         _saving ||
@@ -241,7 +231,6 @@ class ConnectionSetupSession extends ChangeNotifier {
             _step != ConnectionSetupStep.check)) {
       return;
     }
-    if (!_hasRecentCheck && _probe.checkedAt != null) _probe.cancel();
     if (!_value.canAdvance) return;
     _go(ConnectionSetupStep.review);
   }
@@ -277,8 +266,7 @@ class ConnectionSetupSession extends ChangeNotifier {
   void _go(ConnectionSetupStep step, {bool retainCheck = false}) {
     _step = step;
     _saveError = null;
-    if (step != ConnectionSetupStep.review &&
-        !(retainCheck && _hasRecentCheck)) {
+    if (step != ConnectionSetupStep.review && !retainCheck) {
       _probe.cancel();
     }
     _publish();
@@ -612,14 +600,6 @@ class ConnectionSetupSession extends ChangeNotifier {
 
   Future<void> save() async {
     if (_closed || _saving || validateName(_draft.name) != null) return;
-    if (!_hasRecentCheck) {
-      if (_probe.checkedAt != null) {
-        _go(
-          _cloudRoute ? ConnectionSetupStep.check : ConnectionSetupStep.signIn,
-        );
-      }
-      return;
-    }
     if (!_probe.verified) return;
     final generation = _generation;
     SavedConnection candidate;

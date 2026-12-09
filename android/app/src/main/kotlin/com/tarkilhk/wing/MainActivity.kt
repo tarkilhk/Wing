@@ -12,6 +12,7 @@ import android.os.Bundle
 import android.os.CancellationSignal
 import android.provider.MediaStore
 import android.provider.OpenableColumns
+import android.webkit.MimeTypeMap
 import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
@@ -210,14 +211,17 @@ class MainActivity : FlutterActivity() {
         bytes: ByteArray?,
         result: MethodChannel.Result,
     ) {
-        val mimeType = rawMimeType?.trim()?.lowercase().orEmpty()
-        if (mimeType !in supportedOutputMimeTypes ||
-            bytes == null || bytes.isEmpty() || bytes.size > maxDeliveredBytes
-        ) {
+        if (bytes == null || bytes.isEmpty() || bytes.size > maxDeliveredBytes) {
             result.error("file_open_invalid", genericFileOpenError, null)
             return
         }
         val filename = safeDeliveredFilename(rawFilename)
+        val suppliedType = rawMimeType?.substringBefore(';')?.trim()?.lowercase()
+        val mimeType = suppliedType?.takeIf {
+            it.isNotEmpty() && it != "application/octet-stream"
+        } ?: MimeTypeMap.getSingleton().getMimeTypeFromExtension(
+            filename.substringAfterLast('.', "").lowercase(),
+        ) ?: "application/octet-stream"
         enqueueIntake(result) {
             try {
                 val directory = File(cacheDir, "delivered_outputs")
@@ -1142,13 +1146,6 @@ class MainActivity : FlutterActivity() {
         private const val maxDeliveredBytes = 32 * 1024 * 1024
         private const val maxDeliveredFiles = 12
         private const val deliveredFileMaxAgeMs = 24L * 60L * 60L * 1000L
-        private val supportedOutputMimeTypes = setOf(
-            "application/pdf",
-            "audio/aac", "audio/flac", "audio/mp4", "audio/mpeg", "audio/ogg",
-            "audio/wav", "audio/webm", "audio/x-wav",
-            "video/mp4", "video/mpeg", "video/quicktime", "video/webm",
-            "video/x-matroska", "video/x-msvideo",
-        )
         private val uuidPattern = Regex(
             "^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-5][0-9a-fA-F]{3}-[89abAB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}$",
         )

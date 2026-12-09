@@ -2,7 +2,7 @@
 
 When a chat is idle, the composer sends your message. While a turn is working and the composer is empty, its button shows **Stop**; tap it to interrupt that turn.
 
-Typing or adding an attachment restores the arrow button. For a working chat, its default action is **Steer**. Choose Steer, Queue or Stop as your device default in App settings. Idle chats and slash commands use Send. When the preferred action cannot handle your draft, the arrow uses Send if it is available. Images and their captions enter the outbox together while Hermes is working, regardless of whether you paste or type first.
+Typing or adding an attachment restores the arrow button. For a working chat, its default action is **Steer**. Choose Steer, Queue or Stop as your device default in App settings. Idle chats and recognized commands use Send. Paths and prompt-producing skills use the normal message actions. When the preferred action cannot handle your draft, the arrow uses Send if it is available. Images and their captions enter the outbox together while Hermes is working, regardless of whether you paste or type first.
 
 ## Choose another action
 

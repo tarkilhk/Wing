@@ -1922,6 +1922,32 @@ void main() {
     expect(find.byIcon(WingIcons.steer), findsOneWidget);
   });
 
+  testWidgets('offline absolute path Send queues ordinary text', (
+    tester,
+  ) async {
+    final chat = await show(tester, disconnected: true);
+    await tester.enterText(
+      find.byKey(const Key('profile-message-composer')),
+      '/usr/local/project',
+    );
+    await pumpFrames(tester, count: 4);
+    await tester.tap(find.byTooltip('Send').hitTestable());
+    await pumpFrames(tester, count: 4);
+    expect(chat.composer.observation.queue.single.text, '/usr/local/project');
+    expect(chat.composer.observation.text, isEmpty);
+    expect(
+      fixture.calls.where(
+        (call) => {
+          'commands.catalog',
+          'command.dispatch',
+          'prompt.submit',
+        }.contains(call.$2),
+      ),
+      isEmpty,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('slash steer shows only its centered confirmation', (
     tester,
   ) async {

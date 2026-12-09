@@ -5,7 +5,13 @@ plugins, and installed skills. Type `/` after a space or on a new line within a
 message to browse skills. Search matches names, aliases, and descriptions.
 Selecting a result replaces the slash token at the cursor and keeps surrounding
 text. Skill references remain editable and copy as ordinary text. URLs and paths
-stay literal. Refresh the workspace after changing installed skills.
+stay literal. Use the picker's Refresh skills icon after changing installed skills.
+
+Wing reads the command list from the current chat's Hermes catalog. Retired
+names show the server's rename notice; `/sessions` and `/switch` now point to
+`/resume`. Paths such as `/tmp/report.md` and `/status.log` are ordinary messages.
+Skills, including their catalog aliases, can be sent, queued, edited or steered.
+Only recognized commands require Send.
 
 On Send, Wing loads referenced skills before submitting the message. The chat
 shows your original wording. Repeated references to one skill load it once;
@@ -34,8 +40,9 @@ A command's presence in the catalog does not guarantee it works on mobile.
 Wing checks the server's availability restrictions before running a command.
 Commands reserved for management controls, settings, the terminal or messaging
 explain their requirement and keep your draft. A server microphone command does
-not use your phone's microphone. You can still type a command by name when the
-catalog is stale; known restrictions still apply.
+not use your phone's microphone. Only catalog-listed names invoke commands.
+Refresh the catalog to discover a new command; an unknown slash name stays
+ordinary message text.
 
 Skill receipts open the [instruction reader](TOOL_ACTIVITY.md#captured-skill-reading)
 without rerunning the command. See [Queues and pending input](SUPERVISION_AND_QUEUES.md)

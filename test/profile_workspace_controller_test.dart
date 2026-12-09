@@ -5789,7 +5789,7 @@ void main() {
   );
 
   test(
-    'composer clarification rejects slash commands without consuming them',
+    'composer clarification treats slash commands as literal answers',
     () async {
       final chat = await controller.createChat(canDispatch: () => true);
       host.event('a', 'clarify', {
@@ -5797,10 +5797,15 @@ void main() {
         'question': 'Which?',
       });
       await controller.updateDraft(chat, '/status');
-      expect(controller.canAnswerWithComposer(chat), isFalse);
+      expect(controller.canAnswerWithComposer(chat), isTrue);
       await controller.answerWithComposer(chat);
-      expect(chat.composer.observation.text, '/status');
-      expect(host.calls.where((call) => call.$2 == 'request.answer'), isEmpty);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(
+        host.calls
+            .singleWhere((call) => call.$2 == 'request.answer')
+            .$3['result'],
+        {'answer': '/status'},
+      );
     },
   );
 

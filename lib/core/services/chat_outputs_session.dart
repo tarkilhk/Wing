@@ -289,7 +289,7 @@ final class ChatOutputsSession extends ChangeNotifier {
     return OutputPreview(
       kind: OutputPreviewKind.text,
       text: text,
-      canOpen: _viewer.supportsType(output.label, mimeType: text.mimeType),
+      canOpen: true,
       canPlay: _player.supportsType(output.label, mimeType: text.mimeType),
       isPdf:
           text.mimeType.split(';').first.trim().toLowerCase() ==

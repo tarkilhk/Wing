@@ -58,7 +58,6 @@ void main() {
   late _Cloud cloud;
   late ConnectionProbeFixture probe;
   late ConnectionSetupSession session;
-  late DateTime now;
   final writes = <SavedConnection>[];
   ConnectionAccess? checked;
   ConnectionSetupSession create({
@@ -66,7 +65,6 @@ void main() {
     Future<SavedConnection> Function(SavedConnection)? save,
   }) => ConnectionSetupSession(
     initialAccess: initial,
-    now: () => now,
     savedConnections: () => const [],
     cloud: cloud,
     createProbe: (access) {
@@ -88,7 +86,6 @@ void main() {
 
   setUp(() {
     disposedSessions.clear();
-    now = DateTime.utc(2026, 11, 7, 12);
     cloud = _Cloud();
     probe = ConnectionProbeFixture();
     writes.clear();
@@ -154,12 +151,12 @@ void main() {
     expect(writes, isEmpty);
   });
 
-  test(
-    'recent checks survive repeated card navigation without new probes',
-    () async {
+  testWidgets(
+    'successful checks survive elapsed time and card navigation without new probes',
+    (tester) async {
       local();
       await session.check();
-      now = now.add(const Duration(minutes: 4, seconds: 59));
+      await tester.pump(const Duration(days: 2));
       session.selectCard(ConnectionSetupStep.address);
       expect(session.value.check.verified, isTrue);
       session.selectCard(ConnectionSetupStep.signIn);
@@ -167,44 +164,30 @@ void main() {
       session.selectCard(ConnectionSetupStep.address);
       session.selectCard(ConnectionSetupStep.review);
       expect(session.value.step, ConnectionSetupStep.review);
-      expect(session.value.check.verified, isTrue);
-      expect(probe.calls, ConnectionCheck.values);
-      // Navigation must not extend the original result's age.
-      now = now.add(const Duration(seconds: 1));
       await session.back();
       expect(session.value.step, ConnectionSetupStep.signIn);
-      expect(session.value.check.verified, isFalse);
-      expect(session.value.canAdvance, isFalse);
-      expect(
-        session.value.check.statuses.values,
-        everyElement(ConnectionCheckStatus.waiting),
-      );
+      expect(session.value.check.verified, isTrue);
+      expect(session.value.canAdvance, isTrue);
       session.continueVerified();
-      expect(session.value.step, ConnectionSetupStep.signIn);
+      expect(session.value.step, ConnectionSetupStep.review);
+      expect(probe.calls, ConnectionCheck.values);
     },
   );
 
-  test(
-    'expired results cannot advance or save and a new check renews them',
-    () async {
+  testWidgets(
+    'an unchanged successful check can advance and save after elapsed time',
+    (tester) async {
       local();
       await session.check();
-      now = now.add(const Duration(minutes: 5));
-      session.continueVerified();
-      expect(session.value.step, ConnectionSetupStep.signIn);
-      expect(session.value.check.verified, isFalse);
-      await session.check();
+      await tester.pump(const Duration(days: 2));
       session.continueVerified();
       expect(session.value.step, ConnectionSetupStep.review);
-      now = now.add(const Duration(minutes: 5));
-      await session.save();
-      expect(writes, isEmpty);
-      expect(session.value.step, ConnectionSetupStep.signIn);
-      expect(session.value.check.verified, isFalse);
-      await session.check();
-      session.continueVerified();
+      await tester.pump(const Duration(days: 2));
+      session.editName('Still my Hermes');
       await session.save();
       expect(writes, hasLength(1));
+      expect(writes.single.label, 'Still my Hermes');
+      expect(probe.calls, ConnectionCheck.values);
     },
   );
 
@@ -216,7 +199,6 @@ void main() {
       await session.check();
       final error = session.value.check.error;
       session.selectCard(ConnectionSetupStep.address);
-      now = now.add(const Duration(minutes: 4));
       session.selectCard(ConnectionSetupStep.signIn);
       expect(session.value.check.error, error);
       expect(

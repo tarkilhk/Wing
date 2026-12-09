@@ -86,6 +86,32 @@ void main() {
     },
   );
 
+  test('generic external files cannot enter the internal media player', () async {
+    var called = false;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(channel, (_) async {
+          called = true;
+          return true;
+        });
+    const service = MediaPreviewService();
+    for (final mime in [
+      'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      'application/octet-stream',
+      'audio/x-unknown-wing-format',
+    ]) {
+      expect(service.supportsType('report.docx', mimeType: mime), isFalse);
+      expect(
+        await service.open(
+          RemoteFileDownload(filename: 'report.docx', bytes: [1]),
+          title: 'Report',
+          mimeType: mime,
+        ),
+        isFalse,
+      );
+    }
+    expect(called, isFalse);
+  });
+
   test(
     'redacts native errors and treats a missing bridge as unavailable',
     () async {

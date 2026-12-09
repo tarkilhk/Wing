@@ -49,6 +49,16 @@ class WingPluginSession extends ChangeNotifier {
       _profiles.any(
         (row) => row.profile.name == profileName && _needsChange(row),
       );
+  bool canEnable(String profileName) =>
+      !_disposed &&
+      !_busy &&
+      _profiles.any(
+        (row) =>
+            row.profile.name == profileName &&
+            row.observed &&
+            row.error == null &&
+            row.plugin?.enabled == false,
+      );
   bool _canApplyScope(String? name) =>
       name == null ? canApply : canApplyTo(name);
 
@@ -133,6 +143,8 @@ class WingPluginSession extends ChangeNotifier {
       ? 'Restarting Hermes gateway'
       : _cardsProfile != null
       ? 'Enabling interactive cards in $_cardsProfile'
+      : _operationProfileName != null && !_updating
+      ? 'Enabling Wing in $_activeProfile'
       : _updating
       ? 'Updating Wing plugin in ${_activeProfile ?? 'all profiles'}'
       : 'Checking Wing plugin versions';
@@ -148,6 +160,89 @@ class WingPluginSession extends ChangeNotifier {
     }
     await _applyScope(profileName);
   }
+
+  Future<void> enable(String profileName) async {
+    if (!canEnable(profileName)) return;
+    final row = _profiles.firstWhere((row) => row.profile.name == profileName);
+    final profile = row.profile;
+    var current = row.plugin!;
+    var dispatched = false, acknowledged = false;
+    var restartRequired = row.restartRequired;
+    _busy = _explicit = true;
+    _operationProfileName = profileName;
+    _activeProfile = profile.label;
+    server.retain();
+    try {
+      _notify();
+      if (_disposed) return;
+      final receipt = await _enablePlugin(
+        server.profile(profileName),
+        current,
+        () => dispatched = true,
+      );
+      acknowledged = true;
+      restartRequired = restartRequired || receipt.restartRequired;
+      if (_disposed) return;
+      final enabled = await _read(profile);
+      if (_disposed) return;
+      if (enabled == null || !enabled.enabled) {
+        throw const FormatException('Wing enablement was not confirmed');
+      }
+      current = enabled;
+      _put(
+        await _observedProfile(
+          profile,
+          current,
+          restartRequired: restartRequired,
+          result: 'Wing enabled.',
+        ),
+      );
+    } catch (error) {
+      if (_disposed) return;
+      final message = acknowledged
+          ? 'Wing enablement was accepted, but verification failed. Refresh to check.'
+          : error is JsonRpcError
+          ? mcpErrorMessage(
+              error.message,
+              summary: 'Hermes refused the change.',
+            )
+          : dispatched
+          ? 'Enablement outcome is unknown. Refresh before trying again.'
+          : _readError(error);
+      _put(
+        WingPluginProfile(
+          profile: profile,
+          plugin: current,
+          observed: true,
+          error: message,
+          cards: row.cards,
+          cardsGranted: row.cardsGranted,
+          cardsError: row.cardsError,
+          restartRequired: restartRequired,
+        ),
+      );
+    } finally {
+      _busy = _explicit = false;
+      _operationProfileName = _activeProfile = null;
+      _notify();
+      server.release();
+    }
+  }
+
+  Future<ProfilePluginAcknowledgement> _enablePlugin(
+    ProfileAdministration owner,
+    ProfilePlugin plugin,
+    VoidCallback onDispatched,
+  ) async => ProfilePluginAcknowledgement.decode(
+    await owner.gateway.togglePlugin(
+      plugin.key,
+      true,
+      canDispatch: () => !_disposed,
+      onDispatched: onDispatched,
+    ),
+    plugin.key,
+    true,
+  );
 
   void cancelReview() {
     if (_disposed || _busy) return;
@@ -596,18 +691,12 @@ class WingPluginSession extends ChangeNotifier {
         if (_disposed) return;
         acknowledged = false;
         dispatched = false;
-        final response = await owner.gateway.togglePlugin(
-          current.key,
-          true,
-          canDispatch: () => !_disposed,
-          onDispatched: () => dispatched = true,
+        final receipt = await _enablePlugin(
+          owner,
+          current,
+          () => dispatched = true,
         );
         if (_disposed) return;
-        final receipt = ProfilePluginAcknowledgement.decode(
-          response,
-          current.key,
-          true,
-        );
         acknowledged = true;
         changed = true;
         restart = restart || receipt.restartRequired;

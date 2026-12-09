@@ -40,8 +40,8 @@ Process output is a limited recent tail, not a complete transcript. Available de
 include the command, working directory, state, uptime, and exit code when
 supplied. Opening the view does not start work.
 
-`/stop` interrupts the selected chat and stops its verified running processes.
-`/interrupt` interrupts only the chat. If process status or a stop cannot be
+The composer's Stop button interrupts the turn. `/stop` also stops the selected
+chat's verified running processes. If process status or a stop cannot be
 confirmed, refresh before retrying.
 
 Profile scheduled tasks and [Bots](BOTS.md) have separate management pages.

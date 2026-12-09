@@ -25,12 +25,7 @@ import 'support/form_family_capture.dart';
 const releaseSha = 'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a';
 const oldSha = '5b985c598248d6d4ad22c1d61817e777d3ea3d09';
 WingPluginRelease release([String version = '0.3.0']) =>
-    WingPluginRelease.decode({
-      'target_commitish': releaseSha,
-      'tag_name': 'v$version',
-      'draft': false,
-      'prerelease': false,
-    });
+    WingPluginRelease(WingPluginVersion.parse(version)!, releaseSha);
 Map<String, dynamic> plugin(String version, {bool enabled = true}) => {
   'key': 'wing',
   'name': 'wing',
@@ -69,6 +64,7 @@ class Fixture {
   Completer<void>? cardWriteGate;
   bool loseCardReceipt = false;
   bool updateNeedsRestart = false;
+  bool toggleNeedsRestart = false;
   int restarts = 0;
   Completer<void>? restartGate;
   String? failWrite, failReadback, refuseUpdate;
@@ -239,8 +235,8 @@ class Fixture {
             'ok': true,
             'name': 'wing',
             'unchanged': false,
-            'restart_required': false,
-            'gateway_reloaded': true,
+            'restart_required': toggleNeedsRestart,
+            'gateway_reloaded': !toggleNeedsRestart,
           };
         },
       ),
@@ -272,6 +268,7 @@ Future<void> frame(
     RepaintBoundary(
       key: formFamilyCapture,
       child: MaterialApp(
+        debugShowCheckedModeBanner: false,
         theme: wingTheme(brightness),
         builder: (context, child) {
           final scaled = MediaQuery(
@@ -828,12 +825,10 @@ void main() {
     );
     for (final sha in [null, 'main', 'a39afe7']) {
       expect(
-        () => WingPluginRelease.decode({
-          'tag_name': 'v0.3.0',
-          'draft': false,
-          'prerelease': false,
-          'target_commitish': sha,
-        }),
+        () => WingPluginRelease.fromTagCommit(
+          WingPluginVersion.parse('0.3.0')!,
+          {'sha': sha},
+        ),
         throwsFormatException,
       );
     }
@@ -841,7 +836,7 @@ void main() {
       expect(WingPluginVersion.parse(bad), isNull);
     }
     expect(
-      () => WingPluginRelease.decode({
+      () => WingPluginRelease.decodeVersion({
         'tag_name': 'v0.3.0',
         'draft': false,
         'prerelease': true,
@@ -990,13 +985,17 @@ void main() {
       await http.runWithClient(
         () => session.refresh(),
         () => MockClient(
-          (_) async => http.Response(
-            jsonEncode({
-              'tag_name': 'v0.3.1',
-              'target_commitish': releaseSha,
-              'draft': false,
-              'prerelease': false,
-            }),
+          (request) async => http.Response(
+            jsonEncode(
+              request.url.path.endsWith('/releases/latest')
+                  ? {
+                      'tag_name': 'v0.3.1',
+                      'target_commitish': 'main',
+                      'draft': false,
+                      'prerelease': false,
+                    }
+                  : {'sha': releaseSha},
+            ),
             200,
           ),
         ),
@@ -1022,6 +1021,150 @@ void main() {
       expect(session.canApply, isTrue);
     },
   );
+  for (final (label, target) in [
+    ('branch metadata', 'main'),
+    ('annotated tag with unrelated target SHA', oldSha),
+  ]) {
+    test('release tag resolves its own commit with $label', () async {
+      final requests = <String>[];
+      final result = await http.runWithClient(
+        readWingPluginRelease,
+        () => MockClient((request) async {
+          requests.add(request.url.path);
+          expect(request.headers.containsKey('authorization'), isFalse);
+          if (request.url.path.endsWith('/releases/latest')) {
+            return http.Response(
+              jsonEncode({
+                'tag_name': 'v0.3.1',
+                'target_commitish': target,
+                'draft': false,
+                'prerelease': false,
+              }),
+              200,
+            );
+          }
+          expect(request.url.path, endsWith('/commits/v0.3.1'));
+          return http.Response(jsonEncode({'sha': releaseSha}), 200);
+        }),
+      );
+      expect(result.version.value, '0.3.1');
+      expect(result.commitSha, releaseSha);
+      expect(requests, [
+        '/repos/tarkilhk/wing-hermes-plugin/releases/latest',
+        '/repos/tarkilhk/wing-hermes-plugin/commits/v0.3.1',
+      ]);
+    });
+  }
+  for (final readbackFails in [false, true]) {
+    test(
+      'enable keeps restart receipt with readback failure=$readbackFails',
+      () async {
+        final fixture = Fixture()
+          ..failRelease = true
+          ..toggleNeedsRestart = true;
+        if (readbackFails) fixture.failReadback = 'work';
+        final session = fixture.session();
+        addTearDown(session.dispose);
+        await session.refresh();
+        await session.enable('work');
+        expect(session.profiles.last.restartRequired, isTrue);
+        expect(session.profiles.last.error, readbackFails ? isNotNull : isNull);
+        expect(fixture.restarts, 0);
+        expect(fixture.writes.single['action'], 'toggle');
+      },
+    );
+  }
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      for (final failure in [false, true]) {
+        testWidgets(
+          'enable installed Wing during GitHub failure ${brightness.name} $scale failure=$failure',
+          (tester) async {
+            tester.view.physicalSize = Size(scale == 2 ? 320 : 390, 844);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+            final fixture = Fixture()
+              ..failRelease = true
+              ..writeGate = Completer<void>();
+            if (!failure) fixture.readbackGate = Completer<void>();
+            fixture.rows['work'] = plugin('0.1.0', enabled: false);
+            if (failure) {
+              fixture.failWrite = 'work';
+              fixture.refusal = 'Hermes declined enablement.';
+            }
+            final session = fixture.session();
+            await frame(tester, session, brightness: brightness, scale: scale);
+            await flush(tester);
+            await openManager(tester);
+            await tester.ensureVisible(find.text('Profiles'));
+            await tester.tap(find.text('Profiles'));
+            await flush(tester);
+            final enable = find.byTooltip('Enable Wing in work');
+            expect(enable, findsOneWidget);
+            await tester.ensureVisible(enable);
+            await tester.tap(enable);
+            await flush(tester);
+            expect(find.byType(StudioLoading), findsOneWidget);
+            expect(fixture.writes.single['action'], 'toggle');
+            expect(fixture.writes.single['profile'], 'work');
+            expect(
+              tester
+                  .widget<IconButton>(
+                    find.byWidgetPredicate(
+                      (widget) =>
+                          widget is IconButton &&
+                          widget.tooltip == 'Enable Wing in work',
+                    ),
+                  )
+                  .onPressed,
+              isNull,
+            );
+            await captureFormFamily(
+              tester,
+              'wing-enable-pending-${brightness.name}-$scale-$failure',
+            );
+            fixture.writeGate!.complete();
+            await flush(tester);
+            if (!failure) {
+              expect(find.byType(StudioLoading), findsOneWidget);
+              expect(fixture.rows['work']!['status'], 'enabled');
+              expect(session.profiles.last.plugin!.enabled, isFalse);
+              await captureFormFamily(
+                tester,
+                'wing-enable-readback-${brightness.name}-$scale',
+              );
+              fixture.readbackGate!.complete();
+              await flush(tester);
+            }
+            expect(find.byType(StudioLoading), findsNothing);
+            expect(fixture.rows['work']!['version'], '0.1.0');
+            expect(fixture.writes, hasLength(1));
+            if (failure) {
+              expect(
+                find.textContaining('Hermes declined enablement.'),
+                findsOneWidget,
+              );
+              expect(session.profiles.last.plugin!.enabled, isFalse);
+              await tester.ensureVisible(
+                find.textContaining('Hermes declined enablement.'),
+              );
+              await flush(tester);
+            } else {
+              expect(session.profiles.last.plugin!.enabled, isTrue);
+              expect(session.profiles.last.error, isNull);
+            }
+            expect(session.releaseError, isNotNull);
+            expect(tester.takeException(), isNull);
+            await captureFormFamily(
+              tester,
+              'wing-enable-settled-${brightness.name}-$scale-$failure',
+            );
+            await tester.pumpWidget(const SizedBox.shrink());
+          },
+        );
+      }
+    }
+  }
   test(
     'read failure is unknown not absent and cannot dispatch an install',
     () async {

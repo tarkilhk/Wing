@@ -65,6 +65,7 @@ class ComposerSession {
     required this._ensureAvailable,
     required this._acknowledgedDeletion,
     required this._runtime,
+    required this._isImmediateCommand,
     required this._onChanged,
   });
 
@@ -74,6 +75,7 @@ class ComposerSession {
   final void Function() _ensureAvailable;
   final bool Function() _acknowledgedDeletion;
   final ComposerRuntimeObservation Function() _runtime;
+  final bool Function(String) _isImmediateCommand;
   final void Function(ComposerChange) _onChanged;
   String _text = '', _editText = '';
   List<ComposerReference> _references = const [], _editReferences = const [];
@@ -554,7 +556,7 @@ class ComposerSession {
             ? 'Save your changes before steering this queued message.'
             : text.isEmpty
             ? 'Enter text before steering this message.'
-            : text.startsWith('/')
+            : _isImmediateCommand(text)
             ? 'Slash commands cannot be used to steer a turn.'
             : null);
     return ComposerQueueActions(
@@ -587,11 +589,11 @@ class ComposerSession {
         _saving ||
         _editing != null;
     final hasDraft = text.isNotEmpty || _files.isNotEmpty,
-        slash = text.startsWith('/');
+        slash = _isImmediateCommand(text);
     final item = _editing?.value, editedText = _editText.trim();
     final validEdit =
         item != null &&
-        !editedText.startsWith('/') &&
+        !_isImmediateCommand(editedText) &&
         (editedText.isNotEmpty || item.attachments.isNotEmpty);
     final reasons = runtime.attachmentBlocked
         ? <ComposerAction, ComposerUnavailableReason?>{
@@ -1213,8 +1215,15 @@ class ComposerSession {
   bool _same<T>(List<T> a, List<T> b) =>
       a.length == b.length && a.indexed.every((v) => identical(v.$2, b[v.$1]));
 
-  Future<void> enqueue(String rawText, {bool fromSend = false}) =>
-      _enqueue(rawText, fromSend: fromSend, consumeMatchingDraft: true);
+  Future<void> enqueue(
+    String rawText, {
+    bool fromSend = false,
+    int? draftRevision,
+  }) => _enqueue(
+    rawText,
+    fromSend: fromSend,
+    consumeMatchingDraft: draftRevision == null || draftRevision == _revision,
+  );
 
   /// Independent surfaces cannot consume the chat draft, even for identical text.
   Future<void> enqueueExternal(
@@ -1249,7 +1258,7 @@ class ComposerSession {
       throw StateError('Another queued message is still being saved.');
     }
     final text = rawText.trim();
-    if (text.startsWith('/')) {
+    if (_isImmediateCommand(text)) {
       throw StateError('Queue a message or attachment, not a slash command.');
     }
     final original = _text, uncertain = _uncertain;
@@ -1392,7 +1401,7 @@ class ComposerSession {
       throw StateError('This queued message has changed. Reopen the queue.');
     }
     final item = _entry(id), text = rawText.trim(), original = _entry(id).value;
-    if (text.startsWith('/') ||
+    if (_isImmediateCommand(text) ||
         (text.isEmpty && original.attachments.isEmpty)) {
       throw StateError(
         'Enter a message or keep an attachment. Slash commands cannot be queued.',
@@ -1752,7 +1761,7 @@ class ComposerSession {
     final text = requestedText.trim(), revision = _textRevision;
     final consumesDraft = text == _text.trim();
     if (text.isEmpty ||
-        text.startsWith('/') ||
+        _isImmediateCommand(text) ||
         _steering ||
         _files.isNotEmpty ||
         !_runtime().canSteer) {

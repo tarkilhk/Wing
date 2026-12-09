@@ -403,135 +403,142 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
                 target: preview.path,
                 actions: actions,
               ),
-              body: ListView(
-                padding: const EdgeInsets.all(WingSpacing.sm),
-                children: [
-                  if (deliveryError case final error?)
-                    StudioError(error, icon: Icons.insert_drive_file_outlined),
-                  if (preview.binary)
-                    Text(
-                      canOpen
-                          ? 'Open this file in a compatible app, or save/share a copy.'
-                          : 'Use Save or share to open this file in another app.',
-                    )
-                  else if (!isMarkdown) ...[
-                    if (preview.truncated)
-                      const Text(
-                        'Preview shortened by Hermes. Save the file to read it all.',
+              body: StudioPageLoading(
+                active: delivering,
+                label: 'Preparing file',
+                child: ListView(
+                  padding: const EdgeInsets.all(WingSpacing.sm),
+                  children: [
+                    if (deliveryError case final error?)
+                      StudioError(
+                        error,
+                        icon: Icons.insert_drive_file_outlined,
                       ),
-                    MarkdownCodeBlock(
-                      code: preview.text,
-                      language: preview.language,
-                    ),
-                  ] else
-                    DecoratedBox(
-                      key: const ValueKey('resource-document-sheet'),
-                      decoration: BoxDecoration(
-                        color: WingTokens.of(previewContext).raised,
-                        borderRadius: WingRadius.card,
-                        border: Border.all(
-                          color: WingTokens.of(previewContext).border,
+                    if (preview.binary)
+                      Text(
+                        canOpen
+                            ? 'Open this file in a compatible app, or save/share a copy.'
+                            : 'Use Save or share to open this file in another app.',
+                      )
+                    else if (!isMarkdown) ...[
+                      if (preview.truncated)
+                        const Text(
+                          'Preview shortened by Hermes. Save the file to read it all.',
                         ),
+                      MarkdownCodeBlock(
+                        code: preview.text,
+                        language: preview.language,
                       ),
-                      child: Padding(
-                        padding: const EdgeInsets.all(WingSpacing.sm),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                            if (preview.truncated)
-                              const Text(
-                                'Preview shortened by Hermes. Save the file to read it all.',
-                              ),
-                            if (!showMarkdownSource)
-                              MarkdownMessageContent(
-                                data: preview.text,
-                                documentPath: preview.path,
-                                initialFragment: output.fragment,
-                                onOpenRemoteFile: _preview,
-                                loadImage: (path) async =>
-                                    (await _session.download(path)).bytes,
-                                onDownloadRemoteFile: (output) async =>
-                                    _session.save(
-                                      await _session.download(output.path!),
-                                    ),
-                              )
-                            else
-                              viewportSelection(
-                                SelectableText(
-                                  preview.text,
-                                  style: WingTokens.of(
-                                    previewContext,
-                                  ).typography.mono,
+                    ] else
+                      DecoratedBox(
+                        key: const ValueKey('resource-document-sheet'),
+                        decoration: BoxDecoration(
+                          color: WingTokens.of(previewContext).raised,
+                          borderRadius: WingRadius.card,
+                          border: Border.all(
+                            color: WingTokens.of(previewContext).border,
+                          ),
+                        ),
+                        child: Padding(
+                          padding: const EdgeInsets.all(WingSpacing.sm),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              if (preview.truncated)
+                                const Text(
+                                  'Preview shortened by Hermes. Save the file to read it all.',
                                 ),
-                              ),
-                          ],
+                              if (!showMarkdownSource)
+                                MarkdownMessageContent(
+                                  data: preview.text,
+                                  documentPath: preview.path,
+                                  initialFragment: output.fragment,
+                                  onOpenRemoteFile: _preview,
+                                  loadImage: (path) async =>
+                                      (await _session.download(path)).bytes,
+                                  onDownloadRemoteFile: (output) async =>
+                                      _session.save(
+                                        await _session.download(output.path!),
+                                      ),
+                                )
+                              else
+                                viewportSelection(
+                                  SelectableText(
+                                    preview.text,
+                                    style: WingTokens.of(
+                                      previewContext,
+                                    ).typography.mono,
+                                  ),
+                                ),
+                            ],
+                          ),
                         ),
                       ),
-                    ),
-                  if (isPdf || canPlay || canOpen || !isMarkdown)
-                    Wrap(
-                      spacing: WingSpacing.sm,
-                      runSpacing: WingSpacing.sm,
-                      children: [
-                        if (isPdf)
-                          ResourceViewerAction(
-                            icon: Icons.picture_as_pdf_outlined,
-                            label: 'Read PDF',
-                            onPressed: delivering
-                                ? null
-                                : () async {
-                                    if (delivering) return;
-                                    setPreviewState(() {
-                                      delivering = true;
-                                      deliveryError = null;
-                                    });
-                                    try {
-                                      await Navigator.of(previewContext).push(
-                                        MaterialPageRoute<void>(
-                                          builder: (_) => PdfPreviewScreen(
-                                            title: output.label,
-                                            resourceTarget: path,
-                                            download: () =>
-                                                _session.download(path!),
+                    if (isPdf || canPlay || canOpen || !isMarkdown)
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: WingSpacing.sm,
+                        children: [
+                          if (isPdf)
+                            ResourceViewerAction(
+                              icon: Icons.picture_as_pdf_outlined,
+                              label: 'Read PDF',
+                              onPressed: delivering
+                                  ? null
+                                  : () async {
+                                      if (delivering) return;
+                                      setPreviewState(() {
+                                        delivering = true;
+                                        deliveryError = null;
+                                      });
+                                      try {
+                                        await Navigator.of(previewContext).push(
+                                          MaterialPageRoute<void>(
+                                            builder: (_) => PdfPreviewScreen(
+                                              title: output.label,
+                                              resourceTarget: path,
+                                              download: () =>
+                                                  _session.download(path!),
+                                            ),
                                           ),
-                                        ),
-                                      );
-                                    } finally {
-                                      if (previewContext.mounted) {
-                                        setPreviewState(
-                                          () => delivering = false,
                                         );
+                                      } finally {
+                                        if (previewContext.mounted) {
+                                          setPreviewState(
+                                            () => delivering = false,
+                                          );
+                                        }
                                       }
-                                    }
-                                  },
-                          ),
-                        if (canPlay)
-                          ResourceViewerAction(
-                            icon: Icons.play_arrow,
-                            label: 'Play media',
-                            onPressed: delivering
-                                ? null
-                                : () => deliverFile(_FileAction.play),
-                          ),
-                        if (canOpen)
-                          ResourceViewerAction(
-                            icon: Icons.open_in_new,
-                            label: 'Open in app',
-                            onPressed: delivering
-                                ? null
-                                : () => deliverFile(_FileAction.open),
-                          ),
-                        if (!isMarkdown)
-                          ResourceViewerAction(
-                            icon: Icons.share_outlined,
-                            label: 'Save or share',
-                            onPressed: delivering
-                                ? null
-                                : () => deliverFile(_FileAction.share),
-                          ),
-                      ],
-                    ),
-                ],
+                                    },
+                            ),
+                          if (canPlay)
+                            ResourceViewerAction(
+                              icon: Icons.play_arrow,
+                              label: 'Play media',
+                              onPressed: delivering
+                                  ? null
+                                  : () => deliverFile(_FileAction.play),
+                            ),
+                          if (canOpen)
+                            ResourceViewerAction(
+                              icon: Icons.open_in_new,
+                              label: 'Open in app',
+                              onPressed: delivering
+                                  ? null
+                                  : () => deliverFile(_FileAction.open),
+                            ),
+                          if (!isMarkdown)
+                            ResourceViewerAction(
+                              icon: Icons.share_outlined,
+                              label: 'Save or share',
+                              onPressed: delivering
+                                  ? null
+                                  : () => deliverFile(_FileAction.share),
+                            ),
+                        ],
+                      ),
+                  ],
+                ),
               ),
             );
           },

@@ -27,8 +27,10 @@ void main() {
         bytes: <int>[0, 1, 127, 255],
       );
 
-      expect(service.supportsType('server-report.pdf'), isTrue);
-      expect(await service.openInApp(download), isTrue);
+      expect(
+        await service.openInApp(download, mimeType: 'application/pdf'),
+        isTrue,
+      );
       expect(received?.method, 'openInApp');
       final arguments = received?.arguments as Map<Object?, Object?>;
       expect(arguments['filename'], 'server-report.pdf');
@@ -40,31 +42,58 @@ void main() {
     },
   );
 
-  test('limits handoff types and reports a missing viewer as false', () async {
-    var calls = 0;
-    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
-        .setMockMethodCallHandler(channel, (_) async {
-          calls++;
-          return false;
-        });
-    const service = AndroidFileDeliveryService();
+  test(
+    'passes arbitrary supplied MIME to Android without a type allowlist',
+    () async {
+      MethodCall? received;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            received = call;
+            return true;
+          });
+      const service = AndroidFileDeliveryService();
+      const mime =
+          'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 
-    expect(service.supportsType('notes.docx'), isFalse);
-    expect(
-      await service.openInApp(
-        RemoteFileDownload(filename: 'notes.docx', bytes: <int>[1]),
-      ),
-      isFalse,
-    );
-    expect(calls, 0);
-    expect(
-      await service.openInApp(
-        RemoteFileDownload(filename: 'recording.m4a', bytes: <int>[1, 2]),
-      ),
-      isFalse,
-    );
-    expect(calls, 1);
-  });
+      expect(
+        await service.openInApp(
+          RemoteFileDownload(filename: 'notes.docx', bytes: <int>[1, 2]),
+          mimeType: mime,
+        ),
+        isTrue,
+      );
+      final arguments = received?.arguments as Map<Object?, Object?>;
+      expect(arguments['filename'], 'notes.docx');
+      expect(arguments['mimeType'], mime);
+      expect(arguments['bytes'], orderedEquals(<int>[1, 2]));
+    },
+  );
+
+  test(
+    'lets Android resolve unknown filenames and report a missing viewer',
+    () async {
+      MethodCall? received;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+            received = call;
+            return false;
+          });
+      const service = AndroidFileDeliveryService();
+
+      expect(
+        await service.openInApp(
+          RemoteFileDownload(
+            filename: 'custom-format.example',
+            bytes: <int>[1],
+          ),
+        ),
+        isFalse,
+      );
+      final arguments = received?.arguments as Map<Object?, Object?>;
+      expect(arguments['filename'], 'custom-format.example');
+      expect(arguments['mimeType'], isNull);
+    },
+  );
 
   test('rejects invalid downloaded bytes without invoking Android', () async {
     var called = false;

@@ -441,15 +441,25 @@ class _WingPluginPageState extends State<WingPluginPage> {
           const SizedBox(width: 8),
           StudioButtonPress(
             child: IconButton(
-              tooltip: 'Install or update Wing in ${row.profile.label}',
+              tooltip: row.plugin?.enabled == false
+                  ? 'Enable Wing in ${row.profile.label}'
+                  : 'Install or update Wing in ${row.profile.label}',
               onPressed:
                   session.reviewRelease == null &&
-                      session.canApplyTo(row.profile.name)
+                      (row.plugin?.enabled == false
+                          ? session.canEnable(row.profile.name)
+                          : session.canApplyTo(row.profile.name))
                   ? () => unawaited(
-                      session.requestApply(profileName: row.profile.name),
+                      row.plugin?.enabled == false
+                          ? session.enable(row.profile.name)
+                          : session.requestApply(profileName: row.profile.name),
                     )
                   : null,
-              icon: const Icon(Icons.system_update_alt),
+              icon: Icon(
+                row.plugin?.enabled == false
+                    ? Icons.power_settings_new
+                    : Icons.system_update_alt,
+              ),
             ),
           ),
         ],

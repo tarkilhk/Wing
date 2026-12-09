@@ -46,18 +46,21 @@ The Wing plugin overview shows how many profiles grant permission to post cards.
 
 For an enabled Wing plugin 0.5.0 or later, **Interactive cards** shows whether the answers toolset is on and whether the profile grants permission to post cards. Tap the power icon to enable the toolset. If consent is missing, tap the chat icon to open a prepared request in that profile. Sending it authorizes Hermes to run its local interactive CLI for the cards permission. Reopen Profiles to read back the grant. An unavailable check offers a refresh. Installing or updating Wing opens a gateway restart confirmation when the operation finishes. It warns that active work is interrupted and clients briefly disconnect. Confirm to send one restart request. Cancelling leaves **Gateway restart required** visible with its restart action. The manager also provides a manual gateway restart icon.
 
-Each profile row has its own install/update icon. It installs missing Wing copies,
-updates older ones or enables a disabled copy in that selected profile. Current
+Each profile row has its own action icon. A power icon enables an installed,
+disabled copy without fetching or updating a release. Otherwise, the install/update
+icon installs missing Wing copies or updates older ones. Current enabled
 profiles have a disabled action. Unknown or failed rows need Refresh; another
 profile’s failure does not block a verified row.
 Refresh checks GitHub and backend inventory. If the GitHub check fails, its
 message distinguishes connection failure, timeout, request limits, HTTP refusal
-and invalid release information. Installed versions remain visible; updates wait
-for a successful check. The icon-only
+and invalid release information. Installed versions remain visible; enabling an
+installed copy remains available, while installs and updates wait for a successful
+check. The icon-only
 Install or update Wing in all profiles action installs missing copies from
 [tarkilhk/wing-hermes-plugin](https://github.com/tarkilhk/wing-hermes-plugin), updates
 older copies, and enables Wing where disabled. Missing copies install at the
-published release commit. For pinned copies, review the inline replacement explanation and
+commit resolved from the published stable release tag. GitHub's release branch
+name does not invalidate that release. For pinned copies, review the inline replacement explanation and
 confirm to move them to that exact commit. The review and footer identify the
 selected profile or the all-profile scope. Cancel sends no changes.
 Each profile keeps its own outcome; one failure does not hide other successes.

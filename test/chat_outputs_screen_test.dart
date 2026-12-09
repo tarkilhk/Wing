@@ -68,7 +68,11 @@ Widget _screen({
   Future<void> Function(RemoteFileDownload)? deliver,
   AndroidFileDeliveryService fileDelivery = const AndroidFileDeliveryService(),
   MediaPreviewService mediaPreview = const MediaPreviewService(),
+  ThemeData? theme,
+  TransitionBuilder? builder,
 }) => MaterialApp(
+  theme: theme,
+  builder: builder,
   home: ChatOutputsScreen(
     chatTitle: 'Only this chat',
     createSession: () => ChatOutputsSession(
@@ -592,7 +596,10 @@ void main() {
             tester.widget<Text>(name).data,
             '2026-10-08-perth-return-hotel-flight-gate.md',
           );
-          final toolbarActions = find.byType(ResourceViewerAction);
+          final toolbarActions = find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byType(ResourceViewerAction),
+          );
           expect(toolbarActions, findsNWidgets(4));
           final controls = toolbarActions
               .evaluate()
@@ -1045,6 +1052,165 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'DOCX handoff stays visible through download and Android ${brightness.name} $scale',
+        (tester) async {
+          const mime =
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final boundaryKey = GlobalKey();
+          Future<void> captureHandoff(String state) async {
+            if (!capture) return;
+            await tester.runAsync(() async {
+              final boundary =
+                  boundaryKey.currentContext!.findRenderObject()!
+                      as RenderRepaintBoundary;
+              final frame = await boundary.toImage();
+              final bytes = await frame.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final file = File(
+                'build/resource-viewers/external-open-${brightness.name}-${scale.toInt()}-$state.png',
+              );
+              await file.parent.create(recursive: true);
+              await file.writeAsBytes(bytes!.buffer.asUint8List());
+              frame.dispose();
+            });
+          }
+
+          Future<void> tapOpen() async {
+            final action = find.byTooltip('Open in app');
+            if (action.hitTestable().evaluate().isEmpty) {
+              await tester.scrollUntilVisible(
+                action,
+                160,
+                scrollable: find.byType(Scrollable).last,
+              );
+            }
+            await tester.ensureVisible(action);
+            await tester.pump();
+            await tester.tap(action);
+          }
+
+          var download = Completer<RemoteFileDownload>();
+          var handoff = Completer<bool>();
+          var downloads = 0;
+          RemoteFileDownload? opened;
+          String? openedMime;
+          await tester.pumpWidget(
+            _screen(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  disableAnimations: scale == 2,
+                ),
+                child: RepaintBoundary(key: boundaryKey, child: child!),
+              ),
+              loadHistory: () async => [
+                {
+                  'role': 'assistant',
+                  'content': 'Saved /srv/current/report.docx',
+                },
+              ],
+              readText: (path) async => RemoteTextPreview(
+                path: path,
+                text: '',
+                language: '',
+                mimeType: mime,
+                binary: true,
+                truncated: false,
+              ),
+              download: (path) {
+                downloads++;
+                return download.future;
+              },
+              fileDelivery: _FileDelivery((file, type) {
+                opened = file;
+                openedMime = type;
+                return handoff.future;
+              }),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Preview report.docx'));
+          await tester.pumpAndSettle();
+          expect(find.byTooltip('Open in app'), findsOneWidget);
+          expect(find.byTooltip('Play media'), findsNothing);
+          await captureHandoff('ready');
+          final initialHeader = tester.getRect(find.byType(AppBar));
+          await tapOpen();
+          await tester.pump();
+          await tester.pump();
+          expect(find.byType(StudioLoading), findsOneWidget);
+          expect(find.bySemanticsLabel('Preparing file'), findsWidgets);
+          expect(
+            find.textContaining('Open this file in a compatible app'),
+            findsOneWidget,
+          );
+          expect(tester.getRect(find.byType(AppBar)), initialHeader);
+          expect(opened, isNull);
+          await captureHandoff('download');
+          download.complete(
+            RemoteFileDownload(filename: 'report.docx', bytes: [1, 2]),
+          );
+          await tester.pump();
+          await tester.pump();
+          expect(openedMime, mime);
+          expect(opened?.filename, 'report.docx');
+          expect(find.byType(StudioLoading), findsOneWidget);
+          expect(tester.getRect(find.byType(AppBar)), initialHeader);
+          await captureHandoff('handoff');
+          handoff.complete(false);
+          await tester.pumpAndSettle();
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(
+            find.text(
+              'No compatible app was found. Use Save or share instead.',
+            ),
+            findsOneWidget,
+          );
+          expect(find.byTooltip('Save or share'), findsOneWidget);
+          await captureHandoff('no-handler');
+          download = Completer<RemoteFileDownload>();
+          handoff = Completer<bool>();
+          await tapOpen();
+          await tester.pump();
+          await tester.pump();
+          download.complete(
+            RemoteFileDownload(filename: 'report.docx', bytes: [3, 4]),
+          );
+          await tester.pump();
+          handoff.completeError(StateError('synthetic launch error'));
+          await tester.pumpAndSettle();
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(find.textContaining('could not be opened'), findsOneWidget);
+          download = Completer<RemoteFileDownload>();
+          handoff = Completer<bool>();
+          await tapOpen();
+          await tester.pump();
+          await tester.pump();
+          download.complete(
+            RemoteFileDownload(filename: 'report.docx', bytes: [5, 6]),
+          );
+          await tester.pump();
+          handoff.complete(true);
+          await tester.pumpAndSettle();
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(find.textContaining('could not be opened'), findsNothing);
+          expect(find.textContaining('No compatible app'), findsNothing);
+          expect(downloads, 3);
+          await captureHandoff('success');
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
   testWidgets('Read PDF keeps its original path and returns to file options', (
     tester,
   ) async {
@@ -1170,13 +1336,14 @@ void main() {
     await tester.pumpWidget(
       _screen(
         loadHistory: () async => [
-          {'role': 'assistant', 'content': 'Saved /srv/current/report.pdf'},
+          {'role': 'assistant', 'content': 'Saved /srv/current/report.docx'},
         ],
         readText: (path) async => RemoteTextPreview(
           path: path,
           text: '',
           language: '',
-          mimeType: 'application/pdf',
+          mimeType:
+              'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
           binary: true,
           truncated: false,
         ),
@@ -1188,7 +1355,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Preview report.pdf'));
+    await tester.tap(find.byTooltip('Preview report.docx'));
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Open in app'));
     await tester.pump();
@@ -1201,7 +1368,7 @@ void main() {
     await tester.pageBack();
     await tester.pumpAndSettle();
     pending.complete(
-      RemoteFileDownload(filename: 'report.pdf', bytes: [37, 80, 68, 70]),
+      RemoteFileDownload(filename: 'report.docx', bytes: [37, 80, 68, 70]),
     );
     await tester.pumpAndSettle();
     expect(opened, isFalse);

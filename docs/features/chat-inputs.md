@@ -15,7 +15,7 @@ Feature ID: `chat-inputs`.
 - `chat-inputs.queue` — Hermes owns the accepted FIFO; edits retain authored text and selected references and replace a still-queued message at the tail, steering transfers that exact admission to the current turn, and cancellation names its admission. The queue starts as a compact expandable count. Unknown outcomes, unconfirmed delivery and steering failures remain visible while collapsed. Details retain complete selectable text and exact Copy. Unsupported actions are omitted; supported actions explain temporary restrictions when tapped. Notes and continuation requests from the remote screen are queued independently and preserve the main draft, references and attachments, even when the text matches.
 - `chat-inputs.revise` — Edit, restore or regenerate using revision-fenced saved row targets. Deep revision explains the number of later user turns removed; harmless last-turn regeneration remains immediate. Fork requires an idle source and a saved active answer. Tapping Branch while unavailable explains the restriction in an anchored toast and stays in the conversation. An answer archived by compression explains that a more recent answer is needed; waiting or reloading cannot make that archived answer branchable. After context compression a valid fork copies the active context, including the hidden summary, through the selected answer; archived turns remain in the original chat.
 - Folder and website approval requests retain their own lifetime after a turn ends. Review the target and access scope in the conversation; Reject reveals an optional reason without using the composer draft. See [supervising work](chat-activity.md).
-- `chat-inputs.clarify` — Use the explicit icon in a waiting question to answer with plain composer text. Slash commands, references and attachments retain their own submission semantics. A newer draft is never consumed by an earlier answer.
+- `chat-inputs.clarify` — Use the explicit icon in a waiting question to answer with literal composer text, including text beginning with a slash. This reply does not invoke commands or expand skills; references and attachments use their own submission paths. A newer draft is never consumed by an earlier answer.
 
 Group message Reply selects an existing discussion thread and mentions its member author. Cancel reply clears that selection. The room draft retains reply context across reopening and uncertain-send retry; see [Bots](bots.md).
 
@@ -26,6 +26,11 @@ or resends automatically; see the [refused-turn recipe](conversation.md#gotchas)
 ## How to get to it (user POV)
 
 Write in the chat composer and Send. The GPT-Live waveform sits beside the dictation microphone; the + attachment action stays in the toolbar. Hold the action button for steer or queue choices. Expand the queued count, then tap or long-press a message to open the same detail/action sheet and choose Edit; use saved-message actions to edit or Restore and saved-answer actions to regenerate or fork.
+
+Paths such as `/tmp/report.md` are ordinary prompt text and can be queued,
+edited or steered. Catalog-listed skills produce prompts and use those same
+actions, with their instructions expanded when submitted. Recognized commands
+run through Send rather than entering the prompt queue.
 
 ## Driving it with Wing harnesses
 

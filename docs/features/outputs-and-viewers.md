@@ -21,6 +21,10 @@ below the results to look further back. File card eyes and
 inline images still open the same viewers. Copy, save or share supported results
 through their icon actions.
 SVG attachments use a file card with separate icons to open the SVG viewer and download the original.
+For files without an in-app preview, the Open icon asks Android to choose an
+installed app. This includes office documents and other file types; Wing does
+not maintain a second list of external apps' supported formats. Progress remains
+visible during download and handoff, and a missing handler leaves a readable error.
 Web-link rows in Chat items follow the destination saved under **App settings →
 Open links in**. An image viewer's **Open in browser** action opens the external browser.
 The same resource actions work inside Subagent activity, including nested child
@@ -42,6 +46,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart
   flutter test --no-pub test/remote_files_client_test.dart test/remote_file_saver_test.dart test/deliverable_attachment_test.dart test/chat_inline_image_test.dart test/workspace_file_read_disposal_test.dart
   flutter test --no-pub test/chat_image_preview_test.dart test/user_message_attachment_test.dart
+  flutter test --no-pub test/android_file_delivery_service_test.dart test/media_preview_service_test.dart
   ```
 
   The large-chat case enters through Chat actions, holds the first read, retries
