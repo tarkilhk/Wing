@@ -20,6 +20,10 @@ Feature ID: `administration-behavior`.
 
 Open Settings or Identity for the selected profile in Hermes administration or Bot settings. Edit a value, compare a conflict if offered, then use Save or Close.
 
+Maximum turns and Subagent iterations accept `0` for unlimited. Negative values
+also have Hermes's unlimited meaning. Other execution limits keep their own
+documented bounds.
+
 Open Behavior → Compression for Prepare compression ahead. It can reduce pauses,
 but a prepared summary may consume tokens even if it is discarded.
 
@@ -41,6 +45,10 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/delegation_model_session_test.dart test/upstream_capabilities_ui_test.dart
   flutter test --no-pub test/settings_owned_transport_test.dart test/administration_screens_test.dart
   ```
+
+  Execution-limit cases save and reopen zero/negative unlimited values. The
+  settings controls retain their pending indicator through a held zero-limit
+  save in both themes at normal and doubled text.
 
 - **Android `administration`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
 

@@ -14,6 +14,10 @@ Feature ID: `attachments-and-sharing`.
 
 Use the chat attachment or camera control, paste supported content, or share to Wing from another Android app. Review the staged draft, remove or cancel an item, then Send.
 
+Generic files are accepted regardless of their names, including public
+certificates and dotfiles. Wing stages the selected bytes and uploads them only
+when you send.
+
 Groups with bots on other instances accept text only. Their attachment control
 explains the limit. Restored editable files remain removable; remove them before
 a new send. A text-only Android share can still be staged, while a refused

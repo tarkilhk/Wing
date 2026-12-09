@@ -8,6 +8,8 @@ existing conversation. Older chats can be loaded from the review.
 **Add to draft** prepares the content and preserves existing text, attachments,
 and queued messages. Shared text is appended with a blank separator. Send remains
 a separate action. A failed preparation leaves the destination draft intact.
+Selected generic files keep their names, including certificates and dotfiles;
+Wing does not infer their contents from the filename.
 Cancelling keeps the share available through Home's Review control; Discard
 explicitly removes it. A failed new-chat attempt reuses the created chat on retry.
 

@@ -329,6 +329,71 @@ const apply = 'Install or update Wing in all profiles';
 
 void main() {
   setUpAll(loadFormFamilyFonts);
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'partial bulk maintenance stays available ${brightness.name} $scale',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = scale == 1
+              ? const Size(390, 844)
+              : const Size(320, 640);
+          addTearDown(tester.view.reset);
+          final fixture = Fixture()
+            ..failedReads.add('default')
+            ..writeGate = Completer<void>()
+            ..readbackGate = Completer<void>();
+          final session = fixture.session();
+          await frame(tester, session, brightness: brightness, scale: scale);
+          await flush(tester);
+          await openManager(tester);
+          final action = find.byTooltip(apply);
+          expect(action, findsOneWidget);
+          await tester.ensureVisible(action);
+          await tester.tap(action);
+          await tester.pump();
+          await tester.pump();
+          expect(find.byType(StudioLoading), findsOneWidget);
+          await captureFormFamily(
+            tester,
+            'partial-bulk-pending-${brightness.name}-$scale',
+          );
+          fixture.writeGate!.complete();
+          await flush(tester);
+          expect(find.byType(StudioLoading), findsOneWidget);
+          fixture.readbackGate!.complete();
+          await flush(tester);
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(fixture.writes.map((call) => call['profile']), [
+            'personal',
+            'work',
+          ]);
+          expect(session.profiles.first.error, isNotNull);
+          expect(
+            session.profiles.skip(1).every((row) => row.result != null),
+            isTrue,
+          );
+          if (find.text('Restart Hermes gateway?').evaluate().isNotEmpty) {
+            await tester.tap(find.byTooltip('Cancel'));
+            await flush(tester);
+          }
+          await tester.ensureVisible(find.text('Profiles'));
+          await tester.tap(find.text('Profiles'));
+          await tester.pumpAndSettle();
+          final error = find.textContaining('Read unavailable');
+          expect(error, findsOneWidget);
+          await tester.ensureVisible(error);
+          await tester.pumpAndSettle();
+          await captureFormFamily(
+            tester,
+            'partial-bulk-result-${brightness.name}-$scale',
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
   for (final appearance in [
     (Brightness.light, 1.0),
     (Brightness.light, 1.6),
@@ -1174,7 +1239,14 @@ void main() {
       await session.refresh();
       await session.applyToAll();
       expect(session.profiles[1].installedLabel, 'Version unavailable');
-      expect(fixture.writes, isEmpty);
+      expect(
+        fixture.writes.where((call) => call['profile'] == 'personal'),
+        isEmpty,
+      );
+      expect(fixture.writes.map((call) => call['profile']), [
+        'default',
+        'work',
+      ]);
     },
   );
   test(
@@ -1525,13 +1597,29 @@ void main() {
     final session = fixture.session();
     addTearDown(session.dispose);
     await session.refresh();
-    expect(session.canApply, isFalse);
+    expect(session.canApply, isTrue);
     expect(session.canApplyTo('default'), isFalse);
     expect(session.canApplyTo('personal'), isTrue);
     await session.requestApply(profileName: 'personal');
     expect(fixture.writes.single['profile'], 'personal');
     expect(session.profiles.first.error, isNotNull);
     expect(session.canApplyTo('work'), isTrue);
+  });
+  test('bulk maintenance continues past an unavailable profile', () async {
+    final fixture = Fixture()..failedReads.add('default');
+    final session = fixture.session();
+    addTearDown(session.dispose);
+    await session.refresh();
+    expect(session.canApply, isTrue);
+    await session.requestApply();
+    expect(fixture.writes.map((call) => call['profile']), ['personal', 'work']);
+    expect(session.profiles.first.error, isNotNull);
+    expect(
+      session.profiles.skip(1).every((row) => row.plugin!.enabled),
+      isTrue,
+    );
+    expect(session.profiles.skip(1).every((row) => row.result != null), isTrue);
+    expect(session.canApply, isFalse);
   });
   test(
     'profile pin review is scoped, cancellable and retired by refresh',

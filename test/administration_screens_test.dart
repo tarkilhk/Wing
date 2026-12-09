@@ -33,6 +33,83 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
+        'unlimited execution saves through controls ${brightness.name} $scale',
+        (tester) async {
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = scale == 1
+              ? const Size(390, 844)
+              : const Size(320, 640);
+          tester.view.viewInsets = const FakeViewPadding(bottom: 200);
+          addTearDown(tester.view.reset);
+          final fixture = AdministrationFixture()
+            ..writeGate = Completer<void>();
+          fixture.configs['personal']!['delegation'] = <String, dynamic>{
+            'max_iterations': 12,
+          };
+          final fields = executionFields
+              .where(
+                (field) => const {
+                  'agent.max_turns',
+                  'delegation.max_iterations',
+                }.contains(field.key),
+              )
+              .toList();
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(key: formFamilyCapture, child: child!),
+              ),
+              home: AdminSettingsPage(
+                profile: fixture.server.profile('personal'),
+                title: 'Execution settings',
+                fields: fields,
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          for (var index = 0; index < fields.length; index++) {
+            final input = find.byType(TextFormField).at(index);
+            await tester.ensureVisible(input);
+            await tester.enterText(input, '0');
+            await tester.pump();
+          }
+          expect(find.textContaining('Set 0 for unlimited.'), findsNWidgets(2));
+          await tester.ensureVisible(find.text(fields.last.help));
+          await tester.pump();
+          await tester.tap(find.byTooltip('Save changes'));
+          await tester.pump(const Duration(milliseconds: 100));
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          await tester.pump(const Duration(milliseconds: 400));
+          await captureFormFamily(
+            tester,
+            'unlimited-execution-pending-${brightness.name}-$scale',
+          );
+          fixture.writeGate!.complete();
+          await tester.pumpAndSettle();
+          expect(fixture.settingsDispatches, 1);
+          expect(
+            (fixture.configs['personal']!['agent'] as Map)['max_turns'],
+            0,
+          );
+          expect(
+            (fixture.configs['personal']!['delegation']
+                as Map)['max_iterations'],
+            0,
+          );
+          expect(find.byType(CircularProgressIndicator), findsNothing);
+          await captureFormFamily(
+            tester,
+            'unlimited-execution-saved-${brightness.name}-$scale',
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+      testWidgets(
         'managed settings refusal keeps visible recovery ${brightness.name} $scale',
         (tester) async {
           tester.view.devicePixelRatio = 1;

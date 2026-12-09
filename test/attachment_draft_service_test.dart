@@ -69,6 +69,42 @@ void main() {
   }
 
   group('file-backed drafts and limits', () {
+    for (final name in ['certificate.pem', 'id_ed25519.pub', '.env']) {
+      test(
+        'selected $name stages and uploads without filename guessing',
+        () async {
+          const contents = 'Synthetic attachment contents';
+          final source = File('${sandbox.path}/$name');
+          await source.writeAsString(contents);
+          final draft = await service.prepareGenericFile(
+            sourcePath: source.path,
+            displayName: name,
+            existingDrafts: const [],
+          );
+          expect(draft.name, name);
+          expect(await File(draft.cachedPath).readAsString(), contents);
+          final receipts = await service.uploadSequential(
+            drafts: [draft],
+            upload: ({required draft, required dataUrl}) async {
+              expect(draft.name, name);
+              expect(
+                utf8.decode(base64Decode(dataUrl.split(',').last)),
+                contents,
+              );
+              return FileAttachmentReceipt('@file:/uploads/$name');
+            },
+          );
+          expect(
+            receipts.single,
+            isA<FileAttachmentReceipt>().having(
+              (receipt) => receipt.reference,
+              'reference',
+              '@file:/uploads/$name',
+            ),
+          );
+        },
+      );
+    }
     test('generic selection copies into private cache', () async {
       final source = File('${sandbox.path}${Platform.pathSeparator}report.txt');
       await source.writeAsString('synthetic report');

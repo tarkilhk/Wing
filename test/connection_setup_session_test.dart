@@ -220,7 +220,7 @@ void main() {
     'raw draft validation prevents probes and preserves exact password',
     () async {
       session.chooseSource(cloud: false);
-      session.editAddress('http://localhost:8080');
+      session.editAddress('ws://hermes.example:8080');
       expect(session.continueAddress(), isFalse);
       await session.check();
       expect(probe.calls, isEmpty);

@@ -40,7 +40,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="connections"></a>
 
-- [Connect to Hermes](features/connections.md) — `connections`; successful setup checks remain valid for unchanged connection details.
+- [Connect to Hermes](features/connections.md) — `connections`; supports remote and loopback tunnel endpoints, with successful checks retained for unchanged details.
 
 <a id="cloud-access"></a>
 
@@ -80,7 +80,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="attachments-and-sharing"></a>
 
-- [Bring files into a conversation](features/attachments-and-sharing.md) — `attachments-and-sharing`.
+- [Bring files into a conversation](features/attachments-and-sharing.md) — `attachments-and-sharing`; selected generic files have no filename blacklist.
 
 <a id="outputs-and-viewers"></a>
 

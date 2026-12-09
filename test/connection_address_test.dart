@@ -43,6 +43,19 @@ void main() {
     },
   );
 
+  test('intentional loopback endpoints retain their tunnel address', () {
+    for (final (url, socket) in [
+      ('http://localhost:9119', 'ws://localhost:9119/api/ws'),
+      ('http://127.0.0.1:9119', 'ws://127.0.0.1:9119/api/ws'),
+      ('http://127.0.0.2:9119', 'ws://127.0.0.2:9119/api/ws'),
+      ('http://[::1]:9119/agent', 'ws://[::1]:9119/agent/api/ws'),
+    ]) {
+      final address = ConnectionAddress.parse(url);
+      expect(address.url, url);
+      expect(address.socketUrl, socket);
+    }
+  });
+
   test('invalid or ambiguous addresses fail without exposing credentials', () {
     for (final input in [
       '',
@@ -56,10 +69,8 @@ void main() {
       'https://hermes.home/#secret',
       'https://hermes.home/api/ws',
       'https://hermes.home/v1/chat/completions',
-      'http://localhost:9119',
-      'http://127.0.0.2:9119',
-      'http://[::1]:9119',
       'http://0.0.0.0:9119',
+      'http://[::]:9119',
       'https://hermes .home',
     ]) {
       expect(

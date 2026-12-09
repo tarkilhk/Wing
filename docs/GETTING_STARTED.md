@@ -15,6 +15,9 @@ Open Wing and tap **Connect your agent**. Choose the route that matches your set
 
 Use **Next** or swipe left/right between the setup cards. **Check connection** checks profile access, live chat and history in a fixed results area. Fields and buttons stay in place while the check runs. After a successful check, select **Next** to name the instance, then **Save and open**. You can correct a failed check without replacing a saved connection.
 
+For an existing tunnel on the phone, loopback addresses such as
+`http://127.0.0.1:9119` are accepted too.
+
 ## 3. Start a conversation
 
 Choose a profile, create a chat and send a short message. Reopen the chat to see its saved history. From there, try [chat controls, files, voice and more](FEATURES.md).

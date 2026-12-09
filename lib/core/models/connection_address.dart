@@ -33,14 +33,9 @@ class ConnectionAddress {
       throw const FormatException('The port must be between 1 and 65535.');
     }
     final host = uri.host.toLowerCase().replaceAll(RegExp(r'[\[\]]'), '');
-    if (host == 'localhost' ||
-        host.endsWith('.localhost') ||
-        host == '0.0.0.0' ||
-        host == '::' ||
-        host == '::1' ||
-        host.startsWith('127.')) {
+    if (host == '0.0.0.0' || host == '::') {
       throw const FormatException(
-        'Use your Hermes computer’s network address. This address does not identify it from your phone.',
+        'Enter the server address, rather than a wildcard bind address.',
       );
     }
     final path = uri.path.replaceFirst(RegExp(r'/+$'), '');

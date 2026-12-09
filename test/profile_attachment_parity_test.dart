@@ -83,6 +83,25 @@ void main() {
     return draft;
   }
 
+  test(
+    'selected public certificate uses normal attachment submission',
+    () async {
+      final file = File('${cache.path}/certificate.pem');
+      await file.writeAsString('Synthetic public certificate');
+      await chat.composer.addFiles([
+        (path: file.path, name: 'certificate.pem'),
+      ]);
+      await controller.send(chat);
+      final upload = host.calls.singleWhere((call) => call.$2 == 'file.attach');
+      expect(upload.$3['name'], 'certificate.pem');
+      expect(
+        host.calls.where((call) => call.$2 == 'prompt.submit'),
+        hasLength(1),
+      );
+      expect(chat.composer.observation.attachments, isEmpty);
+    },
+  );
+
   test('images use Desktop image bytes and an image-only prompt', () async {
     await attach('picture.png', image: true);
     await controller.send(chat);
@@ -117,9 +136,9 @@ void main() {
 
     await controller.send(chat);
 
-    final payload = host.calls.singleWhere(
-      (call) => call.$2 == 'prompt.submit',
-    ).$3;
+    final payload = host.calls
+        .singleWhere((call) => call.$2 == 'prompt.submit')
+        .$3;
     expect(payload['text'], '$document\n\nCompare these');
     expect(payload['attachments'], [
       {'path': '/profile/images/upload.png', 'mime': 'image/png'},

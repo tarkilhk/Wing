@@ -104,11 +104,11 @@ Future<void> _pump(
   if (initial == null) await _tap(tester, 'Use an address');
 }
 
-Future<void> _signIn(WidgetTester tester) async {
-  await tester.enterText(
-    find.byKey(const Key('connection-address')),
-    'https://hermes.example.com/agent/',
-  );
+Future<void> _signIn(
+  WidgetTester tester, {
+  String address = 'https://hermes.example.com/agent/',
+}) async {
+  await tester.enterText(find.byKey(const Key('connection-address')), address);
   await _tap(tester, 'Next');
   await tester.pumpAndSettle();
   await tester.enterText(find.byKey(const Key('connection-username')), 'alex');
@@ -736,6 +736,35 @@ void main() {
     await _tap(tester, 'Next');
     await tester.pumpAndSettle();
     expect(find.byKey(const Key('connection-name')), findsOneWidget);
+  });
+
+  testWidgets('loopback tunnel checks and saves through setup controls', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    final fixture = ConnectionProbeFixture()
+      ..discoveryGate = Completer<ProfileDiscovery>();
+    SavedConnection? checked, saved;
+    await _pump(
+      tester,
+      fixture: fixture,
+      candidate: (candidate) => checked = candidate,
+      save: (candidate) async => saved = candidate,
+    );
+    await _signIn(tester, address: 'http://127.0.0.1:9119');
+    await _tap(tester, 'Check connection');
+    await tester.pump();
+    expect(find.byType(StudioLoading), findsOneWidget);
+    expect(checked?.host, '127.0.0.1');
+    fixture.discoveryGate!.complete(connectionDiscovery);
+    await tester.pumpAndSettle();
+    await _tap(tester, 'Next');
+    await _tap(tester, 'Save and open');
+    expect(saved?.host, '127.0.0.1');
+    expect(saved?.port, 9119);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('check feedback remains visible while the keyboard closes', (

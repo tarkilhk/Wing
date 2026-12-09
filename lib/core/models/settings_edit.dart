@@ -109,8 +109,7 @@ final executionFields = List<AdminField>.unmodifiable([
     'agent.max_turns',
     'Maximum turns',
     AdminFieldKind.integer,
-    help: 'Limit the model turns in one agent run.',
-    minimum: 1,
+    help: 'Model turns per run. Set 0 for unlimited.',
   ),
   AdminField(
     'agent.run_budget_seconds',
@@ -130,8 +129,7 @@ final executionFields = List<AdminField>.unmodifiable([
     'delegation.max_iterations',
     'Subagent iterations',
     AdminFieldKind.integer,
-    help: 'Maximum iterations available to each child agent.',
-    minimum: 1,
+    help: 'Iterations per child agent. Set 0 for unlimited.',
   ),
   AdminField(
     'delegation.max_concurrent_children',

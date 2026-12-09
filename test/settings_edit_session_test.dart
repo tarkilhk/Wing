@@ -65,6 +65,47 @@ void main() {
   }
 
   int writes(AdministrationFixture fixture) => fixture.settingsDispatches;
+  for (final unlimited in [0, -1]) {
+    test(
+      'stock unlimited execution limits save and reopen: $unlimited',
+      () async {
+        final fixture = stockFixture();
+        fixture.configs['personal']!['delegation'] = <String, dynamic>{
+          'max_iterations': 12,
+          'max_concurrent_children': 3,
+        };
+        final fields = executionFields
+            .where(
+              (field) => const {
+                'agent.max_turns',
+                'delegation.max_iterations',
+              }.contains(field.key),
+            )
+            .toList();
+        final session = await open(fixture, fields: fields);
+        for (final field in fields) {
+          session.setText(field.key, '$unlimited');
+        }
+        expect(await session.save(), SettingsSaveOutcome.confirmed);
+        expect(writes(fixture), 1);
+        expect(
+          (fixture.configs['personal']!['agent'] as Map)['max_turns'],
+          unlimited,
+        );
+        expect(fixture.configs['personal']!['delegation'], {
+          'max_iterations': unlimited,
+          'max_concurrent_children': 3,
+        });
+        session.dispose();
+        final reopened = await open(fixture, fields: fields);
+        expect(reopened.state.fields.map((field) => field.text), [
+          '$unlimited',
+          '$unlimited',
+        ]);
+        reopened.dispose();
+      },
+    );
+  }
   for (final (status, detail) in [
     (403, 'memory.memory_char_limit is locked by organization policy'),
     (403, 'Cross-origin browser requests are not allowed'),

@@ -64,6 +64,8 @@ name does not invalidate that release. For pinned copies, review the inline repl
 confirm to move them to that exact commit. The review and footer identify the
 selected profile or the all-profile scope. Cancel sends no changes.
 Each profile keeps its own outcome; one failure does not hide other successes.
+An unreadable profile does not hide bulk maintenance while another profile needs
+work. The batch rechecks each profile and reports its result independently.
 Without a connection, the section explains that Hermes is required.
 
 Voice settings include the saved live conversation choice: ChatGPT subscription
@@ -86,6 +88,10 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   The link setting checks cover the popup below the row's trailing edge for
   either selected destination, held saves, recovery, app-wide dispatch, reopened
   preferences and backup round trips.
+
+  Plugin cases hold a bulk update through writes and readback with one
+  unavailable profile, then show that profile's error alongside successful
+  outcomes for the others. Both themes and doubled text are covered.
 
 - **Diagnostic export:** verify retention, privacy, UI feedback and share lifetime:
 

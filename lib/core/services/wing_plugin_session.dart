@@ -33,7 +33,7 @@ class WingPluginSession extends ChangeNotifier {
   bool get busy => _busy;
   bool get explicitBusy => _busy && _explicit;
   bool get updating => _updating;
-  bool _verified = false, _releaseVerified = false, _disposed = false;
+  bool _releaseVerified = false, _disposed = false;
   int _notifications = 0;
   bool get _canMaintain => !_disposed && !_busy && _releaseVerified;
   bool _needsChange(WingPluginProfile row) =>
@@ -42,7 +42,7 @@ class WingPluginSession extends ChangeNotifier {
       (row.plugin == null ||
           !row.plugin!.enabled ||
           _release!.needsUpdate(row.plugin!));
-  bool get canApply => _canMaintain && _verified && _profiles.any(_needsChange);
+  bool get canApply => _canMaintain && _profiles.any(_needsChange);
   bool canApplyTo(String profileName) =>
       _canMaintain &&
       _error == null &&
@@ -440,7 +440,6 @@ class WingPluginSession extends ChangeNotifier {
     if (_disposed || _busy) return;
     _busy = true;
     _explicit = explicit;
-    _verified = false;
     _releaseVerified = false;
     _reviewRelease = null;
     _reviewProfileName = null;
@@ -514,7 +513,6 @@ class WingPluginSession extends ChangeNotifier {
           );
         }
       }
-      _verified = _profiles.every((row) => row.error == null);
     } catch (error) {
       if (!_disposed) _error = _readError(error);
     }
@@ -555,7 +553,6 @@ class WingPluginSession extends ChangeNotifier {
               .firstWhere((row) => row.profile.name == profileName)
               .profile
               .label;
-    _verified = false;
     _error = null;
     server.retain();
     try {
@@ -594,9 +591,6 @@ class WingPluginSession extends ChangeNotifier {
         if (_disposed) return;
         await _apply(profile, target, identical(target, approvedPinnedRelease));
       }
-      // An uncertain result requires an inventory refresh before another write.
-      // Verified success needs no additional user step.
-      _verified = _profiles.every((row) => row.error == null);
     } catch (error) {
       if (!_disposed) _error = _readError(error);
     } finally {

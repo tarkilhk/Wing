@@ -288,11 +288,6 @@ class AttachmentDraftService {
     required Iterable<AttachmentDraft> existingDrafts,
   }) async {
     _ensureRemoteSlot(existingDrafts);
-    if (isSensitiveFileName(displayName)) {
-      throw const AttachmentDraftException(
-        'This filename is blocked because it may contain credentials.',
-      );
-    }
     final source = File(sourcePath);
     final stat = await source.stat();
     if (stat.type != FileSystemEntityType.file || stat.size <= 0) {
@@ -639,31 +634,6 @@ class AttachmentDraftService {
       throw const AttachmentDraftException('Managed attachment file changed.');
     }
     return true;
-  }
-
-  static bool isSensitiveFileName(String fileName) {
-    final lower = fileName.trim().toLowerCase();
-    if (lower.isEmpty) return true;
-    if (lower == '.env' ||
-        (lower.startsWith('.env.') &&
-            !const {
-              'dist',
-              'example',
-              'sample',
-              'template',
-            }.contains(lower.substring('.env.'.length)))) {
-      return true;
-    }
-    if (lower == '.npmrc' || lower == '.netrc' || lower == '.pypirc') {
-      return true;
-    }
-    if (lower.endsWith('.kdbx') ||
-        lower.endsWith('.p12') ||
-        lower.endsWith('.pem') ||
-        lower.endsWith('.pfx')) {
-      return true;
-    }
-    return RegExp(r'^id_(rsa|dsa|ecdsa|ed25519)(?:\..+)?$').hasMatch(lower);
   }
 
   void _ensureRemoteSlot(Iterable<AttachmentDraft> drafts) {
