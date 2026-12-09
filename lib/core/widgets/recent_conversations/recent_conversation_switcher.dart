@@ -679,7 +679,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
     final dt = timeStamp != null && last != null
         ? (timeStamp - last).inMicroseconds / 1000000
         : 0.0;
-    if (dt > .002) {
+    if (dt > 0) {
       final sample = ((position - _lastPosition) / dt).clamp(-8.0, 8.0);
       _velocity = dt > .1 ? sample : _velocity * .55 + sample * .45;
     }
@@ -984,6 +984,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
   }
 
   Offset? _browseStart;
+  Duration? _browseReleasedAt;
   double _browsePosition = 0;
   void _browseDown(DragDownDetails details) {
     if (_selecting) return;
@@ -993,6 +994,7 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
     _browsePosition = _lastPosition = _motion.position;
     _velocity = 0;
     _lastMove = null;
+    _browseReleasedAt = null;
     _gesture = ConversationGestureKind.slide;
     _syncCueAdmission();
   }
@@ -1004,12 +1006,23 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
     _track(_browsePosition + dx / (_size.width * .67), details.sourceTimeStamp);
   }
 
-  void _browseEnd(DragEndDetails details) {
+  void _browseEnd(DragEndDetails _) {
     if (_browseStart == null || _selecting) return;
     _browseStart = null;
     _gesture = null;
+    final lastMove = _lastMove;
+    final release = _browseReleasedAt;
+    // Dispatch can pause between samples. A physical hold uses touch time.
+    final hold = release != null && lastMove != null
+        ? release - lastMove
+        : null;
     _motion.coast(
-      velocity: details.velocity.pixelsPerSecond.dx / (_size.width * .67),
+      velocity:
+          hold != null &&
+              !hold.isNegative &&
+              hold <= const Duration(milliseconds: 40)
+          ? _velocity
+          : 0,
       reducedMotion: _reduced,
       settled: () {
         _syncCueAdmission();
@@ -1370,34 +1383,44 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
                             ),
                           if (_stack)
                             Positioned.fill(
-                              child: GestureDetector(
-                                behavior: HitTestBehavior.opaque,
-                                onHorizontalDragDown: _canBrowse
-                                    ? _browseDown
-                                    : null,
-                                onHorizontalDragUpdate: _canBrowse
-                                    ? _browseUpdate
-                                    : null,
-                                onHorizontalDragEnd: _canBrowse
-                                    ? _browseEnd
-                                    : null,
-                                onHorizontalDragCancel: !_canBrowse
-                                    ? null
-                                    : () {
-                                        _browseStart = null;
-                                        _gesture = null;
-                                        _settleStack(
-                                          _motion.position.roundToDouble(),
-                                        );
-                                      },
-                                onTapUp: (details) {
-                                  final index = _hitCard(details.localPosition);
-                                  _gesture = null;
-                                  _browseStart = null;
-                                  if (index != null && !_selecting) {
-                                    unawaited(_select(index));
-                                  }
-                                },
+                              child: Listener(
+                                onPointerUp: (event) =>
+                                    _browseReleasedAt = event.timeStamp,
+                                onPointerPanZoomEnd: (event) =>
+                                    _browseReleasedAt = event.timeStamp,
+                                onPointerCancel: (_) =>
+                                    _browseReleasedAt = null,
+                                child: GestureDetector(
+                                  behavior: HitTestBehavior.opaque,
+                                  onHorizontalDragDown: _canBrowse
+                                      ? _browseDown
+                                      : null,
+                                  onHorizontalDragUpdate: _canBrowse
+                                      ? _browseUpdate
+                                      : null,
+                                  onHorizontalDragEnd: _canBrowse
+                                      ? _browseEnd
+                                      : null,
+                                  onHorizontalDragCancel: !_canBrowse
+                                      ? null
+                                      : () {
+                                          _browseStart = null;
+                                          _gesture = null;
+                                          _settleStack(
+                                            _motion.position.roundToDouble(),
+                                          );
+                                        },
+                                  onTapUp: (details) {
+                                    final index = _hitCard(
+                                      details.localPosition,
+                                    );
+                                    _gesture = null;
+                                    _browseStart = null;
+                                    if (index != null && !_selecting) {
+                                      unawaited(_select(index));
+                                    }
+                                  },
+                                ),
                               ),
                             ),
                           if (_stack)

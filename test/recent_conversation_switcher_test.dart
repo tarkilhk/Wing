@@ -2716,6 +2716,39 @@ void main() {
       },
     );
 
+    for (final held in [false, true]) {
+      testWidgets('stack release uses touch time with a physical hold: $held', (
+        tester,
+      ) async {
+        await mount(tester);
+        switcher.currentState!.openStack();
+        await _finishFrames(tester);
+        final gesture = await tester.startGesture(const Offset(250, 400));
+        for (var move = 1; move <= 6; move++) {
+          await gesture.moveBy(
+            const Offset(-20, 0),
+            timeStamp: Duration(milliseconds: move * 6),
+          );
+        }
+        // Both releases reach Flutter late. Only one was physically held.
+        await tester.pump(const Duration(milliseconds: 120));
+        await gesture.up(timeStamp: Duration(milliseconds: held ? 156 : 36));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 240));
+
+        final cardIndices = tester
+            .widgetList<Positioned>(find.byType(Positioned))
+            .map((widget) => widget.key)
+            .whereType<ValueKey<int>>()
+            .map((key) => key.value);
+        expect(
+          cardIndices.reduce((a, b) => a > b ? a : b),
+          held ? lessThanOrEqualTo(2) : greaterThan(2),
+        );
+        expect(source.opens, isEmpty);
+      });
+    }
+
     testWidgets(
       'conversation construction waits for expansion before first paint',
       (tester) async {

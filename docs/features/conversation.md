@@ -139,6 +139,16 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   python3 scripts/test_nightly_native.py transcript-expansion --output build/feature-verification/conversation
   ```
 
+- **Recents stack:** pinch to open the stack, flick to browse, and tap a moving
+  card to open that exact conversation. The host replay distinguishes delayed
+  touch delivery from holding a finger still before release. Android verifies
+  that a single native flick coasts through several visible choices.
+
+  ```sh
+  flutter test --no-pub test/recent_conversation_switcher_test.dart --name 'stack release uses touch time|quick stack flick'
+  python3 scripts/test_nightly_native.py recents-momentum --output build/feature-verification/recents-momentum
+  ```
+
 ### Read-only saved-chat contract on an existing server
 
 With authorized diagnostic access, supply the gateway Webapp base URL, a private
