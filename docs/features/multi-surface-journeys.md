@@ -46,6 +46,8 @@ tapping Save, so its keyboard-open assertion does not race the native show anima
 After the clarification journey reopens the keyboard, it uses the visible Input
 needed control to recover the full confirmation target, then checks retained
 answers, the unrelated draft and held retry feedback.
+The Vault journey uses Input needed to reach the password field from older
+messages and checks that Hermes receives the reply and the form closes.
 Roadmap failures export their exact failure-time Flutter frame and keyboard metrics under `<suite>-frames/`
 and in the suite log. Native foreground, window and keyboard diagnostics at failed
 suite completion are retained under `<suite>-failure/` before cleanup; later tests
@@ -107,10 +109,10 @@ enlarged text use the production Chat actions entry.
 
 For `journeys.conversation`, the existing Android case
 `draft model slash find outputs and context use the production chat` opens the
-context ring with the real keyboard present, reads reported cache dates and
-confidence independently of occupancy, and holds opening and Retry through
-failure, recovery and departure. It retains the draft and checks the popover's
-keyboard bounds in both themes and text sizes. See the
+context ring with the native keyboard and extra-large text. It checks that the
+held loading state and returned report are reachable, and that closing the
+popover retains the draft and keyboard. Host tests cover cache details, failure,
+Retry and departure. See the
 [context recipe](model-selection.md#driving-it-with-wing-harnesses).
 
 For `journeys.conversation`, use the [slash recipe](composer-references.md#driving-it-with-wing-harnesses)

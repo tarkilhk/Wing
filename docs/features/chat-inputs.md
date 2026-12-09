@@ -116,7 +116,8 @@ read preserve the composer draft, focus and native keyboard. Its ring remains
 an occupancy indicator even when cache timing is available without occupancy.
 The exact `draft model slash find outputs and context use the production chat`
 Android case in [model selection](model-selection.md#driving-it-with-wing-harnesses)
-checks these controls and departure in both themes and standard/enlarged text.
+checks the open and close controls with the real keyboard and extra-large text.
+The host context tests cover retries, departure and other text sizes.
 
 Tap and long-press share the queued-message detail/action sheet. Support,
 current eligibility and rejection wording come from the queue owner and update

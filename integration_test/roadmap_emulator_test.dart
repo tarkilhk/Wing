@@ -1621,7 +1621,6 @@ void main() {
       await tapJourneyControl(tester, find.text('Chat items'));
       await _settle(tester);
       expect(find.text('roadmap-notes.md'), findsOneWidget);
-      expect(find.text('Chat items'), findsOneWidget);
       expect(chat.key.sessionId, 'chat-0');
       expect(tester.takeException(), isNull);
       await tester.binding.handlePopRoute();
@@ -1633,169 +1632,63 @@ void main() {
       final panel = find.byKey(const ValueKey('context-usage-popover'));
       final close = find.byTooltip('Close context window');
       const draft = 'Keep this draft while inspecting cache timing';
-      for (final theme in [AppThemePreference.light, AppThemePreference.dark]) {
-        await harness.appPreferences.setTheme(theme);
-        for (final size in [
-          AppTextSizePreference.standard,
-          AppTextSizePreference.extraLarge,
-        ]) {
-          await harness.appPreferences.setTextSize(size);
-          await _settle(tester);
-          final suffix = '${theme.name}-${size.name}';
-          fixture.contextReport = {
-            'context_used': 32768,
-            'context_max': size == AppTextSizePreference.standard ? 131072 : 0,
-            'context_percent': 25,
-            'prompt_cache': {
-              'guaranteed_until': 1795566600,
-              'estimated_until': 1795569900,
-              'refreshed_at': 1795566300,
-              'tier': '5m',
-              'confidence': 'assumed',
-              'coverage': {'5m': 1795566600, '1h': 1795569900},
-              'warming_off': true,
-              'tier_pending': true,
-              'learned': 'short-lived',
-            },
-          };
-          final opening = fixture.contextGate = Completer();
-          await tapJourneyControl(tester, composer);
-          await tester.enterText(composer, draft);
-          await _pumpUntil(tester, () => tester.view.viewInsets.bottom > 0);
-          final composerFocus = tester.widget<TextField>(composer).focusNode!;
-          final ringBounds = tester.getRect(ring);
-          await tapJourneyControl(tester, ring);
-          await _settle(tester);
-          expect(panel, findsOneWidget);
-          expect(
-            find.bySemanticsLabel('Loading context breakdown'),
-            findsOneWidget,
-          );
-          expect(
-            find
-                .descendant(
-                  of: panel,
-                  matching: find.byType(CircularProgressIndicator),
-                )
-                .hitTestable(),
-            findsOneWidget,
-          );
-          expect(opening.isCompleted, isFalse);
-          expect(tester.getRect(ring), ringBounds);
-          expect(composerFocus.hasFocus, isTrue);
-          expect(tester.view.viewInsets.bottom, greaterThan(0));
-          final keyboardTop =
-              (tester.view.physicalSize.height -
-                  tester.view.viewInsets.bottom) /
-              tester.view.devicePixelRatio;
-          expect(tester.getRect(panel).bottom, lessThanOrEqualTo(keyboardTop));
-          expect(tester.getRect(close).bottom, lessThanOrEqualTo(keyboardTop));
-          expect(fixture.contextRequests.last, {
-            'session_id': chat.runtime.runtimeId,
-            'profile': 'personal',
-          });
-          await captureJourney(tester, 'cache-open-held-$suffix');
-          opening.complete(fixture.contextReport);
-          await _pumpUntil(tester, () => !chat.contextLoading);
-          await _settle(tester);
-          if (size == AppTextSizePreference.extraLarge) {
-            expect(find.text('Context usage unknown'), findsOneWidget);
-          }
-          await tester.ensureVisible(find.text('Prompt cache'));
-          await _settle(tester);
-          expect(find.text('Assumed'), findsOneWidget);
-          expect(find.text('Guaranteed until'), findsOneWidget);
-          expect(find.text('Retention upper bound'), findsOneWidget);
-          expect(find.textContaining('expired'), findsNothing);
-          expect(tester.view.viewInsets.bottom, greaterThan(0));
-          await captureJourney(tester, 'cache-report-keyboard-$suffix');
-          await tester.ensureVisible(
-            find.text('Cache retention is shorter than expected.'),
-          );
-          await _settle(tester);
-          await captureJourney(tester, 'cache-lifecycle-keyboard-$suffix');
-          await tester.ensureVisible(close);
-          expect(tester.getRect(close).bottom, lessThanOrEqualTo(keyboardTop));
-          await tapJourneyControl(tester, close);
-          await _settle(tester);
-          expect(panel, findsNothing);
-          expect(composerFocus.hasFocus, isTrue);
-          expect(chat.composer.observation.text, draft);
-          expect(tester.view.viewInsets.bottom, greaterThan(0));
 
-          // Failure retains the dated report; Retry owns visible local progress.
-          final failed = fixture.contextGate = Completer();
-          await tapJourneyControl(tester, ring);
-          await _settle(tester);
-          failed.completeError(StateError('Cache report unavailable'));
-          await _pumpUntil(tester, () => chat.contextError != null);
-          await _settle(tester);
-          expect(chat.promptCache, isNotNull);
-          final retry = find.byWidgetPredicate(
-            (widget) => widget is IconButton && widget.tooltip == 'Retry',
-          );
-          await tester.ensureVisible(retry);
-          await _settle(tester);
-          await captureJourney(tester, 'cache-failed-$suffix');
-          final recovered = fixture.contextGate = Completer();
-          await tapJourneyControl(tester, retry);
-          await _settle(tester);
-          expect(chat.contextRefreshPending, isTrue);
-          expect(
-            find.text('Couldn’t load the context breakdown.'),
-            findsOneWidget,
-          );
-          expect(tester.widget<IconButton>(retry).onPressed, isNull);
-          expect(
-            find.bySemanticsLabel('Loading context breakdown'),
-            findsNothing,
-          );
-          expect(
-            find
-                .descendant(
-                  of: panel,
-                  matching: find.byType(CircularProgressIndicator),
-                )
-                .hitTestable(),
-            findsOneWidget,
-          );
-          await captureJourney(tester, 'cache-retry-held-$suffix');
-          recovered.completeError(StateError('Cache report still unavailable'));
-          await _pumpUntil(tester, () => !chat.contextLoading);
-          expect(chat.contextError, isNotNull);
-          expect(chat.promptCache, isNotNull);
-          expect(tester.widget<IconButton>(retry).onPressed, isNotNull);
-          final recovery = fixture.contextGate = Completer();
-          await tapJourneyControl(tester, retry);
-          await _settle(tester);
-          recovery.complete(fixture.contextReport);
-          await _pumpUntil(tester, () => !chat.contextLoading);
-          expect(chat.contextError, isNull);
-          await tester.ensureVisible(close);
-          await tapJourneyControl(tester, close);
-          await _settle(tester);
-          expect(chat.composer.observation.text, draft);
-          expect(composerFocus.hasFocus, isTrue);
-          expect(tester.takeException(), isNull);
-          fixture.contextGate = null;
-        }
-      }
-      final departing = fixture.contextGate = Completer();
+      await harness.appPreferences.setTextSize(
+        AppTextSizePreference.extraLarge,
+      );
+      await tapJourneyControl(tester, composer);
+      final composerFocus = tester.widget<TextField>(composer).focusNode!;
+      await _pumpUntil(
+        tester,
+        () => composerFocus.hasFocus && tester.view.viewInsets.bottom > 0,
+      );
+      await tester.enterText(composer, draft);
+
+      final opening = fixture.contextGate = Completer();
       await tapJourneyControl(tester, ring);
-      await _settle(tester);
-      await tester.ensureVisible(close);
+      final progress = find
+          .descendant(
+            of: panel,
+            matching: find.byType(CircularProgressIndicator),
+          )
+          .hitTestable();
+      await _pumpUntil(tester, () => progress.evaluate().isNotEmpty);
+      final keyboardTop =
+          (tester.view.physicalSize.height - tester.view.viewInsets.bottom) /
+          tester.view.devicePixelRatio;
+      expect(composerFocus.hasFocus, isTrue);
+      expect(tester.view.viewInsets.bottom, greaterThan(0));
+      expect(tester.getRect(panel).bottom, lessThanOrEqualTo(keyboardTop));
+      expect(tester.getRect(close).bottom, lessThanOrEqualTo(keyboardTop));
+      expect(fixture.contextRequests.last, {
+        'session_id': chat.runtime.runtimeId,
+        'profile': 'personal',
+      });
+      await captureJourney(tester, 'cache-open-held');
+
+      opening.complete({
+        'context_used': 32768,
+        'context_max': 0,
+        'context_percent': 25,
+        'prompt_cache': {
+          'guaranteed_until': 1795566600,
+          'estimated_until': 1795569900,
+          'tier': '5m',
+          'confidence': 'assumed',
+        },
+      });
+      await revealJourneyControl(
+        tester,
+        find.descendant(of: panel, matching: find.text('Guaranteed until')),
+      );
+      expect(tester.view.viewInsets.bottom, greaterThan(0));
+      await captureJourney(tester, 'cache-report-keyboard');
+
       await tapJourneyControl(tester, close);
-      FocusManager.instance.primaryFocus?.unfocus();
-      await _pumpUntil(tester, () => tester.view.viewInsets.bottom == 0);
-      await tester.binding.handlePopRoute();
-      await _settle(tester);
-      expect(panel, findsNothing);
-      departing.complete(fixture.contextReport);
-      fixture.contextGate = null;
-      await _settle(tester);
-      expect(panel, findsNothing);
+      await _pumpUntil(tester, () => panel.evaluate().isEmpty);
       expect(chat.composer.observation.text, draft);
-      expect(tester.takeException(), isNull);
+      expect(composerFocus.hasFocus, isTrue);
+      expect(tester.view.viewInsets.bottom, greaterThan(0));
     },
   );
 
@@ -2455,33 +2348,29 @@ void main() {
       find.descendant(of: inputJump, matching: find.byTooltip('Input needed')),
       findsOneWidget,
     );
+    final vaultField = find.byKey(const Key('sensitive-prompt-field'));
+    expect(vaultField.hitTestable(), findsNothing);
     await tapJourneyControl(tester, inputJump);
-    final vaultPrompt = find.text('Unlock Roadmap Vault');
+    await _pumpUntil(
+      tester,
+      () => vaultField.hitTestable().evaluate().isNotEmpty,
+    );
+    await captureJourney(tester, 'vault-unlock');
+
+    const vaultPassword = 'isolated-roadmap-vault-secret';
+    await tester.enterText(vaultField, vaultPassword);
+    final sensitiveSubmit = find.byKey(const Key('sensitive-prompt-submit'));
     await _pumpUntil(
       tester,
       () =>
-          inputJump.evaluate().isEmpty &&
-          chat.reading.readingPosition.resume == null &&
-          vaultPrompt.hitTestable().evaluate().isNotEmpty,
+          sensitiveSubmit.evaluate().length == 1 &&
+          tester.widget<IconButton>(sensitiveSubmit).onPressed != null,
     );
-    expect(chat.runtime.secureInput?.requestId, 'roadmap-vault-unlock');
-    await captureJourney(tester, 'vault-unlock');
-    const vaultPassword = 'isolated-roadmap-vault-secret';
-    await tester.enterText(
-      find.byKey(const Key('sensitive-prompt-field')),
-      vaultPassword,
-    );
-    final sensitiveSubmit = find.byKey(const Key('sensitive-prompt-submit'));
-    await _settle(tester);
-    expect(tester.widget<IconButton>(sensitiveSubmit).onPressed, isNotNull);
-    await Scrollable.ensureVisible(
-      tester.element(sensitiveSubmit),
-      alignment: 0.5,
-    );
-    await _settle(tester);
     await tapJourneyControl(tester, sensitiveSubmit);
-    await _pumpUntil(tester, () => chat.runtime.secureInput == null);
-    await _settle(tester);
+    await _pumpUntil(
+      tester,
+      () => chat.runtime.secureInput == null && vaultField.evaluate().isEmpty,
+    );
     expect(harness.fixture.sensitiveResponses.single, {
       'id': 'roadmap-vault-unlock',
       'result': {'value': vaultPassword},

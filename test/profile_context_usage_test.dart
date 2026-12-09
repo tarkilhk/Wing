@@ -524,7 +524,9 @@ void main() {
     expect(chat.contextLoading, isTrue);
     pending!.completeError(StateError('fixture failure'));
     await refresh;
-    expect(chat.contextError, isNotNull);
+    expect(chat.contextLoading, isFalse);
+    expect(chat.context, isNull);
+    expect(chat.contextError, 'Couldn’t load the context breakdown.');
     pending = null;
     breakdownResponse = {
       ...snapshot,
@@ -534,6 +536,7 @@ void main() {
     };
     await controller.refreshContext(chat);
     expect(chat.contextError, isNull);
+    expect(chat.context!.used, 250);
     expect(chat.context!.categories.single.tokens, 200);
     expect(chat.runtime.blocksTurnAdmission, isTrue);
   });
@@ -603,22 +606,6 @@ void main() {
       host.calls.where((call) => call.$2 == 'session.context_breakdown'),
       hasLength(before + 1),
     );
-  });
-
-  test('failed composition read has an explicit retry state', () async {
-    final chat = await controller.createChat(canDispatch: () => true);
-    pending = Completer();
-    final refresh = controller.refreshContext(chat);
-    expect(chat.contextLoading, isTrue);
-    pending!.completeError(StateError('fixture failure'));
-    await refresh;
-    expect(chat.contextLoading, isFalse);
-    expect(chat.context, isNull);
-    expect(chat.contextError, 'Couldn’t load the context breakdown.');
-    pending = null;
-    await controller.refreshContext(chat);
-    expect(chat.contextError, isNull);
-    expect(chat.context!.used, 250);
   });
 
   for (final brightness in Brightness.values) {

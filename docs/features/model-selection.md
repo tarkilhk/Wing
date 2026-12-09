@@ -80,10 +80,11 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   python3 scripts/test_journeys.py --case 'draft model slash find outputs and context use the production chat' --capture-frames --output build/feature-verification/prompt-cache
   ```
 
-  The named Android case opens the production ring with the native keyboard,
-  reads supplied cache facts in both themes and text sizes, holds opening and
-  Retry, retains the draft and leaves during a read. Fixture reports do not
-  establish real provider cache retention.
+  The named Android case waits for the native keyboard at extra-large text,
+  opens the production ring over a held report, and checks that the report and
+  Close remain reachable and the draft stays focused. The host suites cover
+  report values, failed reads, Retry and departure. Provider cache retention
+  requires the real-backend recipe.
 
 For real-backend Android verification, use the focused `additions` suite in the
 [existing production gateway recipe](multi-surface-journeys.md#selected-hermes-features-on-an-existing-production-gateway).
