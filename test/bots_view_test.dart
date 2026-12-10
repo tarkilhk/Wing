@@ -3999,9 +3999,11 @@ void main() {
               frame,
               'bot-chat-settings-${brightness.name}-$scale',
             );
-            await tester.scrollUntilVisible(find.text('MCP connectors'), 200);
+            await tester.scrollUntilVisible(find.text('Agent plugins'), 200);
             await tester.pumpAndSettle();
             expect(find.text('Agent plugins'), findsOneWidget);
+            await tester.scrollUntilVisible(find.text('MCP connectors'), 200);
+            await tester.pumpAndSettle();
             expect(find.text('MCP connectors'), findsOneWidget);
             await _capture(
               tester,
