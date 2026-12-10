@@ -23,6 +23,7 @@ Feature ID: `conversation`.
 - `conversation.search` — Find and open older content.
 - Async delegation completion flags keep model-facing wake text out of conversation bubbles and Find. Useful completion results remain in Activity and searchable; quoted examples stay readable.
 - `conversation.position` — Page and return without losing reading position. Leaving for another thread or app keeps the current reading location, including at Latest. After sending and leaving before the reply, return to the sent message and the beginning of the reply. Opening a popup or changing a chat's decoration keeps the current viewport without starting another history restoration.
+- `conversation.timeline-rail` — Scrub or tap the right-edge horizontal-tick timeline rail across normal chats, Bot Chats, group discussions and child runs to jump directly between turns. The rail fades quietly when idle, wakes while scrolling or dragging, highlights visible turns, shows a floating turn preview while dragging, and uses stock `/api/sessions/{id}/timeline` and `/api/sessions/{id}/messages/around` to jump directly into older archived chat history with **Back to latest** while preserving live reading and drafts.
 - Child activity uses this same reading viewport. Its bounded saved window preserves a surviving reading point; automatic replacement waits when that point would disappear. Explicit Refresh can return to Latest. See [child reading and recovery](chat-activity.md#gotchas).
 - `conversation.recovery` — Read the structured reason for a failed turn, inspect its details and use a supplied model or provider recovery action. When Hermes blocks a turn over connected-app data, the error explains which kind of model the chat requires and how to recover. Selecting a model preserves the draft and never resends the failed turn.
 - `conversation.context` — Tap the composer context ring to inspect occupancy and separately reported prompt-cache timing. Opening and Retry show local progress; failed reads retain the previous report. The popover preserves the draft and keyboard and closes when leaving the chat. See [cache details and their focused recipe](model-selection.md#driving-it-with-wing-harnesses).
@@ -51,7 +52,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/profile_history_search_test.dart test/conversation_routes_test.dart test/conversation_reading_position_test.dart test/conversation_assembly_test.dart test/profile_row_actions_test.dart test/connection_diagnostics_test.dart
+  flutter test --no-pub test/profile_history_search_test.dart test/conversation_routes_test.dart test/conversation_reading_position_test.dart test/conversation_assembly_test.dart test/profile_row_actions_test.dart test/connection_diagnostics_test.dart test/transcript_timeline_rail_test.dart
   ```
 
   Conversation project retention and recovery use:

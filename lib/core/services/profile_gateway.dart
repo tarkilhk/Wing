@@ -21,6 +21,7 @@ import '../models/deleted_draft_cleanup.dart';
 import '../models/hermes_profile.dart';
 import '../models/answer_versions.dart';
 import '../models/gateway_activity.dart';
+import '../models/transcript_timeline_rail.dart';
 import 'connection_manager.dart';
 import 'profiles_repository.dart';
 import 'ws_client.dart';
@@ -1834,6 +1835,128 @@ class ProfileGateway {
       isComplete: !more,
       nextCursor: cursor as String?,
     );
+  }
+
+  /// Stock `GET /api/sessions/{id}/timeline` prompt index (upstream c26d680bf7).
+  Future<TimelineIndexPage> sessionTimeline(
+    String id, {
+    int limit = 500,
+    int afterRowId = 0,
+  }) async {
+    if (id.isEmpty || limit < 1 || limit > 500 || afterRowId < 0) {
+      throw ArgumentError('Invalid timeline page request');
+    }
+    final result = await read('sessions/${Uri.encodeComponent(id)}/timeline', {
+      'limit': '$limit',
+      if (afterRowId > 0) 'after_row_id': '$afterRowId',
+    });
+    final resolved = result['session_id'];
+    final pagination = result['pagination'];
+    final rawEntries = result['entries'];
+    if (resolved is! String ||
+        resolved.isEmpty ||
+        pagination is! Map ||
+        rawEntries is! List ||
+        (result.containsKey('profile') &&
+            result['profile'] != scope.profileName) ||
+        pagination['returned'] != rawEntries.length ||
+        pagination['has_more'] is! bool ||
+        pagination['total'] is! int ||
+        (pagination['total'] as int) < 0 ||
+        rawEntries.length > limit) {
+      throw const FormatException('Invalid timeline page');
+    }
+    final hasMore = pagination['has_more'] as bool;
+    final nextCursor = pagination['next_cursor'];
+    if ((hasMore && (nextCursor is! int || nextCursor <= afterRowId)) ||
+        (!hasMore && nextCursor != null)) {
+      throw const FormatException('Invalid timeline cursor');
+    }
+    final entries = <TimelineRailEntry>[];
+    for (final raw in rawEntries) {
+      if (raw is! Map) throw const FormatException('Invalid timeline entry');
+      final rowId = raw['row_id'];
+      final preview = raw['preview'];
+      if (rowId is! int || rowId <= 0 || preview is! String) {
+        throw const FormatException('Invalid timeline entry');
+      }
+      entries.add(
+        TimelineRailEntry(
+          id: rowId,
+          rowId: rowId,
+          preview: formatTimelinePreview(preview),
+          timestamp: _parseTimelineTimestamp(raw['timestamp']),
+          archived: true,
+        ),
+      );
+    }
+    return TimelineIndexPage(
+      sessionId: resolved,
+      entries: entries,
+      hasMore: hasMore,
+      nextCursor: nextCursor as int?,
+      total: pagination['total'] as int,
+    );
+  }
+
+  /// Stock `GET /api/sessions/{id}/messages/around` bounded jump page (upstream c26d680bf7).
+  Future<TimelineAroundPage> sessionMessagesAround(
+    String id, {
+    required int rowId,
+    int limit = 120,
+    int? toolPreviewChars,
+  }) async {
+    if (id.isEmpty || rowId < 1 || limit < 1 || limit > 120) {
+      throw ArgumentError('Invalid timeline jump request');
+    }
+    final result = await read(
+      'sessions/${Uri.encodeComponent(id)}/messages/around',
+      {
+        'row_id': '$rowId',
+        'limit': '$limit',
+        if (toolPreviewChars != null) 'tool_preview_chars': '$toolPreviewChars',
+      },
+    );
+    final resolved = result['session_id'];
+    final pagination = result['pagination'];
+    final rows = records(result['messages']);
+    if (resolved is! String ||
+        resolved.isEmpty ||
+        pagination is! Map ||
+        (result.containsKey('profile') &&
+            result['profile'] != scope.profileName) ||
+        pagination['row_id'] != rowId ||
+        pagination['order'] != 'oldest' ||
+        pagination['returned'] != rows.length ||
+        pagination['offset'] is! int ||
+        (pagination['offset'] as int) < 0 ||
+        pagination['total'] is! int ||
+        (pagination['total'] as int) < 0 ||
+        pagination['has_older'] is! bool ||
+        pagination['has_newer'] is! bool ||
+        rows.length > limit ||
+        rows.any((row) => row['id'] is! int)) {
+      throw const FormatException('Invalid timeline around page');
+    }
+    return TimelineAroundPage(
+      sessionId: resolved,
+      rows: rows,
+      rowId: rowId,
+      offset: pagination['offset'] as int,
+      total: pagination['total'] as int,
+      hasOlder: pagination['has_older'] as bool,
+      hasNewer: pagination['has_newer'] as bool,
+    );
+  }
+
+  static DateTime? _parseTimelineTimestamp(Object? value) {
+    if (value is num && value.isFinite && value > 0) {
+      return DateTime.fromMicrosecondsSinceEpoch((value * 1000000).round());
+    }
+    if (value is String && value.isNotEmpty) {
+      return DateTime.tryParse(value);
+    }
+    return null;
   }
 
   Future<Map<String, dynamic>> savedToolOutput(String sessionId, int id) async {

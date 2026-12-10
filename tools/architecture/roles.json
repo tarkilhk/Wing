@@ -631,6 +631,11 @@
       "feature": "usage-analytics",
       "library": "lib/core/models/usage_analytics.dart"
     },
+    "lib/core/models/transcript_timeline_rail.dart": {
+      "role": "domain",
+      "feature": "conversation",
+      "library": "lib/core/models/transcript_timeline_rail.dart"
+    },
     "lib/core/models/usage_cost.dart": {
       "role": "domain",
       "feature": "usage-analytics",
@@ -2915,6 +2920,11 @@
       "role": "view",
       "feature": "app-preferences-backup",
       "library": "lib/core/widgets/wing_plugin_settings_card.dart"
+    },
+    "lib/core/widgets/transcript_timeline_rail.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/transcript_timeline_rail.dart"
     },
     "lib/core/widgets/wing_welcome.dart": {
       "role": "view",

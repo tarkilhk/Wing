@@ -5627,6 +5627,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/transcript_timeline_rail.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/models/skill_reader.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -7915,6 +7920,11 @@
       "path": "lib/core/widgets/support_wing_section.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/transcript_timeline_rail.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/text_size_settings_card.dart",
@@ -11358,6 +11368,11 @@
     },
     {
       "path": "test/view_draft_write_guard_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/transcript_timeline_rail_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },

@@ -20,6 +20,7 @@ import '../widgets/conversation_activity.dart';
 import '../widgets/studio_form_actions.dart';
 import '../widgets/profile_live_work_dock.dart';
 import '../models/scheduled_task.dart';
+import '../models/transcript_timeline_rail.dart';
 import '../services/scheduled_task_detail_session.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'bots/bot_group_screen.dart';
@@ -2770,9 +2771,26 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             allowSavedActions: nearby == null,
           ),
           focusedMessageId: focus?.rowId,
-          focusLabel: focus?.origin == ChatReadingOrigin.item
-              ? 'Source message'
-              : 'Search result',
+          focusLabel: switch (focus?.origin) {
+            ChatReadingOrigin.item => 'Source message',
+            ChatReadingOrigin.timeline => 'Earlier history',
+            _ => 'Search result',
+          },
+          focusArchiveWindow: focus?.origin == ChatReadingOrigin.timeline,
+          timelineScope: TimelineRailScope.conversation,
+          timelineIndex: controller.timelineEntriesFor(chat),
+          timelineLoading: controller.timelineJumping(chat),
+          timelineBusyRowId: controller.timelineJumpRowId(chat),
+          onJumpToTimelineEntry: (entry) async {
+            final error = await controller.jumpToTimelinePrompt(chat, entry);
+            if (error != null && mounted) {
+              showTransientError(
+                this.context,
+                error,
+                errorKey: ('timeline-jump', chat.key),
+              );
+            }
+          },
           notificationAnchors: _chatNotificationAnchors(chat),
           onBackToLatest: _readingFocus(chat) == null
               ? null

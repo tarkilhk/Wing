@@ -81,7 +81,7 @@ final class ChatReadingObservation {
 }
 
 /// Passive focus facts for the existing transcript viewport.
-enum ChatReadingOrigin { find, item, export }
+enum ChatReadingOrigin { find, item, export, timeline }
 
 @immutable
 final class ChatReadingFocus {

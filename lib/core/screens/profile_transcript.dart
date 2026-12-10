@@ -9,7 +9,9 @@ import '../models/chat_output.dart';
 import '../services/server_connection_status.dart';
 import '../models/notification_focus.dart';
 import '../models/transcript_timeline.dart' as timeline_facts;
+import '../models/transcript_timeline_rail.dart';
 import '../widgets/studio_error.dart' show StudioError;
+import '../widgets/transcript_timeline_rail.dart';
 import 'dart:async';
 import 'package:flutter/foundation.dart' show listEquals;
 import '../models/chat_runtime.dart';
@@ -62,8 +64,14 @@ class ProfileTranscript extends StatefulWidget {
   final Future<void> Function(ChatOutput)? onShareResource;
   final int? focusedMessageId;
   final String focusLabel;
+  final bool focusArchiveWindow;
   final VoidCallback? onBackToLatest;
   final Map<String, GlobalKey> notificationAnchors;
+  final TimelineRailScope timelineScope;
+  final List<TimelineRailEntry> timelineIndex;
+  final Future<void> Function(TimelineRailEntry entry)? onJumpToTimelineEntry;
+  final bool timelineLoading;
+  final int? timelineBusyRowId;
   const ProfileTranscript({
     super.key,
     required this.presentation,
@@ -87,8 +95,14 @@ class ProfileTranscript extends StatefulWidget {
     this.onShareResource,
     this.focusedMessageId,
     this.focusLabel = 'Search result',
+    this.focusArchiveWindow = false,
     this.onBackToLatest,
     this.notificationAnchors = const {},
+    this.timelineScope = TimelineRailScope.conversation,
+    this.timelineIndex = const [],
+    this.onJumpToTimelineEntry,
+    this.timelineLoading = false,
+    this.timelineBusyRowId,
   }) : assert(focusedMessageId == null || onBackToLatest != null);
   @override
   State<ProfileTranscript> createState() => _ProfileTranscriptState();
@@ -108,6 +122,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   bool? _detachedAtLatest;
   bool _positionChosen = false;
   bool _restoringMarkdown = false;
+  bool _localTimelineJump = false;
   bool _placingResume = false;
   bool _readingFrameScheduled = false;
   bool _userScrolling = false;
@@ -116,6 +131,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   final _mountedRows = <TranscriptAnchorBox, ({Object id, int? readId})>{};
   final _mountedAnchors = <TranscriptAnchorBox>{};
   final _centerSliver = GlobalKey();
+  List<TimelineRailEntry> _railEntries = const [];
+  Map<Object, int> _anchorToRailIndex = const {};
+  int _railScrollSerial = 0;
+  late final _railViewport = ValueNotifier<TimelineRailViewportState>(
+    const TimelineRailViewportState(),
+  );
 
   double get _latestDistance => !_scroll.hasClients
       ? 0
@@ -135,6 +156,143 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       (WidgetsBinding.instance.lifecycleState == null ||
           WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed);
 
+  void _rebuildTimelineRailIndex(timeline_facts.TranscriptTimeline timeline) {
+    final loaded = deriveLoadedTimelineEntries(
+      timeline,
+      scope: widget.timelineScope,
+    );
+    final merged = mergeTimelineRailEntries(
+      indexed: widget.timelineIndex,
+      loaded: loaded,
+    );
+    _railEntries = merged;
+    if (merged.isEmpty) {
+      _anchorToRailIndex = const {};
+      return;
+    }
+    final byId = <Object, int>{};
+    for (var i = 0; i < merged.length; i++) {
+      final entry = merged[i];
+      byId[entry.id] = i;
+      if (entry.rowId != null) byId[entry.rowId!] = i;
+      if (entry.presentationId != null) byId[entry.presentationId!] = i;
+    }
+    final map = <Object, int>{};
+    var currentRailIndex = -1;
+    for (final section in timeline.sections) {
+      for (final msg in section.messages) {
+        final matched =
+            byId[msg.id] ??
+            byId[msg.savedMessageId] ??
+            byId[msg.presentationId];
+        if (matched != null) {
+          currentRailIndex = matched;
+        }
+      }
+      if (currentRailIndex >= 0) {
+        for (final msg in section.messages) {
+          map[_anchorId(msg)] = currentRailIndex;
+          map[msg.presentationId] = currentRailIndex;
+          if (msg.id != null) map[msg.id!] = currentRailIndex;
+        }
+      }
+    }
+    _anchorToRailIndex = map;
+  }
+
+  void _updateRailViewportObservation(Rect bounds) {
+    if (_railEntries.length < 2) return;
+    final top = bounds.top;
+    final bottom = bounds.bottom;
+    final visible = <int>{};
+    var leadingIndex = -1;
+    double? leadingTop;
+    var firstVisible = -1;
+    double? firstVisibleTop;
+
+    for (final entry in _mountedRows.entries) {
+      final box = entry.key;
+      if (!box.attached || !box.hasSize || box.size.height <= 0) continue;
+      final railIndex = _anchorToRailIndex[entry.value.id];
+      if (railIndex == null) continue;
+      final y = box.localToGlobal(Offset.zero).dy;
+      final end = y + box.size.height;
+      if (end > top + 4 && y < bottom - 4) {
+        visible.add(railIndex);
+        if (firstVisibleTop == null || y < firstVisibleTop) {
+          firstVisibleTop = y;
+          firstVisible = railIndex;
+        }
+      }
+      if (y <= top + 24 && (leadingTop == null || y > leadingTop)) {
+        leadingTop = y;
+        leadingIndex = railIndex;
+      }
+    }
+
+    var active = _railViewport.value.activeIndex.clamp(
+      0,
+      _railEntries.length - 1,
+    );
+    if (!widget.focusArchiveWindow && _latestDistance <= 24) {
+      active = _railEntries.length - 1;
+      visible.add(active);
+    } else if (leadingIndex >= 0) {
+      active = leadingIndex;
+    } else if (firstVisible >= 0) {
+      active = firstVisible;
+    }
+
+    final next = TimelineRailViewportState(
+      activeIndex: active,
+      visibleIndices: Set<int>.unmodifiable(visible),
+      scrollSerial: _railScrollSerial,
+    );
+    if (_railViewport.value != next) {
+      _railViewport.value = next;
+    }
+  }
+
+  void _jumpToTimelineEntry(TimelineRailEntry entry) {
+    final sections = widget.presentation.timeline.sections;
+    Object? localAnchor;
+    for (final section in sections) {
+      for (final msg in section.messages) {
+        if (entry.matchesAnchor(_anchorId(msg)) ||
+            entry.matchesAnchor(msg.presentationId) ||
+            (msg.id != null && entry.matchesAnchor(msg.id!))) {
+          localAnchor = _anchorId(msg);
+          break;
+        }
+      }
+      if (localAnchor != null) break;
+    }
+    if (localAnchor != null) {
+      _gestureGeneration++;
+      _scroll.releaseExpansionAnchor();
+      setState(() {
+        _localTimelineJump = true;
+        _centerMessage = localAnchor;
+        _resume = TranscriptBookmark(
+          messageId: localAnchor!,
+          fraction: 0,
+          alignment: 0.02,
+        );
+        _restoringMarkdown = true;
+        _positionChosen = true;
+        _readingThrough = null;
+      });
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _finishMarkdownRestoration();
+      });
+      return;
+    }
+    final external = widget.onJumpToTimelineEntry;
+    if (external != null) {
+      unawaited(external(entry));
+    }
+  }
+
   void _scheduleReadingObservation() {
     if (_readingFrameScheduled) return;
     _readingFrameScheduled = true;
@@ -142,10 +300,14 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       _readingFrameScheduled = false;
       final scrolledPast = _readScrollPending;
       _readScrollPending = false;
-      if (!_canObserveReading || !_scroll.hasClients) return;
+      if (!mounted || !_scroll.hasClients) return;
       final viewport = _viewport.currentContext?.findRenderObject();
       if (viewport is! RenderBox || !viewport.hasSize) return;
       final bounds = viewport.localToGlobal(Offset.zero) & viewport.size;
+      if (!_capturing) {
+        _updateRailViewportObservation(bounds);
+      }
+      if (!_canObserveReading) return;
       final top = bounds.top;
       final bottom = bounds.bottom;
       final bodyStyle = Theme.of(context).textTheme.bodyLarge!;
@@ -305,8 +467,19 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         .firstOrNull
         ?.presentationId;
     _segment = widget.presentation.segment;
+    if (widget.focusArchiveWindow && widget.focusedMessageId != null) {
+      _positionChosen = true;
+      _centerMessage = widget.focusedMessageId;
+      _resume = TranscriptBookmark(
+        messageId: widget.focusedMessageId!,
+        fraction: 0,
+        alignment: 0.02,
+      );
+      _restoringMarkdown = true;
+      _localTimelineJump = true;
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (widget.focusedMessageId == null) {
+      if (widget.focusedMessageId == null || widget.focusArchiveWindow) {
         _updateJump();
       } else {
         _revealFocusedRow();
@@ -394,6 +567,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   // publish synchronously, so issue this request only after the current frame.
   void _scheduleLoadOlder() {
     if (_olderLoadScheduled ||
+        widget.focusArchiveWindow ||
         widget.onLoadOlder == null ||
         !widget.presentation.history.hasOlder) {
       return;
@@ -477,6 +651,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
 
   void _cancelMarkdownRestoration() {
     _placingResume = false;
+    _localTimelineJump = false;
     final changed = _restoringMarkdown;
     _restoringMarkdown = false;
     _resume = null;
@@ -640,6 +815,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   }
 
   Future<void> _latest() async {
+    if (widget.focusArchiveWindow && widget.onBackToLatest != null) {
+      widget.onBackToLatest!();
+      return;
+    }
     if (!_scroll.hasClients) return;
     _cancelMarkdownRestoration();
     _scroll.releaseExpansionAnchor();
@@ -813,6 +992,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     if (widget.controller?._state == this) widget.controller?._state = null;
     _scroll.dispose();
     _jumpLabel.dispose();
+    _railViewport.dispose();
     super.dispose();
   }
 
@@ -876,7 +1056,9 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
 
   @override
   Widget build(BuildContext context) {
-    if (widget.focusedMessageId != null) return _nearbyMessages(context);
+    if (widget.focusedMessageId != null && !widget.focusArchiveWindow) {
+      return _nearbyMessages(context);
+    }
     final buildStarted = CompletionDiagnostics.enabled
         ? CompletionDiagnostics.start()
         : 0;
@@ -886,6 +1068,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     final timeline = _readingThrough == null
         ? widget.presentation.timeline
         : widget.presentation.timeline.through(_readingThrough!);
+    _rebuildTimelineRailIndex(timeline);
     _joinedLiveActivity = widget.activity?.live == true
         ? timeline.adjacentLiveActivity
         : null;
@@ -1127,6 +1310,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                   widget.notificationReading?.notificationFocusGeneration ?? -1;
               _jumping = false;
               _scroll.releaseExpansionAnchor();
+            }
+            if (event is ScrollUpdateNotification &&
+                (event.scrollDelta ?? 0).abs() > 0.5) {
+              _railScrollSerial++;
             }
             _scheduleReadingObservation();
             WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -1436,14 +1623,24 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     return StudioPageLoading(
       active:
           _historyBlocksReading ||
-          _restoringMarkdown && widget.presentation.history.error == null,
+          widget.timelineLoading ||
+          (_restoringMarkdown &&
+              !_localTimelineJump &&
+              widget.presentation.history.error == null),
       label: 'Loading history',
       child: LayoutBuilder(
         builder: (context, constraints) {
           final sideNavigation =
               needsInput &&
               constraints.maxHeight < ConversationLayout.inputMinimumHeight;
-          return Flex(
+          final showRail =
+              _railEntries.length >= 2 &&
+              !_capturing &&
+              !sideNavigation &&
+              !showOpening &&
+              !showWelcome &&
+              (ConversationPresentationScope.maybeOf(context)?.visible ?? true);
+          final body = Flex(
             direction: sideNavigation ? Axis.horizontal : Axis.vertical,
             children: [
               Expanded(
@@ -1496,6 +1693,15 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                         right: 0,
                         child: navigation,
                       ),
+                    if (showRail)
+                      Positioned.fill(
+                        child: TranscriptTimelineRail(
+                          entries: _railEntries,
+                          viewportState: _railViewport,
+                          busyRowId: widget.timelineBusyRowId,
+                          onJump: _jumpToTimelineEntry,
+                        ),
+                      ),
                   ],
                 ),
               ),
@@ -1523,6 +1729,39 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                               : navigation,
                         ),
                 ),
+            ],
+          );
+          if (!widget.focusArchiveWindow) return body;
+          return Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Card(
+                  child: Padding(
+                    padding: const EdgeInsets.only(left: 16, right: 8),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            widget.focusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleSmall,
+                          ),
+                        ),
+                        StudioButtonPress(
+                          child: IconButton(
+                            tooltip: 'Back to latest',
+                            onPressed: widget.onBackToLatest,
+                            icon: const Icon(Icons.arrow_downward_rounded),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+              Expanded(child: body),
             ],
           );
         },
@@ -1670,6 +1909,18 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
               ),
             ),
         ],
+      );
+    }
+    if (widget.focusArchiveWindow) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        child: Text(
+          'Start of loaded window',
+          textAlign: TextAlign.center,
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
       );
     }
     return !presentation.history.hasOlder || widget.onLoadOlder == null

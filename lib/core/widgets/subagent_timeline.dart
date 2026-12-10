@@ -11,6 +11,7 @@ import '../presentation/skill_document.dart';
 import 'activity/skill_document_viewer.dart';
 import '../models/transcript_presentation.dart';
 import '../models/transcript_timeline.dart';
+import '../models/transcript_timeline_rail.dart';
 import '../screens/profile_transcript.dart';
 import '../models/profile_supervision.dart';
 import 'activity/activity_detail_actions.dart';
@@ -160,6 +161,7 @@ class _SubagentTimelineState extends State<SubagentTimeline> {
               Expanded(
                 child: ProfileTranscript(
                   key: ObjectKey(session),
+                  timelineScope: TimelineRailScope.childRun,
                   presentation: TranscriptPresentation.capture(
                     identity: ('subagent', session.state.key),
                     reader: session,

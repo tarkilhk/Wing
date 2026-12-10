@@ -28,6 +28,8 @@ import 'composer_reference_repository.dart';
 import 'composer_reference_preparation.dart';
 import '../models/recent_conversation.dart';
 import '../models/transcript_message.dart';
+import '../models/transcript_position.dart';
+import '../models/transcript_timeline_rail.dart';
 import 'recent_conversation_session.dart';
 import 'bots_session.dart';
 import 'group_notification_session.dart';
@@ -658,6 +660,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
   bool get refreshingWorkspace => _workspaceRefreshFuture != null;
   int _readingRequestGeneration = 0;
   _ChatReadingWindow? _activeReadingWindow;
+  static const _maxTimelineCaches = 12;
+  final _timelineIndices = <Object, _CachedTimelineIndex>{};
+  final _timelineInflight = <Object>{};
+  final _timelineFailed = <Object>{};
+  int _timelineJumpGeneration = 0;
+  ({ProfileSessionKey key, int rowId})? _timelineJumpBusy;
   String? _pendingProfile;
   String? _error;
   String? _failedSwitchProfile;
@@ -3733,12 +3741,197 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (_closed || !identical(_current?.chat, chat)) {
       return;
     }
+    final clearedJump = _timelineJumpBusy?.key == chat._key;
+    if (clearedJump) {
+      ++_timelineJumpGeneration;
+      _timelineJumpBusy = null;
+    }
     if (_readingWindow(chat) == null) {
+      if (clearedJump) _changed();
       return;
     }
     chat.reading.recordReading(null);
     _activeReadingWindow = null;
     _changed();
+  }
+
+  /// Read-only cached timeline prompt index for [chat]. Quietly populates from
+  /// stock `GET /api/sessions/{id}/timeline` once saved history is available.
+  List<TimelineRailEntry> timelineEntriesFor(ProfileChat chat) {
+    if (_closed || !_isOwnedChat(chat)) return const [];
+    final sessionId = chat.reading.historySessionId ?? chat._key.sessionId;
+    if (sessionId.isEmpty) return const [];
+    final key = (chat._key, sessionId, chat.reading.historyGeneration);
+    final cached = _timelineIndices[key];
+    final newestSavedUserRowId = _newestSavedUserRowId(chat.reading.messages);
+    final shouldFetch =
+        chat.reading.historyAvailable &&
+        (chat.reading.hasOlderHistory || cached != null) &&
+        newestSavedUserRowId != null &&
+        !_timelineInflight.contains(key) &&
+        !_timelineFailed.contains(key) &&
+        (cached == null ||
+            (!cached.hasMore &&
+                (cached.lastRowId == null ||
+                    newestSavedUserRowId > cached.lastRowId!)));
+    if (shouldFetch) {
+      unawaited(_loadTimelineIndex(chat, sessionId, key, cached));
+    }
+    return cached?.entries ?? const [];
+  }
+
+  int? timelineJumpRowId(ProfileChat chat) =>
+      _timelineJumpBusy?.key == chat._key ? _timelineJumpBusy!.rowId : null;
+
+  bool timelineJumping(ProfileChat chat) => timelineJumpRowId(chat) != null;
+
+  /// Jump to an archived or cross-window timeline prompt via stock
+  /// `GET /api/sessions/{id}/messages/around`. Returns null on success or
+  /// retirement, or a readable error message on failure.
+  Future<String?> jumpToTimelinePrompt(
+    ProfileChat chat,
+    TimelineRailEntry entry,
+  ) async {
+    final rowId = entry.rowId;
+    if (_closed || rowId == null || rowId < 1 || !_isOwnedChat(chat)) {
+      return null;
+    }
+    // If the target prompt is already in the live tail, return to live history
+    // anchored directly at that row without issuing a redundant network read.
+    final inLiveTail = chat.reading.messages.any((row) => row['id'] == rowId);
+    if (inLiveTail) {
+      ++_timelineJumpGeneration;
+      _timelineJumpBusy = null;
+      _activeReadingWindow = null;
+      chat.reading.recordReading(
+        TranscriptBookmark(messageId: rowId, fraction: 0, alignment: 0.02),
+      );
+      _changed();
+      return null;
+    }
+
+    final resource = _owned(chat);
+    final sessionId = chat.reading.historySessionId ?? chat._key.sessionId;
+    final historyGeneration = chat.reading.historyGeneration;
+    final jumpGeneration = ++_timelineJumpGeneration;
+    final readingGeneration = ++_readingRequestGeneration;
+    _timelineJumpBusy = (key: chat._key, rowId: rowId);
+    _changed();
+
+    try {
+      final page = await resource.gateway.sessionMessagesAround(
+        sessionId,
+        rowId: rowId,
+        limit: 120,
+        toolPreviewChars: 4096,
+      );
+      final stillCurrent =
+          !_closed &&
+          jumpGeneration == _timelineJumpGeneration &&
+          identical(_current?.chat, chat) &&
+          chat.reading.historyGeneration == historyGeneration &&
+          (chat.reading.historySessionId ?? chat._key.sessionId) == sessionId;
+      if (!stillCurrent) {
+        return null;
+      }
+      _timelineJumpBusy = null;
+      if (!page.rows.any((row) => row['id'] == rowId)) {
+        _changed();
+        return "Couldn't jump to that message. It may no longer exist in saved history.";
+      }
+      final visit = _WorkspaceChatReading(
+        this,
+        resource,
+        chat,
+        readingGeneration,
+        ChatReadingOrigin.timeline,
+      );
+      _activeReadingWindow = _ChatReadingWindow(
+        visit,
+        SavedHistoryWindow(
+          sessionId: page.sessionId,
+          rows: page.rows,
+          offset: page.offset,
+        ),
+        rowId,
+      );
+      _changed();
+      return null;
+    } catch (_) {
+      if (!_closed && jumpGeneration == _timelineJumpGeneration) {
+        _timelineJumpBusy = null;
+        _changed();
+        return "Couldn't jump to that message. Check the Hermes connection, then try again.";
+      }
+      return null;
+    }
+  }
+
+  bool _isOwnedChat(ProfileChat chat) {
+    final resource = _resources[chat._key.workspace];
+    return resource != null &&
+        identical(resource._chats[chat._key.sessionId], chat) &&
+        !resource.blocksSession(chat._key.sessionId);
+  }
+
+  int? _newestSavedUserRowId(List<Map<String, dynamic>> rows) {
+    for (var i = rows.length - 1; i >= 0; i--) {
+      final row = rows[i];
+      if (row['role'] == 'user' && row['id'] is int && (row['id'] as int) > 0) {
+        return row['id'] as int;
+      }
+    }
+    return null;
+  }
+
+  Future<void> _loadTimelineIndex(
+    ProfileChat chat,
+    String sessionId,
+    Object cacheKey,
+    _CachedTimelineIndex? previous,
+  ) async {
+    _timelineInflight.add(cacheKey);
+    try {
+      if (_closed || !_isOwnedChat(chat)) return;
+      final resource = _owned(chat);
+      final afterRowId = previous?.nextCursor ?? previous?.lastRowId ?? 0;
+      final page = await resource.gateway.sessionTimeline(
+        sessionId,
+        limit: 500,
+        afterRowId: afterRowId,
+      );
+      if (_closed ||
+          !_isOwnedChat(chat) ||
+          (chat.reading.historySessionId ?? chat._key.sessionId) != sessionId) {
+        return;
+      }
+      final byId = <int, TimelineRailEntry>{
+        for (final entry in previous?.entries ?? const <TimelineRailEntry>[])
+          if (entry.rowId != null) entry.rowId!: entry,
+      };
+      for (final entry in page.entries) {
+        if (entry.rowId != null) {
+          byId[entry.rowId!] = entry;
+        }
+      }
+      final entries = List<TimelineRailEntry>.unmodifiable(byId.values);
+      _timelineIndices.remove(cacheKey);
+      _timelineIndices[cacheKey] = _CachedTimelineIndex(
+        entries: entries,
+        hasMore: page.hasMore,
+        nextCursor: page.nextCursor,
+        lastRowId: entries.isEmpty ? previous?.lastRowId : entries.last.rowId,
+      );
+      while (_timelineIndices.length > _maxTimelineCaches) {
+        _timelineIndices.remove(_timelineIndices.keys.first);
+      }
+      _changed();
+    } catch (_) {
+      // Older or unreachable servers quietly fall back to loaded prompts.
+      _timelineFailed.add(cacheKey);
+    } finally {
+      _timelineInflight.remove(cacheKey);
+    }
   }
 
   Future<ProfileHistoryPage> savedHistoryPage(
@@ -12309,6 +12502,20 @@ final class _ChatReadingWindow {
   final _WorkspaceChatReading source;
   final SavedHistoryWindow page;
   final ChatReadingFocus focus;
+}
+
+final class _CachedTimelineIndex {
+  const _CachedTimelineIndex({
+    required this.entries,
+    required this.hasMore,
+    required this.nextCursor,
+    required this.lastRowId,
+  });
+
+  final List<TimelineRailEntry> entries;
+  final bool hasMore;
+  final int? nextCursor;
+  final int? lastRowId;
 }
 
 // Stock workspace indexes contain JSON rows; observers receive detached values.

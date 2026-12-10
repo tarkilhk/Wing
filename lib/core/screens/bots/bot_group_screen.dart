@@ -6,6 +6,7 @@ import '../../models/gateway_approval.dart';
 import 'package:wing/core/models/transcript_presentation.dart';
 import '../profile_transcript.dart';
 import '../../models/transcript_timeline.dart';
+import '../../models/transcript_timeline_rail.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/bot_group_conversation.dart';
 import '../../widgets/recent_conversations/conversation_route_scope.dart';
@@ -1011,6 +1012,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
         child: ProfileTranscript(
           key: ValueKey(('discussion', _session.group.id)),
           controller: _transcript,
+          timelineScope: TimelineRailScope.discussion,
           presentation: TranscriptPresentation.capture(
             identity: _session.group.key,
             reader: reading,
