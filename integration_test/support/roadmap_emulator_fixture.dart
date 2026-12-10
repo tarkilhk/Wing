@@ -351,6 +351,20 @@ class RoadmapEmulatorFixture extends ProfileHistoryFixture {
         };
       },
       rpc: (method, params) async {
+        if (method == 'session.worktrees') {
+          return {
+            'session_id': params['session_id'],
+            'worktrees': [
+              {
+                'path': '/srv/wing',
+                'branch': 'main',
+                'repo': '/srv/wing',
+                'subagent_id': null,
+                'goal': null,
+              },
+            ],
+          };
+        }
         if (method == 'session.transcript') {
           childTranscriptRequests.add(Map.of(params));
           await childTranscriptGate?.future;
