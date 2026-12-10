@@ -10938,19 +10938,41 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final items = {
       for (final item in inbox) ProfileSessionKey(scope, item.sessionId): item,
     };
-    _recentInbox.removeWhere(
-      (key, _) => key.workspace == scope && !items.containsKey(key),
-    );
+    var changed = false;
+    final removedKeys = [
+      for (final key in _recentInbox.keys)
+        if (key.workspace == scope && !items.containsKey(key)) key,
+    ];
+    if (removedKeys.isNotEmpty) {
+      for (final key in removedKeys) {
+        _recentInbox.remove(key);
+      }
+      changed = true;
+    }
     for (final MapEntry(key: key, value: item) in items.entries) {
       if ((_inboxReadVersions[key] ?? 0) > capturedReadVersion) continue;
-      _recentInbox[key] = item;
+      final previous = _recentInbox[key];
+      if (previous == null ||
+          previous.title != item.title ||
+          previous.preview != item.preview ||
+          previous.unread != item.unread ||
+          previous.running != item.running ||
+          previous.deliveredAt != item.deliveredAt) {
+        _recentInbox[key] = item;
+        changed = true;
+      }
       final chat = _resources[scope]?._chats[key.sessionId];
-      if (chat != null && chat._inboxReading) {
+      if (chat != null &&
+          chat._inboxReading &&
+          chat._inboxRunActive != item.running) {
         chat._inboxRunActive = item.running;
+        changed = true;
       }
     }
     _observeInboxNotifications(scope, inbox);
-    _changed();
+    if (changed) {
+      _changed();
+    }
   }
 
   Future<void> _scheduleNotificationReconciliation(

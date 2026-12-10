@@ -113,7 +113,9 @@ final class ConversationActivity {
           endedAt: endedAt,
           running: live,
           goal: goal,
-          activeSubagentCount: activeSubagentCount,
+          activeSubagentCount: hasDock && (agentCount ?? 0) > 0
+              ? 0
+              : activeSubagentCount,
           worktrees: worktrees,
           indicator: _hasVisibleLiveExecution
               ? ProfileChatIndicator(

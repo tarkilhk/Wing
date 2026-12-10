@@ -462,6 +462,8 @@ final class TranscriptTimelineEntry {
   }
 
   final String role;
+  String? get toolName =>
+      role == 'tool' ? (_row['tool_name'] ?? _row['name'])?.toString() : null;
   final Object? id;
   final bool isReview;
   bool get isAgentNotice =>

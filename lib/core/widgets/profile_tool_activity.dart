@@ -109,11 +109,15 @@ class ProfileToolActivitySection extends StatelessWidget {
     final total = count + liveToolCount;
     final reviews = section.reviewCount;
     final duration = section.replyDuration;
-    final savedAgents = SavedActivity(
-      section.groups
-          .expand((group) => group.toolResults)
-          .where((call) => call.name == 'delegate_task'),
-    ).agents.length;
+    final delegateCalls = <TranscriptToolResult>[
+      for (final group in section.groups)
+        for (final entry in group.messages)
+          if (entry.toolName == 'delegate_task' && entry.tool != null)
+            entry.tool!,
+    ];
+    final savedAgents = delegateCalls.isEmpty
+        ? 0
+        : SavedActivity(delegateCalls).agents.length;
     final parts = [
       if (duration != null)
         formatToolDuration(duration.inMicroseconds / 1000000),
