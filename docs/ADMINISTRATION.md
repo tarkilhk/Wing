@@ -50,10 +50,17 @@ operation result; Wing refreshes the library and checks availability again.
 Cancelling confirmation preserves the existing check and result.
 
 In **Agent plugins**, search or filter installed plugins (**All**, **Custom**, **Enabled**, **Updates**, **Bundled**) with user-installed plugins grouped above a collapsible **Bundled with Hermes** list. Use the **Market** tab to browse and install curated plugins, tap **`+`** to inspect and install a plugin from a Git URL, or open **Wing companion plugin** to manage Wing releases across profiles. **Update installed plugins** checks and updates eligible installed
-plugins in the selected profile. The receipt separates updated, current, failed,
-review-required and skipped items. Held or pinned installs stay under Hermes'
-policy; changes needing review remain for the operator. Refresh reads the current
-inventory after an uncertain result. This action does not enable automatic updates.
+plugins in the selected profile. The compact, dismissible receipt separates
+updated, current, failed, review-required and skipped items. Tap any matching
+plugin row to inspect it (or open **Wing companion plugin** for a pinned Wing
+install), or tap the inline update icon on a review-required plugin to review
+widened capabilities or caution security-scan findings directly in Wing. Held or
+pinned installs stay under Hermes' policy; when stock Hermes restricts an update
+(such as new Python dependencies) to a concrete terminal command like
+`hermes plugins update <name>`, Wing shows an approval dialog to hand that
+approved command to Hermes in the captured profile.
+Refresh reads the current inventory after an uncertain result. This action does
+not enable automatic updates.
 
 Provider access belongs to the selected profile. Depending on the provider and credential source, Wing offers key management, sign-in, renewal, status checks and removal. Some external CLI logins must be completed on the server. Removing a saved sign-in does not revoke the provider account or necessarily clear credentials already in use.
 

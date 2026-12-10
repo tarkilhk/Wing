@@ -270,7 +270,9 @@ class _FullPluginsFixture {
             ],
           };
         }
-        final target = installed.firstWhere((p) => p['name'] == params['name']);
+        final target = installed.firstWhere(
+          (p) => p['key'] == params['name'] || p['name'] == params['name'],
+        );
         target['version'] = '1.3.0';
         target['installed_sha'] = '2222222bbbbbbb';
         target['update_available'] = false;
@@ -292,7 +294,9 @@ class _FullPluginsFixture {
         };
       }
       if (action == 'remove') {
-        installed.removeWhere((p) => p['name'] == params['name']);
+        installed.removeWhere(
+          (p) => p['key'] == params['name'] || p['name'] == params['name'],
+        );
         return {
           'ok': true,
           'name': params['name'],
@@ -507,16 +511,31 @@ void main() {
       await tester.pumpAndSettle();
 
       // Provenance, MCP servers, tools, and secret badges render.
-      expect(find.text('verified'), findsOneWidget);
-      expect(find.text('meshy-mcp'), findsOneWidget);
-      expect(find.text('meshy_generate'), findsOneWidget);
-
       final detailScrollable = find
           .descendant(
             of: find.byType(ListView),
             matching: find.byType(Scrollable),
           )
           .first;
+      expect(find.byKey(const ValueKey('plugin-detail-update-row')), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('verified'),
+        120,
+        scrollable: detailScrollable,
+      );
+      expect(find.text('verified'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('meshy-mcp'),
+        120,
+        scrollable: detailScrollable,
+      );
+      expect(find.text('meshy-mcp'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('meshy_generate'),
+        120,
+        scrollable: detailScrollable,
+      );
+      expect(find.text('meshy_generate'), findsOneWidget);
 
       await tester.scrollUntilVisible(
         find.text('Set in .env'),
@@ -932,6 +951,362 @@ void main() {
           find.byKey(const ValueKey('plugin-row-a2a-platform')),
           findsNothing,
         );
+
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        fixture.http.server.close();
+      }
+    },
+  );
+
+  test(
+    'Single-plugin update and remove send canonical key and surface clean ok:false refusals without lockout',
+    () async {
+      final fixture = _FullPluginsFixture();
+      fixture.installed.addAll([
+        {
+          'key': 'hermes-mobile-app-connector',
+          'name': 'Hermes Mobile App Connector',
+          'source': 'user',
+          'description': 'Mobile connector',
+          'status': 'enabled',
+          'version': '1.0.0',
+          'update_available': true,
+        },
+        {
+          'key': 'hindsight',
+          'name': 'Hindsight Memory',
+          'source': 'user',
+          'description': 'Hindsight memory provider',
+          'status': 'enabled',
+          'version': '0.9.0',
+          'update_available': true,
+        },
+      ]);
+      final baseRpc = fixture.http.rpcOverride!;
+      fixture.http.rpcOverride = (method, params) async {
+        if (params['action'] == 'update' && params['name'] == 'hindsight') {
+          return {
+            'ok': false,
+            'error':
+                'The update declares new Python dependencies (hindsight-client>=0.10.1,<2); run `hermes plugins update hindsight` in a terminal to review them.',
+          };
+        }
+        return baseRpc(method, params);
+      };
+
+      final session = ProfilePluginsSession(fixture.http.server.profile('work'));
+      addTearDown(session.dispose);
+      await session.refresh();
+
+      // Update sends canonical key even when display name differs.
+      final connector = session.state.pluginByKey('hermes-mobile-app-connector')!;
+      final outcome = await session.updatePlugin(connector);
+      expect(outcome?.kind, PluginSingleUpdateKind.updated);
+      final updateCall = fixture.rpcCalls.lastWhere(
+        (c) => c['action'] == 'update',
+      );
+      expect(updateCall['name'], 'hermes-mobile-app-connector');
+
+      // Clean backend ok:false refusal surfaces Hermes message and preserves verified state.
+      final hindsight = session.state.pluginByKey('hindsight')!;
+      final refused = await session.updatePlugin(hindsight);
+      expect(refused, isNull);
+      expect(session.state.error, contains('hindsight-client>=0.10.1,<2'));
+      expect(session.state.error, isNot(contains('could not be confirmed')));
+      expect(session.state.verified, isTrue);
+      expect(session.state.canToggle, isTrue);
+
+      // Remove also sends canonical key.
+      final removed = await session.removePlugin(connector);
+      expect(removed, isNotNull);
+      final removeCall = fixture.rpcCalls.lastWhere(
+        (c) => c['action'] == 'remove',
+      );
+      expect(removeCall['name'], 'hermes-mobile-app-connector');
+    },
+  );
+
+  test(
+    'PluginTerminalAction extracts concrete hermes plugins commands and rejects templates or shell metacharacters',
+    () {
+      final concrete = PluginTerminalAction.tryExtract(
+        pluginName: 'hindsight',
+        message:
+            'The update declares new Python dependencies (hindsight-client>=0.10.1,<2); run `hermes plugins update hindsight` in a terminal to review them.',
+      );
+      expect(concrete, isNotNull);
+      expect(concrete!.command, 'hermes plugins update hindsight');
+      expect(concrete.promptForProfile('default'), contains('hermes plugins update hindsight'));
+      expect(concrete.promptForProfile('default'), contains('default'));
+
+      final template = PluginTerminalAction.tryExtract(
+        pluginName: 'talk-desktop',
+        message:
+            'Plugin is pinned; run `hermes plugins install https://example.com/repo --force --ref <40-character commit SHA>` to move it.',
+      );
+      expect(template, isNull);
+
+      final injected = PluginTerminalAction.tryExtract(
+        pluginName: 'evil',
+        message: 'run `hermes plugins update evil; rm -rf /` now',
+      );
+      expect(injected, isNull);
+    },
+  );
+
+  testWidgets(
+    'Maintenance results allow direct capability review, chained consent+scan flags, terminal command approval, Wing companion jump, detail drill-in, and dismiss',
+    (tester) async {
+      for (final (dark, width, scale) in [
+        (false, 390.0, 1.0),
+        (true, 320.0, 2.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final fixture = _FullPluginsFixture();
+        fixture.installed
+          ..clear()
+          ..addAll([
+            {
+              'key': 'hermes-mobile-app-connector',
+              'name': 'Hermes Mobile App Connector',
+              'source': 'user',
+              'description': 'Connects mobile app',
+              'status': 'enabled',
+              'version': '1.0.0',
+              'update_available': true,
+              'update_target': '49283ed8',
+            },
+            {
+              'key': 'hindsight',
+              'name': 'hindsight',
+              'source': 'user',
+              'description': 'Hindsight memory provider',
+              'status': 'enabled',
+              'version': '0.9.0',
+              'update_available': true,
+            },
+            {
+              'key': 'wing',
+              'name': 'wing',
+              'source': 'user',
+              'description': 'Wing companion plugin',
+              'status': 'enabled',
+              'version': '0.4.0',
+              'pinned_sha': '02c889d23afc',
+            },
+          ]);
+        fixture
+          ..updateNeedsConsent = true
+          ..scanBlockedVerdict = 'caution';
+
+        final baseRpc = fixture.http.rpcOverride!;
+        fixture.http.rpcOverride = (method, params) async {
+          if (params['action'] == 'update_all') {
+            fixture.rpcCalls.add({...params});
+            return {
+              'results': [
+                {
+                  'name': 'hermes-mobile-app-connector',
+                  'status': 'needs_review',
+                  'detail':
+                      "Updating 'hermes-mobile-app-connector' to 49283ed8 adds hooks: on_tool_start. Confirm to continue.",
+                },
+                {
+                  'name': 'hindsight',
+                  'status': 'failed',
+                  'detail':
+                      'The update declares new Python dependencies (hindsight-client>=0.10.1,<2); run `hermes plugins update hindsight` in a terminal to review them.',
+                },
+              ],
+              'skipped': [
+                {'name': 'wing', 'reason': 'pinned @ 02c889d23afc'},
+              ],
+              'current': 4,
+            };
+          }
+          if (params['action'] == 'update' && params['name'] == 'hindsight') {
+            fixture.rpcCalls.add({...params});
+            return {
+              'ok': false,
+              'error':
+                  'The update declares new Python dependencies (hindsight-client>=0.10.1,<2); run `hermes plugins update hindsight` in a terminal to review them.',
+            };
+          }
+          return baseRpc(method, params);
+        };
+
+        var wingCompanionOpened = false;
+        final approvedTerminalActions = <PluginTerminalAction>[];
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+            home: AdminPluginsPage(
+              createSession: () =>
+                  ProfilePluginsSession(fixture.http.server.profile('work')),
+              onOpenWingCompanion: () => wingCompanionOpened = true,
+              onRunTerminalAction: approvedTerminalActions.add,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Trigger Update installed plugins -> shows compact actionable results.
+        await tester.tap(find.byTooltip('Update installed plugins'));
+        await tester.pumpAndSettle();
+        expect(find.text('0 updated · 4 already current'), findsOneWidget);
+
+        // Tap review icon directly on hermes-mobile-app-connector -> chains consent + caution scan!
+        final listScrollable = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('maintenance-review-hermes-mobile-app-connector')),
+          150,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('maintenance-review-hermes-mobile-app-connector')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('maintenance-review-hermes-mobile-app-connector')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Review new capabilities'), findsOneWidget);
+        await tester.tap(find.byTooltip('Accept capabilities and update'));
+        await tester.pumpAndSettle();
+        expect(find.text('Security scan caution'), findsOneWidget);
+        await tester.tap(find.byTooltip('Apply update anyway'));
+        await tester.pumpAndSettle();
+
+        // Final update call preserved BOTH accept_capabilities and force AND used canonical key.
+        final finalUpdate = fixture.rpcCalls.lastWhere(
+          (c) => c['action'] == 'update',
+        );
+        expect(finalUpdate['name'], 'hermes-mobile-app-connector');
+        expect(finalUpdate['accept_capabilities'], isTrue);
+        expect(finalUpdate['force'], isTrue);
+        // Maintenance receipt updated from 0 updated to 1 updated!
+        expect(find.text('1 updated · 4 already current'), findsOneWidget);
+
+        // Tap skipped 'wing' row -> opens Wing companion directly.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('maintenance-skipped-wing')),
+          150,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('maintenance-skipped-wing')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('maintenance-skipped-wing')));
+        await tester.pumpAndSettle();
+        expect(wingCompanionOpened, isTrue);
+
+        // Wait for snackbar to clear so it does not cover the bottom rows on narrow 2.0x viewports.
+        await tester.pump(const Duration(seconds: 5));
+        await tester.pumpAndSettle();
+
+        // Tap failed 'hindsight' terminal icon -> cancel does not dispatch; approve dispatches command.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('maintenance-terminal-hindsight')),
+          150,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('maintenance-terminal-hindsight')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('maintenance-terminal-hindsight')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Approve Hermes plugin command?'), findsOneWidget);
+        expect(find.text('hermes plugins update hindsight'), findsOneWidget);
+        await tester.tap(find.byTooltip('Cancel'));
+        await tester.pumpAndSettle();
+        expect(approvedTerminalActions, isEmpty);
+
+        await tester.tap(
+          find.byKey(const ValueKey('maintenance-terminal-hindsight')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Approve and run with Hermes'));
+        await tester.pumpAndSettle();
+        expect(approvedTerminalActions, hasLength(1));
+        expect(
+          approvedTerminalActions.single.command,
+          'hermes plugins update hindsight',
+        );
+
+        // Tap failed 'hindsight' row -> opens detail page with inline failure + terminal approval row.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('maintenance-result-hindsight')),
+          -150,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('maintenance-result-hindsight')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('maintenance-result-hindsight')));
+        await tester.pumpAndSettle();
+        expect(find.byKey(const ValueKey('plugin-detail-update-row')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('plugin-detail-terminal-action')),
+          findsOneWidget,
+        );
+        await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('hindsight-client>=0.10.1,<2'), findsWidgets);
+        final detailScrollable = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugin-detail-terminal-action')),
+          150,
+          scrollable: detailScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('plugin-detail-terminal-action')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('plugin-detail-terminal-action')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Approve Hermes plugin command?'), findsOneWidget);
+        await tester.tap(find.byTooltip('Approve and run with Hermes'));
+        await tester.pumpAndSettle();
+        expect(approvedTerminalActions, hasLength(2));
+        await tester.pageBack();
+        await tester.pumpAndSettle();
+
+        // Dismiss maintenance results with icon-only close button.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugins-maintenance-dismiss')),
+          150,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('plugins-maintenance-dismiss')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugins-maintenance-dismiss')));
+        await tester.pumpAndSettle();
+        expect(find.text('1 updated · 4 already current'), findsNothing);
 
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());

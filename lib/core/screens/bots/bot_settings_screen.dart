@@ -1,6 +1,7 @@
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:flutter/material.dart';
 import '../../models/bots.dart';
+import '../../models/hermes_profile.dart';
 import '../../models/profiles_management.dart';
 import '../../services/administration_repository.dart';
 import '../../services/bot_profile_edit_session.dart';
@@ -42,10 +43,12 @@ class BotSettingsScreen extends StatefulWidget {
     required this.profile,
     required this.bot,
     required this.session,
+    this.onRunPluginCommand,
   });
   final ProfileAdministration profile;
   final BotRecord bot;
   final BotsSession session;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   @override
   State<BotSettingsScreen> createState() => _BotSettingsScreenState();
 }
@@ -152,6 +155,12 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
         createSession: () => WingPluginSession(profile.server),
       ),
     ),
+    onRunTerminalAction: widget.onRunPluginCommand == null
+        ? null
+        : (action) => widget.onRunPluginCommand!(
+            profile.scope,
+            action.promptForProfile(profile.name),
+          ),
   );
   @override
   Widget build(BuildContext context) => _scoped(

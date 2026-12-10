@@ -62,6 +62,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     bool? retryable,
     ProfilePluginAcknowledgement? acknowledgement,
     PluginMaintenanceResult? maintenance,
+    bool clearMaintenance = false,
     PluginAutoUpdateState? autoUpdate,
     Iterable<PluginCatalogEntry>? catalog,
     bool? catalogLoaded,
@@ -77,7 +78,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     error: clearError ? null : (error ?? _state.error),
     retryable: retryable ?? _state.retryable,
     acknowledgement: acknowledgement ?? _state.acknowledgement,
-    maintenance: maintenance ?? _state.maintenance,
+    maintenance: clearMaintenance ? null : (maintenance ?? _state.maintenance),
     autoUpdate: autoUpdate ?? _state.autoUpdate,
     catalog: catalog ?? _state.catalog,
     catalogLoaded: catalogLoaded ?? _state.catalogLoaded,
@@ -96,6 +97,12 @@ class ProfilePluginsSession extends ChangeNotifier {
       return mcpErrorMessage(
         error.message,
         summary: 'Hermes refused the plugin request.',
+      );
+    }
+    if (error is AdministrationFailure && error.serverError != null) {
+      return mcpErrorMessage(
+        error.serverError,
+        summary: error.message,
       );
     }
     return administrationError(error);
@@ -454,6 +461,12 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
   }
 
+  /// Dismisses the last batch maintenance receipt without discarding inventory.
+  void clearMaintenance() {
+    if (_disposed || _state.busy || _state.maintenance == null) return;
+    _publish(_copyState(clearMaintenance: true));
+  }
+
   /// Updates a single user-installed plugin. Returns a structured outcome so
   /// the caller can present capability-delta consent or caution scan review.
   Future<PluginSingleUpdateOutcome?> updatePlugin(
@@ -465,6 +478,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     final generation = ++_generation;
     var rows = _state.rows;
     var dispatched = false;
+    var refusedCleanly = false;
     PluginSingleUpdateOutcome? outcome;
     _profile.server.retain();
     try {
@@ -480,7 +494,7 @@ class ProfilePluginsSession extends ChangeNotifier {
       final response = await _callPluginsRpc(
         {
           'action': 'update',
-          'name': plugin.name,
+          'name': plugin.key,
           if (acceptCapabilities) 'accept_capabilities': true,
           if (force) 'force': true,
         },
@@ -489,6 +503,17 @@ class ProfilePluginsSession extends ChangeNotifier {
         onDispatched: () => dispatched = true,
       );
       if (!_active(generation)) return null;
+      if (response['ok'] == false &&
+          response['consent_required'] != true &&
+          response['scan_blocked'] != true) {
+        refusedCleanly = true;
+        throw AdministrationFailure(
+          'Hermes refused to update ${plugin.name}.',
+          serverError: response['error'] is String
+              ? response['error'] as String
+              : null,
+        );
+      }
       outcome = PluginSingleUpdateOutcome.decode(response, plugin.name);
       if (outcome.kind == PluginSingleUpdateKind.consentRequired ||
           outcome.kind == PluginSingleUpdateKind.scanBlocked) {
@@ -505,6 +530,11 @@ class ProfilePluginsSession extends ChangeNotifier {
         return outcome;
       }
       final nextActivations = _withActivation(plugin.key, outcome.activation);
+      final nextMaintenance = _state.maintenance?.withResolvedPlugin(
+        key: plugin.key,
+        name: plugin.name,
+        updated: outcome.kind == PluginSingleUpdateKind.updated,
+      );
       rows = await _read();
       if (!_active(generation)) return outcome;
       _publish(
@@ -515,6 +545,7 @@ class ProfilePluginsSession extends ChangeNotifier {
           hasObservation: true,
           clearError: true,
           retryable: false,
+          maintenance: nextMaintenance,
           activations: nextActivations,
         ),
       );
@@ -534,7 +565,7 @@ class ProfilePluginsSession extends ChangeNotifier {
         _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
-          verified: false,
+          verified: refusedCleanly,
           error: message,
           retryable: false,
           activations: _withActivation(plugin.key, outcome?.activation),
@@ -552,6 +583,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     final generation = ++_generation;
     var rows = _state.rows;
     var dispatched = false;
+    var refusedCleanly = false;
     PluginRemoveOutcome? outcome;
     _profile.server.retain();
     try {
@@ -565,12 +597,21 @@ class ProfilePluginsSession extends ChangeNotifier {
       );
       if (!_active(generation)) return null;
       final response = await _callPluginsRpc(
-        {'action': 'remove', 'name': plugin.name},
+        {'action': 'remove', 'name': plugin.key},
         mutation: true,
         isActive: () => _active(generation),
         onDispatched: () => dispatched = true,
       );
       if (!_active(generation)) return null;
+      if (response['ok'] == false) {
+        refusedCleanly = true;
+        throw AdministrationFailure(
+          'Hermes refused to remove ${plugin.name}.',
+          serverError: response['error'] is String
+              ? response['error'] as String
+              : null,
+        );
+      }
       outcome = PluginRemoveOutcome.decode(response, plugin.name);
       rows = await _read();
       if (!_active(generation)) return outcome;
@@ -602,7 +643,7 @@ class ProfilePluginsSession extends ChangeNotifier {
         _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
-          verified: false,
+          verified: refusedCleanly,
           error: message,
           retryable: false,
         ),
@@ -722,6 +763,14 @@ class ProfilePluginsSession extends ChangeNotifier {
         onDispatched: () => dispatched = true,
       );
       if (!_active(generation)) return null;
+      if (response['ok'] == false) {
+        throw AdministrationFailure(
+          'Hermes refused to install the plugin.',
+          serverError: response['error'] is String
+              ? response['error'] as String
+              : null,
+        );
+      }
       outcome = PluginInstallOutcome.decode(response);
       rows = await _read();
       if (!_active(generation)) return outcome;

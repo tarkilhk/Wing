@@ -11,6 +11,235 @@ import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_widgets.dart';
 
+/// Runs the interactive single-plugin update workflow, prompting at most once
+/// for widened capability consent and at most once for a caution security scan
+/// while preserving previously accepted flags across chained prompts.
+Future<PluginSingleUpdateOutcome?> runInteractivePluginUpdate({
+  required BuildContext context,
+  required ProfilePluginsSession session,
+  required ProfilePlugin plugin,
+}) async {
+  var acceptCapabilities = false;
+  var force = false;
+  var current = plugin;
+
+  while (true) {
+    final outcome = await session.updatePlugin(
+      current,
+      acceptCapabilities: acceptCapabilities,
+      force: force,
+    );
+    if (!context.mounted || outcome == null) return outcome;
+
+    switch (outcome.kind) {
+      case PluginSingleUpdateKind.updated:
+        ScaffoldMessenger.of(context).clearSnackBars();
+        adminMessage(context, 'Updated ${outcome.name}.');
+        return outcome;
+      case PluginSingleUpdateKind.unchanged:
+        ScaffoldMessenger.of(context).clearSnackBars();
+        adminMessage(context, '${outcome.name} is already up to date.');
+        return outcome;
+      case PluginSingleUpdateKind.consentRequired:
+        if (acceptCapabilities) return outcome;
+        final approved = await _showPluginCapabilityConsentDialog(
+          context,
+          outcome,
+        );
+        if (!context.mounted || !approved) return outcome;
+        acceptCapabilities = true;
+        current = session.state.pluginByKey(current.key) ?? current;
+      case PluginSingleUpdateKind.scanBlocked:
+        if (force) return outcome;
+        final forceApproved = await _showPluginScanBlockedDialog(
+          context,
+          outcome,
+        );
+        if (!context.mounted || !forceApproved) return outcome;
+        force = true;
+        current = session.state.pluginByKey(current.key) ?? current;
+    }
+  }
+}
+
+Future<bool> _showPluginCapabilityConsentDialog(
+  BuildContext context,
+  PluginSingleUpdateOutcome outcome,
+) async {
+  final lines = outcome.deltaLines.isNotEmpty
+      ? outcome.deltaLines
+      : [
+          for (final entry in outcome.delta.entries)
+            '${entry.key}: ${entry.value.join(', ')}',
+        ];
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => StudioDialog(
+          title: const Text('Review new capabilities'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Updating ${outcome.name} widens its declared capabilities. Nothing has changed yet.',
+              ),
+              if (outcome.sha != null) ...[
+                const SizedBox(height: WingSpacing.sm),
+                Text(
+                  'Target commit: ${outcome.sha}',
+                  style: WingTokens.of(context).typography.mono,
+                ),
+              ],
+              if (lines.isNotEmpty) ...[
+                const SizedBox(height: WingSpacing.md),
+                for (final line in lines)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+                    child: Text('• $line'),
+                  ),
+              ],
+            ],
+          ),
+          actions: [
+            StudioFormActions(
+              onCancel: () => Navigator.pop(context, false),
+              onConfirm: () => Navigator.pop(context, true),
+              cancelLabel: 'Cancel update',
+              confirmLabel: 'Accept capabilities and update',
+              confirmIcon: Icons.check,
+            ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
+Future<bool> _showPluginScanBlockedDialog(
+  BuildContext context,
+  PluginSingleUpdateOutcome outcome,
+) async {
+  final verdict = outcome.scanVerdict ?? 'blocked';
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => StudioDialog(
+          title: Text(
+            outcome.canForceScan
+                ? 'Security scan caution'
+                : 'Security scan blocked update',
+          ),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                outcome.canForceScan
+                    ? 'The security scan returned "$verdict" for ${outcome.name}. Nothing was changed. Review the findings before deciding whether to apply this update.'
+                    : 'The security scan returned "$verdict" for ${outcome.name} and blocked this update. It cannot be forced.',
+              ),
+              if (outcome.scanFindings.isNotEmpty) ...[
+                const SizedBox(height: WingSpacing.md),
+                for (final finding in outcome.scanFindings)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${finding.severity.toUpperCase()} · ${finding.category} (${finding.file}:${finding.line})',
+                          style: Theme.of(context).textTheme.labelMedium,
+                        ),
+                        if (finding.description.isNotEmpty)
+                          Text(finding.description),
+                      ],
+                    ),
+                  ),
+              ],
+            ],
+          ),
+          actions: [
+            if (outcome.canForceScan)
+              StudioFormActions(
+                onCancel: () => Navigator.pop(context, false),
+                onConfirm: () => Navigator.pop(context, true),
+                cancelLabel: 'Keep current version',
+                confirmLabel: 'Apply update anyway',
+                confirmIcon: Icons.warning_amber_outlined,
+                destructive: true,
+              )
+            else
+              StudioButtonPress(
+                child: IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
+/// Prompts the user to review and explicitly approve handing off a concrete
+/// terminal-only `hermes plugins ...` command to Hermes chat.
+Future<bool> confirmAndRunPluginTerminalAction({
+  required BuildContext context,
+  required PluginTerminalAction action,
+  required String profileName,
+  required ValueChanged<PluginTerminalAction> onApprove,
+}) async {
+  final approved =
+      await showDialog<bool>(
+        context: context,
+        builder: (context) => StudioDialog(
+          title: const Text('Approve Hermes plugin command?'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Stock Hermes requires terminal review for ${action.pluginName}. '
+                'If you approve, Wing will ask Hermes in "$profileName" to run this command:',
+              ),
+              const SizedBox(height: WingSpacing.sm),
+              Container(
+                padding: const EdgeInsets.all(WingSpacing.sm),
+                decoration: BoxDecoration(
+                  color: Theme.of(context).colorScheme.surfaceContainerHighest,
+                  borderRadius: WingRadius.control,
+                ),
+                child: viewportSelection(
+                  SelectableText(
+                    action.command,
+                    style: WingTokens.of(context).typography.mono,
+                  ),
+                ),
+              ),
+              const SizedBox(height: WingSpacing.sm),
+              Text(
+                action.reason,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+            ],
+          ),
+          actions: [
+            StudioFormActions(
+              onCancel: () => Navigator.pop(context, false),
+              onConfirm: () => Navigator.pop(context, true),
+              cancelLabel: 'Cancel',
+              confirmLabel: 'Approve and run with Hermes',
+              confirmIcon: Icons.check,
+            ),
+          ],
+        ),
+      ) ??
+      false;
+  if (approved) {
+    onApprove(action);
+  }
+  return approved;
+}
+
 /// Detail, schema-backed settings, activation receipt, and individual
 /// update/remove workflows for one installed agent plugin.
 class AdminPluginDetailPage extends StatefulWidget {
@@ -19,11 +248,13 @@ class AdminPluginDetailPage extends StatefulWidget {
     required this.session,
     required this.pluginKey,
     this.onOpenWingCompanion,
+    this.onRunTerminalAction,
   });
 
   final ProfilePluginsSession session;
   final String pluginKey;
   final VoidCallback? onOpenWingCompanion;
+  final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
   State<AdminPluginDetailPage> createState() => _AdminPluginDetailPageState();
@@ -231,155 +462,12 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
   }
 
-  Future<void> _updatePlugin(
-    ProfilePlugin plugin, {
-    bool acceptCapabilities = false,
-    bool force = false,
-  }) async {
-    final outcome = await widget.session.updatePlugin(
-      plugin,
-      acceptCapabilities: acceptCapabilities,
-      force: force,
-    );
-    if (!mounted || outcome == null) return;
-
-    switch (outcome.kind) {
-      case PluginSingleUpdateKind.updated:
-        ScaffoldMessenger.of(context).clearSnackBars();
-        adminMessage(context, 'Updated ${outcome.name}.');
-      case PluginSingleUpdateKind.unchanged:
-        ScaffoldMessenger.of(context).clearSnackBars();
-        adminMessage(context, '${outcome.name} is already up to date.');
-      case PluginSingleUpdateKind.consentRequired:
-        final approved = await _showCapabilityConsentDialog(outcome);
-        if (mounted && approved) {
-          final fresh = _plugin ?? plugin;
-          await _updatePlugin(fresh, acceptCapabilities: true);
-        }
-      case PluginSingleUpdateKind.scanBlocked:
-        final forceApproved = await _showScanBlockedDialog(outcome);
-        if (mounted && forceApproved) {
-          final fresh = _plugin ?? plugin;
-          await _updatePlugin(fresh, force: true);
-        }
-    }
-  }
-
-  Future<bool> _showCapabilityConsentDialog(
-    PluginSingleUpdateOutcome outcome,
-  ) async {
-    final lines = outcome.deltaLines.isNotEmpty
-        ? outcome.deltaLines
-        : [
-            for (final entry in outcome.delta.entries)
-              '${entry.key}: ${entry.value.join(', ')}',
-          ];
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => StudioDialog(
-            title: const Text('Review new capabilities'),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  'Updating ${outcome.name} widens its declared capabilities. Nothing has changed yet.',
-                ),
-                if (outcome.sha != null) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  Text(
-                    'Target commit: ${outcome.sha}',
-                    style: WingTokens.of(context).typography.mono,
-                  ),
-                ],
-                if (lines.isNotEmpty) ...[
-                  const SizedBox(height: WingSpacing.md),
-                  for (final line in lines)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: WingSpacing.xs),
-                      child: Text('• $line'),
-                    ),
-                ],
-              ],
-            ),
-            actions: [
-              StudioFormActions(
-                onCancel: () => Navigator.pop(context, false),
-                onConfirm: () => Navigator.pop(context, true),
-                cancelLabel: 'Cancel update',
-                confirmLabel: 'Accept capabilities and update',
-                confirmIcon: Icons.check,
-              ),
-            ],
-          ),
-        ) ??
-        false;
-  }
-
-  Future<bool> _showScanBlockedDialog(
-    PluginSingleUpdateOutcome outcome,
-  ) async {
-    final verdict = outcome.scanVerdict ?? 'blocked';
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => StudioDialog(
-            title: Text(
-              outcome.canForceScan
-                  ? 'Security scan caution'
-                  : 'Security scan blocked update',
-            ),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                Text(
-                  outcome.canForceScan
-                      ? 'The security scan returned "$verdict" for ${outcome.name}. Nothing was changed. Review the findings before deciding whether to apply this update.'
-                      : 'The security scan returned "$verdict" for ${outcome.name} and blocked this update. It cannot be forced.',
-                ),
-                if (outcome.scanFindings.isNotEmpty) ...[
-                  const SizedBox(height: WingSpacing.md),
-                  for (final finding in outcome.scanFindings)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: WingSpacing.sm),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            '${finding.severity.toUpperCase()} · ${finding.category} (${finding.file}:${finding.line})',
-                            style: Theme.of(context).textTheme.labelMedium,
-                          ),
-                          if (finding.description.isNotEmpty)
-                            Text(finding.description),
-                        ],
-                      ),
-                    ),
-                ],
-              ],
-            ),
-            actions: [
-              if (outcome.canForceScan)
-                StudioFormActions(
-                  onCancel: () => Navigator.pop(context, false),
-                  onConfirm: () => Navigator.pop(context, true),
-                  cancelLabel: 'Keep current version',
-                  confirmLabel: 'Apply update anyway',
-                  confirmIcon: Icons.warning_amber_outlined,
-                  destructive: true,
-                )
-              else
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context, false),
-                    icon: const Icon(Icons.close),
-                  ),
-                ),
-            ],
-          ),
-        ) ??
-        false;
-  }
+  Future<void> _updatePlugin(ProfilePlugin plugin) =>
+      runInteractivePluginUpdate(
+        context: context,
+        session: widget.session,
+        plugin: plugin,
+      );
 
   Future<void> _removePlugin(ProfilePlugin plugin) async {
     final confirmed = await adminConfirm(
@@ -479,6 +567,83 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             onTap: widget.onOpenWingCompanion,
                           ),
                         ],
+                      ),
+                      const SizedBox(height: WingSpacing.md),
+                    ],
+                    if (plugin.isUserInstall &&
+                        !plugin.isWingCompanion &&
+                        (plugin.updateAvailable == true ||
+                            state.maintenanceResultFor(plugin)?.status ==
+                                PluginUpdateStatus.needsReview ||
+                            state.maintenanceResultFor(plugin)?.status ==
+                                PluginUpdateStatus.failed)) ...[
+                      Builder(
+                        builder: (context) {
+                          final maintenance = state.maintenanceResultFor(
+                            plugin,
+                          );
+                          final terminalAction =
+                              widget.onRunTerminalAction == null
+                              ? null
+                              : PluginTerminalAction.tryExtract(
+                                  pluginName: plugin.name,
+                                  message:
+                                      state.error ?? maintenance?.detail,
+                                );
+                          final target =
+                              plugin.catalogVersion ??
+                              plugin.updateTarget ??
+                              plugin.catalogSha;
+                          final isReview =
+                              maintenance?.status ==
+                              PluginUpdateStatus.needsReview;
+                          final isFailed =
+                              maintenance?.status == PluginUpdateStatus.failed;
+                          final title = isReview
+                              ? 'Update needs review'
+                              : isFailed
+                              ? 'Last update failed'
+                              : target == null || target.isEmpty
+                              ? 'Update available'
+                              : 'Update available ($target)';
+                          final subtitle =
+                              maintenance != null &&
+                                  maintenance.detail.isNotEmpty
+                              ? maintenance.detail
+                              : 'Tap to review and apply this plugin update';
+                          return AdminGroup(
+                            children: [
+                              AdminRow(
+                                key: const ValueKey('plugin-detail-update-row'),
+                                title: title,
+                                subtitle: subtitle,
+                                icon: Icons.system_update_alt,
+                                onTap: state.canToggle
+                                    ? () => _updatePlugin(plugin)
+                                    : null,
+                              ),
+                              if (terminalAction != null)
+                                AdminRow(
+                                  key: const ValueKey(
+                                    'plugin-detail-terminal-action',
+                                  ),
+                                  title: 'Approve & run in Hermes',
+                                  subtitle: terminalAction.command,
+                                  icon: Icons.terminal,
+                                  onTap: state.busy
+                                      ? null
+                                      : () => confirmAndRunPluginTerminalAction(
+                                          context: context,
+                                          action: terminalAction,
+                                          profileName:
+                                              widget.session.profileName,
+                                          onApprove:
+                                              widget.onRunTerminalAction!,
+                                        ),
+                                ),
+                            ],
+                          );
+                        },
                       ),
                       const SizedBox(height: WingSpacing.md),
                     ],

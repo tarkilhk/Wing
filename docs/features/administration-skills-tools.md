@@ -62,8 +62,17 @@ empty installed list offers direct **Browse plugin Market** and **Install from
 Git URL** actions.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
-items remain individually visible beside successful updates. Review-required
-updates must be reviewed on the server. Progress remains visible through inventory
+items remain individually visible beside successful updates in a compact,
+dismissible receipt. Tap any matching row to open its plugin detail page (or
+**Wing companion plugin** for a pinned Wing install), or use the row's icon-only
+update action on review-required items to review widened capabilities or caution
+security-scan findings and apply the update directly in Wing. Explicit Hermes
+refusals (such as updates declaring new Python dependencies that stock Hermes
+restricts to terminal `hermes plugins update <name>`) display Hermes's error
+message while keeping inventory usable; when Hermes names a concrete
+`hermes plugins ...` command, Wing also offers an explicit approval dialog that
+opens a Hermes chat in the captured profile to run that approved command. Progress
+remains visible through inventory
 readback. A known result survives unavailable readback; refresh confirms current
 inventory before another update. Opening the page does not enable automatic updates.
 
@@ -82,7 +91,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/profile_skill_updates_test.dart test/hub_updates_deadline_test.dart
   flutter test --no-pub test/profile_skills_session_test.dart test/administration_tool_setup_test.dart test/skill_reader_session_test.dart
   flutter test --no-pub test/profile_capabilities_screen_test.dart test/studio_selection_test.dart
-  flutter test --no-pub test/profile_plugins_session_test.dart test/plugins_view_dependency_guard_test.dart
+  flutter test --no-pub test/profile_plugins_session_test.dart test/admin_plugins_detail_and_market_test.dart test/plugins_view_dependency_guard_test.dart
   ```
 
 - **Android `slash`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.

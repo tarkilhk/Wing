@@ -914,6 +914,51 @@ final class PluginUpdateSkip {
   final String name, reason;
 }
 
+/// One concrete `hermes plugins ...` CLI command Hermes asked the user to
+/// review and run in a terminal (for example, updates declaring new Python
+/// dependencies that stock Hermes restricts to interactive terminal review).
+final class PluginTerminalAction {
+  const PluginTerminalAction({
+    required this.pluginName,
+    required this.command,
+    required this.reason,
+  });
+
+  final String pluginName;
+  final String command;
+  final String reason;
+
+  static final RegExp _commandPattern = RegExp(
+    r'`(hermes plugins [^`\r\n]+)`',
+  );
+  static final RegExp _unsafeOrTemplatePattern = RegExp(r'[<>;|&$\r\n`]');
+
+  String promptForProfile(String profileName) =>
+      'I reviewed and approved this plugin update for profile "$profileName".\n\n'
+      'Plugin: $pluginName\n'
+      'Details from Hermes: $reason\n\n'
+      'Please run `$command` in a terminal on the host (confirming the approved '
+      'dependency or capability prompt if asked) and report the result.';
+
+  static PluginTerminalAction? tryExtract({
+    required String pluginName,
+    required String? message,
+  }) {
+    if (message == null || message.trim().isEmpty) return null;
+    final match = _commandPattern.firstMatch(message);
+    if (match == null) return null;
+    final command = match.group(1)!.trim();
+    if (command.isEmpty || _unsafeOrTemplatePattern.hasMatch(command)) {
+      return null;
+    }
+    return PluginTerminalAction(
+      pluginName: pluginName,
+      command: command,
+      reason: message.trim(),
+    );
+  }
+}
+
 /// A completed batch can contain failures and skipped installs. It makes no
 /// promise that every plugin changed or that all new code is active now.
 final class PluginMaintenanceResult {
@@ -928,6 +973,35 @@ final class PluginMaintenanceResult {
       results.where((row) => row.status == PluginUpdateStatus.current).length;
   int get updated =>
       results.where((row) => row.status == PluginUpdateStatus.updated).length;
+
+  /// Replaces a stale maintenance entry after a single-plugin update succeeds.
+  PluginMaintenanceResult withResolvedPlugin({
+    required String key,
+    required String name,
+    required bool updated,
+  }) {
+    bool matches(String entryName) => entryName == key || entryName == name;
+    final hasMatch =
+        results.any((row) => matches(row.name)) ||
+        skipped.any((row) => matches(row.name));
+    if (!hasMatch) return this;
+    final nextStatus = updated
+        ? PluginUpdateStatus.updated
+        : PluginUpdateStatus.current;
+    final nextResults = [
+      for (final row in results)
+        matches(row.name) ? PluginUpdateResult(row.name, nextStatus, '') : row,
+    ];
+    final nextSkipped = [
+      for (final row in skipped)
+        if (!matches(row.name)) row,
+    ];
+    return PluginMaintenanceResult._(
+      List.unmodifiable(nextResults),
+      List.unmodifiable(nextSkipped),
+      current,
+    );
+  }
 
   factory PluginMaintenanceResult.decode(Map<String, dynamic> response) {
     final raw = response['results'], skipped = response['skipped'];
@@ -1026,6 +1100,14 @@ final class ProfilePluginsState {
 
   ProfilePlugin? pluginByKey(String key) =>
       rows.where((row) => row.key == key).firstOrNull;
+
+  ProfilePlugin? pluginByKeyOrName(String id) =>
+      pluginByKey(id) ?? rows.where((row) => row.name == id).firstOrNull;
+
+  PluginUpdateResult? maintenanceResultFor(ProfilePlugin plugin) => maintenance
+      ?.results
+      .where((row) => row.name == plugin.key || row.name == plugin.name)
+      .firstOrNull;
 
   PluginActivationReceipt? activationFor(String key) => activations[key];
 }

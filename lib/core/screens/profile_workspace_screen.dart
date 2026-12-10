@@ -344,7 +344,56 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       label: 'Opening cards permission chat',
       owner: owner,
       resumeStoredChat: false,
-      origin: AppDestination.settings,
+      origin: _destination,
+    );
+  }
+
+  Future<void> _openApprovedPluginCommandChat(
+    WorkspaceScope owner,
+    String prompt,
+  ) {
+    final workspace = controller;
+    ProfileChat? prepared;
+    var submitted = false;
+    return _openConversationDestination(
+      (current) async {
+        if (owner.connectionId != workspace.connection.id ||
+            owner.connectionIdentity != workspace.connectionIdentity) {
+          throw StateError(
+            'The connection changed. Reopen Agent plugins.',
+          );
+        }
+        if (prepared == null) {
+          prepared = await workspace.createBrowserChat(
+            profileName: owner.profileName,
+            initialDraft: prompt,
+            canDispatch: current,
+          );
+        } else if (prepared!.reading.historyError != null) {
+          await workspace.refreshHistory(prepared!);
+        }
+        if (!current()) throw StateError('Chat opening was cancelled.');
+        if (prepared!.reading.historyError case final error?) {
+          throw StateError(error);
+        }
+        if (workspace.switching ||
+            workspace.current?.scope != owner ||
+            workspace.current?.chat?.key != prepared!.key) {
+          throw StateError(
+            'Chat saved in ${owner.profileName}. Open it from Chats.',
+          );
+        }
+        if (!submitted) {
+          submitted = true;
+          await workspace.send(prepared!);
+        }
+        return prepared!.key;
+      },
+      title: 'Plugin update',
+      label: 'Opening plugin update chat',
+      owner: owner,
+      resumeStoredChat: false,
+      origin: _destination,
     );
   }
 
@@ -1706,6 +1755,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           profile: server.profile(bot.profile.name),
           bot: bot,
           session: bots,
+          onRunPluginCommand: (owner, prompt) {
+            if (target.mounted) {
+              Navigator.of(target).popUntil((route) => route.isFirst);
+            }
+            unawaited(_openApprovedPluginCommandChat(owner, prompt));
+          },
         ),
       ),
     );
@@ -5010,6 +5065,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       _openLibrary(profileName: profileName),
                   openCardsChat: (scope) =>
                       unawaited(_openCardsPermissionChat(scope)),
+                  onRunPluginCommand: (owner, prompt) =>
+                      unawaited(_openApprovedPluginCommandChat(owner, prompt)),
                   onOpenSession: (key) async {
                     await controller.openSession(
                       key,

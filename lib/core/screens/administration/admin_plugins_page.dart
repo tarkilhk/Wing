@@ -38,10 +38,12 @@ class AdminPluginsPage extends StatefulWidget {
     super.key,
     required this.createSession,
     this.onOpenWingCompanion,
+    this.onRunTerminalAction,
   });
 
   final ProfilePluginsSession Function() createSession;
   final VoidCallback? onOpenWingCompanion;
+  final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
   State<AdminPluginsPage> createState() => _AdminPluginsPageState();
@@ -102,6 +104,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         session: _session,
         pluginKey: row.key,
         onOpenWingCompanion: widget.onOpenWingCompanion,
+        onRunTerminalAction: widget.onRunTerminalAction,
       ),
     );
   }
@@ -572,7 +575,26 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         const SizedBox(height: WingSpacing.sm),
         if (state.error != null) AdminNotice.error(state.error!),
         if (state.maintenance case final result?)
-          _MaintenanceResults(result: result),
+          _MaintenanceResults(
+            result: result,
+            state: state,
+            onDismiss: state.busy ? null : _session.clearMaintenance,
+            onOpenPlugin: _openDetail,
+            onOpenWingCompanion: widget.onOpenWingCompanion,
+            onReviewUpdate: (plugin) => runInteractivePluginUpdate(
+              context: context,
+              session: _session,
+              plugin: plugin,
+            ),
+            onRunTerminalAction: widget.onRunTerminalAction == null
+                ? null
+                : (action) => confirmAndRunPluginTerminalAction(
+                    context: context,
+                    action: action,
+                    profileName: _session.profileName,
+                    onApprove: widget.onRunTerminalAction!,
+                  ),
+          ),
         if (rows.isNotEmpty) ...[
           viewportSelection(
             TextField(
@@ -1009,46 +1031,215 @@ class _CatalogChip extends StatelessWidget {
 }
 
 class _MaintenanceResults extends StatelessWidget {
-  const _MaintenanceResults({required this.result});
+  const _MaintenanceResults({
+    required this.result,
+    required this.state,
+    required this.onDismiss,
+    required this.onOpenPlugin,
+    required this.onReviewUpdate,
+    this.onOpenWingCompanion,
+    this.onRunTerminalAction,
+  });
+
   final PluginMaintenanceResult result;
+  final ProfilePluginsState state;
+  final VoidCallback? onDismiss;
+  final ValueChanged<ProfilePlugin> onOpenPlugin;
+  final ValueChanged<ProfilePlugin> onReviewUpdate;
+  final VoidCallback? onOpenWingCompanion;
+  final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      Semantics(
-        liveRegion: true,
-        child: AdminNotice(
-          '${result.updated} updated · ${result.alreadyCurrent} already current',
-        ),
-      ),
-      AdminGroup(
-        children: [
-          for (final row in result.results)
-            ListTile(
-              title: Text(row.name),
-              subtitle: Text(
-                [
-                  row.status.label,
-                  if (row.detail.isNotEmpty) row.detail,
-                ].join('\n'),
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final hasRows = result.results.isNotEmpty || result.skipped.isNotEmpty;
+
+    Color statusColor(PluginUpdateStatus status) => switch (status) {
+      PluginUpdateStatus.updated => tokens.success,
+      PluginUpdateStatus.current => tokens.muted,
+      PluginUpdateStatus.needsReview => tokens.warning,
+      PluginUpdateStatus.failed => theme.colorScheme.error,
+    };
+
+    VoidCallback? tapHandlerFor(ProfilePlugin? matched, {bool skipped = false}) {
+      if (matched == null) return null;
+      if (skipped && matched.isWingCompanion && onOpenWingCompanion != null) {
+        return onOpenWingCompanion;
+      }
+      return () => onOpenPlugin(matched);
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                liveRegion: true,
+                child: Text(
+                  '${result.updated} updated · ${result.alreadyCurrent} already current',
+                  style: theme.textTheme.bodyMedium?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
               ),
             ),
-          for (final row in result.skipped)
-            ListTile(
-              title: Text(row.name),
-              subtitle: Text('Skipped · ${row.reason}'),
+            StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('plugins-maintenance-dismiss'),
+                tooltip: 'Dismiss update results',
+                onPressed: onDismiss,
+                icon: const Icon(Icons.close),
+              ),
             ),
-        ],
-      ),
-      if (result.needsReview)
-        const AdminNotice(
-          'Open a plugin to review widened capabilities or security scan findings.',
+          ],
         ),
-      if (result.updated > 0)
-        const AdminNotice(
-          'Updated plugins were reloaded. New Python tools apply to new sessions.',
-        ),
-    ],
-  );
+        if (hasRows)
+          AdminGroup(
+            children: [
+              for (final row in result.results)
+                Builder(
+                  builder: (context) {
+                    final matched = state.pluginByKeyOrName(row.name);
+                    final canReviewDirectly =
+                        row.status == PluginUpdateStatus.needsReview &&
+                        matched != null &&
+                        matched.isUserInstall;
+                    final terminalAction =
+                        row.status == PluginUpdateStatus.failed &&
+                            onRunTerminalAction != null
+                        ? PluginTerminalAction.tryExtract(
+                            pluginName: row.name,
+                            message: row.detail,
+                          )
+                        : null;
+                    final onTap = tapHandlerFor(matched);
+                    return StudioButtonPress(
+                      child: ListTile(
+                        key: ValueKey('maintenance-result-${row.name}'),
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.md,
+                          vertical: WingSpacing.xs,
+                        ),
+                        title: Wrap(
+                          spacing: WingSpacing.sm,
+                          runSpacing: WingSpacing.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              row.name,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            _CatalogChip(
+                              label: row.status.label,
+                              color: statusColor(row.status),
+                            ),
+                          ],
+                        ),
+                        subtitle: row.detail.isEmpty
+                            ? null
+                            : Padding(
+                                padding: const EdgeInsets.only(top: 2),
+                                child: Text(
+                                  row.detail,
+                                  style: theme.textTheme.bodySmall,
+                                ),
+                              ),
+                        onTap: onTap,
+                        trailing: canReviewDirectly
+                            ? StudioButtonPress(
+                                child: IconButton(
+                                  key: ValueKey(
+                                    'maintenance-review-${row.name}',
+                                  ),
+                                  tooltip: 'Review and update ${row.name}',
+                                  onPressed: state.canToggle
+                                      ? () => onReviewUpdate(matched)
+                                      : null,
+                                  icon: const Icon(Icons.system_update_alt),
+                                ),
+                              )
+                            : terminalAction != null
+                            ? StudioButtonPress(
+                                child: IconButton(
+                                  key: ValueKey(
+                                    'maintenance-terminal-${row.name}',
+                                  ),
+                                  tooltip:
+                                      'Approve and run update for ${row.name} in Hermes',
+                                  onPressed: state.busy
+                                      ? null
+                                      : () => onRunTerminalAction!(
+                                          terminalAction,
+                                        ),
+                                  icon: const Icon(Icons.terminal),
+                                ),
+                              )
+                            : onTap != null
+                            ? Icon(
+                                Icons.chevron_right,
+                                color: tokens.muted,
+                              )
+                            : null,
+                      ),
+                    );
+                  },
+                ),
+              for (final row in result.skipped)
+                Builder(
+                  builder: (context) {
+                    final matched = state.pluginByKeyOrName(row.name);
+                    final onTap = tapHandlerFor(matched, skipped: true);
+                    return StudioButtonPress(
+                      child: ListTile(
+                        key: ValueKey('maintenance-skipped-${row.name}'),
+                        dense: true,
+                        visualDensity: VisualDensity.compact,
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.md,
+                          vertical: WingSpacing.xs,
+                        ),
+                        title: Text(
+                          row.name,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                        subtitle: Text(
+                          'Skipped · ${row.reason}',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.muted,
+                          ),
+                        ),
+                        onTap: onTap,
+                        trailing: onTap != null
+                            ? Icon(
+                                Icons.chevron_right,
+                                color: tokens.muted,
+                              )
+                            : null,
+                      ),
+                    );
+                  },
+                ),
+            ],
+          ),
+        if (result.needsReview)
+          const AdminNotice(
+            'Tap a plugin or its update icon to review widened capabilities or security scan findings.',
+          ),
+        if (result.updated > 0)
+          const AdminNotice(
+            'Updated plugins were reloaded. New Python tools apply to new sessions.',
+          ),
+        const SizedBox(height: WingSpacing.xs),
+      ],
+    );
+  }
 }

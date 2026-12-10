@@ -1,4 +1,5 @@
 import '../../widgets/selection_viewport.dart';
+import '../../models/hermes_profile.dart';
 import '../../models/scheduled_task.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import '../../widgets/wing_app_bar.dart';
@@ -68,6 +69,7 @@ class HermesAdministrationContent extends StatefulWidget {
   final ValueChanged<String>? onOpenRoutines;
   final ValueChanged<String>? onOpenLibrary;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final bool healthOnly;
   const HermesAdministrationContent({
     super.key,
@@ -81,6 +83,7 @@ class HermesAdministrationContent extends StatefulWidget {
     this.onOpenRoutines,
     this.onOpenLibrary,
     this.openCardsChat,
+    this.onRunPluginCommand,
     this.healthOnly = false,
   });
   @override
@@ -483,11 +486,23 @@ class _HermesAdministrationContentState
           : () => _openAdminSection(
               p,
               'skills',
-              (context, profile) => profileCapabilitiesPage(
-                context,
-                profile,
-                openCardsChat: widget.openCardsChat,
-              ),
+              (context, profile) {
+                final root = ModalRoute.of(context);
+                final navigator = Navigator.of(context);
+                return profileCapabilitiesPage(
+                  context,
+                  profile,
+                  openCardsChat: widget.openCardsChat,
+                  onRunPluginCommand: widget.onRunPluginCommand == null
+                      ? null
+                      : (owner, prompt) {
+                          widget.onRunPluginCommand!(owner, prompt);
+                          if (navigator.mounted) {
+                            navigator.popUntil((route) => route == root);
+                          }
+                        },
+                );
+              },
             ),
       overviewDestination: ProfileOverviewDestination.skills,
     ),
@@ -498,22 +513,37 @@ class _HermesAdministrationContentState
       Icons.extension_outlined,
       p == null
           ? null
-          : () => _openAdminSection(
-              p,
-              'plugins',
-              (context, profile) => AdminPluginsPage(
-                createSession: () => ProfilePluginsSession(profile),
-                onOpenWingCompanion: () => unawaited(
-                  adminPush(
-                    context,
-                    (_) => WingPluginManagerPage(
-                      createSession: () => WingPluginSession(profile.server),
-                      openCardsChat: widget.openCardsChat,
+          : () {
+              final root = ModalRoute.of(context);
+              final navigator = Navigator.of(context);
+              return _openAdminSection(
+                p,
+                'plugins',
+                (context, profile) => AdminPluginsPage(
+                  createSession: () => ProfilePluginsSession(profile),
+                  onOpenWingCompanion: () => unawaited(
+                    adminPush(
+                      context,
+                      (_) => WingPluginManagerPage(
+                        createSession: () => WingPluginSession(profile.server),
+                        openCardsChat: widget.openCardsChat,
+                      ),
                     ),
                   ),
+                  onRunTerminalAction: widget.onRunPluginCommand == null
+                      ? null
+                      : (action) {
+                          widget.onRunPluginCommand!(
+                            profile.scope,
+                            action.promptForProfile(profile.name),
+                          );
+                          if (navigator.mounted) {
+                            navigator.popUntil((route) => route == root);
+                          }
+                        },
                 ),
-              ),
-            ),
+              );
+            },
       overviewDestination: ProfileOverviewDestination.plugins,
     ),
     _Destination(
@@ -1093,6 +1123,7 @@ Widget profileCapabilitiesPage(
   BuildContext context,
   ProfileAdministration profile, {
   ValueChanged<WingCardsChatRequest>? openCardsChat,
+  void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand,
 }) => ProfileCapabilitiesScreen(
   createSession: () => ProfileCapabilitiesSession(profile.gateway),
   connectionLabel: profile.server.connectionLabel,
@@ -1149,6 +1180,12 @@ Widget profileCapabilitiesPage(
           ),
         ),
       ),
+      onRunTerminalAction: onRunPluginCommand == null
+          ? null
+          : (action) => onRunPluginCommand(
+              profile.scope,
+              action.promptForProfile(profile.name),
+            ),
     ),
   ),
 );

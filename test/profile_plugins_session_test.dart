@@ -430,9 +430,15 @@ void main() {
           tester,
           'plugins-maintenance-results-$dark-$scale',
         );
+        final listScrollable = find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first;
         await dragViewportToControl(
           tester,
-          find.byType(Scrollable),
+          listScrollable,
           find.text('Skipped · Held with --ref'),
         );
         expect(
@@ -446,10 +452,11 @@ void main() {
         await tester.scrollUntilVisible(
           find.byTooltip('Update installed plugins'),
           -300,
+          scrollable: listScrollable,
         );
         await dragViewportToControl(
           tester,
-          find.byType(Scrollable),
+          listScrollable,
           find.byTooltip('Update installed plugins'),
         );
         fixture.updating = Completer<void>();
@@ -470,10 +477,11 @@ void main() {
         await tester.scrollUntilVisible(
           find.text('1 updated · 3 already current'),
           150,
+          scrollable: listScrollable,
         );
         await dragViewportToControl(
           tester,
-          find.byType(Scrollable),
+          listScrollable,
           find.text('1 updated · 3 already current'),
         );
         expect(
@@ -489,10 +497,11 @@ void main() {
         await tester.scrollUntilVisible(
           find.byTooltip('Refresh plugins'),
           -150,
+          scrollable: listScrollable,
         );
         await dragViewportToControl(
           tester,
-          find.byType(Scrollable),
+          listScrollable,
           find.byTooltip('Refresh plugins'),
         );
         await tester.tap(find.byTooltip('Refresh plugins'));
