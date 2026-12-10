@@ -131,6 +131,12 @@ final class BrowserProject {
   int get hashCode => Object.hash(id, name, directory, color, icon, isHome);
 }
 
+String? _parentSessionId(Object? raw, String id) {
+  if (raw is! String) return null;
+  final trimmed = raw.trim();
+  return trimmed.isEmpty || trimmed == id ? null : trimmed;
+}
+
 final class ChatListEntry {
   const ChatListEntry({
     required this.scope,
@@ -141,6 +147,7 @@ final class ChatListEntry {
     this.snippet,
     this.source,
     this.cwd,
+    this.parentSessionId,
     this.pinned = false,
     this.archived = false,
     this.unread = false,
@@ -163,33 +170,37 @@ final class ChatListEntry {
     BrowserProject? project,
     String? runtimeLabel,
     bool isBotChat = false,
-  }) => ChatListEntry(
-    scope: scope,
-    id: row['id'] as String,
-    status: status,
-    title: row['title']?.toString() ?? '',
-    preview: row['preview']?.toString() ?? '',
-    snippet: row['snippet']?.toString(),
-    source: row['source'] as String?,
-    cwd: row['cwd'] as String?,
-    pinned: row['pinned'] == true,
-    archived: row['archived'] == true,
-    unread: row['unread'] == true,
-    hidden: row['hidden'] == true || row['hidden'] == 1,
-    isBotChat: isBotChat,
-    startedAt: (row['started_at'] as num?) ?? 0,
-    updatedAt: _chatUpdated(row),
-    tokens: _chatTokens(row),
-    inputTokens: (row['input_tokens'] as num?) ?? 0,
-    outputTokens: (row['output_tokens'] as num?) ?? 0,
-    cost: _chatCost(row),
-    messageCount: row['message_count'] as int?,
-    project: project,
-    runtimeLabel: runtimeLabel,
-  );
+  }) {
+    final id = row['id'] as String;
+    return ChatListEntry(
+      scope: scope,
+      id: id,
+      status: status,
+      title: row['title']?.toString() ?? '',
+      preview: row['preview']?.toString() ?? '',
+      snippet: row['snippet']?.toString(),
+      source: row['source'] as String?,
+      cwd: row['cwd'] as String?,
+      parentSessionId: _parentSessionId(row['parent_session_id'], id),
+      pinned: row['pinned'] == true,
+      archived: row['archived'] == true,
+      unread: row['unread'] == true,
+      hidden: row['hidden'] == true || row['hidden'] == 1,
+      isBotChat: isBotChat,
+      startedAt: (row['started_at'] as num?) ?? 0,
+      updatedAt: _chatUpdated(row),
+      tokens: _chatTokens(row),
+      inputTokens: (row['input_tokens'] as num?) ?? 0,
+      outputTokens: (row['output_tokens'] as num?) ?? 0,
+      cost: _chatCost(row),
+      messageCount: row['message_count'] as int?,
+      project: project,
+      runtimeLabel: runtimeLabel,
+    );
+  }
   final WorkspaceScope scope;
   final String id, title, preview;
-  final String? snippet, source, cwd, runtimeLabel;
+  final String? snippet, source, cwd, parentSessionId, runtimeLabel;
   final bool pinned, archived, unread, hidden, isBotChat;
   final num startedAt, updatedAt, tokens, inputTokens, outputTokens, cost;
   final int? messageCount;
@@ -209,6 +220,7 @@ final class ChatListEntry {
         snippet: snippet,
         source: source,
         cwd: cwd,
+        parentSessionId: parentSessionId,
         pinned: pinned,
         archived: archived,
         unread: unread,
@@ -234,6 +246,7 @@ final class ChatListEntry {
       snippet == other.snippet &&
       source == other.source &&
       cwd == other.cwd &&
+      parentSessionId == other.parentSessionId &&
       pinned == other.pinned &&
       archived == other.archived &&
       unread == other.unread &&
@@ -258,6 +271,7 @@ final class ChatListEntry {
     snippet,
     source,
     cwd,
+    parentSessionId,
     pinned,
     archived,
     unread,

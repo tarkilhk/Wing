@@ -446,6 +446,23 @@ void _delegateTask(_ToolProjection p) {
       'Interruption requested; the child may still be stopping.',
     );
   }
+  if (p.data['mode'] == 'background') {
+    p.fact('Mode', 'background', result: true);
+  }
+  final unitGroups = <String>[];
+  for (final unit in _maps(p.data['units'])) {
+    final group = _text(unit['group']);
+    if (group != null && !unitGroups.contains(group)) {
+      unitGroups.add(group);
+    }
+  }
+  if (unitGroups.isNotEmpty) {
+    p.fact(
+      unitGroups.length == 1 ? 'Group' : 'Groups',
+      unitGroups.join(' · '),
+      result: true,
+    );
+  }
   for (final result in [
     ..._maps(p.data['results']),
     ..._maps(p.data['inline_results']),
@@ -493,6 +510,11 @@ void _stateDelegateResult(_ToolProjection p, Map result) {
     if (_text(result['status']) case final status?) _stateStatus(status),
     ?_text(result['model']),
     if (result['duration_seconds'] case final num duration) '${duration}s',
+    if (result['api_calls'] case final int calls when calls >= 0)
+      '$calls ${calls == 1 ? 'model call' : 'model calls'}',
+    ?_stateDelegateTokens(result),
+    if (_text(result['failure_reason']) case final reason?)
+      'Failure reason: ${reason.replaceAll('_', ' ')}',
   ];
   p.addResponse(
     'Result',
@@ -881,3 +903,30 @@ String _stateStatus(String status) => switch (status) {
   'done' => 'Done',
   _ => status.replaceAll('_', ' '),
 };
+
+String? _stateDelegateTokens(Map result) {
+  int? count(String nestedKey, String flatKey) {
+    final tokens = result['tokens'];
+    if (tokens is Map) {
+      final nested = tokens[nestedKey] ?? tokens[flatKey];
+      if (nested is int && nested >= 0) return nested;
+    }
+    final flat = result[flatKey];
+    return flat is int && flat >= 0 ? flat : null;
+  }
+
+  final input = count('input', 'input_tokens');
+  final output = count('output', 'output_tokens');
+  if (input != null && output != null) {
+    return '${_stateCompactTokens(input)} in / ${_stateCompactTokens(output)} out tokens';
+  }
+  if (input != null) return '${_stateCompactTokens(input)} in tokens';
+  if (output != null) return '${_stateCompactTokens(output)} out tokens';
+  return null;
+}
+
+String _stateCompactTokens(int value) => value >= 1000000
+    ? '${(value / 1000000).toStringAsFixed(1)}M'
+    : value >= 1000
+    ? '${(value / 1000).toStringAsFixed(1)}k'
+    : '$value';

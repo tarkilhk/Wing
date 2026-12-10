@@ -5,6 +5,7 @@ import 'transcript_reader.dart';
 import 'profile_session_key.dart';
 import 'gateway_insight.dart';
 import 'gateway_process.dart';
+import 'git_review.dart';
 import 'session_control.dart';
 
 /// Inspection facts and reads; control eligibility remains in each observation.
@@ -61,12 +62,14 @@ final class ProfileSupervisionObservation {
     required this.actionError,
     required Iterable<String> stopping,
     required Map<String, String> processErrors,
+    Iterable<GitReviewWorktree> worktrees = const [],
   }) : subagents = List.unmodifiable(subagents.map(copySupervisedSubagent)),
        unconfirmedSubagentIds = Set.unmodifiable(unconfirmedSubagentIds),
        sessionControl = copySupervisedControl(sessionControl),
        processes = List.unmodifiable(processes),
        stopping = Set.unmodifiable(stopping),
-       processErrors = Map.unmodifiable(processErrors);
+       processErrors = Map.unmodifiable(processErrors),
+       worktrees = List.unmodifiable(worktrees);
   final ProfileSessionKey key;
   final List<GatewaySubagentActivity> subagents;
   final Set<String> unconfirmedSubagentIds;
@@ -83,6 +86,7 @@ final class ProfileSupervisionObservation {
   final String? actionError;
   final Set<String> stopping;
   final Map<String, String> processErrors;
+  final List<GitReviewWorktree> worktrees;
 
   String get processSummary {
     if (processesError != null) {

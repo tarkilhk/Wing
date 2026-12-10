@@ -34,6 +34,7 @@ class ReaderFixture extends ProfilePagingFixture {
   final attempts = <(String, String, String?)>[];
   final omittedRows = <(String, String)>{};
   final rowUpdates = <(String, String), Map<String, dynamic>>{};
+  final resumeParents = <String, String?>{};
   @override
   List<Map<String, dynamic>> sessions(String profile) => [
     for (final row in super.sessions(profile))
@@ -102,7 +103,15 @@ class ReaderFixture extends ProfilePagingFixture {
           failNextTree = false;
           throw TimeoutException('Temporary tree timeout');
         }
-        return base.call(method, params);
+        final result = await base.call(method, params);
+        if (method == 'session.resume' &&
+            resumeParents.containsKey(params['session_id'])) {
+          return {
+            ...result,
+            'parent_session_id': resumeParents[params['session_id']],
+          };
+        }
+        return result;
       },
     );
   }
@@ -1373,6 +1382,57 @@ void main() {
         readBotAppearances: fixture.botAppearances,
       );
       expect(controller.current!.scope.profileName, 'personal');
+    },
+  );
+
+  test(
+    'exposes server-confirmed parentSessionId on wire and local rows without extra metadata fetches',
+    () async {
+      fixture.rowUpdates[('personal', 'chat-0')] = {
+        'source': 'mobile',
+        'parent_session_id': '  chat-1  ',
+      };
+      fixture.rowUpdates[('personal', 'chat-1')] = {
+        'source': 'cli',
+        'parent_session_id': 'chat-1',
+      };
+      fixture.rowUpdates[('personal', 'chat-2')] = {
+        'source': '   ',
+        'parent_session_id': '   ',
+      };
+      fixture.attempts.clear();
+      await data.refresh(archivedOnly: false);
+
+      final child = data.entries.singleWhere(
+        (entry) => entry.profile == 'personal' && entry.id == 'chat-0',
+      );
+      final selfRef = data.entries.singleWhere(
+        (entry) => entry.profile == 'personal' && entry.id == 'chat-1',
+      );
+      final blank = data.entries.singleWhere(
+        (entry) => entry.profile == 'personal' && entry.id == 'chat-2',
+      );
+      expect(child.source, 'mobile');
+      expect(child.parentSessionId, 'chat-1');
+      expect(selfRef.source, 'cli');
+      expect(selfRef.parentSessionId, isNull);
+      expect(blank.parentSessionId, isNull);
+      expect(
+        fixture.attempts.where((attempt) => attempt.$2.startsWith('sessions/')),
+        isEmpty,
+      );
+
+      // Verify _localRow carries parentSessionId for an unlisted local chat.
+      fixture.resumeParents['local-fork'] = 'chat-0';
+      final opened = await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'local-fork'),
+      );
+      expect(opened, isNotNull);
+      expect(opened!.parentSessionId, 'chat-0');
+      final localEntry = data.entries.singleWhere(
+        (entry) => entry.profile == 'personal' && entry.id == 'local-fork',
+      );
+      expect(localEntry.parentSessionId, 'chat-0');
     },
   );
 }

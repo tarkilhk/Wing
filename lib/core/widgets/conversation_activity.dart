@@ -4,7 +4,9 @@ import '../models/chat_runtime.dart';
 import '../models/transcript_timeline.dart';
 import '../models/chat_output.dart';
 import '../models/gateway_todo.dart';
+import '../models/git_review.dart';
 import '../models/profile_supervision.dart';
+import '../models/session_control.dart';
 import 'profile_activity_status.dart';
 import 'profile_chat_indicator.dart';
 import 'profile_execution_activity.dart';
@@ -30,6 +32,9 @@ final class ConversationActivity {
     this.processes,
     this.processSummary,
     this.onProcessesSelected,
+    this.goal,
+    this.activeSubagentCount = 0,
+    this.worktrees = const [],
   });
   final ChatRuntimeObservation runtime;
   final List<ChatActivityEntry> entries;
@@ -40,6 +45,9 @@ final class ConversationActivity {
   final int? processCount;
   final Widget? processes, processSummary;
   final Future<void> Function()? onProcessesSelected;
+  final SessionGoal? goal;
+  final int activeSubagentCount;
+  final List<GitReviewWorktree> worktrees;
   // A received native suffix receipt establishes this conversation boundary
   // while the earlier tool history is still being backfilled.
   final Object? beforeMessagePresentationId;
@@ -104,6 +112,9 @@ final class ConversationActivity {
           startedAt: startedAt,
           endedAt: endedAt,
           running: live,
+          goal: goal,
+          activeSubagentCount: activeSubagentCount,
+          worktrees: worktrees,
           indicator: _hasVisibleLiveExecution
               ? ProfileChatIndicator(
                   runtime: runtime,

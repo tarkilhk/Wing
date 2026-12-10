@@ -32,4 +32,61 @@ void main() {
       expect(find.byTooltip('Discard pending helper change'), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'AdminDefaultsPage shows four labeled scope groups with live routing summaries',
+    (tester) async {
+      final fixture = ModelDefaultsFixture();
+      final baseRespond = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'config') {
+          return {
+            'auxiliary': {
+              for (final row in fixture.helpers) row['task'] as String: {},
+            },
+            'fallback_providers': [
+              {'provider': 'openrouter', 'model': 'claude-sonnet'},
+            ],
+            'delegation': {'provider': 'anthropic', 'model': 'claude-haiku'},
+            'agent': {'reasoning_effort': 'high', 'service_tier': 'fast'},
+          };
+        }
+        return baseRespond(method, path, query, body);
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AdminDefaultsPage(profile: fixture.server.profile('personal')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Profile default'), findsOneWidget);
+      expect(find.text('Default model'), findsOneWidget);
+      expect(find.text('Reasoning and speed'), findsOneWidget);
+      expect(find.text('Reasoning: high · Speed: fast'), findsOneWidget);
+      expect(find.text('Account access'), findsOneWidget);
+
+      expect(find.text('Fallback chain'), findsOneWidget);
+      expect(find.text('Fallback models'), findsOneWidget);
+      expect(find.text('1 fallback · openrouter / claude-sonnet'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Subagent model'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Delegation'), findsOneWidget);
+      expect(find.text('Subagent model'), findsOneWidget);
+      expect(find.text('anthropic / claude-haiku'), findsOneWidget);
+
+      await tester.scrollUntilVisible(
+        find.text('Helper models'),
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      expect(find.text('Helper models'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

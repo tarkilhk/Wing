@@ -6,7 +6,7 @@ Feature ID: `model-selection`.
 
 ## Sub-features
 
-- `model-selection.choose` — Browse and inspect supplied model options.
+- `model-selection.choose` — Browse and inspect supplied model options in Wing's dense `In`/`Out` pricing ledger, star phone-local **Favorites**, reuse **Recent** confirmed choices (last 5), see which row matches the **Profile default**, and jump to **Profile defaults & routing** from `More model options`. Profile **Models and reasoning** organizes routing into four explicit scopes: **Profile default**, **Fallback chain**, **Delegation**, and **Helper models**.
 - `model-selection.reasoning` — The picker, composer scrubber and profile
   defaults offer the levels declared for the selected model. When Hermes
   leaves the list unset, Wing offers its full effort ladder. Off follows the

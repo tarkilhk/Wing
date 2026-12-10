@@ -916,4 +916,104 @@ void main() {
     ]);
     expect(empty.receiptState, ToolReceiptState.warning);
   });
+
+  test(
+    'delegate_task surfaces api_calls, compact tokens, failure_reason, background mode and unit groups',
+    () {
+      final failed = project(
+        'delegate_task',
+        {
+          'tasks': [
+            {'goal': 'Audit logs'},
+          ],
+        },
+        {
+          'results': [
+            {
+              'task_index': 0,
+              'status': 'failed',
+              'summary': 'Quota exceeded.',
+              'model': 'sample-model',
+              'duration_seconds': 1.25,
+              'api_calls': 1,
+              'tokens': {'input': 1500, 'output': 2300000},
+              'failure_reason': 'rate_limit',
+              'error': 'Quota exceeded.',
+            },
+          ],
+        },
+      );
+      final failedResult = failed.response.firstWhere(
+        (b) => b.facts.contains('Task 1'),
+      );
+      expect(
+        failedResult.facts,
+        containsAll([
+          'Task 1',
+          'Failed',
+          'sample-model',
+          '1.25s',
+          '1 model call',
+          '1.5k in / 2.3M out tokens',
+          'Failure reason: rate limit',
+        ]),
+      );
+
+      final background = project(
+        'delegate_task',
+        {
+          'tasks': [
+            {'goal': 'A', 'group': 'review'},
+            {'goal': 'B', 'group': 'tests'},
+          ],
+        },
+        {
+          'status': 'dispatched',
+          'mode': 'background',
+          'count': 2,
+          'units': [
+            {
+              'delegation_id': 'd-1',
+              'group': 'review',
+              'task_indexes': [0],
+            },
+            {
+              'delegation_id': 'd-2',
+              'group': 'tests',
+              'task_indexes': [1],
+            },
+            {
+              'delegation_id': 'd-3',
+              'group': 'review',
+              'task_indexes': [2],
+            },
+          ],
+          'inline_results': [
+            {
+              'task_index': 1,
+              'status': 'completed',
+              'summary': 'Checked B',
+              'api_calls': 3,
+              'tokens': {'input': 42, 'output': 12},
+            },
+          ],
+        },
+      );
+      expect(
+        background.metadata,
+        containsAll([
+          'Tasks dispatched: 2',
+          'Mode: background',
+          'Groups: review · tests',
+        ]),
+      );
+      final inlineResult = background.response.firstWhere(
+        (b) => b.facts.contains('Task 2'),
+      );
+      expect(
+        inlineResult.facts,
+        containsAll(['3 model calls', '42 in / 12 out tokens']),
+      );
+    },
+  );
 }

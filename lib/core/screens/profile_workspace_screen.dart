@@ -90,9 +90,12 @@ import '../models/composer_work.dart';
 import '../models/answer_versions.dart';
 import '../models/chat_output.dart';
 import '../models/chat_output_extraction.dart';
+import '../models/gateway_insight.dart';
 import '../models/library_item.dart';
+import '../services/conversation_export_session.dart';
 import '../services/workspace_library_session.dart';
 import '../widgets/chat_overview_sheet.dart';
+import '../widgets/conversation_export_sheet.dart';
 import 'administration/connection_scheduled_tasks_page.dart';
 import 'workspace_library_screen.dart';
 import '../widgets/answer_actions.dart';
@@ -1801,6 +1804,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 unawaited(_run(controller.refresh));
               } else if (action == 'find') {
                 unawaited(_openFind(chat));
+              } else if (action == 'export') {
+                unawaited(_openExport(chat));
               } else if (action == 'account-usage') {
                 final session = controller.openAccountUsage(chat);
                 final title = chat.title;
@@ -1845,6 +1850,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               const StudioPopupMenuItem(
                 value: 'find',
                 child: Text('Find in chat'),
+              ),
+              const StudioPopupMenuItem(
+                value: 'export',
+                child: Text('Export chat'),
               ),
               const StudioPopupMenuItem(
                 value: 'git',
@@ -2060,6 +2069,18 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       context,
       createSession: () => controller.openReadingSession(chat),
     );
+  }
+
+  Future<void> _openExport(ProfileChat chat) async {
+    final outcome = await showConversationExportSheet(
+      context,
+      createSession: () => controller.openExportSession(chat),
+    );
+    if (mounted && outcome == ConversationExportOutcome.saved) {
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('Conversation saved')));
+    }
   }
 
   ChatReadingFocus? _readingFocus(ProfileChat chat) {
@@ -3089,6 +3110,15 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     runtime: chat.runtime,
     entries: entries ?? chat.runtime.activityEntries,
     beforeMessagePresentationId: beforeMessagePresentationId,
+    goal: chat.sessionControl?.goal,
+    activeSubagentCount: chat.currentSubagents
+        .where(
+          (s) =>
+              s.status == GatewaySubagentStatus.running ||
+              s.status == GatewaySubagentStatus.queued,
+        )
+        .length,
+    worktrees: chat.worktrees,
     todos: chat.currentTodos,
     inspection: _supervisionFor(chat),
     agentsBuilder: () => ProfileSubagentPanel(
@@ -3723,6 +3753,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         profileName: chat.key.workspace.profileName,
         refreshModels: () => controller.refreshModelChoices(chat),
         reviewProviderAccess: () => openProfileProviderAccess(
+          context,
+          profile: controller.administration().profile(
+            chat.key.workspace.profileName,
+          ),
+          connectionStatus: controller.connectionStatus,
+        ),
+        modelPreferences: controller.appPreferences.modelSelectionPreferences,
+        onToggleFavorite: (choice) => unawaited(
+          controller.appPreferences.toggleFavoriteModel(
+            choice.provider,
+            choice.model,
+          ),
+        ),
+        onResetModelPreferences: () => unawaited(
+          controller.appPreferences.resetModelSelectionPreferences(),
+        ),
+        openProfileDefaults: () => openProfileModelDefaults(
           context,
           profile: controller.administration().profile(
             chat.key.workspace.profileName,

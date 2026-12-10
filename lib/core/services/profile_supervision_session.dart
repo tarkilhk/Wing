@@ -41,6 +41,7 @@ final class ProfileSupervisionSession extends ChangeNotifier
   ProfileSupervisionObservation get state => ProfileSupervisionObservation(
     key: _chat.key,
     subagents: _chat.currentSubagents,
+    worktrees: _chat.worktrees,
     unconfirmedSubagentIds: _chat.unconfirmedSubagentIds,
     subagentsLoading: _chat.subagentsLoading,
     subagentsAvailable: _chat.subagentsAvailable,

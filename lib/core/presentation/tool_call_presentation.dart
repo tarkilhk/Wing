@@ -352,21 +352,9 @@ String _inputDetail(
       return [?pattern, ?path].map(display).join(' · ');
     }
   }
-  if (args['tasks'] case final List tasks
-      when name == 'delegate_task' && tasks.isNotEmpty) {
-    final goal = tasks.first is Map
-        ? _firstText(tasks.first as Map, const ['goal'])
-        : null;
-    return '${tasks.length} ${tasks.length == 1 ? 'task' : 'tasks'}${goal == null ? '' : ' · ${_oneLine(goal)}'}';
-  }
-  if (name == 'delegate_task' && data['goals'] is List) {
-    final goals = (data['goals'] as List)
-        .whereType<String>()
-        .where((goal) => goal.trim().isNotEmpty)
-        .toList();
-    if (goals.isNotEmpty) {
-      return '${goals.length} ${goals.length == 1 ? 'task' : 'tasks'} · ${_oneLine(goals.first)}';
-    }
+  if (name == 'delegate_task') {
+    final detail = _delegateInputDetail(args, data);
+    if (detail != null) return detail;
   }
   final target =
       _firstText(args, const [
@@ -398,6 +386,78 @@ String _inputDetail(
   final deliveredTarget = _firstText(data, const ['url', 'file_path', 'path']);
   if (deliveredTarget != null) return display(deliveredTarget);
   return 'No input details supplied';
+}
+
+String? _delegateInputDetail(Map args, Map data) {
+  final tasks = args['tasks'] is List ? args['tasks'] as List : const [];
+  final goals = data['goals'] is List
+      ? (data['goals'] as List)
+            .whereType<String>()
+            .where((goal) => goal.trim().isNotEmpty)
+            .toList()
+      : const <String>[];
+  final resultMaps = <Map>[
+    if (data['results'] is List) ...(data['results'] as List).whereType<Map>(),
+    if (data['inline_results'] is List)
+      ...(data['inline_results'] as List).whereType<Map>(),
+  ];
+  if (tasks.isNotEmpty || goals.isNotEmpty || resultMaps.isNotEmpty) {
+    final count = tasks.isNotEmpty
+        ? tasks.length
+        : goals.isNotEmpty
+        ? goals.length
+        : resultMaps.length;
+    final goal = tasks.isNotEmpty && tasks.first is Map
+        ? _firstText(tasks.first as Map, const ['goal'])
+        : goals.isNotEmpty
+        ? goals.first
+        : null;
+    final completionRatio = resultMaps.isEmpty
+        ? null
+        : () {
+            final completed = resultMaps
+                .where((r) => r['status'] == 'completed')
+                .length;
+            final total = count > resultMaps.length ? count : resultMaps.length;
+            return '$completed/$total completed';
+          }();
+    final groups = <String>{
+      for (final task in tasks.whereType<Map>())
+        if (_firstText(task, const ['group']) case final group?) _oneLine(group),
+      if (data['units'] is List)
+        for (final unit in (data['units'] as List).whereType<Map>())
+          if (_firstText(unit, const ['group']) case final group?)
+            _oneLine(group),
+    };
+    final singleGroup = groups.length == 1 ? groups.single : null;
+    final isBackground =
+        data['mode'] == 'background' || data['status'] == 'dispatched';
+    return [
+      '$count ${count == 1 ? 'task' : 'tasks'}',
+      ?completionRatio,
+      ?singleGroup,
+      if (isBackground) 'background',
+      if (goal != null) _oneLine(goal),
+    ].join(' · ');
+  }
+  final action =
+      _firstText(args, const ['action']) ?? _firstText(data, const ['action']);
+  if (action == 'steer') {
+    final detail =
+        _firstText(args, const ['message', 'subagent_id']) ??
+        _firstText(data, const ['subagent_id']);
+    return detail == null ? 'Steering' : 'Steering · ${_oneLine(detail)}';
+  }
+  if (action == 'stop') {
+    final id =
+        _firstText(args, const ['subagent_id']) ??
+        _firstText(data, const ['subagent_id']);
+    return id == null ? 'Stop' : 'Stop · ${_oneLine(id)}';
+  }
+  if (action == 'list' && data['subagents'] is List) {
+    return 'List · ${(data['subagents'] as List).length} live';
+  }
+  return null;
 }
 
 String? _firstText(Map data, List<String> keys) {

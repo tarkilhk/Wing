@@ -109,11 +109,23 @@ class ProfileToolActivitySection extends StatelessWidget {
     final total = count + liveToolCount;
     final reviews = section.reviewCount;
     final duration = section.replyDuration;
-    final metadata = [
+    final savedAgents = SavedActivity(
+      section.groups
+          .expand((group) => group.toolResults)
+          .where((call) => call.name == 'delegate_task'),
+    ).agents.length;
+    final parts = [
       if (duration != null)
-        '· ${formatToolDuration(duration.inMicroseconds / 1000000)}',
+        formatToolDuration(duration.inMicroseconds / 1000000),
       if (reviews > 0) '$reviews ${reviews == 1 ? 'review' : 'reviews'}',
-    ].join(' · ');
+      if (savedAgents > 0)
+        '$savedAgents ${savedAgents == 1 ? 'agent' : 'agents'}',
+    ];
+    final metadata = parts.isEmpty
+        ? ''
+        : duration != null || savedAgents > 0
+        ? '· ${parts.join(' · ')}'
+        : parts.join(' · ');
     final expanded =
         expandedMessageId != null &&
         section.containsMessage(expandedMessageId!);
@@ -136,7 +148,8 @@ class ProfileToolActivitySection extends StatelessWidget {
                 semanticsLabel:
                     'Approximate reply time '
                     '${formatToolDuration(duration.inMicroseconds / 1000000)}'
-                    '${reviews > 0 ? ', $reviews reviews' : ''}',
+                    '${reviews > 0 ? ', $reviews ${reviews == 1 ? 'review' : 'reviews'}' : ''}'
+                    '${savedAgents > 0 ? ', $savedAgents ${savedAgents == 1 ? 'agent' : 'agents'}' : ''}',
               ),
             ),
       detailsBuilder: (_) => ProfileActivityContents(

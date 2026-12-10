@@ -6,7 +6,7 @@ Feature ID: `chat-browser`.
 
 ## Sub-features
 
-- `chat-browser.find` — Search and filter chats and projects.
+- `chat-browser.find` — Search and filter chats and projects. Rows display compact icon-only source cues for server-reported origins (mobile, desktop, web, CLI, Telegram, Discord, Slack, WhatsApp, scheduled, subagent, etc.) and an icon-only fork cue when Hermes explicitly confirms `parent_session_id`.
   The saved grouping and sort order apply immediately as the initial chat list
   loads. Once loaded, live updates keep rows in place until a refresh, return
   to Chats or explicit sort choice establishes a new order.

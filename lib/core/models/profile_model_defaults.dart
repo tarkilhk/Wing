@@ -1,4 +1,5 @@
 import 'package:wing/core/models/model_catalog.dart';
+import 'fallback_model.dart';
 import 'model_choice.dart';
 import 'provider_access.dart';
 
@@ -203,5 +204,121 @@ class ModelProviderAccess {
           ? source
           : 'Source unavailable',
     );
+  }
+}
+
+/// Pure read-only routing summary decoded from stock profile config.
+class ModelRoutingSummary {
+  ModelRoutingSummary({
+    required List<FallbackModel> fallbacks,
+    this.delegationProvider,
+    this.delegationModel,
+    this.delegationBaseUrl,
+    this.reasoningEffort,
+    this.serviceTier,
+  }) : fallbacks = List.unmodifiable(fallbacks);
+
+  final List<FallbackModel> fallbacks;
+  final String? delegationProvider;
+  final String? delegationModel;
+  final String? delegationBaseUrl;
+  final String? reasoningEffort;
+  final String? serviceTier;
+
+  bool get hasDirectDelegationEndpoint =>
+      delegationBaseUrl != null && delegationBaseUrl!.isNotEmpty;
+
+  bool get hasExplicitDelegation =>
+      hasDirectDelegationEndpoint ||
+      (delegationModel != null && delegationModel!.isNotEmpty) ||
+      (delegationProvider != null && delegationProvider!.isNotEmpty);
+
+  String get fallbackSummary {
+    if (fallbacks.isEmpty) return 'None configured';
+    final first = '${fallbacks.first.provider} / ${fallbacks.first.model}';
+    if (fallbacks.length == 1) return '1 fallback · $first';
+    return '${fallbacks.length} fallbacks · $first, +${fallbacks.length - 1} more';
+  }
+
+  String get delegationSummary {
+    if (hasDirectDelegationEndpoint) {
+      final model = delegationModel;
+      return model != null && model.isNotEmpty
+          ? 'Direct endpoint · $model'
+          : 'Direct endpoint';
+    }
+    if (!hasExplicitDelegation) return 'Inherits parent model';
+    final provider = delegationProvider?.isNotEmpty == true
+        ? delegationProvider!
+        : 'Parent provider';
+    final model = delegationModel ?? '';
+    return model.isNotEmpty ? '$provider / $model' : provider;
+  }
+
+  String? get reasoningAndSpeedSummary {
+    final parts = <String>[
+      if (reasoningEffort != null && reasoningEffort!.isNotEmpty)
+        'Reasoning: $reasoningEffort',
+      if (serviceTier != null && serviceTier!.isNotEmpty)
+        'Speed: $serviceTier',
+    ];
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  static String? _nonEmptyString(Object? value) {
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  static ModelRoutingSummary fromConfig(Map<String, dynamic> config) {
+    final rawFallbacks = config['fallback_providers'];
+    final fallbacks = rawFallbacks == null
+        ? const <FallbackModel>[]
+        : FallbackModel.fromConfig(config);
+    final delegation = config['delegation'];
+    final delegationMap = delegation is Map
+        ? delegation
+        : const <Object?, Object?>{};
+    final agent = config['agent'];
+    final agentMap = agent is Map ? agent : const <Object?, Object?>{};
+    return ModelRoutingSummary(
+      fallbacks: fallbacks,
+      delegationProvider: _nonEmptyString(delegationMap['provider']),
+      delegationModel: _nonEmptyString(delegationMap['model']),
+      delegationBaseUrl: _nonEmptyString(delegationMap['base_url']),
+      reasoningEffort: _nonEmptyString(agentMap['reasoning_effort']),
+      serviceTier: _nonEmptyString(agentMap['service_tier']),
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is ModelRoutingSummary &&
+      _sameFallbacks(fallbacks, other.fallbacks) &&
+      delegationProvider == other.delegationProvider &&
+      delegationModel == other.delegationModel &&
+      delegationBaseUrl == other.delegationBaseUrl &&
+      reasoningEffort == other.reasoningEffort &&
+      serviceTier == other.serviceTier;
+
+  @override
+  int get hashCode => Object.hash(
+    Object.hashAll(fallbacks.map((row) => Object.hash(row.provider, row.model))),
+    delegationProvider,
+    delegationModel,
+    delegationBaseUrl,
+    reasoningEffort,
+    serviceTier,
+  );
+
+  static bool _sameFallbacks(List<FallbackModel> a, List<FallbackModel> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i].provider != b[i].provider || a[i].model != b[i].model) {
+        return false;
+      }
+    }
+    return true;
   }
 }

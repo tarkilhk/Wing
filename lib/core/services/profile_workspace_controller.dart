@@ -1,6 +1,8 @@
 import '../models/email_draft.dart';
+import '../models/conversation_export.dart';
 import '../models/library_item.dart';
 import 'connection_scheduled_tasks_session.dart';
+import 'conversation_export_session.dart';
 import 'scheduled_tasks_controller.dart';
 import 'workspace_library_session.dart';
 import '../models/interactive_answer.dart';
@@ -3592,10 +3594,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
   ChatReadingSession openReadingSession(ProfileChat chat) =>
       ChatReadingSession(_captureChatReading(chat, ChatReadingOrigin.find));
 
+  ConversationExportSession openExportSession(ProfileChat chat) =>
+      ConversationExportSession(
+        source: _captureChatReading(
+          chat,
+          ChatReadingOrigin.export,
+          allowReveal: false,
+        ),
+        metadata: ConversationExportMetadata(
+          chatTitle: chat.title,
+          profileName: chat.key.workspace.profileName,
+          projectLabel: chatProjectLabel(chat),
+        ),
+      );
+
   ChatReadingSource _captureChatReading(
     ProfileChat chat,
     ChatReadingOrigin origin, {
     bool Function()? isVisitCurrent,
+    bool allowReveal = true,
   }) {
     final visit = _WorkspaceChatReading(
       this,
@@ -3608,7 +3625,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       read: visit.read,
       isCurrent: () => visit.current && (isVisitCurrent?.call() ?? true),
       changes: this,
-      reveal: visit.show,
+      reveal: allowReveal ? visit.show : null,
     );
   }
 
@@ -7914,6 +7931,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
         confirmModelChange: confirmModelChange,
       );
       if (!applied) return false;
+      if (!selection.useProfileDefault &&
+          (selection.choice.model != previousModel ||
+              selection.choice.provider != previousProvider) &&
+          selection.choice.provider.trim().isNotEmpty &&
+          selection.choice.model.trim().isNotEmpty) {
+        unawaited(
+          appPreferences.recordRecentModel(
+            selection.choice.provider,
+            selection.choice.model,
+          ),
+        );
+      }
       return true;
     } on JsonRpcError catch (error) {
       final refusal = SettingsWriteRejected.fromFailure(error);
@@ -11879,6 +11908,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._runtime.finishActivity();
       chat._taskState = GatewayTodoState();
       chat._subagents = [];
+      chat._worktrees = const [];
+      chat._worktreesRevision++;
       chat._subagentCompletionTurns.clear();
       chat._unconfirmedSubagentIds.clear();
       chat._subagentsRevision++;

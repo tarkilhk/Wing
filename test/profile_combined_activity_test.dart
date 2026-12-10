@@ -638,6 +638,7 @@ void main() {
               'screen',
               'items',
               'find',
+              'export',
               'git',
               'account-usage',
               'refresh',
@@ -648,6 +649,7 @@ void main() {
               'Chat items',
               'Git review',
               'Find in chat',
+              'Export chat',
               'Account usage',
               'Refresh workspace',
             ]) {

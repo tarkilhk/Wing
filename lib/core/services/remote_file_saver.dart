@@ -18,7 +18,11 @@ Future<bool> saveRemoteFile(RemoteFileDownload file) async {
 }
 
 /// Shares authenticated bytes using the platform share sheet.
-Future<void> shareRemoteFile(RemoteFileDownload download) async {
+Future<void> shareRemoteFile(
+  RemoteFileDownload download, {
+  String? subject,
+  String? mimeType,
+}) async {
   final directory = await (await getTemporaryDirectory()).createTemp(
     'hermes-output-',
   );
@@ -27,7 +31,10 @@ Future<void> shareRemoteFile(RemoteFileDownload download) async {
     final file = File('${directory.path}/${download.filename}');
     await file.writeAsBytes(download.bytes, flush: true);
     await platformShare(
-      ShareParams(files: [XFile(file.path)]),
+      ShareParams(
+        subject: subject,
+        files: [XFile(file.path, mimeType: mimeType)],
+      ),
       onDispatched: () => dispatched = true,
     );
   } finally {

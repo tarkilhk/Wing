@@ -24,6 +24,7 @@ import '../widgets/chat_working_border.dart';
 import '../widgets/bot_avatar.dart';
 import '../widgets/profile_selector.dart';
 import '../widgets/server_connection_label.dart';
+import '../widgets/session_origin_cues.dart';
 import '../widgets/studio_error.dart';
 import '../widgets/workspace_connection_status.dart';
 import '../widgets/workspace_options_menu.dart';
@@ -604,6 +605,24 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
       if (_show.contains(ChatDetail.profile)) e.profile,
       if (e.runtimeLabel != null) e.runtimeLabel!,
     ];
+    final hasSource = SessionSourceCue.isVisible(e.source);
+    final hasFork = SessionForkCue.isVisible(e.parentSessionId);
+    final originCues = hasSource || hasFork
+        ? Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (hasSource) SessionSourceCue(source: e.source),
+              if (hasSource && hasFork) const SizedBox(width: 4),
+              if (hasFork) SessionForkCue(parentSessionId: e.parentSessionId),
+            ],
+          )
+        : null;
+    final detailText = detail.isEmpty
+        ? null
+        : Text(
+            detail.join(' · '),
+            style: TextStyle(fontSize: 11, color: WingTokens.of(context).muted),
+          );
     return Builder(
       builder: (anchor) => Padding(
         padding: const EdgeInsets.only(left: 28, right: 8),
@@ -631,7 +650,10 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                           SizedBox(width: 28, child: metrics.last),
                       ],
                     ),
-              subtitle: detail.isEmpty && !(largeText && hasMetrics)
+              subtitle:
+                  detailText == null &&
+                      originCues == null &&
+                      !(largeText && hasMetrics)
                   ? null
                   : Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
@@ -639,13 +661,31 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                       children: [
                         if (largeText && hasMetrics)
                           Wrap(spacing: 12, children: metrics),
-                        if (detail.isNotEmpty)
-                          Text(
-                            detail.join(' · '),
-                            style: TextStyle(
-                              fontSize: 11,
-                              color: WingTokens.of(context).muted,
+                        if (originCues != null || detailText != null)
+                          Padding(
+                            padding: EdgeInsets.only(
+                              top: largeText && hasMetrics ? 2 : 0,
                             ),
+                            child: largeText
+                                ? Wrap(
+                                    spacing: 6,
+                                    runSpacing: 2,
+                                    crossAxisAlignment:
+                                        WrapCrossAlignment.center,
+                                    children: [?originCues, ?detailText],
+                                  )
+                                : Row(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.center,
+                                    children: [
+                                      ?originCues,
+                                      if (originCues != null &&
+                                          detailText != null)
+                                        const SizedBox(width: 6),
+                                      if (detailText != null)
+                                        Expanded(child: detailText),
+                                    ],
+                                  ),
                           ),
                       ],
                     ),

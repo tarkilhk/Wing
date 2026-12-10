@@ -154,18 +154,24 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
         ),
     ];
     final access = _edit.access;
+    final routing = _edit.routingSummary;
+    final sectionStyle = Theme.of(context).textTheme.titleMedium;
     return StudioLoadingRegion(
       available: true,
       busy: _edit.accessLoading,
       label: 'Loading defaults',
-      child: ListView(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.all(16),
-        children: [
-          Text(
-            'New-chat defaults · Existing chats keep their model choices.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'New-chat defaults · Existing chats keep their model choices.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Text('Profile default', style: sectionStyle),
+            const SizedBox(height: 6),
           AdminGroup(
             children: [
               AdminRow(
@@ -188,75 +194,99 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
               if (fields.isNotEmpty)
                 AdminRow(
                   title: 'Reasoning and speed',
-                  subtitle: 'Defaults supported by this model',
+                  subtitle:
+                      routing?.reasoningAndSpeedSummary ??
+                      'Defaults supported by this model',
                   icon: Icons.speed,
-                  onTap: () => adminPushProfile(
-                    context,
-                    _profile,
-                    (context, profile) => AdminSettingsPage(
-                      profile: profile,
-                      title: 'Reasoning and speed',
-                      fields: fields,
-                      expectedModel: data.model,
-                    ),
-                  ),
+                  onTap: () async {
+                    await adminPushProfile(
+                      context,
+                      _profile,
+                      (context, profile) => AdminSettingsPage(
+                        profile: profile,
+                        title: 'Reasoning and speed',
+                        fields: fields,
+                        expectedModel: data.model,
+                      ),
+                    );
+                    if (mounted) await _edit.refreshRoutingSummary();
+                  },
                 ),
               AdminRow(
-                title: 'Fallback models',
-                subtitle: 'Ordered alternatives when a model is unavailable',
-                icon: Icons.alt_route,
-                onTap: () => adminPushProfile(
-                  context,
-                  _profile,
-                  (context, profile) => AdminFallbackPage(profile: profile),
-                ),
+                title: 'Account access',
+                icon: Icons.key_outlined,
+                subtitle: access?.providerId == null
+                    ? 'Source unavailable · Review provider access'
+                    : '${_accessLabel(access!)} · ${access.sourceLabel}',
+                onTap: () async {
+                  final providerId = access?.providerId;
+                  await adminPushProfile(
+                    context,
+                    _profile,
+                    (context, profile) => providerId == null
+                        ? AdminProvidersPage(profile: profile)
+                        : providerRecoveryPage(
+                            profile: profile,
+                            providerId: providerId,
+                          ),
+                  );
+                  if (mounted) await _edit.refreshAccess();
+                },
               ),
             ],
           ),
           if (_edit.accessError != null)
             AdminNotice.error(_edit.accessError!, retry: _edit.refreshAccess),
-          AdminRow(
-            title: 'Account access',
-            icon: Icons.key_outlined,
-            subtitle: access?.providerId == null
-                ? 'Source unavailable · Review provider access'
-                : '${_accessLabel(access!)} · ${access.sourceLabel}',
-            onTap: () async {
-              final providerId = access?.providerId;
-              await adminPushProfile(
-                context,
-                _profile,
-                (context, profile) => providerId == null
-                    ? AdminProvidersPage(profile: profile)
-                    : providerRecoveryPage(
-                        profile: profile,
-                        providerId: providerId,
-                      ),
-              );
-              if (mounted) await _edit.refreshAccess();
-            },
-          ),
           if (fields.isEmpty)
             const AdminNotice(
               'Reasoning and speed capabilities were not reported for this model.',
             ),
-          const SizedBox(height: 24),
+            const SizedBox(height: 16),
+            Text('Fallback chain', style: sectionStyle),
+            const SizedBox(height: 6),
+          AdminGroup(
+            children: [
+              AdminRow(
+                title: 'Fallback models',
+                subtitle:
+                    routing?.fallbackSummary ??
+                    'Ordered alternatives when a model is unavailable',
+                icon: Icons.alt_route,
+                onTap: () async {
+                  await adminPushProfile(
+                    context,
+                    _profile,
+                    (context, profile) => AdminFallbackPage(profile: profile),
+                  );
+                  if (mounted) await _edit.refreshRoutingSummary();
+                },
+              ),
+            ],
+          ),
+            const SizedBox(height: 16),
+            Text('Delegation', style: sectionStyle),
+            const SizedBox(height: 6),
           AdminGroup(
             children: [
               AdminRow(
                 title: 'Subagent model',
-                subtitle: 'Model and provider for delegated work',
+                subtitle:
+                    routing?.delegationSummary ??
+                    'Model and provider for delegated work',
                 icon: Icons.account_tree_outlined,
-                onTap: () => adminPushProfile(
-                  context,
-                  _profile,
-                  (_, profile) => AdminDelegationModelPage(profile: profile),
-                ),
+                onTap: () async {
+                  await adminPushProfile(
+                    context,
+                    _profile,
+                    (_, profile) => AdminDelegationModelPage(profile: profile),
+                  );
+                  if (mounted) await _edit.refreshRoutingSummary();
+                },
               ),
             ],
           ),
-          const SizedBox(height: 16),
-          Text('Helper models', style: Theme.of(context).textTheme.titleMedium),
+            const SizedBox(height: 16),
+            Text('Helper models', style: sectionStyle),
           const AdminNotice(
             'Automatic tasks choose through Hermes. Named assignments keep their own provider.',
           ),
@@ -282,17 +312,21 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
               title: const Text('Pending helper reset'),
               trailing: _pendingActions(null),
             ),
-          StudioButtonPress(
-            child: TextButton(
-              onPressed: _edit.canReset
-                  ? () async => _savedNotice(
-                      await _edit.resetHelpers(confirm: _confirm),
-                    )
-                  : null,
-              child: const Text('Reset all helper models'),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: StudioButtonPress(
+                child: TextButton(
+                  onPressed: _edit.canReset
+                      ? () async => _savedNotice(
+                          await _edit.resetHelpers(confirm: _confirm),
+                        )
+                      : null,
+                  child: const Text('Reset all helper models'),
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

@@ -6,6 +6,7 @@ import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/bots_repository.dart';
 import 'dart:async';
 import 'package:wing/core/models/bots.dart';
+import 'package:wing/core/models/chat_list_view.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -24,8 +25,12 @@ import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/widgets/app_drawer.dart';
 import 'package:wing/core/widgets/chat_notice_activity_scope.dart';
+import 'package:wing/core/widgets/recent_identity_card.dart';
+import 'package:wing/core/widgets/session_origin_cues.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
+import 'package:wing/core/theme/wing_icons.dart';
+import 'package:wing/core/theme/wing_theme.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_browser_fixture.dart';
@@ -3233,4 +3238,162 @@ void main() {
       expect(controller.current!.scope, item.key.workspace);
     },
   );
+
+  group('RecentIdentityCard origin cues', () {
+    final scope = WorkspaceScope(
+      connectionId: 'recents-id',
+      connectionIdentity: 'recents',
+      profileName: 'personal',
+    );
+    final now = DateTime(2026, 10, 15, 12, 0);
+    final recentTs = now.millisecondsSinceEpoch / 1000 - 120;
+
+    Future<void> pumpCard(
+      WidgetTester tester,
+      WorkspaceRecentItem item, {
+      Brightness brightness = Brightness.light,
+      double width = 390,
+      double scale = 1.0,
+    }) async {
+      await tester.binding.setSurfaceSize(Size(width, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(brightness),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(
+              disableAnimations: true,
+              textScaler: TextScaler.linear(scale),
+            ),
+            child: child!,
+          ),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: RecentIdentityCard(
+                item: item,
+                bots: const [],
+                now: now,
+                profileChoice: null,
+                isDefault: true,
+                onTap: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    for (final brightness in Brightness.values) {
+      for (final (width, scale) in [(390.0, 1.0), (320.0, 2.0)]) {
+        testWidgets(
+          'renders source and fork cues on regular chat card without overflow (${brightness.name} ${width}dp ${scale}x)',
+          (tester) async {
+            final item = WorkspaceRecentItem.chat(
+              ProfileRecentChat(
+                key: ProfileSessionKey(scope, 'child-chat'),
+                title: 'Forked release checklist',
+                source: 'telegram',
+                lastActive: recentTs,
+                project: const BrowserProject(
+                  id: 'p1',
+                  name: 'Very Long Engineering Project Workspace Name',
+                ),
+                messagePreview: 'All checks passed.',
+                parentSessionId: 'parent-chat',
+              ),
+              null,
+            );
+            await pumpCard(
+              tester,
+              item,
+              brightness: brightness,
+              width: width,
+              scale: scale,
+            );
+            expect(find.byType(SessionSourceCue), findsOneWidget);
+            expect(find.byTooltip('Source: Telegram'), findsOneWidget);
+            expect(find.byIcon(Icons.send_outlined), findsOneWidget);
+            expect(find.byType(SessionForkCue), findsOneWidget);
+            expect(find.byTooltip('Has parent chat'), findsOneWidget);
+            expect(find.byIcon(WingIcons.fork), findsOneWidget);
+            expect(find.text('Source: Telegram'), findsNothing);
+            expect(find.text('Has parent chat'), findsNothing);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      'omits source cue on Inbox cards while preserving server-confirmed fork cue',
+      (tester) async {
+        final inboxOnly = WorkspaceRecentItem.chat(
+          ProfileRecentChat(
+            key: ProfileSessionKey(scope, 'inbox-1'),
+            title: 'Morning brief',
+            source: 'cron',
+            lastActive: recentTs,
+            inbox: (
+              sessionId: 'inbox-1',
+              title: 'Morning brief',
+              deliveredAt: recentTs,
+              unread: true,
+              running: false,
+              preview: 'Daily summary ready.',
+            ),
+          ),
+          null,
+        );
+        await pumpCard(tester, inboxOnly);
+        expect(find.text('Hermes Inbox'), findsOneWidget);
+        expect(find.byType(SessionSourceCue), findsNothing);
+        expect(find.byTooltip('Source: Scheduled'), findsNothing);
+        expect(find.byType(SessionForkCue), findsNothing);
+
+        final forkedInbox = WorkspaceRecentItem.chat(
+          ProfileRecentChat(
+            key: ProfileSessionKey(scope, 'inbox-2'),
+            title: 'Forked brief',
+            source: 'cron',
+            lastActive: recentTs,
+            parentSessionId: 'inbox-1',
+            inbox: (
+              sessionId: 'inbox-2',
+              title: 'Forked brief',
+              deliveredAt: recentTs,
+              unread: false,
+              running: false,
+              preview: 'Follow-up.',
+            ),
+          ),
+          null,
+        );
+        await pumpCard(tester, forkedInbox);
+        expect(find.text('Hermes Inbox'), findsOneWidget);
+        expect(find.byType(SessionSourceCue), findsNothing);
+        expect(find.byType(SessionForkCue), findsOneWidget);
+        expect(find.byTooltip('Has parent chat'), findsOneWidget);
+      },
+    );
+
+    testWidgets('omits origin cues when source and parentSessionId are absent', (
+      tester,
+    ) async {
+      final plain = WorkspaceRecentItem.chat(
+        ProfileRecentChat(
+          key: ProfileSessionKey(scope, 'plain-1'),
+          title: 'Plain chat',
+          source: null,
+          lastActive: recentTs,
+          parentSessionId: null,
+        ),
+        null,
+      );
+      await pumpCard(tester, plain);
+      expect(find.byType(SessionSourceCue), findsNothing);
+      expect(find.byType(SessionForkCue), findsNothing);
+    });
+  });
 }

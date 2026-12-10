@@ -439,4 +439,68 @@ void main() {
       expect(fixture.vision['model'], 'before');
     },
   );
+
+  test(
+    'ModelRoutingSummary decodes fallback chain, delegation, and agent settings',
+    () {
+      final summary = ModelRoutingSummary.fromConfig({
+        'fallback_providers': [
+          {'provider': 'openrouter', 'model': 'anthropic/claude-sonnet-4.6'},
+          {'provider': 'openai', 'model': 'gpt-5.4'},
+        ],
+        'delegation': {
+          'provider': 'anthropic',
+          'model': 'claude-haiku-4.5',
+          'base_url': '',
+        },
+        'agent': {
+          'reasoning_effort': 'high',
+          'service_tier': 'fast',
+        },
+      });
+      expect(summary.fallbacks, hasLength(2));
+      expect(
+        summary.fallbackSummary,
+        '2 fallbacks · openrouter / anthropic/claude-sonnet-4.6, +1 more',
+      );
+      expect(summary.delegationSummary, 'anthropic / claude-haiku-4.5');
+      expect(summary.reasoningAndSpeedSummary, 'Reasoning: high · Speed: fast');
+
+      final direct = ModelRoutingSummary.fromConfig({
+        'delegation': {
+          'provider': 'custom',
+          'model': 'local-coder',
+          'base_url': 'http://127.0.0.1:8080/v1',
+        },
+      });
+      expect(direct.fallbackSummary, 'None configured');
+      expect(direct.delegationSummary, 'Direct endpoint · local-coder');
+      expect(direct.reasoningAndSpeedSummary, isNull);
+
+      final empty = ModelRoutingSummary.fromConfig({});
+      expect(empty.fallbackSummary, 'None configured');
+      expect(empty.delegationSummary, 'Inherits parent model');
+      expect(empty.reasoningAndSpeedSummary, isNull);
+    },
+  );
+
+  test(
+    'refreshRoutingSummary loads advisory config and swallows errors silently',
+    () async {
+      await edit.load();
+      expect(edit.routingSummary, isNotNull);
+      expect(edit.routingSummary!.fallbacks, isEmpty);
+      expect(edit.routingSummary!.delegationSummary, 'Inherits parent model');
+      expect(edit.error, isNull);
+
+      final originalOverride = fixture.override;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'config') throw StateError('config unavailable');
+        return originalOverride!(method, path, query, body);
+      };
+      await edit.refreshRoutingSummary();
+      expect(edit.error, isNull);
+      expect(edit.observation, isNotNull);
+    },
+  );
 }

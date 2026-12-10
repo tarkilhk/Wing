@@ -5,6 +5,8 @@ import 'package:flutter/material.dart';
 
 import '../models/chat_output.dart';
 import '../models/chat_runtime.dart';
+import '../models/git_review.dart';
+import '../models/session_control.dart';
 import '../models/transcript_timeline.dart';
 import '../theme/wing_theme.dart';
 import 'activity_display_scope.dart';
@@ -27,6 +29,9 @@ class ProfileLiveExecution extends StatefulWidget {
     this.endedAt,
     this.running = true,
     this.indicator,
+    this.goal,
+    this.activeSubagentCount = 0,
+    this.worktrees = const [],
     this.loadImage,
     this.onOpenResource,
     this.onShareResource,
@@ -38,6 +43,9 @@ class ProfileLiveExecution extends StatefulWidget {
   final DateTime? endedAt;
   final bool running;
   final Widget? indicator;
+  final SessionGoal? goal;
+  final int activeSubagentCount;
+  final List<GitReviewWorktree> worktrees;
   final Future<Uint8List> Function(String)? loadImage;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
@@ -261,6 +269,23 @@ class _ProfileLiveExecutionState extends State<ProfileLiveExecution>
         : options.collapseLiveThinking
         ? 'Thinking'
         : reasoningHeading(latestReasoning);
+    final contextItems = options.minimal
+        ? const <String>[]
+        : <String>[
+            if (widget.goal case final goal?)
+              [
+                if (goal.title.trim().isNotEmpty) goal.title.trim(),
+                '${goal.turnsUsed}/${goal.maxTurns} turns',
+                if (goal.status == SessionGoalStatus.paused) 'Paused',
+                if (goal.waitBarrier != null) 'Waiting',
+              ].join(' · '),
+            if (widget.activeSubagentCount > 0)
+              '${widget.activeSubagentCount} ${widget.activeSubagentCount == 1 ? 'subagent' : 'subagents'}',
+            if (widget.worktrees.isNotEmpty)
+              widget.worktrees.length == 1
+                  ? _liveWorktreeLabel(widget.worktrees.single)
+                  : '${widget.worktrees.length} worktrees',
+          ];
     return ConversationGestureBoundary(
       blocked: true,
       child: ExpansionSizeObserver(
@@ -303,6 +328,24 @@ class _ProfileLiveExecutionState extends State<ProfileLiveExecution>
                                     fontSize: 12,
                                     color: tokens.muted,
                                   ),
+                                ),
+                              ],
+                              if (contextItems.isNotEmpty) ...[
+                                const SizedBox(height: 4),
+                                Wrap(
+                                  key: const ValueKey('live-activity-context'),
+                                  spacing: WingSpacing.sm,
+                                  runSpacing: WingSpacing.xs,
+                                  children: [
+                                    for (final item in contextItems)
+                                      Text(
+                                        item,
+                                        style: tokens.typography.label.copyWith(
+                                          fontSize: 12,
+                                          color: tokens.muted,
+                                        ),
+                                      ),
+                                  ],
                                 ),
                               ],
                             ],
@@ -374,3 +417,12 @@ class _ProfileLiveExecutionState extends State<ProfileLiveExecution>
   }
 }
 
+String _liveWorktreeLabel(GitReviewWorktree worktree) {
+  final branch = worktree.branch?.trim();
+  if (branch != null && branch.isNotEmpty) return branch;
+  return worktree.path
+          .split(RegExp(r'[\\/]'))
+          .where((part) => part.isNotEmpty)
+          .lastOrNull ??
+      worktree.path;
+}

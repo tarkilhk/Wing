@@ -1049,6 +1049,7 @@ final class ChatBrowserData extends ChangeNotifier {
     'id': chat.key.sessionId,
     'title': chat.title,
     'source': chat.source,
+    'parent_session_id': chat.parentSessionId,
     'message_count': chat.reading.messages.length,
     'last_active': chat.lastActive,
     'archived': chat.archived,

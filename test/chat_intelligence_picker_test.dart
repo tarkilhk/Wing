@@ -6,6 +6,7 @@ import 'package:wing/core/widgets/chat_model_controls.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/model_catalog.dart';
+import 'package:wing/core/models/model_selection_preferences.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/presentation/chat_model_labels.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -463,6 +464,116 @@ void main() {
       expect(selected!.choice.model, 'my/model');
       expect(selected!.choice.provider, 'openai-codex');
       expect(selected!.fastMode, ChatFastMode.normal);
+    },
+  );
+
+  testWidgets(
+    'shows chat scope subtitle, favorites wiring, and Profile defaults & routing menu item',
+    (tester) async {
+      final prefsNotifier = ValueNotifier(
+        ModelSelectionPreferencesFact(
+          validity: ModelSelectionPreferencesValidity.valid,
+          confirmed: ModelSelectionPreferences(
+            favorites: const [
+              ModelRouteKey(
+                provider: 'openrouter',
+                model: 'openai/gpt-5.6-sol',
+              ),
+            ],
+            recents: const [],
+          ),
+          display: ModelSelectionPreferences(
+            favorites: const [
+              ModelRouteKey(
+                provider: 'openrouter',
+                model: 'openai/gpt-5.6-sol',
+              ),
+            ],
+            recents: const [],
+          ),
+          busy: false,
+          error: null,
+        ),
+      );
+      addTearDown(prefsNotifier.dispose);
+      final toggled = <ModelChoice>[];
+      var openedDefaults = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ChatIntelligenceSheet(
+              choices: choices,
+              initialChoice: choices.first,
+              initialReasoningEffort: 'high',
+              initialFastMode: ChatFastMode.normal,
+              defaultModel: choices.first.model,
+              defaultProvider: choices.first.provider,
+              profileName: 'personal',
+              onRefreshModels: () async => choices,
+              onReviewProviderAccess: () {},
+              onApply: (_) {},
+              onCancel: () {},
+              onCommit: (_) async => true,
+              modelPreferences: prefsNotifier,
+              onToggleFavorite: toggled.add,
+              onOpenProfileDefaults: () => openedDefaults++,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Scope subtitle starts using profile default.
+      expect(
+        find.byKey(const Key('chat-model-scope-summary')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('This chat only · Using personal default'),
+        findsOneWidget,
+      );
+      // Profile default metadata badge appears on default route.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('model-openai-codex-gpt-6-astra')),
+          matching: find.text('Profile default'),
+        ),
+        findsOneWidget,
+      );
+      // Favorite section renders cross-provider route.
+      expect(
+        find.byKey(const Key('model-favorite-openrouter-openai/gpt-5.6-sol')),
+        findsOneWidget,
+      );
+
+      // Star button on active provider row invokes onToggleFavorite.
+      await tester.tap(
+        find.byKey(const Key('favorite-openai-codex-gpt-6-astra')),
+      );
+      await tester.pump();
+      expect(toggled, [choices.first]);
+
+      // Selecting another model updates scope subtitle to show override.
+      await tester.tap(
+        find.byKey(const Key('model-favorite-openrouter-openai/gpt-5.6-sol')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This chat only · Overrides personal default (6 Astra)'),
+        findsOneWidget,
+      );
+
+      // More model options keeps Use profile default and exposes Profile defaults & routing.
+      await tester.tap(find.byTooltip('More model options'));
+      await tester.pumpAndSettle();
+      expect(find.text('Use profile default'), findsOneWidget);
+      expect(find.text('Profile defaults & routing'), findsOneWidget);
+      await tester.tap(find.text('Profile defaults & routing'));
+      await tester.pumpAndSettle();
+      expect(openedDefaults, 1);
+      expect(tester.takeException(), isNull);
     },
   );
 }

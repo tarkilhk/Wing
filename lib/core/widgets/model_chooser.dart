@@ -1,6 +1,7 @@
 import 'selection_viewport.dart';
 import 'package:flutter/material.dart';
 import '../models/model_choice.dart';
+import '../models/model_selection_preferences.dart';
 import '../presentation/chat_model_labels.dart';
 import '../theme/wing_theme.dart';
 import 'model_card.dart';
@@ -30,6 +31,10 @@ class ModelChooser extends StatefulWidget {
   final String? selectedStatus;
   final bool enabled;
   final VoidCallback? onReviewProviderAccess;
+  final List<ModelRouteKey> favorites;
+  final List<ModelRouteKey> recents;
+  final ValueChanged<ModelChoice>? onToggleFavorite;
+  final ModelRouteKey? defaultRoute;
   const ModelChooser({
     super.key,
     required this.choices,
@@ -46,6 +51,10 @@ class ModelChooser extends StatefulWidget {
     this.selectedStatus,
     this.enabled = true,
     this.onReviewProviderAccess,
+    this.favorites = const [],
+    this.recents = const [],
+    this.onToggleFavorite,
+    this.defaultRoute,
   });
   @override
   State<ModelChooser> createState() => _ModelChooserState();
@@ -132,19 +141,276 @@ class _ModelChooserState extends State<ModelChooser> {
           .firstOrNull ??
       'Per 1M tokens';
 
+  bool _isFavorite(ModelChoice choice) =>
+      widget.favorites.any((route) => route.matches(choice));
+
+  bool _isDefault(ModelChoice choice) =>
+      widget.defaultRoute?.matches(choice) == true;
+
+  bool _hasInput(List<ModelChoice> rows) =>
+      rows.any((c) => c.prices?.input != null || c.prices?.free == true);
+
+  bool _hasOutput(List<ModelChoice> rows) =>
+      rows.any((c) => c.prices?.output != null || c.prices?.free == true);
+
+  bool _hasPricing(List<ModelChoice> rows) =>
+      _hasInput(rows) || _hasOutput(rows);
+
+  Widget _favoriteButton(ModelChoice choice, {required Key key}) {
+    final tokens = WingTokens.of(context);
+    final favorite = _isFavorite(choice);
+    return StudioButtonPress(
+      child: IconButton(
+        key: key,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(36, 36),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+        ),
+        tooltip: favorite
+            ? 'Remove ${choice.label} from favorites'
+            : 'Favorite ${choice.label}',
+        onPressed: widget.enabled
+            ? () => widget.onToggleFavorite!(choice)
+            : null,
+        icon: Icon(
+          favorite ? Icons.star_rounded : Icons.star_outline_rounded,
+          size: 17,
+          color: favorite ? tokens.accent : tokens.muted,
+        ),
+      ),
+    );
+  }
+
+  Widget _infoButton(ModelChoice choice, {required Key key}) {
+    final tokens = WingTokens.of(context);
+    return StudioButtonPress(
+      child: IconButton(
+        key: key,
+        style: IconButton.styleFrom(
+          minimumSize: const Size(36, 36),
+          padding: EdgeInsets.zero,
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.standard,
+        ),
+        tooltip: 'About ${choice.label}',
+        onPressed: widget.enabled ? () => showModelCard(context, choice) : null,
+        icon: Icon(Icons.info_outline_rounded, size: 17, color: tokens.muted),
+      ),
+    );
+  }
+
+  Widget _choiceContent(
+    ModelChoice choice, {
+    required bool selected,
+    bool missing = false,
+    bool showRouteLabel = false,
+    bool showInput = false,
+    bool showOutput = false,
+  }) {
+    final tokens = WingTokens.of(context);
+    final enlarged = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final prices = choice.prices;
+    final input = prices?.free == true ? 'Free' : prices?.input;
+    final output = prices?.free == true ? 'Free' : prices?.output;
+    final label = catalogModelLabel(choice.label);
+    final metadata = <String>[
+      if (showRouteLabel) choice.routeLabel,
+      if (_isDefault(choice)) 'Profile default',
+      ?choice.allowanceLabel,
+      if (choice.recommended) 'Recommended',
+      ?choice.planLimitLabel,
+    ];
+    return Semantics(
+      label: choice.routeLabel,
+      child: Row(
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  label,
+                  style: tokens.typography.body.copyWith(
+                    fontSize: 13,
+                    height: 1.25,
+                    color: selected ? tokens.accent : tokens.onSurface,
+                  ),
+                ),
+                if (selected && widget.selectedStatus != null)
+                  Text(
+                    widget.selectedStatus!,
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.accent,
+                    ),
+                  ),
+                if (missing)
+                  Text(
+                    'Not in the current model list; availability unconfirmed',
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+                if (choice.detail?.isNotEmpty == true)
+                  Text(
+                    choice.detail!,
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+                if (metadata.isNotEmpty)
+                  Text(
+                    metadata.join(' · '),
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+                if (enlarged && (input != null || output != null))
+                  Text(
+                    [
+                      if (input != null) 'In $input',
+                      if (output != null) 'Out $output',
+                    ].join(' · '),
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          if (!enlarged) ...[
+            for (final price in [
+              if (showInput) input,
+              if (showOutput) output,
+            ])
+              SizedBox(
+                width: 48,
+                child: Text(
+                  price ?? '',
+                  textAlign: TextAlign.right,
+                  style: tokens.typography.label.copyWith(color: tokens.muted),
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _sectionHeader(
+    String title,
+    List<ModelChoice> rows, {
+    required Key key,
+    required bool enlarged,
+    required double trailingSpacerWidth,
+  }) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      key: key,
+      padding: const EdgeInsets.only(left: 8, top: 8, bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: Text(
+              title,
+              style: tokens.typography.label.copyWith(color: tokens.muted),
+            ),
+          ),
+          if (!enlarged && _hasPricing(rows)) ...[
+            for (final column in [
+              if (_hasInput(rows)) 'In',
+              if (_hasOutput(rows)) 'Out',
+            ])
+              SizedBox(
+                width: 48,
+                child: Text(
+                  column,
+                  textAlign: TextAlign.right,
+                  style: tokens.typography.label.copyWith(color: tokens.muted),
+                ),
+              ),
+          ],
+          SizedBox(width: trailingSpacerWidth),
+        ],
+      ),
+    );
+  }
+
+  Widget _quickChoice(
+    ModelChoice choice, {
+    required String section,
+    bool showInput = false,
+    bool showOutput = false,
+  }) {
+    final selected = widget.selected == ModelSelection.model(choice);
+    return Material(
+      color: selected
+          ? Theme.of(context).colorScheme.primaryContainer
+          : Colors.transparent,
+      borderRadius: WingRadius.control,
+      clipBehavior: Clip.antiAlias,
+      child: Row(
+        children: [
+          Expanded(
+            child: MergeSemantics(
+              child: Semantics(
+                selected: selected,
+                enabled: widget.enabled,
+                button: true,
+                child: StudioButtonPress(
+                  child: InkWell(
+                    key: Key(
+                      '${widget.keyPrefix}-$section-${choice.provider}-${choice.model}',
+                    ),
+                    borderRadius: WingRadius.control,
+                    onTap: widget.enabled
+                        ? () => widget.onSelected(ModelSelection.model(choice))
+                        : null,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 36),
+                      child: Padding(
+                        padding: const EdgeInsets.fromLTRB(8, 2, 0, 2),
+                        child: _choiceContent(
+                          choice,
+                          selected: selected,
+                          showRouteLabel: true,
+                          showInput: showInput,
+                          showOutput: showOutput,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+          if (widget.onToggleFavorite != null)
+            _favoriteButton(
+              choice,
+              key: Key(
+                '${widget.keyPrefix}-$section-favorite-${choice.provider}-${choice.model}',
+              ),
+            ),
+          _infoButton(
+            choice,
+            key: Key(
+              '${widget.keyPrefix}-$section-info-${choice.provider}-${choice.model}',
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   Widget _choice(
     ModelChoice choice, {
     bool missing = false,
     bool showInput = false,
     bool showOutput = false,
   }) {
-    final tokens = WingTokens.of(context);
     final selected = widget.selected == ModelSelection.model(choice);
-    final enlarged = MediaQuery.textScalerOf(context).scale(1) > 1.3;
-    final prices = choice.prices;
-    final input = prices?.free == true ? 'Free' : prices?.input;
-    final output = prices?.free == true ? 'Free' : prices?.output;
-    final label = catalogModelLabel(choice.label);
     return Material(
       color: selected
           ? Theme.of(context).colorScheme.primaryContainer
@@ -162,112 +428,23 @@ class _ModelChooserState extends State<ModelChooser> {
               contentPadding: const EdgeInsets.only(left: 8),
               minTileHeight: 36,
               minVerticalPadding: 2,
-              title: Semantics(
-                label: choice.routeLabel,
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Text(
-                            label,
-                            style: tokens.typography.body.copyWith(
-                              fontSize: 13,
-                              height: 1.25,
-                              color: selected
-                                  ? tokens.accent
-                                  : tokens.onSurface,
-                            ),
-                          ),
-                          if (selected && widget.selectedStatus != null)
-                            Text(
-                              widget.selectedStatus!,
-                              style: tokens.typography.label.copyWith(
-                                color: tokens.accent,
-                              ),
-                            ),
-                          if (missing)
-                            Text(
-                              'Not in the current model list; availability unconfirmed',
-                              style: tokens.typography.label.copyWith(
-                                color: tokens.muted,
-                              ),
-                            ),
-                          if (choice.detail?.isNotEmpty == true)
-                            Text(
-                              choice.detail!,
-                              style: tokens.typography.label.copyWith(
-                                color: tokens.muted,
-                              ),
-                            ),
-                          if (choice.allowanceLabel != null ||
-                              choice.recommended ||
-                              choice.planLimitLabel != null)
-                            Text(
-                              [
-                                ?choice.allowanceLabel,
-                                if (choice.recommended) 'Recommended',
-                                ?choice.planLimitLabel,
-                              ].join(' · '),
-                              style: tokens.typography.label.copyWith(
-                                color: tokens.muted,
-                              ),
-                            ),
-                          if (enlarged && (input != null || output != null))
-                            Text(
-                              [
-                                if (input != null) 'In $input',
-                                if (output != null) 'Out $output',
-                              ].join(' · '),
-                              style: tokens.typography.label.copyWith(
-                                color: tokens.muted,
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    if (!enlarged) ...[
-                      for (final price in [
-                        if (showInput) input,
-                        if (showOutput) output,
-                      ])
-                        SizedBox(
-                          width: 48,
-                          child: Text(
-                            price ?? '',
-                            textAlign: TextAlign.right,
-                            style: tokens.typography.label.copyWith(
-                              color: tokens.muted,
-                            ),
-                          ),
-                        ),
-                    ],
-                  ],
-                ),
+              title: _choiceContent(
+                choice,
+                selected: selected,
+                missing: missing,
+                showInput: showInput,
+                showOutput: showOutput,
               ),
             ),
           ),
-          StudioButtonPress(
-            child: IconButton(
-              key: Key('info-${choice.provider}-${choice.model}'),
-              style: IconButton.styleFrom(
-                minimumSize: const Size(36, 36),
-                padding: EdgeInsets.zero,
-                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                visualDensity: VisualDensity.standard,
-              ),
-              tooltip: 'About ${choice.label}',
-              onPressed: widget.enabled
-                  ? () => showModelCard(context, choice)
-                  : null,
-              icon: Icon(
-                Icons.info_outline_rounded,
-                size: 17,
-                color: tokens.muted,
-              ),
+          if (widget.onToggleFavorite != null)
+            _favoriteButton(
+              choice,
+              key: Key('favorite-${choice.provider}-${choice.model}'),
             ),
+          _infoButton(
+            choice,
+            key: Key('info-${choice.provider}-${choice.model}'),
           ),
         ],
       ),
@@ -323,6 +500,26 @@ class _ModelChooserState extends State<ModelChooser> {
         )
         .toList();
     final enlarged = MediaQuery.textScalerOf(context).scale(1) > 1.3;
+    final trailingSpacerWidth = widget.onToggleFavorite != null ? 72.0 : 36.0;
+    ModelChoice? resolveRoute(ModelRouteKey route) {
+      for (final choice in _choices) {
+        if (route.matches(choice)) return choice;
+      }
+      return null;
+    }
+
+    final favoriteChoices = query.isEmpty
+        ? [for (final route in widget.favorites) ?resolveRoute(route)]
+        : const <ModelChoice>[];
+    final favoriteRoutes = {
+      for (final choice in favoriteChoices) ModelRouteKey.fromChoice(choice),
+    };
+    final recentChoices = query.isEmpty
+        ? [
+            for (final route in widget.recents)
+              if (!favoriteRoutes.contains(route)) ?resolveRoute(route),
+          ]
+        : const <ModelChoice>[];
     final providerEntries = providers.entries.toList();
     final openingProvider = providerEntries.indexWhere(
       (entry) => entry.key == _openingChoice?.provider,
@@ -526,6 +723,38 @@ class _ModelChooserState extends State<ModelChooser> {
                           : Text(option.description!),
                     ),
                   if (showMissing) _choice(selected, missing: true),
+                  if (favoriteChoices.isNotEmpty) ...[
+                    _sectionHeader(
+                      'Favorites',
+                      favoriteChoices,
+                      key: Key('${widget.keyPrefix}-section-favorites'),
+                      enlarged: enlarged,
+                      trailingSpacerWidth: trailingSpacerWidth,
+                    ),
+                    for (final choice in favoriteChoices)
+                      _quickChoice(
+                        choice,
+                        section: 'favorite',
+                        showInput: _hasInput(favoriteChoices),
+                        showOutput: _hasOutput(favoriteChoices),
+                      ),
+                  ],
+                  if (recentChoices.isNotEmpty) ...[
+                    _sectionHeader(
+                      'Recent',
+                      recentChoices,
+                      key: Key('${widget.keyPrefix}-section-recent'),
+                      enlarged: enlarged,
+                      trailingSpacerWidth: trailingSpacerWidth,
+                    ),
+                    for (final choice in recentChoices)
+                      _quickChoice(
+                        choice,
+                        section: 'recent',
+                        showInput: _hasInput(recentChoices),
+                        showOutput: _hasOutput(recentChoices),
+                      ),
+                  ],
                   if (!widget.groupByProvider &&
                       filtered.any(
                         (choice) => choice.prices?.apiEquivalent == true,
@@ -603,7 +832,7 @@ class _ModelChooserState extends State<ModelChooser> {
                                     ),
                                   ),
                               ],
-                              const SizedBox(width: 36),
+                              SizedBox(width: trailingSpacerWidth),
                             ],
                           ),
                         ),

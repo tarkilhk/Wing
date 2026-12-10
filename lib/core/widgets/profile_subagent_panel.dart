@@ -14,6 +14,7 @@ import '../presentation/tool_activity_details.dart';
 import 'profile_transcript_disclosure.dart';
 
 import '../models/gateway_insight.dart';
+import '../models/git_review.dart';
 import '../models/profile_supervision.dart';
 import '../models/profile_session_key.dart';
 import '../services/transcript_resource_session.dart';
@@ -94,6 +95,7 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
         builder: (_) => StudioLoadingFrame(
           child: _SubagentDetailSheet(
             session: detail,
+            parentSession: widget.session,
             createResources: widget.createResources,
           ),
         ),
@@ -134,6 +136,7 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
             key: ValueKey(('subagent', chat.key, activity.id)),
             activity: activity,
             unconfirmed: chat.unconfirmedSubagentIds.contains(activity.id),
+            worktree: _matchingWorktree(chat.worktrees, activity.id),
             onTap: () => _openSubagent(activity.id),
           ),
         if (!widget.embedded && chat.subagentsError == null)
@@ -177,9 +180,11 @@ class _ProfileSubagentPanelState extends State<ProfileSubagentPanel> {
 
 class _SubagentDetailSheet extends StatefulWidget {
   final SubagentInspectionDetail session;
+  final SubagentInspectionSession parentSession;
   final TranscriptResourceSession Function(ProfileSessionKey) createResources;
   const _SubagentDetailSheet({
     required this.session,
+    required this.parentSession,
     required this.createResources,
   });
 
@@ -223,10 +228,14 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.session,
+    listenable: Listenable.merge([widget.session, widget.parentSession]),
     builder: (context, _) {
       final state = widget.session.state;
       final current = state.activity;
+      final worktree = _matchingWorktree(
+        widget.parentSession.state.worktrees,
+        current.id,
+      );
       final keyboardInset = MediaQuery.viewInsetsOf(context).bottom;
       return SafeArea(
         child: AnimatedPadding(
@@ -251,9 +260,23 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
                             copyable: current.goal.trim().isNotEmpty,
                           ),
                           facts: [
+                            if (current.taskIndex case final i?
+                                when i >= 0 &&
+                                    current.taskCount != null &&
+                                    current.taskCount! > 1)
+                              'Task ${i + 1} of ${current.taskCount}',
+                            if (current.depth case final d? when d > 1)
+                              'Depth $d',
                             ?current.model,
                             if (current.toolCount case final count?)
                               '$count ${count == 1 ? 'tool call' : 'tool calls'}',
+                            if (worktree case final matched?) ...[
+                              if (matched.branch?.trim().isNotEmpty == true)
+                                'Branch: ${matched.branch!.trim()}',
+                              'Worktree: ${matched.path}',
+                              if (matched.repo?.trim().isNotEmpty == true)
+                                'Repo: ${matched.repo!.trim()}',
+                            ],
                           ],
                         ),
                         if (_activityText(current) case final text?)
@@ -501,18 +524,25 @@ class _SubagentRow extends StatelessWidget {
     required this.activity,
     required this.unconfirmed,
     required this.onTap,
+    this.worktree,
   });
   final GatewaySubagentActivity activity;
   final bool unconfirmed;
   final VoidCallback onTap;
+  final GitReviewWorktree? worktree;
 
   @override
   Widget build(BuildContext context) {
     final colors = WingTokens.of(context);
     final metadata = [
+      if (activity.taskIndex case final i?
+          when i >= 0 && activity.taskCount != null && activity.taskCount! > 1)
+        'Task ${i + 1} of ${activity.taskCount}',
+      if (activity.depth case final d? when d > 1) 'Depth $d',
       ?activity.model,
       if (activity.toolCount case final count?)
         '$count ${count == 1 ? 'tool call' : 'tool calls'}',
+      if (worktree case final matched?) _worktreeLabel(matched),
     ].join(' · ');
     return StudioButtonPress(
       child: ListTile(
@@ -665,6 +695,26 @@ class _SubagentMetadata extends StatelessWidget {
 
 String _goal(GatewaySubagentActivity activity) =>
     activity.goal.trim().isEmpty ? 'Subagent' : activity.goal;
+
+GitReviewWorktree? _matchingWorktree(
+  List<GitReviewWorktree> worktrees,
+  String subagentId,
+) {
+  for (final worktree in worktrees) {
+    if (worktree.subagentId == subagentId) return worktree;
+  }
+  return null;
+}
+
+String _worktreeLabel(GitReviewWorktree worktree) {
+  final branch = worktree.branch?.trim();
+  if (branch != null && branch.isNotEmpty) return branch;
+  return worktree.path
+          .split(RegExp(r'[\\/]'))
+          .where((part) => part.isNotEmpty)
+          .lastOrNull ??
+      worktree.path;
+}
 
 IconData _statusIcon(GatewaySubagentStatus status) => switch (status) {
   GatewaySubagentStatus.queued => Icons.schedule_outlined,

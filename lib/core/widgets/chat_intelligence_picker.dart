@@ -1,8 +1,10 @@
 import 'selection_viewport.dart';
 import 'studio_form_actions.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import '../models/chat_intelligence.dart';
 import '../models/model_choice.dart';
+import '../models/model_selection_preferences.dart';
 import '../presentation/chat_model_labels.dart';
 import '../theme/wing_theme.dart';
 import 'chat_model_controls.dart';
@@ -147,8 +149,13 @@ Future<ChatIntelligenceSelection?> showChatIntelligencePicker({
   required Future<void> Function() reviewProviderAccess,
   required Future<bool> Function(ChatIntelligenceSelection) onCommit,
   String? defaultProvider,
+  ValueListenable<ModelSelectionPreferencesFact>? modelPreferences,
+  ValueChanged<ModelChoice>? onToggleFavorite,
+  VoidCallback? onResetModelPreferences,
+  Future<void> Function()? openProfileDefaults,
 }) async {
   var reviewAccess = false;
+  var openDefaults = false;
   final selection = await showModalBottomSheet<ChatIntelligenceSelection>(
     context: context,
     showDragHandle: false,
@@ -172,9 +179,21 @@ Future<ChatIntelligenceSelection?> showChatIntelligencePicker({
       onCancel: () => Navigator.pop(sheetContext),
       onApply: (selection) => Navigator.pop(sheetContext, selection),
       onCommit: onCommit,
+      modelPreferences: modelPreferences,
+      onToggleFavorite: onToggleFavorite,
+      onResetModelPreferences: onResetModelPreferences,
+      onOpenProfileDefaults: openProfileDefaults == null
+          ? null
+          : () {
+              openDefaults = true;
+              Navigator.pop(sheetContext);
+            },
     ),
   );
   if (reviewAccess && context.mounted) await reviewProviderAccess();
+  if (openDefaults && context.mounted && openProfileDefaults != null) {
+    await openProfileDefaults();
+  }
   return selection;
 }
 
@@ -193,6 +212,10 @@ class ChatIntelligenceSheet extends StatefulWidget {
     required this.onCancel,
     required this.onCommit,
     this.defaultProvider,
+    this.modelPreferences,
+    this.onToggleFavorite,
+    this.onResetModelPreferences,
+    this.onOpenProfileDefaults,
     super.key,
   });
   final List<ModelChoice> choices;
@@ -207,6 +230,10 @@ class ChatIntelligenceSheet extends StatefulWidget {
   final ValueChanged<ChatIntelligenceSelection> onApply;
   final Future<bool> Function(ChatIntelligenceSelection) onCommit;
   final VoidCallback onCancel;
+  final ValueListenable<ModelSelectionPreferencesFact>? modelPreferences;
+  final ValueChanged<ModelChoice>? onToggleFavorite;
+  final VoidCallback? onResetModelPreferences;
+  final VoidCallback? onOpenProfileDefaults;
   @override
   State<ChatIntelligenceSheet> createState() => _ChatIntelligenceSheetState();
 }
@@ -293,11 +320,64 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
     }
   }
 
+  Widget _buildChooser({
+    required ModelRouteKey? defaultRoute,
+    List<ModelRouteKey> favorites = const [],
+    List<ModelRouteKey> recents = const [],
+    ValueChanged<ModelChoice>? onToggleFavorite,
+  }) => ModelChooser(
+    choices: _choices,
+    selected: ModelSelection.model(_selectedChoice),
+    enabled: !_applying,
+    onSelected: (selection) {
+      if (selection.choice != null) {
+        _selectChoice(selection.choice!);
+      }
+    },
+    onRefresh: widget.onRefreshModels,
+    onChoicesChanged: (choices) => setState(() {
+      _choices = choices;
+      _selectedChoice =
+          choices
+              .where(
+                (c) =>
+                    ModelSelection.model(c) ==
+                    ModelSelection.model(_selectedChoice),
+              )
+              .firstOrNull ??
+          _selectedChoice;
+    }),
+    onReviewProviderAccess: widget.onReviewProviderAccess,
+    scopeLabel: 'Models for ${widget.profileName}',
+    refreshKey: const Key('refresh-chat-models'),
+    defaultRoute: defaultRoute,
+    favorites: favorites,
+    recents: recents,
+    onToggleFavorite: onToggleFavorite,
+  );
+
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
     final keyboard = MediaQuery.viewInsetsOf(context).bottom;
     final controls = _selectedChoice.controls;
+    final defaultRoute =
+        widget.defaultModel.isNotEmpty &&
+            widget.defaultProvider?.isNotEmpty == true
+        ? ModelRouteKey(
+            provider: widget.defaultProvider!,
+            model: widget.defaultModel,
+          )
+        : null;
+    final matchesDefault = widget.defaultProvider?.isNotEmpty == true
+        ? _selectedChoice.provider == widget.defaultProvider &&
+              _selectedChoice.model == widget.defaultModel
+        : _selectedChoice.model == widget.defaultModel;
+    final scopeSummary = widget.defaultModel.isEmpty
+        ? null
+        : matchesDefault
+        ? 'This chat only · Using ${widget.profileName} default'
+        : 'This chat only · Overrides ${widget.profileName} default (${compactChatModelLabel(widget.defaultModel)})';
     return PopScope(
       canPop: !_applying,
       child: Padding(
@@ -357,33 +437,83 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                     ],
                   ),
                 ),
-                Flexible(
-                  child: ModelChooser(
-                    choices: _choices,
-                    selected: ModelSelection.model(_selectedChoice),
-                    enabled: !_applying,
-                    onSelected: (selection) {
-                      if (selection.choice != null) {
-                        _selectChoice(selection.choice!);
-                      }
-                    },
-                    onRefresh: widget.onRefreshModels,
-                    onChoicesChanged: (choices) => setState(() {
-                      _choices = choices;
-                      _selectedChoice =
-                          choices
-                              .where(
-                                (c) =>
-                                    ModelSelection.model(c) ==
-                                    ModelSelection.model(_selectedChoice),
-                              )
-                              .firstOrNull ??
-                          _selectedChoice;
-                    }),
-                    onReviewProviderAccess: widget.onReviewProviderAccess,
-                    scopeLabel: 'Models for ${widget.profileName}',
-                    refreshKey: const Key('refresh-chat-models'),
+                if (scopeSummary != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        scopeSummary,
+                        key: const Key('chat-model-scope-summary'),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.typography.label.copyWith(
+                          fontSize: 11,
+                          height: 1.2,
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ),
                   ),
+                Flexible(
+                  child: widget.modelPreferences == null
+                      ? _buildChooser(
+                          defaultRoute: defaultRoute,
+                          onToggleFavorite: widget.onToggleFavorite,
+                        )
+                      : ValueListenableBuilder<ModelSelectionPreferencesFact>(
+                          valueListenable: widget.modelPreferences!,
+                          builder: (context, fact, _) {
+                            final prefs =
+                                fact.display ??
+                                ModelSelectionPreferences.empty();
+                            return Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                if (fact.error != null)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 16,
+                                    ),
+                                    child: Row(
+                                      children: [
+                                        Expanded(
+                                          child: StudioError(fact.error!),
+                                        ),
+                                        if (fact.validity ==
+                                                ModelSelectionPreferencesValidity
+                                                    .invalid &&
+                                            widget.onResetModelPreferences !=
+                                                null)
+                                          StudioButtonPress(
+                                            child: TextButton(
+                                              key: const Key(
+                                                'reset-model-preferences',
+                                              ),
+                                              onPressed: _applying
+                                                  ? null
+                                                  : widget
+                                                        .onResetModelPreferences,
+                                              child: const Text('Reset'),
+                                            ),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                Flexible(
+                                  child: _buildChooser(
+                                    defaultRoute: defaultRoute,
+                                    favorites: prefs.favorites,
+                                    recents: prefs.recents,
+                                    onToggleFavorite: fact.canEdit
+                                        ? widget.onToggleFavorite
+                                        : null,
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                 ),
                 if (_applyError != null)
                   Padding(
@@ -441,6 +571,8 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                                   _apply(useProfileDefault: true);
                                 } else if (value == 'manual') {
                                   _enterModel();
+                                } else if (value == 'defaults') {
+                                  widget.onOpenProfileDefaults?.call();
                                 } else {
                                   widget.onReviewProviderAccess();
                                 }
@@ -454,6 +586,11 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                                   value: 'manual',
                                   child: Text('Enter model ID'),
                                 ),
+                                if (widget.onOpenProfileDefaults != null)
+                                  const StudioPopupMenuItem(
+                                    value: 'defaults',
+                                    child: Text('Profile defaults & routing'),
+                                  ),
                                 const StudioPopupMenuItem(
                                   value: 'access',
                                   child: Text('Review provider access'),

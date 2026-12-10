@@ -529,4 +529,166 @@ void main() {
       expect(saved.todos, isEmpty);
     },
   );
+
+  test(
+    'saved agent parses stock taskIndex, group, tokens, failureReason, missedSteer, and summaryFullPath without fabricating absent values',
+    () {
+      final saved = SavedActivity([
+        call(
+          'delegate_task',
+          {
+            'results': [
+              {
+                'task_index': 0,
+                'status': 'failed',
+                'model': 'sample-model',
+                'api_calls': 3,
+                'tokens': {'input': 1420, 'output': 350},
+                'failure_reason': 'rate_limit',
+                'missed_steer': 'Focus on line 42.',
+                'summary_truncated': true,
+                'summary_full_path': '/tmp/hermes/summary-0.md',
+                'error': 'Provider quota exceeded.',
+              },
+              {
+                'task_index': 1,
+                'status': 'completed',
+                'api_calls': -2,
+                'tokens': {'input': -5, 'output': 'bad'},
+                'failure_reason': '   ',
+                'missed_steer': '',
+                'summary_full_path': ' ',
+              },
+            ],
+          },
+          args: {
+            'tasks': [
+              {'goal': 'Audit logs', 'group': 'review'},
+              {'goal': 'Summarize diff'},
+            ],
+          },
+        ),
+        call('delegate_task', {
+          'status': 'dispatched',
+          'mode': 'background',
+          'goals': ['Check A', 'Check B'],
+          'units': [
+            {
+              'delegation_id': 'd-1',
+              'group': 'unit-review',
+              'task_indexes': [0],
+            },
+          ],
+          'inline_results': [
+            {'task_index': 1, 'status': 'completed', 'input_tokens': 80},
+          ],
+        }),
+      ]);
+      expect(saved.agents, hasLength(4));
+      final first = saved.agents[0];
+      expect(first.taskIndex, 0);
+      expect(first.group, 'review');
+      expect(first.inputTokens, 1420);
+      expect(first.outputTokens, 350);
+      expect(first.failureReason, 'rate_limit');
+      expect(first.missedSteer, 'Focus on line 42.');
+      expect(first.summaryFullPath, '/tmp/hermes/summary-0.md');
+
+      final second = saved.agents[1];
+      expect(second.taskIndex, 1);
+      expect(second.group, isNull);
+      expect(second.apiCalls, isNull);
+      expect(second.inputTokens, isNull);
+      expect(second.outputTokens, isNull);
+      expect(second.failureReason, isNull);
+      expect(second.missedSteer, isNull);
+      expect(second.summaryFullPath, isNull);
+
+      final dispatched = saved.agents[2];
+      expect(dispatched.taskIndex, isNull);
+      expect(dispatched.group, 'unit-review');
+      expect(dispatched.inputTokens, isNull);
+
+      final inline = saved.agents[3];
+      expect(inline.taskIndex, 1);
+      expect(inline.group, isNull);
+      expect(inline.inputTokens, 80);
+      expect(inline.outputTokens, isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'saved agent renders group, warning, metrics, missed steer and full summary path ${brightness.name} $scale',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final agents = SavedActivity([
+            call(
+              'delegate_task',
+              {
+                'results': [
+                  {
+                    'task_index': 0,
+                    'status': 'failed',
+                    'summary': 'Partial failure summary',
+                    'error': 'Rate limited',
+                    'failure_reason': 'rate_limit',
+                    'missed_steer': 'Check error logs first.',
+                    'summary_truncated': true,
+                    'summary_full_path': '/work/logs/summary-0.md',
+                    'model': 'sample-model',
+                    'api_calls': 1,
+                    'tokens': {'input': 1500, 'output': 420},
+                  },
+                ],
+              },
+              args: {
+                'tasks': [
+                  {'goal': 'Audit release artifacts', 'group': 'release-check'},
+                ],
+              },
+            ),
+          ]).agents;
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: ListView(children: [ProfileSavedAgents(agents: agents)]),
+              ),
+            ),
+          );
+          expect(find.text('Group: release-check'), findsOneWidget);
+          expect(
+            find.text(
+              'Warning: Summary shortened by the server · Reason: rate limit',
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.text('sample-model · 1 model call · 1.5k in / 420 out tokens'),
+            findsOneWidget,
+          );
+          await tester.tap(find.text('Audit release artifacts'));
+          await tester.pumpAndSettle();
+          await tester.settleMarkdown();
+          expect(find.text('Steering was not delivered'), findsOneWidget);
+          expect(find.text('Check error logs first.'), findsOneWidget);
+          expect(
+            find.text('Full summary: /work/logs/summary-0.md'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }

@@ -196,6 +196,11 @@
       "feature": "chat-activity",
       "library": "lib/core/models/context_occupancy.dart"
     },
+    "lib/core/models/conversation_export.dart": {
+      "role": "domain",
+      "feature": "conversation",
+      "library": "lib/core/models/conversation_export.dart"
+    },
     "lib/core/models/dashboard_oauth_grant.dart": {
       "role": "domain",
       "feature": "connection-authentication",
@@ -350,6 +355,11 @@
       "role": "domain",
       "feature": "model-selection",
       "library": "lib/core/models/model_choice.dart"
+    },
+    "lib/core/models/model_selection_preferences.dart": {
+      "role": "domain",
+      "feature": "model-selection",
+      "library": "lib/core/models/model_selection_preferences.dart"
     },
     "lib/core/models/models_dev_prices.dart": {
       "role": "domain",
@@ -1166,6 +1176,11 @@
       "feature": "app-preferences-backup",
       "library": "lib/core/services/app_preferences.dart"
     },
+    "lib/core/services/app_preferences_model_selection.dart": {
+      "role": "application",
+      "feature": "app-preferences-backup",
+      "library": "lib/core/services/app_preferences.dart"
+    },
     "lib/core/services/app_preferences_profile_colors.dart": {
       "role": "application",
       "feature": "app-preferences-backup",
@@ -1450,6 +1465,11 @@
       "role": "application",
       "feature": "administration-connectors",
       "library": "lib/core/services/connector_inventory.dart"
+    },
+    "lib/core/services/conversation_export_session.dart": {
+      "role": "application",
+      "feature": "conversation",
+      "library": "lib/core/services/conversation_export_session.dart"
     },
     "lib/core/services/conversation_reading_memory.dart": {
       "role": "application",
@@ -2356,6 +2376,11 @@
       "feature": "chat-inputs",
       "library": "lib/core/widgets/conversation_composer.dart"
     },
+    "lib/core/widgets/conversation_export_sheet.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/conversation_export_sheet.dart"
+    },
     "lib/core/widgets/conversation_page.dart": {
       "role": "view",
       "feature": "conversation",
@@ -2675,6 +2700,11 @@
       "role": "view",
       "feature": "connections",
       "library": "lib/core/widgets/server_connection_label.dart"
+    },
+    "lib/core/widgets/session_origin_cues.dart": {
+      "role": "view",
+      "feature": "chat-browser",
+      "library": "lib/core/widgets/session_origin_cues.dart"
     },
     "lib/core/widgets/side_question_delivery_card.dart": {
       "role": "view",

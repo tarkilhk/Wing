@@ -22,7 +22,9 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/screens/profile_workspace_browser.dart';
 import 'package:wing/core/services/composer_draft_store.dart';
 import 'package:wing/core/widgets/context_ring.dart';
+import 'package:wing/core/widgets/session_origin_cues.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/theme/wing_icons.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/project_icon_glyphs.dart';
 import 'support/profile_browser_fixture.dart';
@@ -1694,15 +1696,178 @@ void main() {
     expect(find.text('No chats here yet'), findsNothing);
     expect(find.byTooltip('Retry'), findsWidgets);
   });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'renders server-confirmed source and fork cues cleanly (${brightness.name} $scale)',
+        (tester) async {
+          fixture.sessionOverrides[('personal', 'pinned')] = {
+            'source': 'mobile',
+            'parent_session_id': 'old',
+            'actual_cost_usd': 0.25,
+          };
+          fixture.sessionOverrides[('personal', 'pin-two')] = {
+            'source': 'CustomRelay',
+            'parent_session_id': 'pin-two',
+          };
+          fixture.sessionOverrides[('personal', 'newest')] = {
+            'source': null,
+            'parent_session_id': null,
+          };
+          fixture.reads.clear();
+
+          await tester.binding.setSurfaceSize(Size(scale == 1 ? 390 : 320, 844));
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  disableAnimations: true,
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: child!,
+              ),
+              home: ProfileWorkspaceScreen(
+                controller: controller,
+                createBotsSession: () => BotsSession((_) async => const []),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final pinnedRow = find.byKey(const ValueKey('chat-personal-pinned'));
+          expect(pinnedRow, findsOneWidget);
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.byType(SessionSourceCue),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.byTooltip('Source: Mobile'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.byIcon(Icons.smartphone_outlined),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.byType(SessionForkCue),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.byTooltip('Has parent chat'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.byIcon(WingIcons.fork),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: pinnedRow, matching: find.text('Source: Mobile')),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: pinnedRow,
+              matching: find.text('Has parent chat'),
+            ),
+            findsNothing,
+          );
+
+          final customRow = find.byKey(const ValueKey('chat-personal-pin-two'));
+          expect(customRow, findsOneWidget);
+          expect(
+            find.descendant(
+              of: customRow,
+              matching: find.byTooltip('Source: CustomRelay'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: customRow,
+              matching: find.byIcon(Icons.devices_other_outlined),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: customRow,
+              matching: find.byType(SessionForkCue),
+            ),
+            findsNothing,
+          );
+
+          final plainRow = find.byKey(const ValueKey('chat-personal-newest'));
+          await tester.scrollUntilVisible(
+            plainRow,
+            200,
+            scrollable: find.descendant(
+              of: find.byKey(const ValueKey('chat-list-false')),
+              matching: find.byType(Scrollable),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.descendant(
+              of: plainRow,
+              matching: find.byType(SessionSourceCue),
+            ),
+            findsNothing,
+          );
+          expect(
+            find.descendant(
+              of: plainRow,
+              matching: find.byType(SessionForkCue),
+            ),
+            findsNothing,
+          );
+          expect(
+            fixture.reads.where(
+              (read) => RegExp(r'^sessions/[^/]+$').hasMatch(read.$1),
+            ),
+            isEmpty,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }
 
 class _ProjectFilterFixture extends ProfileBrowserFixture {
+  final sessionOverrides = <(String, String), Map<String, dynamic>>{};
   Completer<void>? resumeGate;
   Completer<void>? projectGate;
   Completer<void>? heldListRead;
   bool heldListEntered = false;
   bool backgroundBlocked = false;
   int workListReads = 0;
+
+  @override
+  List<Map<String, dynamic>> sessions(String profile) => [
+    for (final row in super.sessions(profile))
+      {...row, ...?sessionOverrides[(profile, row['id'] as String)]},
+  ];
   @override
   List<Map<String, dynamic>> projects(String profile) => [
     for (final project in super.projects(profile))

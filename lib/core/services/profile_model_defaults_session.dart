@@ -81,6 +81,7 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
   final _states = <String?, HelperChangeState>{};
   ModelDefaultsObservation? _observation;
   ModelProviderAccess? _access;
+  ModelRoutingSummary? _routingSummary;
   bool _disposed = false,
       _loading = true,
       _busy = false,
@@ -91,6 +92,7 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
       _revision = 0,
       _picker = 0,
       _accessReads = 0,
+      _routingReads = 0,
       _catalogReads = 0;
   String? _error, _accessError;
   bool _readRetryable = false;
@@ -98,6 +100,7 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
 
   ModelDefaultsObservation? get observation => _observation;
   ModelProviderAccess? get access => _access;
+  ModelRoutingSummary? get routingSummary => _routingSummary;
   bool get loading => _loading;
   bool get busy => _busy;
   bool get working => _busy && !_awaitingConfirmation;
@@ -159,6 +162,7 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
     // A pre-command observation cannot replace the command's verified readback.
     _reads++;
     _accessReads++;
+    _routingReads++;
     _catalogReads++;
     _loading = false;
     _accessLoading = false;
@@ -190,7 +194,7 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
       }
       _observation = observation;
       _checkedAt = DateTime.now();
-      await refreshAccess();
+      await Future.wait([refreshAccess(), refreshRoutingSummary()]);
     } catch (failure) {
       if (!_disposed && generation == _reads) {
         _error = administrationError(failure);
@@ -228,6 +232,21 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
         _accessLoading = false;
         _changed();
       }
+    }
+  }
+
+  Future<void> refreshRoutingSummary() async {
+    final observation = _observation;
+    if (_disposed || observation == null) return;
+    final generation = ++_routingReads;
+    try {
+      final config = await profile.config();
+      if (_disposed || generation != _routingReads) return;
+      _routingSummary = ModelRoutingSummary.fromConfig(config);
+      _changed();
+    } catch (_) {
+      // Routing summaries are advisory; narrow fixtures or unavailable configs
+      // keep clean fallback labels without blocking defaults.
     }
   }
 
@@ -618,6 +637,7 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
     _commands++;
     _picker++;
     _accessReads++;
+    _routingReads++;
     _catalogReads++;
     super.dispose();
   }

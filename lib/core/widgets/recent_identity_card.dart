@@ -9,6 +9,7 @@ import '../theme/wing_theme.dart';
 import '../screens/profile_project_actions.dart' show projectAvatar;
 import 'bot_avatar.dart';
 import 'bot_group_identity.dart';
+import 'session_origin_cues.dart';
 
 class RecentIdentityCard extends StatelessWidget {
   const RecentIdentityCard({
@@ -65,6 +66,58 @@ class RecentIdentityCard extends StatelessWidget {
                   ),
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _chatMetadataRow(
+    BuildContext context,
+    ProfileRecentChat chat,
+    WingTokens t,
+  ) {
+    final showSource =
+        chat.inbox == null && SessionSourceCue.isVisible(chat.source);
+    final showFork = SessionForkCue.isVisible(chat.parentSessionId);
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 20),
+      child: Wrap(
+        spacing: 6,
+        runSpacing: 4,
+        alignment: WrapAlignment.start,
+        runAlignment: WrapAlignment.center,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (chat.inbox != null) ...[
+                Icon(Icons.inbox_outlined, size: 18, color: t.muted),
+                const SizedBox(width: 6),
+              ] else if (chat.project != null) ...[
+                projectAvatar(context, chat.project!, size: 20),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  chat.inbox != null
+                      ? 'Hermes Inbox'
+                      : chat.project?.name ?? 'No project',
+                  style: TextStyle(fontSize: 12, height: 1.2, color: t.muted),
+                ),
+              ),
+            ],
+          ),
+          if (showSource || showFork)
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showSource) SessionSourceCue(source: chat.source),
+                if (showSource && showFork) const SizedBox(width: 4),
+                if (showFork)
+                  SessionForkCue(parentSessionId: chat.parentSessionId),
+              ],
+            ),
+        ],
       ),
     );
   }
@@ -227,43 +280,7 @@ class RecentIdentityCard extends StatelessWidget {
                             ],
                             if (row.bot == null && row.group == null) ...[
                               const SizedBox(height: 6),
-                              ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  minHeight: 20,
-                                ),
-                                child: Row(
-                                  children: [
-                                    if (row.chat!.inbox != null) ...[
-                                      Icon(
-                                        Icons.inbox_outlined,
-                                        size: 18,
-                                        color: t.muted,
-                                      ),
-                                      const SizedBox(width: 6),
-                                    ] else if (row.chat!.project != null) ...[
-                                      projectAvatar(
-                                        context,
-                                        row.chat!.project!,
-                                        size: 20,
-                                      ),
-                                      const SizedBox(width: 6),
-                                    ],
-                                    Flexible(
-                                      child: Text(
-                                        row.chat!.inbox != null
-                                            ? 'Hermes Inbox'
-                                            : row.chat!.project?.name ??
-                                                  'No project',
-                                        style: TextStyle(
-                                          fontSize: 12,
-                                          height: 1.2,
-                                          color: t.muted,
-                                        ),
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
+                              _chatMetadataRow(context, row.chat!, t),
                             ],
                           ],
                         ),

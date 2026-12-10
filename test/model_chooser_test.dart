@@ -1,4 +1,5 @@
 import 'package:wing/core/models/model_choice.dart';
+import 'package:wing/core/models/model_selection_preferences.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -460,6 +461,135 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('model-gamma-new-model')), findsOneWidget);
       expect(selected.choice?.provider, 'beta');
+    },
+  );
+
+  testWidgets(
+    'favorites, recents deduplication, star toggle, and profile default badge work cleanly',
+    (tester) async {
+      const alpha = ModelChoice(
+        provider: 'alpha',
+        providerLabel: 'Alpha Cloud',
+        model: 'shared',
+        prices: ModelPrices(input: r'$1', output: r'$2', free: false),
+      );
+      const beta = ModelChoice(
+        provider: 'beta',
+        providerLabel: 'Beta Cloud',
+        model: 'shared',
+        prices: ModelPrices(input: r'$3', output: r'$6', free: false),
+      );
+      const gamma = ModelChoice(
+        provider: 'gamma',
+        providerLabel: 'Gamma Cloud',
+        model: 'fast-mini',
+        prices: ModelPrices(input: r'$0.50', output: r'$1', free: false),
+      );
+      ModelSelection selected = const ModelSelection.model(alpha);
+      final toggled = <ModelChoice>[];
+      var favorites = const [ModelRouteKey(provider: 'beta', model: 'shared')];
+      const recents = [
+        ModelRouteKey(provider: 'beta', model: 'shared'),
+        ModelRouteKey(provider: 'gamma', model: 'fast-mini'),
+        ModelRouteKey(provider: 'missing', model: 'gone'),
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, update) => SizedBox(
+                height: 640,
+                child: ModelChooser(
+                  choices: const [alpha, beta, gamma],
+                  selected: selected,
+                  onSelected: (value) => update(() => selected = value),
+                  favorites: favorites,
+                  recents: recents,
+                  defaultRoute: const ModelRouteKey(
+                    provider: 'alpha',
+                    model: 'shared',
+                  ),
+                  onToggleFavorite: (choice) {
+                    toggled.add(choice);
+                    update(() {
+                      final key = ModelRouteKey.fromChoice(choice);
+                      favorites = favorites.contains(key)
+                          ? favorites.where((r) => r != key).toList()
+                          : [...favorites, key];
+                    });
+                  },
+                  scopeLabel: 'Models with favorites',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Quick-access Favorites and Recent sections appear; Beta is deduplicated out of Recent.
+      expect(find.byKey(const Key('model-section-favorites')), findsOneWidget);
+      expect(find.byKey(const Key('model-section-recent')), findsOneWidget);
+      expect(
+        find.byKey(const Key('model-favorite-beta-shared')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('model-recent-beta-shared')), findsNothing);
+      expect(
+        find.byKey(const Key('model-recent-gamma-fast-mini')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('model-recent-missing-gone')), findsNothing);
+
+      // Quick-access metadata includes route label; default row shows Profile default.
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('model-favorite-beta-shared')),
+          matching: find.text('Beta Cloud'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('model-alpha-shared')),
+          matching: find.text('Profile default'),
+        ),
+        findsOneWidget,
+      );
+
+      // Tapping a quick-access row selects that exact route without duplicate radio issues.
+      await tester.tap(find.byKey(const Key('model-recent-gamma-fast-mini')));
+      await tester.pumpAndSettle();
+      expect(selected, const ModelSelection.model(gamma));
+
+      // Tapping the main-row star button toggles favorite state and updates tooltip.
+      final gammaStar = find.byKey(const Key('favorite-gamma-fast-mini'));
+      expect(
+        tester.widget<IconButton>(gammaStar).tooltip,
+        'Favorite fast-mini',
+      );
+      await tester.tap(gammaStar);
+      await tester.pumpAndSettle();
+      expect(toggled, [gamma]);
+      expect(
+        find.byKey(const Key('model-favorite-gamma-fast-mini')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const Key('model-section-recent')), findsNothing);
+      expect(
+        tester.widget<IconButton>(gammaStar).tooltip,
+        'Remove fast-mini from favorites',
+      );
+
+      // Searching hides Favorites & Recent sections cleanly.
+      await tester.enterText(find.byKey(const Key('model-search')), 'shared');
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('model-section-favorites')), findsNothing);
+      expect(find.byKey(const Key('model-alpha-shared')), findsOneWidget);
+      expect(find.byKey(const Key('model-beta-shared')), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

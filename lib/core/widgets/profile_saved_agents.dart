@@ -25,6 +25,20 @@ class ProfileSavedAgents extends StatelessWidget {
     final hasError = agent.error?.trim().isNotEmpty == true;
     final repeatedError =
         hasError && agent.summary?.trim() == agent.error?.trim();
+    final warningLine = [
+      if ((agent.warning || agent.failed) &&
+          agent.notice != null &&
+          agent.notice != agent.statusLabel)
+        'Warning: ${agent.notice!}',
+      if (agent.failureReason case final reason?)
+        'Reason: ${reason.replaceAll('_', ' ')}',
+    ].join(' · ');
+    final metrics = [
+      ?agent.model,
+      if (agent.apiCalls case final calls?)
+        '$calls ${calls == 1 ? 'model call' : 'model calls'}',
+      ?_formatSavedAgentTokens(agent.inputTokens, agent.outputTokens),
+    ].join(' · ');
     return CompactActivityRow(
       icon: const Icon(Icons.account_tree_outlined),
       title: Text(
@@ -44,12 +58,21 @@ class ProfileSavedAgents extends StatelessWidget {
                 : colors.muted,
           ),
         ),
-        if (agent.model != null || agent.apiCalls != null)
+        if (agent.group case final group?)
           Text(
-            [
-              ?agent.model,
-              if (agent.apiCalls case final calls?) '$calls model calls',
-            ].join(' · '),
+            'Group: $group',
+            style: colors.typography.label.copyWith(color: colors.muted),
+          ),
+        if (warningLine.isNotEmpty)
+          Text(
+            warningLine,
+            style: colors.typography.label.copyWith(
+              color: agent.failed ? colors.danger : colors.warning,
+            ),
+          ),
+        if (metrics.isNotEmpty)
+          Text(
+            metrics,
             style: colors.typography.label.copyWith(color: colors.muted),
           ),
       ],
@@ -94,6 +117,23 @@ class ProfileSavedAgents extends StatelessWidget {
                   copyable: false,
                 ),
               ),
+            if (agent.missedSteer case final missed?
+                when !(agent.summary?.contains(missed) ?? false))
+              ActivityDetailSection(
+                leading: Icon(
+                  Icons.warning_amber_outlined,
+                  size: 16,
+                  color: colors.warning,
+                ),
+                block: ToolDetailBlock(
+                  label: 'Steering was not delivered',
+                  role: ToolDetailRole.warning,
+                  text: missed,
+                  copyable: false,
+                ),
+              ),
+            if (agent.summaryFullPath case final fullPath?)
+              ActivityDetailFacts(facts: ['Full summary: $fullPath']),
             if (agent.schemaNote case final note?
                 when agent.schemaValid == false &&
                     note.trim().isNotEmpty &&
@@ -134,3 +174,18 @@ class ProfileSavedAgents extends StatelessWidget {
     );
   }
 }
+
+String? _formatSavedAgentTokens(int? input, int? output) {
+  if (input != null && output != null) {
+    return '${_compactSavedAgentTokens(input)} in / ${_compactSavedAgentTokens(output)} out tokens';
+  }
+  if (input != null) return '${_compactSavedAgentTokens(input)} in tokens';
+  if (output != null) return '${_compactSavedAgentTokens(output)} out tokens';
+  return null;
+}
+
+String _compactSavedAgentTokens(int value) => value >= 1000000
+    ? '${(value / 1000000).toStringAsFixed(1)}M'
+    : value >= 1000
+    ? '${(value / 1000).toStringAsFixed(1)}k'
+    : '$value';

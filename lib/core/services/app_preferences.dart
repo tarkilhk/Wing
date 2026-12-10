@@ -13,11 +13,13 @@ import '../models/session_visibility.dart';
 import '../models/composer_action.dart';
 import '../models/voice_processing_settings.dart';
 import '../models/chat_browser_preferences.dart';
+import '../models/model_selection_preferences.dart';
 import '../models/workspace_entry.dart';
 
 part 'app_preferences_profile_colors.dart';
 part 'app_preferences_profile_selection.dart';
 part 'app_preferences_browser_preferences.dart';
+part 'app_preferences_model_selection.dart';
 part 'app_preferences_workspace_entry.dart';
 
 enum AppPreferenceSaveResult { unchanged, saved }
@@ -245,6 +247,7 @@ class AppPreferences {
   _ProfileColorPreferences? _profileColors;
   _ProfileSelectionPreferences? _profileSelections;
   _BrowserPreferences? _browserPreferences;
+  _ModelSelectionPreferences? _modelSelectionPreferences;
   _WorkspaceEntryPreferences? _workspaceEntry;
   Future<void>? _tail;
   bool _reloadFailed = false;
@@ -475,6 +478,7 @@ class AppPreferences {
     _profileColors?.publish();
     _profileSelections?.publish();
     _browserPreferences?.publish();
+    _modelSelectionPreferences?.publish();
     _workspaceEntry?.publish();
   }
 
@@ -539,6 +543,48 @@ class AppPreferences {
     return _browser.choose(identity, intent);
   }
 
+  _ModelSelectionPreferences get _modelSelection {
+    if (_closed) throw StateError('App settings are closed');
+    return _modelSelectionPreferences ??= _ModelSelectionPreferences(this);
+  }
+
+  ValueListenable<ModelSelectionPreferencesFact>
+  get modelSelectionPreferences => _modelSelection.channel;
+
+  Future<ModelSelectionPreferencesSaveOutcome> toggleFavoriteModel(
+    String provider,
+    String model,
+  ) {
+    final intent = ModelSelectionPreferenceIntent.toggleFavorite(
+      ModelRouteKey(provider: provider, model: model),
+    );
+    if (_closed) {
+      return Future.value(ModelSelectionPreferencesSaveOutcome.retired);
+    }
+    return _modelSelection.choose(intent);
+  }
+
+  Future<ModelSelectionPreferencesSaveOutcome> recordRecentModel(
+    String provider,
+    String model,
+  ) {
+    final intent = ModelSelectionPreferenceIntent.recordRecent(
+      ModelRouteKey(provider: provider, model: model),
+    );
+    if (_closed) {
+      return Future.value(ModelSelectionPreferencesSaveOutcome.retired);
+    }
+    return _modelSelection.choose(intent);
+  }
+
+  Future<ModelSelectionPreferencesSaveOutcome>
+  resetModelSelectionPreferences() {
+    if (_closed) {
+      return Future.value(ModelSelectionPreferencesSaveOutcome.retired);
+    }
+    return _modelSelection.choose(const ModelSelectionPreferenceIntent.reset());
+  }
+
   _WorkspaceEntryPreferences get _entry {
     if (_closed) throw StateError('App settings are closed');
     return _workspaceEntry ??= _WorkspaceEntryPreferences(this);
@@ -559,6 +605,7 @@ class AppPreferences {
     _profileColors?.observeAll();
     _profileSelections?.observeAll();
     _browserPreferences?.observeAll();
+    _modelSelectionPreferences?.observe();
     _workspaceEntry?.observe();
     for (final id in _visibilityValues.keys.toList()) {
       _observeVisibility(id);
@@ -668,6 +715,7 @@ class AppPreferences {
           _profileColors?.freshlyReloaded();
           _profileSelections?.freshlyReloaded();
           _browserPreferences?.freshlyReloaded();
+          _modelSelectionPreferences?.freshlyReloaded();
           _workspaceEntry?.freshlyReloaded();
           _visibilityFailures.removeWhere(
             (_, failure) =>
@@ -820,6 +868,7 @@ class AppPreferences {
     _profileColors?.freshlyReloaded();
     _profileSelections?.freshlyReloaded();
     _browserPreferences?.freshlyReloaded();
+    _modelSelectionPreferences?.freshlyReloaded();
     _workspaceEntry?.freshlyReloaded();
     _failures.removeWhere(
       (_, failure) =>
@@ -999,6 +1048,7 @@ class AppPreferences {
     _profileColors?.dispose();
     _profileSelections?.dispose();
     _browserPreferences?.dispose();
+    _modelSelectionPreferences?.dispose();
     _workspaceEntry?.dispose();
   }
 }
