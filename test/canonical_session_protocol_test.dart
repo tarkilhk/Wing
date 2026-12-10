@@ -39,6 +39,59 @@ Map<String, dynamic> pending(
   'controls': ['steer', 'replace'],
 };
 void main() {
+  for (final type in ['message.delta', 'approval', 'secret']) {
+    test('hello gap fences $type until a fresh snapshot', () {
+      final owner = CanonicalSessionProtocol()..snapshot(snapshot());
+      owner.clear(); // Reconnect retires write authority before hello replay.
+      expect(
+        owner.event(
+          StreamEvent(
+            type: 'session.replay_gap',
+            sessionId: 'chat',
+            data: {'latest_seq': 20},
+            envelope: {'replay_epoch': 'replacement'},
+          ),
+        ),
+        isFalse,
+      );
+      expect(owner.needsSnapshot('chat'), isTrue);
+      final held = StreamEvent(
+        type: type,
+        sessionId: 'chat',
+        data: const {},
+        envelope: type == 'message.delta'
+            ? {'replay_epoch': 'replacement', 'seq': 21}
+            : const {},
+      );
+      expect(owner.event(held), isFalse);
+      expect(owner.session('chat'), isNull);
+      expect(owner.needsSnapshot('chat'), isTrue);
+      expect(
+        owner.snapshot(snapshot(epoch: 'replacement', sequence: 20)),
+        isTrue,
+      );
+      expect(owner.needsSnapshot('chat'), isFalse);
+      expect(owner.event(held), isTrue);
+    });
+  }
+
+  test(
+    'ordinary hello replay without a gap does not invent write authority',
+    () {
+      final owner = CanonicalSessionProtocol();
+      for (final type in ['message.delta', 'approval', 'secret']) {
+        expect(
+          owner.event(
+            StreamEvent(type: type, sessionId: 'chat', data: const {}),
+          ),
+          isTrue,
+        );
+      }
+      expect(owner.needsSnapshot('chat'), isFalse);
+      expect(owner.session('chat'), isNull);
+    },
+  );
+
   test(
     'a late queued ACK cannot resurrect an admission after newer settlement',
     () {

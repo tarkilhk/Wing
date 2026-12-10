@@ -1,10 +1,11 @@
 #!/usr/bin/env python3
 """Run authorized Wing UI acceptance on an owned emulator against real Hermes.
 
-Creates/removes a unique blank QA profile, seeds one disabled MCP configuration,
-performs plugin maintenance only after verifying zero user installs, and drives
-real isolated conversation/provider usage. Never changes shared plugin/config
-policy. Credentials enter the owned Dev package only at runtime and are removed.
+Creates/removes unique QA profiles and drives real isolated provider usage.
+The admin suite verifies an empty plugin inventory; v1 suites install ordinary
+catalog plugins only in the owned QA profile and require exact resource cleanup
+receipts. Never changes shared plugin/config policy. Credentials enter the
+owned Dev package only at runtime and are removed.
 """
 import argparse
 from contextlib import contextmanager
@@ -19,6 +20,7 @@ import socketserver
 import subprocess
 import sys
 import threading
+import time
 import urllib.request
 from urllib.parse import urlsplit
 import uuid
@@ -36,9 +38,30 @@ ADDITION_MANIFESTS = {
     'Production child transcript reads durable history through its parent authority': ('child-transcript', 'child-descendants'),
 }
 WRAPPING_CASE = 'Production task output wrapping persists inherit on off and reset'
-SINGLE_PROFILE_SUITES = frozenset({'admin', 'context', 'additions', 'wrapping', 'a2ui'})
+SINGLE_PROFILE_SUITES = frozenset({
+    'admin', 'context', 'additions', 'wrapping', 'a2ui',
+    'v1-admin', 'v1-sessions', 'v1-worktrees',
+})
+V1_MANIFESTS = {
+    'v1-admin': {
+        'HERMES_V1_PLUGIN_MCP': ('v1-plugin-mcp',),
+        'HERMES_V1_PLUGIN_ACTIVATION': ('v1-plugin-activation',),
+    },
+    'v1-sessions': {
+        'HERMES_V1_INBOX_CONTINUATION': ('v1-inbox',),
+        'HERMES_V1_RECONNECT': ('v1-reconnect',),
+    },
+    'v1-worktrees': {
+        'HERMES_V1_WORKTREES': ('v1-worktrees-chat', 'v1-worktrees-files'),
+    },
+    'v1-groups': {
+        'HERMES_V1_GROUP_TOOL_RECEIPTS': ('toolreceipts',),
+        'HERMES_V1_GROUP_MEMBERSHIP': ('membership',),
+    },
+}
 
 EXPECTED = {
+    **{suite: frozenset(cases) for suite, cases in V1_MANIFESTS.items()},
     'a2ui': frozenset('Production A2UI ' + kind for kind in ('facts', 'prose', 'advice', 'rollout', 'report')),
     'additions': frozenset(ADDITION_MANIFESTS),
     'wrapping': frozenset({WRAPPING_CASE}),
@@ -70,6 +93,10 @@ EXPECTED = {
 }
 
 TARGETS = {
+    'v1-admin': 'hermes_v1_admin_prod_test.dart',
+    'v1-sessions': 'hermes_v1_sessions_prod_test.dart',
+    'v1-worktrees': 'hermes_v1_worktrees_prod_test.dart',
+    'v1-groups': 'hermes023_groups_tasks_prod_test.dart',
     'a2ui': 'interactive_answers_prod_test.dart',
     'additions': 'upstream_additions_prod_test.dart',
     'wrapping': 'task_wrapping_prod_test.dart',
@@ -86,6 +113,24 @@ GROUP_MANIFESTS = {
     'Production N07 stops an owned scheduled execution': 'task-stop',
     'Production N11 continues an owned bounded group discussion': 'continue',
 }
+
+
+def validate_v1_manifests(output, nonce, suite, expected, owned_profiles):
+    """Do not remove QA profiles while their exact recorded work remains unconfirmed."""
+    kinds = {kind for name in expected for kind in V1_MANIFESTS[suite][name]}
+    manifests = {path.name: path for path in output.glob('wing-prod-owned-' + nonce + '-*.json')}
+    assert set(manifests) == {'wing-prod-owned-' + nonce + '-' + kind + '.json'
+        for kind in kinds}, 'Incomplete v1 ownership receipts: retain QA profiles'
+    for kind in kinds:
+        manifest = json.loads(manifests['wing-prod-owned-' + nonce + '-' + kind + '.json'].read_text())
+        assert manifest.get('nonce') == nonce and manifest.get('kind') == kind
+        assert manifest.get('cleanup') == 'confirmed absent', 'Unfinished owned work: retain QA profiles'
+        if suite == 'v1-groups':
+            used_profiles = owned_profiles if kind == 'membership' else owned_profiles[:2]
+            assert manifest.get('profiles') == used_profiles
+            assert manifest.get('room_id') == nonce + '-' + kind
+        else:
+            assert manifest.get('profile') == nonce
 
 
 def main():
@@ -115,12 +160,41 @@ def main():
     opener = urllib.request.build_opener(urllib.request.ProxyHandler({}),
         urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
 
+    request_sequence = 0
+
     def request(path, method='GET', body=None):
+        nonlocal request_sequence
+        request_sequence += 1
+        # Stock profile provisioning may wait 120s for default plugins before
+        # finishing model/profile setup. Other operations retain their 60s budget.
+        timeout = 150 if method == 'POST' and path == '/api/profiles' else 60
+        note = {'request': request_sequence, 'method': method,
+            'endpoint': urlsplit(path).path, 'timeout_seconds': timeout}
+        started = time.monotonic()
+        phase = 'headers'
+
+        def journal(event, **fields):
+            # Persist before I/O as well as afterward, without bodies, query
+            # values, response contents, credentials, or cookie headers.
+            record = {**note, 'event': event,
+                'elapsed_ms': round((time.monotonic() - started) * 1000), **fields}
+            with (out / 'requests.jsonl').open('a') as stream:
+                stream.write(json.dumps(record) + '\n')
+
         req = urllib.request.Request(args.url.rstrip('/') + path,
             data=None if body is None else json.dumps(body).encode(), method=method,
             headers={'Content-Type': 'application/json', 'Origin': args.url.rstrip('/')})
-        with opener.open(req, timeout=60) as response:
-            return json.load(response)
+        journal('started')
+        try:
+            with opener.open(req, timeout=timeout) as response:
+                journal('headers', status=response.status)
+                phase = 'body'
+                value = json.load(response)
+            journal('complete')
+            return value
+        except Exception as error:
+            journal('failed', phase=phase, error_type=type(error).__name__)
+            raise
 
     request('/auth/password-login', 'POST', credentials)
     backend = request('/api/health')
@@ -128,6 +202,7 @@ def main():
         raise RuntimeError('Production acceptance requires the running backend commit')
     baseline = {row['name'] for row in request('/api/profiles')['profiles']}
     owned_profiles = [nonce] if args.suite in SINGLE_PROFILE_SUITES else (
+        [nonce + '-a', nonce + '-b', nonce + '-c'] if args.suite == 'v1-groups' else
         [nonce + '-a', nonce + '-b'] if args.suite == 'groups' else [])
     if any(name in baseline for name in owned_profiles):
         raise RuntimeError('QA profile already exists')
@@ -202,7 +277,7 @@ def main():
                 'content': '---\nname: wing-qa-skill\ndescription: Isolated Wing skill lock acceptance.\n---\nThis skill is an inert QA fixture. Do not invoke tools or change files.\n'})
             rows = request('/api/mcp/servers?profile=' + nonce)['servers']
             assert len(rows) == 1 and rows[0]['name'] == 'wing-qa-disabled' and rows[0]['enabled'] is False
-        elif args.suite in ('groups', 'context', 'additions', 'wrapping', 'a2ui'):
+        elif args.suite in ('groups', 'context', 'additions', 'wrapping', 'a2ui', *V1_MANIFESTS):
             model = request('/api/model/info?profile=default')
             assert model.get('provider') and model.get('model'), 'Configured provider/model required'
             receipt['profile_cleanup'] = 'pending'
@@ -235,8 +310,11 @@ def main():
             if args.suite == 'a2ui':
                 defines.append('--dart-define=WING_QA_PLUGIN_REF=' + args.plugin_ref)
                 receipt['plugin_commit'] = args.plugin_ref
-            if args.suite == 'groups':
+            if args.suite in ('groups', 'v1-groups'):
                 defines.append('--dart-define=WING_QA_PROFILE_B=' + owned_profiles[1])
+            if args.suite == 'v1-groups':
+                defines.append('--dart-define=WING_QA_PROFILE_C=' + owned_profiles[2])
+                defines.append('--dart-define=WING_QA_V1_GROUPS=true')
             runner.build(target, defines=defines)
             with android.owned_emulator() as serial:
                 runner.device = serial
@@ -292,7 +370,10 @@ def main():
     finally:
         if attempted_profiles:
             try:
-                if args.suite == 'groups' and device_started:
+                if args.suite in V1_MANIFESTS and device_started:
+                    assert final_capture_confirmed, 'Final ownership capture missing: retain QA profiles'
+                    validate_v1_manifests(out, nonce, args.suite, expected, owned_profiles)
+                elif args.suite == 'groups' and device_started:
                     assert final_capture_confirmed, 'Final ownership capture missing: retain QA profiles'
                     kinds = {GROUP_MANIFESTS[name] for name in expected}
                     manifests = {path.name: path for path in out.glob('wing-prod-owned-' + nonce + '-*.json')}

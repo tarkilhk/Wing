@@ -120,6 +120,7 @@ class WingPluginSession extends ChangeNotifier {
             cards: row.cards,
             cardsGranted: row.cardsGranted,
             cardsError: row.cardsError,
+            activation: row.activation,
             error: row.error,
             result: 'Gateway restart requested.',
           ),
@@ -181,7 +182,13 @@ class WingPluginSession extends ChangeNotifier {
         () => dispatched = true,
       );
       acknowledged = true;
-      restartRequired = restartRequired || receipt.restartRequired;
+      // An unchanged toggle acknowledges configuration without activating again.
+      final activation = receipt.unchanged == true
+          ? row.activation ?? receipt
+          : receipt;
+      if (receipt.unchanged != true) {
+        restartRequired = receipt.gatewayRestartRequired;
+      }
       if (_disposed) return;
       final enabled = await _read(profile);
       if (_disposed) return;
@@ -194,7 +201,8 @@ class WingPluginSession extends ChangeNotifier {
           profile,
           current,
           restartRequired: restartRequired,
-          result: 'Wing enabled.',
+          result: 'Wing enabled. ${activation.guidance}',
+          activation: activation,
         ),
       );
     } catch (error) {
@@ -229,20 +237,20 @@ class WingPluginSession extends ChangeNotifier {
     }
   }
 
-  Future<ProfilePluginAcknowledgement> _enablePlugin(
+  Future<WingPluginActivation> _enablePlugin(
     ProfileAdministration owner,
     ProfilePlugin plugin,
     VoidCallback onDispatched,
-  ) async => ProfilePluginAcknowledgement.decode(
-    await owner.gateway.togglePlugin(
+  ) async {
+    final response = await owner.gateway.togglePlugin(
       plugin.key,
       true,
       canDispatch: () => !_disposed,
       onDispatched: onDispatched,
-    ),
-    plugin.key,
-    true,
-  );
+    );
+    ProfilePluginAcknowledgement.decode(response, plugin.key, true);
+    return WingPluginActivation.decode(response);
+  }
 
   void cancelReview() {
     if (_disposed || _busy) return;
@@ -305,6 +313,7 @@ class WingPluginSession extends ChangeNotifier {
     ProfilePlugin? plugin, {
     String? result,
     bool restartRequired = false,
+    WingPluginActivation? activation,
   }) async {
     WingCardsSetup? cards;
     bool? granted;
@@ -332,6 +341,7 @@ class WingPluginSession extends ChangeNotifier {
       cards: cards,
       cardsGranted: granted,
       restartRequired: restartRequired,
+      activation: activation,
       cardsError: cardsError,
     );
   }
@@ -499,6 +509,7 @@ class WingPluginSession extends ChangeNotifier {
               profile,
               plugin,
               restartRequired: old[profile.name]?.restartRequired ?? false,
+              activation: old[profile.name]?.activation,
             ),
           );
         } catch (error) {
@@ -614,6 +625,8 @@ class WingPluginSession extends ChangeNotifier {
     ProfilePlugin? current;
     var observed = false, dispatched = false, acknowledged = false;
     var changed = false, restart = false, readingBack = false;
+    final activationGuidance = <String>{};
+    WingPluginActivation? lastActivation;
     try {
       // Re-read after every previous profile: installations can be shared.
       current = await _read(profile);
@@ -664,7 +677,10 @@ class WingPluginSession extends ChangeNotifier {
         }
         acknowledged = true;
         changed = true;
-        restart = true;
+        final activation = WingPluginActivation.decode(response);
+        lastActivation = activation;
+        restart = activation.gatewayRestartRequired;
+        activationGuidance.add(activation.guidance);
         readingBack = true;
         current = await _read(profile);
         readingBack = false;
@@ -693,7 +709,15 @@ class WingPluginSession extends ChangeNotifier {
         if (_disposed) return;
         acknowledged = true;
         changed = true;
-        restart = restart || receipt.restartRequired;
+        // Changed enablement runs a fresh activation for both processes.
+        // Only an explicit unchanged receipt leaves the earlier observation valid.
+        if (receipt.unchanged != true || lastActivation == null) {
+          restart = receipt.gatewayRestartRequired;
+          activationGuidance
+            ..clear()
+            ..add(receipt.guidance);
+          lastActivation = receipt;
+        }
         readingBack = true;
         current = await _read(profile);
         readingBack = false;
@@ -714,10 +738,9 @@ class WingPluginSession extends ChangeNotifier {
           profile,
           current,
           restartRequired: restart,
-          result: restart
-              ? 'Updated. Restart Hermes to finish activation.'
-              : changed
-              ? 'Use a new chat for updated tools.'
+          activation: lastActivation,
+          result: changed
+              ? 'Updated. ${activationGuidance.join(' ')}'
               : 'Already up to date.',
         ),
       );

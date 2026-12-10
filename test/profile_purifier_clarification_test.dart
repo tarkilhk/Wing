@@ -131,16 +131,21 @@ void main() {
           final socket = await connected.future;
           socket.listen((raw) {
             final capability = jsonDecode(raw as String) as Map;
-            expect(capability['method'], 'client.capabilities');
+            expect(capability['method'], 'client.hello');
             socket.add(
               jsonEncode({
                 'jsonrpc': '2.0',
                 'id': capability['id'],
-                'result': {'canonical_clarify_batch': true},
+                'result': {
+                  'capabilities_result': {'canonical_clarify_batch': true},
+                  'per_session_replay': <Object>[],
+                  'open_requests': <Object>[],
+                  'skin_etag': '',
+                },
               }),
             );
           });
-          await client.capabilitiesReady;
+          await client.helloReady;
           socket.add(
             jsonEncode({
               'jsonrpc': '2.0',

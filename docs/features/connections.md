@@ -23,6 +23,14 @@ When Android changes its default network, Wing checks the existing live socket
 before replacing it. A responsive socket stays connected without flashing the
 recovery indicator; an unresponsive socket follows normal recovery.
 
+Reconnecting carries the conversation's last received events and outstanding
+questions through one stock handshake. Replayed updates appear once even when
+new live updates arrive during recovery. A changed server epoch or incomplete
+replay reloads the canonical conversation; a missing chat does not discard other
+chats' recovery. Secret responses are never replayed. Background reads refused
+while a replacement connection is opening cannot cancel that opening; failures
+of the current admitted transport still trigger recovery.
+
 ## How to get to it (user POV)
 
 Open connection setup at first launch or use Hermes instances to add or edit an instance. Use Next or swipe left/right between address, sign-in and name/save. Cards follow the swipe and settle into place; an unfinished swipe returns without changing the step. Next stays in a fixed footer. The normal phone layout fits on one screen, with scrolling retained for enlarged text and the keyboard. Check connection stays on sign-in with its results; Next or a forward swipe opens name/save after all checks pass. Completed results remain available across all three cards while the connection details are unchanged. Taking time to choose a name does not require another check. Save explicitly, or import a shared connection, then reopen it.

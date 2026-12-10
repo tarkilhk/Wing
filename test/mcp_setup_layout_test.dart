@@ -55,6 +55,35 @@ void main() {
               'auth': 'oauth',
             },
           };
+          if (page == 'callback') {
+            fixture.override = (method, path, query, body) async {
+              if (path == 'profiles') {
+                return {
+                  'profiles': [
+                    for (final name in fixture.configs.keys) {'name': name},
+                  ],
+                };
+              }
+              if (path == 'profiles/active') return {'current': 'personal'};
+              if (path == 'config') return fixture.configs[query['profile']]!;
+              if (path == 'mcp/servers') {
+                return {
+                  'servers': [
+                    {
+                      'name': 'aspire',
+                      'url': 'https://aspire-mcp.aspireapp.com/mcp',
+                      'transport': 'http',
+                      'auth': 'oauth',
+                      'enabled': true,
+                      'source': 'config',
+                      'plugin': null,
+                    },
+                  ],
+                };
+              }
+              throw StateError('Unexpected $method $path');
+            };
+          }
           fixture.rpcOverride = (method, params) async => {
             'ok': true,
             'status': 'pending',

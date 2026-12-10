@@ -38,9 +38,12 @@ Feature ID: `chat-browser`.
   Hidden Recents does not poll, and warm-up does not repeat on every app resume.
 - `chat-browser.inbox` — Find filed scheduled results in Recents. The Hermes
   Inbox label identifies the run, its age reflects delivery time, and unread
-  results stay visible beyond 24 hours. Open the original run in read-only
-  mode. When its saved answer comes into view, Hermes confirms the shared read
-  state used by the app and Webapp.
+  results stay visible beyond 24 hours. Open the original run with its saved
+  history. A finished run accepts replies in that same conversation; Hermes
+  changes its execution policy on the first reply. A run still executing stays
+  read-only until a fresh Inbox observation confirms completion. When its saved
+  answer comes into view, Hermes confirms the shared read state used by the app
+  and Webapp.
 - `chat-browser.open` — Enter the captured row immediately.
 - `chat-browser.organize` — Change a chat or project and retain browser state. The current-project card in Move to project has an icon-only cross to remove a chat from its project. Confirmation moves it to the captured profile's default folder, keeping messages and drafts. New projects start in the captured profile's default folder and propose a kebab-case subfolder as the name changes; typing or choosing a location keeps that override.
 
@@ -53,6 +56,11 @@ connected instance's profiles. New results use **New result**, and an active
 run can also say **Running**. The newest 200 filed runs per profile are checked.
 Once a finished result is read and is older than 24 hours, its run is still
 available from [Scheduled tasks](scheduled-tasks.md).
+
+Open a finished result and use the ordinary composer to ask a follow-up. The
+original scheduled answer remains in its history. A failed reply retains the
+draft and the server's explanation; Wing never creates a replacement chat or
+changes the server's client identity to obtain permission.
 
 Choosing a folder in Edit project and saving makes it the project's only folder association.
 Chats in other folders leave that project's group, keeping their working folders

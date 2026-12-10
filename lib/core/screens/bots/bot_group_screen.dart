@@ -39,6 +39,7 @@ import '../../services/android_voice.dart';
 import '../../widgets/voice_input_activity.dart';
 import '../../widgets/studio_form_actions.dart';
 import 'bot_group_context_sheet.dart';
+import 'bot_group_members_sheet.dart';
 
 enum _GroupBotAction { chat, settings }
 
@@ -959,9 +960,22 @@ class _BotGroupScreenState extends State<BotGroupScreen>
                   );
                 case 'activity':
                   await _showMemberActivity();
+                case 'members':
+                  await showModalBottomSheet<void>(
+                    context: context,
+                    isScrollControlled: true,
+                    isDismissible: false,
+                    enableDrag: false,
+                    builder: (_) => BotGroupMembersSheet(session: _session),
+                  );
               }
             },
             itemBuilder: (_) => [
+              if (_session.canEditMembers)
+                const StudioPopupMenuItem(
+                  value: 'members',
+                  child: Text('Edit members'),
+                ),
               if (_session.canEditContext)
                 const StudioPopupMenuItem(
                   value: 'context',

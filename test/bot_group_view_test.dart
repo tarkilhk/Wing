@@ -1037,7 +1037,7 @@ void main() {
               return {
                 'room': fixture.room,
                 'driver_status': {
-          'peer_routes': <Object>[],
+                  'peer_routes': <Object>[],
                   'working': false,
                   'blocked': false,
                   'pending_actions': fixture.pending,
@@ -1239,7 +1239,7 @@ void main() {
                     'latest_seq': fixture.events.length,
                   },
                   'driver_status': {
-          'peer_routes': <Object>[],
+                    'peer_routes': <Object>[],
                     'working': true,
                     'blocked': false,
                     'pending_actions': <Object>[],
@@ -1315,7 +1315,7 @@ void main() {
               return {
                 'room': {...fixture.room, 'latest_seq': fixture.events.length},
                 'driver_status': {
-          'peer_routes': <Object>[],
+                  'peer_routes': <Object>[],
                   'working': true,
                   'blocked': false,
                   'pending_actions': <Object>[],
@@ -2031,6 +2031,9 @@ void main() {
                             const Scaffold(body: Text('Group editor')),
                       ),
                     );
+                    fixture.room['name'] = 'Renamed group';
+                    fixture.room['revision'] =
+                        (fixture.room['revision'] as int) + 1;
                     return selected.withDetails(
                       name: 'Renamed group',
                       color: ProfileColorChoice.blue,
@@ -2972,7 +2975,7 @@ void main() {
           return {
             'room': fixture.room,
             'driver_status': {
-          'peer_routes': <Object>[],
+              'peer_routes': <Object>[],
               'working': working,
               'blocked': approval,
               'pending_actions': approval

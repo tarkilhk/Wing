@@ -164,10 +164,32 @@ class BotGroupSession extends ChangeNotifier {
   BotGroup _group;
   BotGroup get group => _group;
   void updateDetails(BotGroup next) {
-    if (_closed || !group.sameRoster(next)) return;
-    _group = next;
+    if (_closed || !group.sameAuthority(next)) return;
+    if ((next.revision ?? -1) < (group.revision ?? -1)) return;
+    _group = group.withCatalogObservation(next);
     _appearance = appearances.appearanceForGroup(next);
     notifyListeners();
+  }
+
+  /// Runtime and roster mutation replies carry no catalog artwork. Merge their
+  /// room facts through the existing state owner without retiring decoration.
+  void _observeRoomSnapshot(
+    BotGroup next, {
+    BotGroupRuntime? runtime,
+    int? sequence,
+  }) {
+    if (_closed || !group.sameAuthority(next)) return;
+    final activity = runtime ?? _runtime;
+    _group = BotGroupState(
+      room: next,
+      roomAvailable: true,
+      latestSequence: sequence ?? group.latestSequence,
+      runtimeAvailable: runtime != null || group.runtimeAvailable,
+      working: activity?.working ?? group.working,
+      blocked: activity?.blocked ?? group.blocked,
+      memberActivity: activity?.memberActivity ?? const [],
+    ).applyTo(group);
+    _appearance = appearances.appearanceForGroup(group);
   }
 
   List<ComposerReference> _references = const [];
@@ -633,6 +655,117 @@ class BotGroupSession extends ChangeNotifier {
       context != null;
   (BotGroupContext, String)? _contextAttempt;
 
+  bool get canEditMembers =>
+      !_closed &&
+      !_acting &&
+      !_sending &&
+      _pending == null &&
+      runtime?.supports('members.update') == true;
+  bool get membersUncertain => _membersAttempt != null;
+  BotGroup get membersDraftRoom => _membersAttempt?.room ?? group;
+  List<BotGroupMember> get membersDraft =>
+      _membersAttempt?.members ?? group.members;
+  ({BotGroup room, List<BotGroupMember> members, String event})?
+  _membersAttempt;
+
+  /// Only local additions are offered. Existing remote/offline seats retain
+  /// their exact stored identity and the server decides current admission.
+  Future<List<BotRecord>> memberChoices() async {
+    final capability = await repository.groupCapabilities('default');
+    final observed = await repository.groupRuntime(group);
+    final bots = await repository.bots();
+    if (_closed ||
+        !group.sameAuthority(observed.room) ||
+        capability.gateway != group.authorityGatewayId ||
+        !capability.methods.contains('groups.members.update')) {
+      throw StateError('Group members are unavailable. Refresh the group.');
+    }
+    _observeRoomSnapshot(
+      observed.room,
+      runtime: observed.runtime,
+      sequence: observed.sequence,
+    );
+    _runtime = observed.runtime;
+    notifyListeners();
+    return List.unmodifiable(
+      bots.where(
+        (bot) =>
+            bot.installationId == group.authorityGatewayId &&
+            capability.seatableProfiles.contains(bot.profile.name),
+      ),
+    );
+  }
+
+  Future<bool> saveMembers(
+    List<BotGroupMember> members, {
+    required BotGroup expectedRoom,
+  }) async {
+    if (!canEditMembers || !group.sameAuthority(expectedRoom)) return false;
+    final retainedPeers = group.members.where((member) => member.target.isPeer);
+    if (members.length < 2 ||
+        members.length > 6 ||
+        !retainedPeers.every((member) => members.any(member.sameSeat)) ||
+        members.any(
+          (member) =>
+              member.target.isPeer && !group.members.any(member.sameSeat),
+        )) {
+      _actionError = 'Choose 2–6 bots and keep the existing remote bots.';
+      notifyListeners();
+      return false;
+    }
+    final attempt =
+        _membersAttempt ??
+        (
+          room: expectedRoom,
+          members: List<BotGroupMember>.unmodifiable(members),
+          event: const Uuid().v4(),
+        );
+    _recoveryRevision++;
+    _acting = true;
+    _actionError = null;
+    repository.retain();
+    notifyListeners();
+    try {
+      final saved = await repository.saveGroupMembers(
+        attempt.room,
+        attempt.members,
+        attempt.event,
+        () => !_closed,
+        () => _membersAttempt = attempt,
+      );
+      if (_closed) return false;
+      _recoveryRevision++;
+      _observeRoomSnapshot(saved);
+      _membersAttempt = null;
+      return true;
+    } on JsonRpcError catch (error) {
+      if (!_closed) {
+        final refused =
+            error.data['admitted'] == false ||
+            error.code == 4129 ||
+            error.code == 4123;
+        if (refused) _membersAttempt = null;
+        _actionError = refused
+            ? error.message
+            : 'Members could not be confirmed. Retry the same change.';
+      }
+      return false;
+    } catch (_) {
+      if (!_closed) {
+        _actionError = _membersAttempt == null
+            ? 'Members were not sent. Review your draft and retry.'
+            : 'Members could not be confirmed. Retry the same change.';
+      }
+      return false;
+    } finally {
+      repository.release();
+      if (!_closed) {
+        _acting = false;
+        notifyListeners();
+      }
+    }
+  }
+
   Future<bool> saveContext(BotGroupContext value) async {
     if (!canEditContext) return false;
     final validation = value.validate(group, runtime!.routingModes);
@@ -959,7 +1092,8 @@ class BotGroupSession extends ChangeNotifier {
     if (cached != null) return cached;
     final messages = <BotGroupEvent>[];
     var end = group.latestSequence ?? 0;
-    while (end > 0 && messages.length < limit) {
+    while (end > 0 &&
+        messages.where((event) => event.isTranscriptEntry).length < limit) {
       if (_closed || !canRead()) throw StateError('Group preview retired');
       final start = (end - 100).clamp(0, end);
       final events = await repository.groupLogWindow(
@@ -969,11 +1103,12 @@ class BotGroupSession extends ChangeNotifier {
         canRead: () => !_closed && canRead(),
       );
       if (_closed || !canRead()) throw StateError('Group preview retired');
-      messages.insertAll(0, events.where((event) => event.isTranscriptEntry));
+      messages.insertAll(0, events);
       end = start;
     }
+    final linked = groupMessagesWithTools(messages);
     return List.unmodifiable(
-      messages.skip((messages.length - limit).clamp(0, messages.length)),
+      linked.skip((linked.length - limit).clamp(0, linked.length)),
     );
   }
 
@@ -1002,6 +1137,11 @@ class BotGroupSession extends ChangeNotifier {
       final observed = await repository.groupRuntime(group);
       final nextRuntime = observed.runtime;
       if (_closed || _capturing || revision != _recoveryRevision) return;
+      _observeRoomSnapshot(
+        observed.room,
+        runtime: nextRuntime,
+        sequence: observed.sequence,
+      );
       _runtime = nextRuntime;
       _renewPeers();
       _runtimeSequence = observed.sequence;
@@ -1439,9 +1579,7 @@ final class BotGroupTranscriptReading implements TranscriptReader {
       _session.questionHistory.activities;
   @override
   List<Map<String, dynamic>> get messages => [
-    for (final event in _session.events.where(
-      (event) => event.isTranscriptEntry,
-    ))
+    for (final event in groupMessagesWithTools(_session.events))
       Map<String, dynamic>.unmodifiable({
         'id': event.sequence,
         'sequence': event.sequence,

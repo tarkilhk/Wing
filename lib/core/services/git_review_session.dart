@@ -4,11 +4,24 @@ import 'administration_repository.dart';
 
 /// One conversation's read-only host Git review. It never mutates the repository.
 class GitReviewSession extends ChangeNotifier {
-  GitReviewSession({required this.server, required this.resolveWorkspace}) {
+  GitReviewSession({
+    required this.server,
+    required this.requireCurrent,
+    required this.readWorktrees,
+  }) {
     server.retain();
   }
   final AdministrationRepository server;
-  final Future<String> Function() resolveWorkspace;
+  final VoidCallback requireCurrent;
+  final Future<List<GitReviewWorktree>> Function() readWorktrees;
+  List<GitReviewWorktree> _worktrees = const [];
+  List<GitReviewWorktree> _reportedWorktrees = const [];
+  List<GitReviewWorktree> get worktrees => _worktrees;
+  List<GitReviewWorktree> get workspaceContributors => List.unmodifiable(
+    _reportedWorktrees.where((entry) => entry.path == _workspace),
+  );
+  GitReviewWorktree? get selectedWorktree =>
+      _worktrees.where((entry) => entry.path == _workspace).firstOrNull;
   String? _workspace;
   String? get workspace => _workspace;
   List<GitReviewFile> _files = const [];
@@ -36,15 +49,45 @@ class GitReviewSession extends ChangeNotifier {
     _error = null;
     notifyListeners();
     try {
-      final workspace = await resolveWorkspace();
+      requireCurrent();
+      final reported = await readWorktrees();
       if (!_owns(generation)) return;
+      requireCurrent();
+      final path =
+          _workspace ??
+          reported
+              .where((entry) => entry.subagentId == null)
+              .firstOrNull
+              ?.path ??
+          reported.firstOrNull?.path;
+      _reportedWorktrees = List.unmodifiable(reported);
+      final seen = <String>{};
+      _worktrees = List.unmodifiable(
+        reported.where((entry) => seen.add(entry.path)),
+      );
+      if (path == null) {
+        _files = const [];
+        _observed = true;
+        return;
+      }
+      if (!_worktrees.any((entry) => entry.path == path)) {
+        _files = const [];
+        _observed = false;
+        throw StateError(
+          _worktrees.isEmpty
+              ? 'This checkout is no longer reported. Refresh to check for local checkouts.'
+              : 'This checkout is no longer reported. Choose another branch.',
+        );
+      }
       final result = await server.read('git/review/list', {
-        'path': workspace,
+        'path': path,
         'scope': 'uncommitted',
       });
       final files = GitReviewFile.decode(result);
       if (!_owns(generation)) return;
-      _workspace = workspace;
+      requireCurrent();
+      if (!_owns(generation)) return;
+      _workspace = path;
       _files = files;
       _observed = true;
     } catch (failure) {
@@ -52,6 +95,47 @@ class GitReviewSession extends ChangeNotifier {
         _error = failure is StateError
             ? failure.message.toString()
             : 'Changed files could not load. Check the workspace connection and refresh.';
+      }
+    } finally {
+      if (_owns(generation)) {
+        _loading = false;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<void> selectWorktree(GitReviewWorktree entry) async {
+    if (_closed ||
+        _loading ||
+        !_worktrees.contains(entry) ||
+        _workspace == entry.path) {
+      return;
+    }
+    final generation = ++_generation;
+    _workspace = entry.path;
+    _selected = null;
+    _files = const [];
+    _diff = null;
+    _error = null;
+    _observed = false;
+    _loading = true;
+    notifyListeners();
+    try {
+      requireCurrent();
+      final result = await server.read('git/review/list', {
+        'path': entry.path,
+        'scope': 'uncommitted',
+      });
+      final files = GitReviewFile.decode(result);
+      if (!_owns(generation)) return;
+      requireCurrent();
+      if (!_owns(generation)) return;
+      _files = files;
+      _observed = true;
+    } catch (_) {
+      if (_owns(generation)) {
+        _error =
+            'Changed files could not load for this branch. Refresh or choose another branch.';
       }
     } finally {
       if (_owns(generation)) {
@@ -82,9 +166,8 @@ class GitReviewSession extends ChangeNotifier {
     _loading = true;
     notifyListeners();
     try {
-      final workspace = await resolveWorkspace();
-      if (!_owns(generation)) return;
-      if (workspace != _workspace) {
+      requireCurrent();
+      if (!_worktrees.any((entry) => entry.path == _workspace)) {
         throw StateError(
           'The workspace changed. Return to changed files and refresh.',
         );
@@ -94,7 +177,7 @@ class GitReviewSession extends ChangeNotifier {
             ? 'git/review/diff'
             : 'git/file-diff',
         {
-          'path': workspace,
+          'path': _workspace!,
           'file': file.path,
           if (comparison == GitReviewComparison.staged) ...{
             'scope': 'uncommitted',
@@ -104,6 +187,8 @@ class GitReviewSession extends ChangeNotifier {
       );
       final text = result['diff'];
       if (text is! String) throw const FormatException('Missing Git diff');
+      if (!_owns(generation)) return;
+      requireCurrent();
       if (!_owns(generation)) return;
       _diff = GitReviewDiff(text);
     } catch (_) {

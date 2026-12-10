@@ -168,6 +168,7 @@ class _World {
   }
   final room = <String, dynamic>{
     'room_id': 'room-1',
+    'revision': 1,
     'name': 'Team',
     'authority_gateway_id': 'owner-install',
     'authority_epoch': 3,
@@ -347,7 +348,13 @@ void main() {
     world.expectReleased();
   });
 
-  for (final change in ['roster', 'authority', 'ended']) {
+  for (final change in [
+    'roster',
+    'seat handle',
+    'seat target',
+    'authority',
+    'ended',
+  ]) {
     test(
       'exact room preflight rejects changed $change before invite',
       () async {
@@ -355,13 +362,104 @@ void main() {
         switch (change) {
           case 'roster':
             world.room['members'] = [_member('mira')];
+          case 'seat handle':
+            world.room['members'][0]['handle'] = 'replacement_handle';
+          case 'seat target':
+            world.room['members'][0]['target']['capability_digest'] = 'b' * 64;
           case 'authority':
             world.room['authority_epoch'] = 4;
           case 'ended':
             world.room['disbanded_at'] = 123;
         }
-        await expectLater(world.join(), throwsA(_failure('room_ended')));
+        await expectLater(
+          world.join(),
+          throwsA(
+            _failure(
+              const {'roster', 'seat handle', 'seat target'}.contains(change)
+                  ? 'peer_target_mismatch'
+                  : 'room_ended',
+            ),
+          ),
+        );
         expect(world.lender.writes, isEmpty);
+        world.expectReleased();
+      },
+    );
+  }
+
+  test(
+    'a removed peer seat retires its held grant without registration',
+    () async {
+      final world = _World();
+      world.lender.beforeWrite = (_, method) async {
+        if (method == 'groups.peer.invite') {
+          world.room['members'] = [_member('mira')];
+          world.room['revision'] = 2;
+        }
+      };
+      await expectLater(
+        world.join(),
+        throwsA(_failure('peer_target_mismatch')),
+      );
+      expect(world.owner.writes, isEmpty);
+      // A live room's changed roster is not proof that its grant scope ended.
+      expect(world.lender.writes.map((write) => write.$2), [
+        'groups.peer.invite',
+      ]);
+      world.expectReleased();
+    },
+  );
+
+  test(
+    'a ready route cannot reconcile registration for a removed peer seat',
+    () async {
+      final world = _World();
+      world.owner.registerFailure = TimeoutException(
+        'Unconfirmed registration',
+      );
+      world.owner.beforeWrite = (_, method) async {
+        if (method == 'groups.peer.register') {
+          world.room['members'] = [_member('mira')];
+          world.room['revision'] = 2;
+        }
+      };
+      await expectLater(
+        world.join(),
+        throwsA(_failure('peer_target_mismatch')),
+      );
+      expect(world.owner.routes['member-atlas'], 'ready');
+      expect(world.lender.writes.map((write) => write.$2), [
+        'groups.peer.invite',
+      ]);
+      world.expectReleased();
+    },
+  );
+
+  for (final stage in ['preflight', 'held invite']) {
+    test(
+      'a retained peer seat survives unrelated local roster edit at $stage',
+      () async {
+        final world = _World();
+        void addLocal() {
+          (world.room['members'] as List).add({
+            'member_id': 'local-helper',
+            'profile': 'helper',
+            'handle': 'bot_helper',
+            'target': {'kind': 'local', 'profile': 'helper'},
+          });
+          world.room['revision'] = 2;
+        }
+
+        if (stage == 'preflight') {
+          addLocal();
+        } else {
+          world.lender.beforeWrite = (_, method) async {
+            if (method == 'groups.peer.invite') addLocal();
+          };
+        }
+        await world.join();
+        expect(world.owner.routes['member-atlas'], 'ready');
+        expect(world.owner.writes.single.$2, 'groups.peer.register');
         world.expectReleased();
       },
     );

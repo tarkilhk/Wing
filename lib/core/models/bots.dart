@@ -173,14 +173,60 @@ class BotGroupMember {
     required this.handle,
     required this.name,
     required this.target,
+    this.hasDisplayName = true,
   });
   final String id, profile, handle, name;
   final BotGroupTarget target;
+
+  /// A profile fallback used for paint must not become a newly declared name
+  /// when an unchanged seat is sent back to the server. Missing, empty and
+  /// nullable observations have no nonempty declared wire name.
+  final bool hasDisplayName;
+  factory BotGroupMember.localAddition(
+    BotRecord bot, {
+    required Iterable<BotGroupMember> selected,
+    required Iterable<BotGroupMember> existing,
+  }) {
+    final prior = existing
+        .where(
+          (member) =>
+              !member.target.isPeer && member.profile == bot.profile.name,
+        )
+        .firstOrNull;
+    if (prior != null) return prior;
+    final occupied = [...existing, ...selected];
+    var id = bot.profile.name;
+    var handle = 'bot_${bot.profile.name}';
+    while (occupied.any(
+      (member) => member.id.toLowerCase() == id.toLowerCase(),
+    )) {
+      id = '${id}_local';
+    }
+    while (occupied.any(
+      (member) => member.handle.toLowerCase() == handle.toLowerCase(),
+    )) {
+      handle = '${handle}_local';
+    }
+    return BotGroupMember(
+      id: id,
+      profile: bot.profile.name,
+      handle: handle,
+      name: bot.title,
+      target: BotGroupTarget.local(bot.profile.name),
+    );
+  }
+  bool sameSeat(BotGroupMember other) =>
+      id == other.id &&
+      profile == other.profile &&
+      handle == other.handle &&
+      name == other.name &&
+      hasDisplayName == other.hasDisplayName &&
+      target == other.target;
   Map<String, dynamic> toJson() => {
     'member_id': id,
     'profile': profile,
     'handle': handle,
-    'display_name': name,
+    if (hasDisplayName) 'display_name': name,
     'target': target.toJson(),
   };
 }
@@ -245,6 +291,7 @@ class BotGroup {
     required this.authorityEpoch,
     required Iterable<BotGroupMember> members,
     required this.observationComplete,
+    this.revision,
     this.runtimeAvailable = false,
     this.latestSequence,
     this.messageCoverageSequence,
@@ -266,6 +313,9 @@ class BotGroup {
   final String instance, id, name, preview;
   final String authorityGatewayId;
   final int authorityEpoch;
+
+  /// Durable room metadata revision, distinct from the optional icon revision.
+  final int? revision;
   bool get hasPeers => members.any((member) => member.target.isPeer);
   bool sameAuthority(BotGroup other) =>
       key == other.key &&
@@ -316,6 +366,7 @@ class BotGroup {
     id: id,
     authorityGatewayId: authorityGatewayId,
     authorityEpoch: authorityEpoch,
+    revision: this.revision,
     name: name,
     members: members,
     observationComplete: observationComplete,
@@ -340,6 +391,7 @@ class BotGroup {
     id: id,
     authorityGatewayId: authorityGatewayId,
     authorityEpoch: authorityEpoch,
+    revision: revision,
     name: name,
     members: members,
     observationComplete: observationComplete,
@@ -368,6 +420,7 @@ class BotGroup {
     id: id,
     authorityGatewayId: authorityGatewayId,
     authorityEpoch: authorityEpoch,
+    revision: this.revision,
     name: name,
     members: members,
     observationComplete: observationComplete,
@@ -387,7 +440,7 @@ class BotGroup {
     iconRevision: revision,
   );
 
-  /// Catalog facts retain observations only for the same immutable room roster.
+  /// Membership is mutable; only a replaced authority retires room history.
   BotGroup withCatalogObservation(
     BotGroup observed, {
     bool retainIdentity = false,
@@ -395,13 +448,15 @@ class BotGroup {
     if (key != observed.key) {
       throw ArgumentError('Wrong group catalog owner');
     }
-    if (!sameRoster(observed)) return observed;
+    if (!sameAuthority(observed)) return observed;
+    retainIdentity |= (revision ?? -1) > (observed.revision ?? -1);
     return BotGroup(
       scope: scope,
       instance: instance,
       id: id,
       authorityGatewayId: authorityGatewayId,
       authorityEpoch: authorityEpoch,
+      revision: retainIdentity ? revision : observed.revision,
       name: retainIdentity ? name : observed.name,
       members: retainIdentity ? members : observed.members,
       observationComplete: observationComplete,
@@ -431,7 +486,7 @@ class BotGroup {
     if (key != observed.key) {
       throw ArgumentError('Wrong group message owner');
     }
-    if (!sameRoster(observed)) return this;
+    if (!sameAuthority(observed)) return this;
     final latest = latestSequence;
     final incoming = observed.latestSequence;
     final newerMessage = observed.lastMessageSequence >= lastMessageSequence;
@@ -443,6 +498,7 @@ class BotGroup {
       id: id,
       authorityGatewayId: authorityGatewayId,
       authorityEpoch: authorityEpoch,
+      revision: revision,
       name: name,
       members: members,
       observationComplete: observed.observationComplete,
@@ -482,13 +538,14 @@ class BotGroup {
         'Expected the same room with an unavailable observation',
       );
     }
-    if (!sameRoster(previous)) return this;
+    if (!sameAuthority(previous)) return this;
     return BotGroup(
       scope: scope,
       instance: instance,
       id: id,
       authorityGatewayId: authorityGatewayId,
       authorityEpoch: authorityEpoch,
+      revision: revision,
       name: name,
       members: members,
       observationComplete: false,
@@ -542,7 +599,7 @@ final class BotGroupState {
     if (room.key != previous.key) {
       throw ArgumentError('Wrong group state owner');
     }
-    if (roomAvailable && !room.sameRoster(previous)) {
+    if (roomAvailable && !room.sameAuthority(previous)) {
       return applyTo(room);
     }
     return BotGroup(
@@ -555,8 +612,17 @@ final class BotGroupState {
       authorityEpoch: roomAvailable
           ? room.authorityEpoch
           : previous.authorityEpoch,
-      name: roomAvailable ? room.name : previous.name,
-      members: roomAvailable ? room.members : previous.members,
+      revision:
+          roomAvailable && (room.revision ?? -1) >= (previous.revision ?? -1)
+          ? room.revision
+          : previous.revision,
+      name: roomAvailable && (room.revision ?? -1) >= (previous.revision ?? -1)
+          ? room.name
+          : previous.name,
+      members:
+          roomAvailable && (room.revision ?? -1) >= (previous.revision ?? -1)
+          ? room.members
+          : previous.members,
       observationComplete: previous.observationComplete,
       runtimeAvailable: runtimeAvailable,
       latestSequence: latestSequence ?? previous.latestSequence,
@@ -745,6 +811,18 @@ final class BotGroupAttachment {
 }
 
 @immutable
+class BotGroupToolRecord {
+  const BotGroupToolRecord({
+    required this.name,
+    required this.error,
+    this.durationSeconds,
+  });
+  final String name;
+  final bool error;
+  final double? durationSeconds;
+}
+
+@immutable
 class BotGroupEvent {
   const BotGroupEvent({
     required this.sequence,
@@ -762,6 +840,10 @@ class BotGroupEvent {
     this.activityStatus = '',
     this.cancelId = '',
     this.continueGrant = 0,
+    this.messageEventId = '',
+    this.toolsMemberId = '',
+    this.tools = const [],
+    this.toolsOmitted = 0,
   });
   final int sequence;
   final String eventId, kind, actor, actorId, actorName, text;
@@ -772,10 +854,55 @@ class BotGroupEvent {
   final List<BotGroupAttachment> attachments;
   final String threadId, discussionEventId, activityStatus, cancelId;
   final int continueGrant;
+
+  /// Display-only tool receipts refer to one exact member message.
+  final String messageEventId;
+  final String toolsMemberId;
+  final List<BotGroupToolRecord> tools;
+  final int toolsOmitted;
   bool get isMessage => kind == 'message.user' || kind == 'message.member';
   bool get isPass => kind == 'turn.settled' && passedMemberId != null;
   bool get isTranscriptEntry => isMessage || isPass;
   String get memberId => isPass ? passedMemberId! : actorId;
+
+  BotGroupEvent withTools(BotGroupEvent receipt) => BotGroupEvent(
+    sequence: sequence,
+    eventId: eventId,
+    kind: kind,
+    actor: actor,
+    actorId: actorId,
+    actorName: actorName,
+    timestamp: timestamp,
+    text: text,
+    passedMemberId: passedMemberId,
+    attachments: attachments,
+    threadId: threadId,
+    discussionEventId: discussionEventId,
+    activityStatus: activityStatus,
+    cancelId: cancelId,
+    continueGrant: continueGrant,
+    tools: receipt.tools,
+    toolsOmitted: receipt.toolsOmitted,
+  );
+}
+
+/// Joins received summaries without inventing private arguments or output.
+List<BotGroupEvent> groupMessagesWithTools(Iterable<BotGroupEvent> events) {
+  final all = events.toList();
+  final receipts = <String, BotGroupEvent>{
+    for (final event in all)
+      if (event.kind == 'turn.tools' && event.messageEventId.isNotEmpty)
+        event.messageEventId: event,
+  };
+  return [
+    for (final event in all.where((event) => event.isTranscriptEntry))
+      if (receipts[event.eventId] case final receipt?
+          when event.kind == 'message.member' &&
+              receipt.toolsMemberId == event.actorId)
+        event.withTools(receipt)
+      else
+        event,
+  ];
 }
 
 /// A local reply target; it does not grant access to a worker conversation.

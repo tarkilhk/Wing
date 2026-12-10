@@ -1,7 +1,9 @@
 import '../models/email_draft.dart';
 import '../models/interactive_answer.dart';
 import '../models/chat_account_usage.dart';
+import '../models/git_review.dart';
 import 'chat_account_usage_session.dart';
+import 'git_review_session.dart';
 import '../models/model_catalog_details.dart';
 import '../models/canonical_session.dart';
 import 'package:uuid/uuid.dart';
@@ -136,6 +138,7 @@ class ProfileChat {
   CurrentPlanGauge? get planGauge => _planGauge;
   String? _readOnlyReason;
   bool _inboxReading = false;
+  bool _inboxRunActive = false;
   bool _attachmentRefused = false;
 
   /// Foreground attachment and explicit refusal cannot admit composer work.
@@ -209,8 +212,6 @@ class ProfileChat {
   String get title => _title;
   String get source => _source;
   bool get _usesLocalTerminal => _terminalBackend == 'local';
-  String? get _localWorkspacePath => _usesLocalTerminal ? _cwd : null;
-  bool get canReviewGit => _localWorkspacePath != null;
   String? get parentSessionId => _parentSessionId;
   double get lastActive => _lastActive;
   String? get projectId => _projectId;
@@ -224,8 +225,8 @@ class ProfileChat {
   bool get changingIntelligence => _changingIntelligence;
   ChatIntelligenceSelection? get pendingIntelligence => _pendingIntelligence;
   String? get readOnlyReason =>
-      _inboxReading ? 'hermes_inbox' : _readOnlyReason;
-  bool get readingInboxResult => _inboxReading;
+      readingInboxResult ? 'cron_session_running' : _readOnlyReason;
+  bool get readingInboxResult => _inboxReading && _inboxRunActive;
   HostedConnectionOperation? get connectionOperation => _connectionOperation;
   bool get connectionOperationWorking => _connectionOperationAction != null;
   bool get answeringQuestion => _answeringQuestion;
@@ -1891,6 +1892,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
             continue;
           }
           _recentInbox[key] = item;
+          final chat = _resources[scope]?._chats[key.sessionId];
+          if (chat != null && chat._inboxReading) {
+            chat._inboxRunActive = item.running;
+          }
         }
       }
       _inboxReadVersions.removeWhere(
@@ -2337,6 +2342,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     if (title != null) chat._title = title;
     chat._inboxReading = inboxReading;
+    chat._inboxRunActive =
+        inboxReading && (_recentInbox[key]?.running ?? false);
     chat._runtime.beginOpening();
     connectionStatus.beginRecovery('notification');
     _changed();
@@ -2392,6 +2399,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         (_notificationIsCurrent?.call() ?? true);
     if (key == null || !valid()) return;
     final chat = notificationChat!;
+    final inboxReading = chat._inboxReading;
     connectionStatus.beginRecovery('notification');
     try {
       await _restoreDraft(chat);
@@ -2405,7 +2413,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!valid()) return;
       final opened = await _openSession(
         key,
-        inboxReading: chat.readingInboxResult,
+        inboxReading: inboxReading,
         propagateHistoryFailure: true,
         isCurrentRequest: valid,
       );
@@ -3691,6 +3699,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _observeCanonicalPending(chat);
       _changed();
     }
+  }
+
+  Future<List<GitReviewWorktree>> readGitWorktrees(ProfileChat chat) async {
+    final resource = _owned(chat);
+    final read = _captureResume(resource, chat, startRead: false);
+    final runtime = chat.runtime.runtimeId;
+    final authority = resource.gateway.canonical.session(runtime);
+    final response = await resource.gateway.call('session.worktrees', {
+      'session_id': runtime,
+    });
+    final current = resource.gateway.canonical.session(runtime);
+    if (!read.current() ||
+        current?.authorityEpoch != authority?.authorityEpoch ||
+        current?.replayEpoch != authority?.replayEpoch) {
+      throw StateError('This conversation changed. Reopen Git review.');
+    }
+    return GitReviewWorktree.decode(response);
   }
 
   Future<EmailDraft> readEmailDraft(
@@ -5107,7 +5132,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     await openSessionForReading(
       chat.key,
-      inboxReading: chat.readingInboxResult,
+      inboxReading: chat._inboxReading,
       isCurrentRequest: () => !_closed && identical(_current?.chat, chat),
       onReadingAvailable: (_) {},
     );
@@ -5179,6 +5204,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       retainedResource._selectedSession = key.sessionId;
       retained._inboxReading = inboxReading;
+      retained._inboxRunActive =
+          inboxReading && (_recentInbox[key]?.running ?? false);
       onReadingAvailable(retained);
       _changed();
     }
@@ -5219,7 +5246,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (chat == null) {
       // A UI visit reads saved history independently of runtime attachment.
       // Non-view callers still require a canonical receipt before proceeding.
-      final response = !inboxReading && onReadingAvailable == null
+      final response = onReadingAvailable == null
           ? await resource.gateway.resume(key.sessionId)
           : null;
       if (_closed ||
@@ -5270,6 +5297,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         resource._chats[key.sessionId] = chat;
         chat._inboxReading = inboxReading;
+        chat._inboxRunActive =
+            inboxReading && (_recentInbox[key]?.running ?? false);
         chat._hidden = sessionRow == null
             ? null
             : sessionRow['hidden'] == true || sessionRow['hidden'] == 1;
@@ -5295,22 +5324,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
     }
     chat._inboxReading = inboxReading;
-    if (inboxReading) {
-      bool current() =>
-          !_closed &&
-          isCurrentRequest?.call() != false &&
-          identical(_current, resource) &&
-          navigation == _navigationGeneration &&
-          identical(resource._chats[key.sessionId], chat);
-      if (!current()) return null;
-      resource._selectedSession = key.sessionId;
-      await refreshHistory(chat, propagateFailure: true);
-      if (!current()) return null;
-      chat._runtime.installSavedReading();
-      onReadingAvailable?.call(chat);
-      _changed();
-      return chat;
-    }
+    chat._inboxRunActive =
+        inboxReading && (_recentInbox[key]?.running ?? false);
     if (chat.runtime.offline) {
       if (_closed || isCurrentRequest?.call() == false) return null;
       if (_current == resource &&
@@ -6645,7 +6660,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   ProfileWorkspaceData _commandOwner(ProfileChat chat) {
     final resource = _owned(chat);
     if (chat.readingInboxResult) {
-      throw StateError('Scheduled results are read-only in Wing.');
+      throw StateError(
+        'This routine is still running. Reply when it finishes.',
+      );
     }
     if (_recoveringStoredDrafts.contains(chat._key)) {
       throw StateError(
@@ -6916,18 +6933,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
-  Future<String> reviewWorkspacePath(ProfileChat chat) async {
-    if (_closed) {
-      throw StateError('This conversation changed. Reopen Git review.');
+  GitReviewSession openGitReview(ProfileChat chat) {
+    final resource = _owned(chat);
+    final runtime = chat.runtime.runtimeId;
+    final authority = resource.gateway.canonical.session(runtime);
+    void requireCurrent() {
+      final current = resource.gateway.canonical.session(runtime);
+      if (_closed ||
+          !identical(_owned(chat), resource) ||
+          chat.runtime.runtimeId != runtime ||
+          authority == null ||
+          current?.authorityEpoch != authority.authorityEpoch ||
+          current?.replayEpoch != authority.replayEpoch) {
+        throw StateError('This conversation changed. Reopen Git review.');
+      }
     }
-    _owned(chat);
-    final path = chat._localWorkspacePath;
-    if (path == null) {
-      throw StateError(
-        'Git review requires a local terminal workspace reported by this conversation.',
-      );
-    }
-    return path;
+
+    return GitReviewSession(
+      server: administration(),
+      requireCurrent: requireCurrent,
+      readWorktrees: () async {
+        requireCurrent();
+        final worktrees = await readGitWorktrees(chat);
+        requireCurrent();
+        return worktrees;
+      },
+    );
   }
 
   bool _isDestructiveMutationRefusal(Object error) =>
@@ -9428,7 +9459,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat._key.sessionId,
         ) ||
         chat._replacingExpiredRuntime ||
-        chat._inboxReading) {
+        chat.readingInboxResult) {
       return Future.value();
     }
     return chat.composer.drain(
@@ -10026,7 +10057,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         .firstOrNull;
     if (chat == null || resource.blocksSession(chat._key.sessionId)) return;
     if (!resource.gateway.canonical.event(event)) {
-      if (resource.gateway.canonical.needsSnapshot(chat.runtime.runtimeId)) {
+      if (resource.gateway.canonical.needsSnapshot(chat.runtime.runtimeId) &&
+          !resource._reconnecting) {
         unawaited(_recoverCanonicalSnapshot(chat));
       }
       return;

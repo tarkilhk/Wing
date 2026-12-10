@@ -65,6 +65,9 @@ class Fixture {
   bool loseCardReceipt = false;
   bool updateNeedsRestart = false;
   bool toggleNeedsRestart = false;
+  bool? gatewayReloaded;
+  Map<String, dynamic>? activation, updateReceipt, toggleReceipt;
+  bool omitActivationOutcome = false;
   int restarts = 0;
   Completer<void>? restartGate;
   String? failWrite, failReadback, refuseUpdate;
@@ -207,6 +210,9 @@ class Fixture {
               'plugin_name': 'wing',
               'enabled': true,
               'restart_required': false,
+              if (!omitActivationOutcome)
+                'gateway_reloaded': gatewayReloaded ?? true,
+              'activation': activation,
             };
           }
           if (action == 'update') {
@@ -222,6 +228,10 @@ class Fixture {
               'name': 'wing',
               'unchanged': false,
               'restart_required': updateNeedsRestart,
+              if (!omitActivationOutcome)
+                'gateway_reloaded': gatewayReloaded ?? !updateNeedsRestart,
+              'activation': activation,
+              ...?updateReceipt,
             };
           }
           expect(params, {
@@ -236,7 +246,9 @@ class Fixture {
             'name': 'wing',
             'unchanged': false,
             'restart_required': toggleNeedsRestart,
-            'gateway_reloaded': !toggleNeedsRestart,
+            'gateway_reloaded': gatewayReloaded ?? !toggleNeedsRestart,
+            'activation': activation,
+            ...?toggleReceipt,
           };
         },
       ),
@@ -644,7 +656,7 @@ void main() {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
-        final fixture = Fixture();
+        final fixture = Fixture()..updateNeedsRestart = true;
         fixture.rows['default'] = plugin('0.2.3');
         fixture.answerTools['default'] = true;
         fixture.cardGrants.add('default');
@@ -719,6 +731,208 @@ void main() {
       await flush(tester);
       expect(find.text('Gateway restart required'), findsOneWidget);
       expect(fixture.restarts, 0);
+    },
+  );
+
+  testWidgets(
+    'fresh enable receipt replaces an earlier failed gateway activation',
+    (tester) async {
+      final fixture = Fixture()..updateNeedsRestart = true;
+      fixture.names.replaceRange(0, 3, ['default']);
+      fixture.rows['default'] = plugin('0.2.3', enabled: false);
+      final session = fixture.session();
+      await frame(tester, session);
+      await openManager(tester);
+      await tester.tap(find.byTooltip(apply));
+      await flush(tester);
+      expect(fixture.writes.map((call) => call['action']), [
+        'update',
+        'toggle',
+      ]);
+      expect(session.profiles.single.activation!.gatewayReloaded, isTrue);
+      expect(session.restartRequired, isFalse);
+      expect(session.profiles.single.result, contains('Gateway reloaded'));
+      expect(session.profiles.single.result, isNot(contains('Restart')));
+      expect(find.text('Restart Hermes gateway?'), findsNothing);
+      expect(find.text('Gateway restart required'), findsNothing);
+    },
+  );
+
+  test(
+    'fresh enable receipt retains a reported backend dependency gap',
+    () async {
+      final fixture = Fixture()
+        ..updateNeedsRestart = true
+        ..toggleReceipt = {
+          'unchanged': false,
+          'restart_required': true,
+          'gateway_reloaded': true,
+          'activation': {
+            'missing_dependencies': ['example'],
+            'missing_in': ['backend'],
+          },
+        };
+      fixture.names.replaceRange(0, 3, ['default']);
+      fixture.rows['default'] = plugin('0.2.3', enabled: false);
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      await session.refresh();
+      await session.requestApply();
+      expect(fixture.writes.map((call) => call['action']), [
+        'update',
+        'toggle',
+      ]);
+      expect(session.restartRequired, isFalse);
+      expect(session.profiles.single.activation!.stockRestartRequired, isTrue);
+      expect(
+        session.profiles.single.result,
+        contains('Restart the Hermes dashboard'),
+      );
+      expect(
+        session.profiles.single.result,
+        isNot(contains('Restart the Hermes gateway')),
+      );
+    },
+  );
+
+  test(
+    'unchanged enable receipt preserves the earlier backend observation',
+    () async {
+      final fixture = Fixture()
+        ..updateReceipt = {
+          'unchanged': false,
+          'restart_required': true,
+          'gateway_reloaded': true,
+          'activation': {
+            'missing_dependencies': ['example'],
+            'missing_in': ['backend'],
+          },
+        }
+        ..toggleReceipt = {
+          'unchanged': true,
+          'restart_required': false,
+          'gateway_reloaded': false,
+          'activation': null,
+        };
+      fixture.names.replaceRange(0, 3, ['default']);
+      fixture.rows['default'] = plugin('0.2.3', enabled: false);
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      await session.refresh();
+      await session.requestApply();
+      expect(fixture.writes.map((call) => call['action']), [
+        'update',
+        'toggle',
+      ]);
+      expect(session.restartRequired, isFalse);
+      expect(session.profiles.single.activation!.gatewayReloaded, isTrue);
+      expect(session.profiles.single.activation!.stockRestartRequired, isTrue);
+      expect(
+        session.profiles.single.result,
+        contains('Restart the Hermes dashboard'),
+      );
+      expect(
+        session.profiles.single.result,
+        isNot(contains('No activation change')),
+      );
+    },
+  );
+
+  testWidgets(
+    'live activation reports deferred tools without a restart prompt',
+    (tester) async {
+      final fixture = Fixture()
+        ..activation = {
+          'deferred': {
+            'tools': ['wing_answers'],
+            'prompt': ['wing'],
+          },
+        };
+      fixture.names.replaceRange(0, 3, ['default']);
+      final session = fixture.session();
+      await frame(tester, session);
+      await openManager(tester);
+      fixture.writeGate = Completer<void>();
+      await tester.tap(find.byTooltip(apply));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(StudioLoading), findsOneWidget);
+      expect(find.text('Restart Hermes gateway?'), findsNothing);
+      fixture.writeGate!.complete();
+      await flush(tester);
+      expect(session.restartRequired, isFalse);
+      expect(session.profiles.single.result, contains('apply in a new chat'));
+      expect(find.text('Restart Hermes gateway?'), findsNothing);
+      expect(fixture.restarts, 0);
+    },
+  );
+
+  testWidgets('dashboard dependency restart does not offer a gateway restart', (
+    tester,
+  ) async {
+    final fixture = Fixture()
+      ..updateNeedsRestart = true
+      ..gatewayReloaded = true
+      ..activation = {
+        'missing_dependencies': ['example'],
+        'missing_in': ['backend'],
+      };
+    fixture.names.replaceRange(0, 3, ['default']);
+    final session = fixture.session();
+    await frame(tester, session);
+    await openManager(tester);
+    await tester.tap(find.byTooltip(apply));
+    await flush(tester);
+    expect(session.restartRequired, isFalse);
+    expect(
+      session.profiles.single.result,
+      contains('Restart the Hermes dashboard or Desktop app'),
+    );
+    expect(find.text('Restart Hermes gateway?'), findsNothing);
+    expect(fixture.restarts, 0);
+  });
+
+  test(
+    'activation reports both process gaps when the gateway did not reload',
+    () {
+      final activation = WingPluginActivation.decode({
+        'restart_required': true,
+        'gateway_reloaded': false,
+        'activation': {
+          'missing_in': ['backend'],
+        },
+      });
+      expect(activation.gatewayRestartRequired, isTrue);
+      expect(activation.guidance, contains('Restart the Hermes gateway'));
+      expect(activation.guidance, contains('Restart the Hermes dashboard'));
+    },
+  );
+
+  test('unchanged toggle does not claim a gateway reload', () {
+    final activation = WingPluginActivation.decode({
+      'restart_required': false,
+      'gateway_reloaded': false,
+      'unchanged': true,
+    });
+    expect(activation.gatewayRestartRequired, isFalse);
+    expect(activation.guidance, 'No activation change was needed.');
+  });
+
+  test(
+    'missing activation result remains an unconfirmed accepted change',
+    () async {
+      final fixture = Fixture()..omitActivationOutcome = true;
+      fixture.names.replaceRange(0, 3, ['default']);
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      await session.refresh();
+      await session.requestApply();
+      expect(session.restartRequired, isFalse);
+      expect(
+        session.profiles.single.error,
+        contains('Change accepted, but verification failed'),
+      );
+      expect(session.profiles.single.result, isNull);
     },
   );
 
@@ -1392,9 +1606,7 @@ void main() {
       await flush(tester);
       expect(find.byType(StudioLoading), findsNothing);
       expect(session.profiles[1].plugin!.enabled, isTrue);
-      expect(find.text('Restart Hermes gateway?'), findsOneWidget);
-      await tester.tap(find.byTooltip('Cancel'));
-      await flush(tester);
+      expect(find.text('Restart Hermes gateway?'), findsNothing);
       await captureFormFamily(tester, 'wing-plugin-partial-result');
       await tester.pageBack();
       await flush(tester);

@@ -9,7 +9,6 @@ import 'administration/admin_hosted_connector_accounts_page.dart';
 import '../widgets/hosted_connection_request_panel.dart';
 import '../widgets/conversation_page.dart';
 import '../widgets/turn_failure_view.dart';
-import '../services/git_review_session.dart';
 import 'git_review_screen.dart';
 import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_reading_scope.dart';
@@ -1798,11 +1797,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 );
               } else if (action == 'items') {
                 unawaited(_run(() => _openChatItems(chat)));
-              } else if (action == 'git' && chat.canReviewGit) {
-                final review = GitReviewSession(
-                  server: controller.administration(),
-                  resolveWorkspace: () => controller.reviewWorkspacePath(chat),
-                );
+              } else if (action == 'git') {
+                final review = controller.openGitReview(chat);
                 final scope = chat.title;
                 unawaited(
                   Navigator.of(context).push<void>(
@@ -1831,11 +1827,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 value: 'find',
                 child: Text('Find in chat'),
               ),
-              if (chat.canReviewGit)
-                const StudioPopupMenuItem(
-                  value: 'git',
-                  child: Text('Git review'),
-                ),
+              const StudioPopupMenuItem(
+                value: 'git',
+                child: Text('Git review'),
+              ),
               const StudioPopupMenuItem(
                 value: 'account-usage',
                 child: Text('Account usage'),
@@ -3007,7 +3002,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             ? (context, _) => Padding(
                 padding: const EdgeInsets.all(WingSpacing.sm),
                 child: Text(
-                  'Scheduled result · Read only',
+                  'Routine running · Reply when it finishes',
                   textAlign: TextAlign.center,
                   style: Theme.of(context).textTheme.labelMedium,
                 ),

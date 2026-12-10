@@ -5,9 +5,11 @@ import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 
 class AdministrationFixture {
   final String id;
+  ServerConnectionStatus? connectionStatus;
   ModelsDevPrices apiPrices = subscriptionApiPrices();
   final pricingRefreshes = <bool>[];
   Completer<ModelsDevPrices>? pricingGate;
@@ -156,7 +158,7 @@ class AdministrationFixture {
         throw StateError('Unexpected fixture RPC $method $params');
       },
       discover: () => server.discover(),
-    ),
+    )..connectionStatus = connectionStatus,
   );
   AdministrationFixture([this.id = 'Server A']);
   Future<Map<String, dynamic>> send(

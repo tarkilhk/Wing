@@ -158,7 +158,8 @@ final class ProfileConnector {
   final bool enabled;
   bool get canConfigure => plugin == null;
   bool get canSignIn =>
-      canConfigure && authentication == 'oauth' && transport == 'http';
+      transport == 'http' &&
+      (authentication == 'oauth' || plugin != null && authentication == null);
 
   static ProfileConnector decode(Map row) {
     final name = row['name'], transport = row['transport'], auth = row['auth'];

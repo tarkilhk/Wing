@@ -684,7 +684,7 @@ class BotsRepository {
     });
     final row = _map(value['room']);
     final room = decodeGroup(scope, instance, row);
-    if (!isCurrent || !group.sameRoster(room)) {
+    if (!isCurrent || !group.sameAuthority(room)) {
       throw const BotGroupPeerFailure('room_ended');
     }
     final ended = row['disbanded_at'];
@@ -958,7 +958,7 @@ class BotsRepository {
         'room_id': group.id,
       });
       final decoded = decodeGroupState(scope, instance, group.id, result);
-      if (decoded.room == null || !group.sameRoster(decoded.room!)) {
+      if (decoded.room == null || !group.sameAuthority(decoded.room!)) {
         return BotGroupState(room: group, roomAvailable: false);
       }
       final runtime = decoded.runtime;
@@ -994,6 +994,7 @@ class BotsRepository {
       id: current.id,
       authorityGatewayId: current.authorityGatewayId,
       authorityEpoch: current.authorityEpoch,
+      revision: current.revision,
       name: current.name,
       members: current.members,
       observationComplete: false,
@@ -1034,7 +1035,7 @@ class BotsRepository {
           canRead: canPublish,
           observation: observation,
         );
-        recentMessages.insertAll(0, events.where((e) => e.isTranscriptEntry));
+        recentMessages.insertAll(0, events);
         for (final event
             in events.where((e) => e.isMessage).toList().reversed) {
           message ??= event;
@@ -1050,6 +1051,7 @@ class BotsRepository {
         id: current.id,
         authorityGatewayId: current.authorityGatewayId,
         authorityEpoch: current.authorityEpoch,
+        revision: current.revision,
         name: current.name,
         members: current.members,
         observationComplete: true,
@@ -1091,6 +1093,7 @@ class BotsRepository {
     id: _requiredText(row['room_id']),
     authorityGatewayId: _requiredText(row['authority_gateway_id']),
     authorityEpoch: _groupEpoch(row['authority_epoch']),
+    revision: _groupRevision(row['revision']),
     name: _requiredText(row['name']),
     observationComplete: false,
     members: _rows(row['members']).map(
@@ -1099,6 +1102,7 @@ class BotsRepository {
         profile: _requiredText(m['profile']),
         target: _memberTarget(m),
         handle: _requiredText(m['handle']),
+        hasDisplayName: _text(m['display_name']).isNotEmpty,
         name: _text(m['display_name']).isEmpty
             ? _requiredText(m['profile'])
             : _text(m['display_name']),
@@ -1111,6 +1115,33 @@ class BotsRepository {
     }
     return value;
   }
+
+  static int _groupRevision(Object? value) {
+    if (value is! int || value < 0) {
+      throw const FormatException('Invalid group revision');
+    }
+    return value;
+  }
+
+  static List<BotGroupToolRecord> _groupTools(Object? value) =>
+      List.unmodifiable([
+        if (value is List)
+          for (final item in value)
+            if (item is Map &&
+                item['name'] is String &&
+                (item['name'] as String).trim().isNotEmpty &&
+                const {'ok', 'error'}.contains(item['status']))
+              BotGroupToolRecord(
+                name: item['name'] as String,
+                error: item['status'] == 'error',
+                durationSeconds:
+                    item['duration_s'] is num &&
+                        (item['duration_s'] as num).isFinite &&
+                        (item['duration_s'] as num) >= 0
+                    ? (item['duration_s'] as num).toDouble()
+                    : null,
+              ),
+      ]);
 
   static BotGroupTarget _memberTarget(Map<String, dynamic> member) {
     final target = BotGroupTarget.fromJson(_map(member['target']));
@@ -1241,6 +1272,21 @@ class BotsRepository {
           cancelId: _text(payload['cancel_id']),
           continueGrant: payload['grant'] is int ? payload['grant'] as int : 0,
           passedMemberId: passedMemberId,
+          messageEventId: kind == 'turn.tools'
+              ? _requiredText(payload['message_event_id'])
+              : '',
+          toolsMemberId: kind == 'turn.tools'
+              ? _requiredText(payload['member_id'])
+              : '',
+          tools: kind == 'turn.tools'
+              ? _groupTools(payload['tools'])
+              : const [],
+          toolsOmitted:
+              kind == 'turn.tools' &&
+                  payload['omitted'] is int &&
+                  (payload['omitted'] as int) > 0
+              ? payload['omitted'] as int
+              : 0,
           attachments: List.unmodifiable([
             for (final item in _rows(payload['attachments'] ?? const []))
               BotGroupAttachment.fromJson(item),
@@ -1451,7 +1497,7 @@ class BotsRepository {
     return bytes;
   }
 
-  Future<({BotGroupRuntime runtime, int sequence})> groupRuntime(
+  Future<({BotGroup room, BotGroupRuntime runtime, int sequence})> groupRuntime(
     BotGroup group,
   ) async {
     _ownsGroup(group);
@@ -1467,13 +1513,17 @@ class BotsRepository {
       methods: _groupMethods,
     );
     final runtime = decoded.runtime;
-    if (decoded.room == null || !group.sameRoster(decoded.room!)) {
-      throw const FormatException('Group authority or roster changed');
+    if (decoded.room == null || !group.sameAuthority(decoded.room!)) {
+      throw const FormatException('Group authority changed');
     }
     if (runtime == null) {
       throw const FormatException('Group runtime unavailable');
     }
-    return (runtime: runtime, sequence: decoded.latestSequence);
+    return (
+      room: decoded.room!,
+      runtime: runtime,
+      sequence: decoded.latestSequence,
+    );
   }
 
   static ({BotGroup? room, int latestSequence, BotGroupRuntime? runtime})
@@ -1652,6 +1702,43 @@ class BotsRepository {
       throw const FormatException('Group settings were not confirmed');
     }
     return _decodeGroupContext(_map(result['context']));
+  }
+
+  /// A roster edit has its own revision and idempotency key; room identity is
+  /// unchanged. The server owns idle admission, lead retention and peer policy.
+  Future<BotGroup> saveGroupMembers(
+    BotGroup group,
+    List<BotGroupMember> members,
+    String event,
+    bool Function() canDispatch,
+    void Function() onDispatched,
+  ) async {
+    _ownsGroup(group);
+    final revision = group.revision;
+    if (revision == null) {
+      throw StateError('Refresh the group before editing members.');
+    }
+    final result = await _command(
+      'default',
+      'groups.members.update',
+      {
+        'room_id': group.id,
+        'event_id': event,
+        'expected_revision': revision,
+        'members': members.map((member) => member.toJson()).toList(),
+      },
+      canDispatch,
+      onDispatched,
+    );
+    final row = _map(result['room']);
+    final room = decodeGroup(scope, instance, row);
+    if (!group.sameAuthority(room) ||
+        (room.revision ?? -1) <= revision ||
+        room.members.length != members.length ||
+        !members.every((member) => room.members.any(member.sameSeat))) {
+      throw const FormatException('Group members were not confirmed');
+    }
+    return room;
   }
 
   Future<void> continueGroup(

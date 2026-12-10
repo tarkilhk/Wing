@@ -14,6 +14,14 @@ final class CanonicalSessionProtocol {
 
   CanonicalSessionObservation? session(String id) => _sessions[id];
   bool needsSnapshot(String id) => _needsSnapshot.contains(id);
+  Map<String, GatewayReplayCursor> replayCursors(String profile) => {
+    for (final value in _sessions.values.toList().reversed.take(256))
+      value.sessionId: (
+        sequence: value.sequence,
+        epoch: value.replayEpoch,
+        profile: profile,
+      ),
+  };
   void clear() {
     _sessions.clear();
     _needsSnapshot.clear();
@@ -125,7 +133,11 @@ final class CanonicalSessionProtocol {
   bool event(StreamEvent event) {
     final id = event.sessionId;
     final previous = _sessions[id];
-    if (previous == null) return true;
+    if (previous == null && event.type == 'session.replay_gap' && id != null) {
+      _needsSnapshot.add(id);
+      return false;
+    }
+    if (previous == null) return !_needsSnapshot.contains(id);
     final epoch = event.envelope['replay_epoch'];
     final sequence = event.envelope['seq'];
     final authority = event.envelope['authority_epoch'];

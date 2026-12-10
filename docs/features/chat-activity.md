@@ -6,6 +6,11 @@ Feature ID: `chat-activity`.
 
 ## Sub-features
 
+- `chat-activity.git-review` — Open Git review from Chat actions to discover
+  server-reported local branches/worktrees. Choose a checkout, see its associated
+  agent and goal, and inspect its changed files and all/staged diffs. Multiple
+  agents sharing a checkout retain their separate attribution. Missing checkouts
+  disappear on refresh; selecting one never guesses a path or runs a Git write.
 - `chat-activity.inspect` — Open the compact latest-reasoning row to inspect a newest-first Reasoning stack with title-only reasoning rows and expandable X tools groups while streaming. Past Activity retains its labels and expandable reasoning details. Expand exact requests/results; late completion keeps its original position and incoming work retains open details and the reading anchor. Streaming runs retain fixed durations across reasoning boundaries and a live counter for the current run.
 - Background process completion receipts stay inside Activity’s Timeline, including batches and failures. Open Activity, then the compact Process update row to read its full update and exact command/result; no separate completion card interrupts the answer. Saved receipts have no live process controls.
 - Live tools show supplied progress against their exact call identity. Progress disappears when the call settles or recovery starts; saved histories never replay a live counter.
@@ -16,6 +21,17 @@ Feature ID: `chat-activity`.
 - `chat-activity.tasks` — Follow the current task batch above the composer. Tap anywhere on a task row's header, including its text, status, padding or chevron, to expand or collapse it. The expanded body remains selectable and scrollable. Once every task is completed or cancelled and its response ends, read the batch in that response's Activity Tasks tab. Later rounds and replayed updates do not restore it to the composer.
 
 ## How to get to it (user POV)
+
+For branch work, open **Chat actions → Git review**. Hermes reports the local
+checkouts used by the conversation and its agents. When there is more than one,
+use the **Choose branch** icon. It also offers the remaining checkout if the
+previous selection disappears. Select a checkout to read its files; select a
+file to read its diff. An empty report says that no local Git checkout is
+reported; an arbitrary chat working directory is never used as a substitute.
+Selection clears the previous file/diff and shows the shared header progress
+until success or failure. Refresh retries a failed read. Back leaves the diff
+first, then Git review, retiring any pending result. Unknown branch names do not
+imply a PR, completion or merge state.
 
 Open Activity from a conversation. Inspect tools, requests and saved results. During active work open the Subagents, Tasks or Background tab, inspect a child, and return while the parent continues.
 
@@ -35,6 +51,20 @@ by tap starts compact. Three categories share the same single bar; at enlarged t
 Subagent roster failures offer Retry inside the open drawer, with progress until the read settles. Goal and recurring-work read failures also have one contained Retry action; the healthy Refresh control returns after recovery. Child activity uses its header Refresh and contained read-error recovery; each failed read channel stops automatic attempts after three failures. The panel and production-route suites hold retries through failure and success and check repeat-tap admission.
 
 ## Driving it with Wing harnesses
+
+Git worktree owner and UI checks:
+
+```sh
+flutter test --no-pub test/git_review_test.dart test/git_review_screen_test.dart test/profile_references_test.dart test/studio_selection_test.dart
+```
+
+The production `v1-worktrees` suite in the
+[existing-gateway recipe](multi-surface-journeys.md#selected-hermes-features-on-an-existing-production-gateway)
+requires real local terminal/delegation tools. It creates a uniquely owned local
+repository and linked checkout, requires a child's real terminal receipt in
+`session.worktrees`, selects that branch through Git review and reads its actual
+changed-file diff. Separate chat/files manifests prove cleanup before the QA
+profile can be removed.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

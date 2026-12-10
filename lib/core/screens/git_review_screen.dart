@@ -93,6 +93,14 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
     return _session.refresh();
   }
 
+  String _branchLabel(GitReviewWorktree entry) =>
+      entry.branch?.isNotEmpty == true ? entry.branch! : entry.path;
+
+  Future<void> _chooseBranch(GitReviewWorktree entry) {
+    _retireCopy();
+    return _session.selectWorktree(entry);
+  }
+
   Future<void> _open(
     GitReviewFile file, {
     GitReviewComparison comparison = GitReviewComparison.all,
@@ -128,6 +136,42 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
               ),
               title: const Text('Git review'),
               actions: [
+                if (_session.worktrees.isNotEmpty &&
+                    (_session.worktrees.length > 1 ||
+                        _session.selectedWorktree == null))
+                  StudioButtonPress(
+                    child: PopupMenuButton<GitReviewWorktree>(
+                      tooltip: 'Choose branch',
+                      enabled: !_session.loading,
+                      icon: const Icon(Icons.account_tree_outlined),
+                      onSelected: _chooseBranch,
+                      itemBuilder: (_) => [
+                        for (final entry in _session.worktrees)
+                          StudioCheckedPopupMenuItem<GitReviewWorktree>(
+                            entry: CheckedPopupMenuItem<GitReviewWorktree>(
+                              value: entry,
+                              checked: entry.path == _session.workspace,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(_branchLabel(entry)),
+                                  if (entry.goal?.isNotEmpty == true)
+                                    Text(
+                                      entry.goal!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
                 StudioButtonPress(
                   child: IconButton(
                     tooltip: selected == null
@@ -166,6 +210,28 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                               widget.scope,
                               style: Theme.of(context).textTheme.labelLarge,
                             ),
+                            if (_session.selectedWorktree
+                                case final entry?) ...[
+                              if (entry.branch?.isNotEmpty == true)
+                                Text(
+                                  entry.branch!,
+                                  style: Theme.of(
+                                    context,
+                                  ).textTheme.titleMedium,
+                                ),
+                              for (final contributor
+                                  in _session.workspaceContributors) ...[
+                                if (contributor.goal?.isNotEmpty == true)
+                                  Text(contributor.goal!),
+                                if (contributor.subagentId?.isNotEmpty == true)
+                                  Text(
+                                    'Agent ${contributor.subagentId}',
+                                    style: Theme.of(
+                                      context,
+                                    ).textTheme.bodySmall,
+                                  ),
+                              ],
+                            ],
                             if (_session.workspace case final path?)
                               Text(
                                 path,
@@ -245,12 +311,16 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
 
   Widget _files() {
     if (_session.observed && _session.files.isEmpty) {
-      return const SliverFillRemaining(
+      return SliverFillRemaining(
         hasScrollBody: false,
         child: Center(
           child: Padding(
-            padding: EdgeInsets.all(24),
-            child: Text('No changed files reported for this workspace.'),
+            padding: const EdgeInsets.all(24),
+            child: Text(
+              _session.workspace == null
+                  ? 'No local Git checkout reported by this conversation.'
+                  : 'No changed files reported for this workspace.',
+            ),
           ),
         ),
       );

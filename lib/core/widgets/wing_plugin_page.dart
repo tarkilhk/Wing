@@ -46,7 +46,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
   void _operationChanged() {
     final finishedUpdate = _wasUpdating && !session.updating;
     _wasUpdating = session.updating;
-    if (finishedUpdate && session.canRestart) {
+    if (finishedUpdate && session.restartRequired && session.canRestart) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && ModalRoute.of(context)?.isCurrent == true) {
           unawaited(_restartGateway());

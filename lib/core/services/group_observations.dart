@@ -33,6 +33,7 @@ final class GroupMessageObservation {
       id: room.id,
       authorityGatewayId: room.authorityGatewayId,
       authorityEpoch: room.authorityEpoch,
+      revision: room.revision,
       name: room.name,
       members: room.members,
       observationComplete: (coverage ?? -1) >= latestSequence,
@@ -52,6 +53,7 @@ BotGroup _identity(BotGroup room) => BotGroup(
   id: room.id,
   authorityGatewayId: room.authorityGatewayId,
   authorityEpoch: room.authorityEpoch,
+  revision: room.revision,
   name: room.name,
   members: room.members,
   observationComplete: false,
@@ -156,7 +158,7 @@ final class GroupObservations extends ChangeNotifier {
       throw ArgumentError('Wrong group observation owner');
     }
     final previous = _bindings[room.id];
-    if (previous != null && previous.sameRoster(room)) return;
+    if (previous != null && previous.sameAuthority(room)) return;
     if (_rooms.containsKey(room.id)) {
       discover(room, room.latestSequence ?? 0);
     } else {
@@ -170,7 +172,7 @@ final class GroupObservations extends ChangeNotifier {
       throw ArgumentError('Wrong group observation owner');
     }
     final bound = _bindings[room.id];
-    if (bound != null && !bound.sameRoster(room)) {
+    if (bound != null && !bound.sameAuthority(room)) {
       throw StateError('Group observation identity retired');
     }
     _bindings.putIfAbsent(room.id, () => _identity(room));
@@ -190,11 +192,11 @@ final class GroupObservations extends ChangeNotifier {
     }
     final bound = _bindings[room.id];
     if (bound != null &&
-        bound.sameRoster(room) &&
+        bound.sameAuthority(room) &&
         _rooms.containsKey(room.id)) {
       return;
     }
-    if (bound == null || !bound.sameRoster(room)) {
+    if (bound == null || !bound.sameAuthority(room)) {
       _tokens[room.id] = Object();
     }
     _bindings[room.id] = _identity(room);

@@ -96,10 +96,12 @@ In an idle chat, send `/compress --preview` to inspect the compression plan;
 `/compress` or `/compact` applies it. Wing refreshes history and shows the result.
 See [Slash commands](SLASH_COMMAND_SUPPORT.md) for focus and retained-message options.
 
-**Chat actions → Git review** appears once Hermes reports a local terminal
-and working directory for the chat.
-Read changed files, compare All changes or Staged against HEAD, and copy a line
-or hunk reference. This view does not stage, revert, commit or push changes.
+Open **Chat actions → Git review** to discover the local checkouts Hermes
+reports for this conversation and its agents. Choose a reported checkout,
+read changed files, compare All changes or Staged against HEAD, and copy a line
+or hunk reference. An empty report says no local Git checkout is reported.
+See [Git review](features/chat-activity.md) for branch attribution and recovery.
+This view does not stage, revert, commit or push changes.
 
 ## Revisit the result
 

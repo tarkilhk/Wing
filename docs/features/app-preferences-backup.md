@@ -44,7 +44,16 @@ that, it shows the connected server, installed versions, latest GitHub release
 and overall status. Open Profiles for individual versions, enablement and operation results.
 The Wing plugin overview shows how many profiles grant permission to post cards. Its chat icon opens a prepared request in **default** to install or update Wing, enable the answers toolset and grant cards permission in the profiles with verified missing grants. Unchecked profiles are shown separately and excluded. Review the named targets and send the request. Refresh or reopen the manager to read back the grants.
 
-For an enabled Wing plugin 0.5.0 or later, **Interactive cards** shows whether the answers toolset is on and whether the profile grants permission to post cards. Tap the power icon to enable the toolset. If consent is missing, tap the chat icon to open a prepared request in that profile. Sending it authorizes Hermes to run its local interactive CLI for the cards permission. Reopen Profiles to read back the grant. An unavailable check offers a refresh. Installing or updating Wing opens a gateway restart confirmation when the operation finishes. It warns that active work is interrupted and clients briefly disconnect. Confirm to send one restart request. Cancelling leaves **Gateway restart required** visible with its restart action. The manager also provides a manual gateway restart icon.
+For an enabled Wing plugin 0.5.0 or later, **Interactive cards** shows whether the answers toolset is on and whether the profile grants permission to post cards. Tap the power icon to enable the toolset. If consent is missing, tap the chat icon to open a prepared request in that profile. Sending it authorizes Hermes to run its local interactive CLI for the cards permission. Reopen Profiles to read back the grant. An unavailable check offers a refresh.
+
+After installation, update or enablement, the profile result follows Hermes'
+activation receipt. Tools or instructions deferred to a new chat say so. A
+dashboard/Desktop dependency restart is identified separately. A gateway restart
+confirmation opens only when Hermes reports that gateway restart is required.
+Confirm sends one restart request; cancelling leaves **Gateway restart required**
+visible with its restart action. A live activation does not open this confirmation.
+Missing activation outcomes remain unconfirmed with Refresh recovery. The manager
+also provides a manual gateway restart icon.
 
 Each profile row has its own action icon. A power icon enables an installed,
 disabled copy without fetching or updating a release. Otherwise, the install/update
@@ -92,6 +101,14 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   Plugin cases hold a bulk update through writes and readback with one
   unavailable profile, then show that profile's error alongside successful
   outcomes for the others. Both themes and doubled text are covered.
+
+- **Production activation:** the existing-server `v1-admin` suite drives App
+  settings → Wing plugin → Profiles to install the immutable published release
+  only in its isolated QA profile. It checks the consumed stock activation
+  receipt, installed pin/version and visible guidance. It cancels any gateway
+  restart confirmation, then removes the exact QA plugin and records confirmed
+  cleanup. Run the command in the
+  [plugin MCP recipe](administration-connectors.md#driving-it-with-wing-harnesses).
 
 - **Diagnostic export:** verify retention, privacy, UI feedback and share lifetime:
 

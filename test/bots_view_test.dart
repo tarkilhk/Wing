@@ -776,7 +776,7 @@ void main() {
           expect(tester.widget<IconButton>(save).onPressed, isNull);
           expect(find.text('Search bots'), findsNothing);
           final memberNote = find.text(
-            'Members are fixed when the group is created.',
+            'Change members from Group options → Edit members.',
           );
           await _revealGroup(tester, memberNote);
           expect(memberNote, findsOneWidget);

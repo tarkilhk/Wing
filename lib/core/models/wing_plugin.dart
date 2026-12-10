@@ -162,12 +162,14 @@ final class WingPluginProfile {
     this.cardsError,
     this.cardsGranted,
     this.restartRequired = false,
+    this.activation,
   });
   final HermesProfile profile;
   final ProfilePlugin? plugin;
   final WingCardsSetup? cards;
   final bool? cardsGranted;
   final bool restartRequired;
+  final WingPluginActivation? activation;
   final String? cardsError;
   final bool observed;
   final String? error, result;
@@ -176,6 +178,84 @@ final class WingPluginProfile {
       : plugin == null
       ? 'Not installed'
       : 'Version ${plugin!.version.isEmpty ? 'unknown' : plugin!.version} · ${plugin!.status.label}';
+}
+
+/// Activation belongs to Hermes, independently of the installed version.
+final class WingPluginActivation {
+  const WingPluginActivation._(
+    this.gatewayRestartRequired,
+    this.guidance,
+    this.stockRestartRequired,
+    this.gatewayReloaded,
+    this.unchanged,
+  );
+  final bool gatewayRestartRequired;
+  final String guidance;
+  final bool stockRestartRequired, gatewayReloaded;
+  final bool? unchanged;
+
+  factory WingPluginActivation.decode(Map<String, dynamic> response) {
+    final restart = response['restart_required'];
+    final reloaded = response['gateway_reloaded'];
+    final activation = response['activation'];
+    final unchanged = response['unchanged'];
+    if (unchanged != null && unchanged is! bool ||
+        restart is! bool ||
+        reloaded is! bool ||
+        activation != null && activation is! Map) {
+      throw const FormatException('Plugin activation was not reported');
+    }
+    final missing = activation is Map ? activation['missing_in'] : null;
+    final deferred = activation is Map ? activation['deferred'] : null;
+    if (missing != null &&
+            (missing is! List ||
+                missing.any(
+                  (item) => !{'gateway', 'backend'}.contains(item),
+                )) ||
+        deferred != null &&
+            (deferred is! Map ||
+                deferred.values.any(
+                  (value) =>
+                      value is! List || value.any((item) => item is! String),
+                )) ||
+        response['backend_error'] != null &&
+            response['backend_error'] is! String) {
+      throw const FormatException('Invalid plugin activation');
+    }
+    final targets = missing is List ? missing : const [];
+    final gateway =
+        restart &&
+        (!reloaded || targets.isEmpty || targets.contains('gateway'));
+    final nextSession =
+        deferred is Map &&
+        ['tools', 'prompt'].any(
+          (key) => deferred[key] is List && (deferred[key] as List).isNotEmpty,
+        );
+    final messages = [
+      if (gateway) 'Restart the Hermes gateway to finish activation.',
+      if (targets.contains('backend'))
+        'Restart the Hermes dashboard or Desktop app to finish activation.',
+      if (nextSession) 'Updated tools and instructions apply in a new chat.',
+      if (response['backend_error'] case final String error
+          when error.isNotEmpty)
+        'Hermes could not activate the dashboard plugin. Check the dashboard.',
+      if (activation is Map &&
+          activation['load_error'] is String &&
+          (activation['load_error'] as String).isNotEmpty)
+        'Hermes could not load the updated provider plugin. Check its status.',
+    ];
+    return WingPluginActivation._(
+      gateway,
+      messages.isEmpty
+          ? reloaded
+                ? 'Gateway reloaded the plugin.'
+                : 'No activation change was needed.'
+          : messages.join(' '),
+      restart,
+      reloaded,
+      unchanged as bool?,
+    );
+  }
 }
 
 /// One projection for the settings card and plugin manager.

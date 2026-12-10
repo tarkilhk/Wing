@@ -16,7 +16,7 @@ Feature ID: `administration-connectors`.
 - `administration-connectors.runtime` — Read cached runtime/authentication state
   without probing or launching a connector; retain explicit-test provenance.
 - `administration-connectors.configure` — Edit the captured connector.
-- `administration-connectors.tool-access` — Choose the MCP tools a profile can use from a configured connector.
+- `administration-connectors.tool-access` — Choose the MCP tools a profile can use from a config-owned or plugin-provided connector.
 - `administration-connectors.authorize` — Complete or cancel its access flow.
 - `administration-connectors.recover` — Reconnect or retry without a stale setup taking over.
 - `administration-connectors.hosted-accounts` — Browse hosted apps; connect, name,
@@ -29,7 +29,7 @@ Open MCP connectors from Hermes administration or Bot settings. Choose a connect
 
 Connector rows and details show cached runtime status separately from the explicit
 Test connection result. Sign in again identifies a cached authentication problem;
-the existing sign-in action still requires a supported configured connector.
+the existing sign-in action supports HTTP OAuth connectors from configuration or plugins.
 Refresh connectors reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
 An open connector list or detail follows shared status updates, including the
@@ -42,11 +42,12 @@ the save, reload and readback. A reload failure reports the saved setting and
 allows recovery from the confirmed configuration.
 
 Open **Tool access** on a connector's detail page to inspect its tools. For a
-config-owned connector, use **All tools**
+config-owned or plugin-provided connector, use **All tools**
 to include current and future tools from the connector, or **Selected tools**
 to choose individual tools. Search by name or description and use the allowed-only
-filter to review the selection. Plugin-managed connectors open the same page
-with a read-only tool list. A profile with zero selected native tools keeps
+filter to review the selection. Plugin-provided definitions remain owned by their
+plugin, while the profile can change enabled state, tool access and OAuth sign-in.
+Their Remove connector action stays unavailable. A profile with zero selected native tools keeps
 an empty allowlist. Save checks the target and its current filter. If either has
 changed, review the latest settings with your draft still in place. Use
 **Reconnect MCP tools** to apply a saved policy to existing chats.
@@ -87,6 +88,17 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 - **Device/external entry:** follow the user path on an authorized instance and capture its trigger/result. The host command does not establish that boundary. Report the attempted route and any missing driver or prerequisite.
 
+- **Production plugin MCP controls:** the existing-server `v1-admin` suite creates
+  its own stock-catalog plugin in the isolated QA profile, drives enable/disable
+  and a nonempty discovered-tool selection, confirms the access override, then
+  removes that exact plugin with a cleanup manifest. It never invokes credited
+  analysis tools. Complete vendor OAuth approval separately with an eligible
+  account; this suite does not claim that boundary.
+
+  ```sh
+  python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite v1-admin --output build/feature-verification/prod-v1-admin-UNIQUE
+  ```
+
 - **Android administration:** `python3 scripts/test_nightly_native.py administration --output build/feature-verification/administration-connectors`
   includes the named Connected apps draft/failure/retry journey and received
   conversation request and MCP enable journeys at both text scales and themes
@@ -102,6 +114,10 @@ Hosted connector accounts and MCP server configuration are different inventories
 Tool access can reuse live tool inventory when opened. Review latest settings
 runs a fresh discovery. Save checks for changes since the editor opened,
 uses the connector policy endpoint and reads back the effective filter.
+Plugin access saves use Hermes' `plugins.mcp_tools` override without copying or
+editing the plugin definition. A replacement plugin owner or changed effective
+definition requires reviewing the latest settings before saving. Managed-policy
+refusals retain the draft and Hermes' recovery message.
 A concurrent change can still land between the pre-save check and the write.
 Use Reconnect MCP tools to apply the saved filter to existing chats.
 

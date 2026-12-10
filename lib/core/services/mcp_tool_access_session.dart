@@ -285,11 +285,21 @@ final class McpToolAccessSession extends ChangeNotifier {
       throw const FormatException('Missing MCP tool policy');
     }
     final filter = _ToolFilter.decode(summary['tools']);
-    if (!connector.canConfigure) {
-      if (allowReadOnly) return _ConnectorPolicy.readOnly(filter);
-      throw _UnavailableConnector.managed;
-    }
     final config = await _profile.read('config', {'include_defaults': 'false'});
+    if (connector.plugin != null) {
+      final plugins = config['plugins'];
+      final overrides = plugins is Map ? plugins['mcp_tools'] : null;
+      final override = overrides is Map ? overrides[name] : null;
+      if (override != null && override is! Map) {
+        throw const FormatException('Invalid plugin MCP tool policy');
+      }
+      final identity = Map<String, dynamic>.from(summary)..remove('tools');
+      return _ConnectorPolicy(
+        _fingerprint(identity),
+        _fingerprint([override, summary['tools']]),
+        filter,
+      );
+    }
     final servers = config['mcp_servers'];
     final entry = servers is Map ? servers[name] : null;
     if (entry is! Map<String, dynamic>) {

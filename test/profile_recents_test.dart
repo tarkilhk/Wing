@@ -51,6 +51,8 @@ class _RecentsFixture extends ProfileBrowserFixture {
       : super.projectSessions(profile, id);
   Completer<void>? heldResume;
   Completer<void>? resumeStarted;
+  int resumeAttempts = 0;
+  Future<void> Function(String profile)? connectHook;
   bool unread = false;
   double? lastRead;
   bool hiddenChat = false;
@@ -66,6 +68,7 @@ class _RecentsFixture extends ProfileBrowserFixture {
     return ProfileGateway(
       loadClientIdentity: loadTestWingClientIdentity,
       scope: scope,
+      connect: () async => connectHook?.call(scope.profileName),
       discover: () async {
         if (failDiscovery) throw http.ClientException('Discovery interrupted');
         return delegate.discover();
@@ -114,9 +117,12 @@ class _RecentsFixture extends ProfileBrowserFixture {
           }
           await heldProjects!.future;
         }
-        if (method == 'session.resume' && heldResume != null) {
-          if (resumeStarted?.isCompleted == false) resumeStarted!.complete();
-          await heldResume!.future;
+        if (method == 'session.resume') {
+          resumeAttempts++;
+          if (heldResume != null) {
+            if (resumeStarted?.isCompleted == false) resumeStarted!.complete();
+            await heldResume!.future;
+          }
         }
         return delegate.call(method, params);
       },
@@ -357,8 +363,8 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       final chat = controller.current!.chat!;
       expect(chat.key, key);
-      expect(chat.readingInboxResult, isTrue);
-      expect(chat.readOnlyReason, isNotNull);
+      expect(chat.readingInboxResult, isFalse);
+      expect(chat.readOnlyReason, isNull);
       bool unread(String profile) => controller
           .recentChats()
           .singleWhere(
@@ -461,10 +467,10 @@ void main() {
       fixture.calls.where(
         (call) => call.$2 == 'session.resume' && call.$3['session_id'] == runId,
       ),
-      isEmpty,
+      isNotEmpty,
     );
-    expect(find.text('Scheduled result · Read only'), findsOneWidget);
-    expect(find.byKey(const Key('profile-message-composer')), findsNothing);
+    expect(find.text('Routine running · Reply when it finishes'), findsNothing);
+    expect(find.byKey(const Key('profile-message-composer')), findsOneWidget);
     expect(find.text('The scheduled report is ready.'), findsOneWidget);
     expect(fixture.inboxReads, [('personal', runId)]);
     await tester.binding.handlePopRoute();
@@ -474,6 +480,132 @@ void main() {
       findsNothing,
     );
   });
+
+  test(
+    'a finished Inbox run accepts a reply on its original runtime',
+    () async {
+      fixture.inboxRows['personal'] = [inboxItem('shared-id', unread: true)];
+      await controller.refreshRecents();
+      final key = ProfileSessionKey(controller.current!.scope, 'shared-id');
+      await controller.openNotification(key, inboxReading: true);
+      final chat = controller.current!.chat!;
+      expect(chat.key, key);
+      expect(chat.reading.messages.single['content'], 'Saved reply');
+      expect(chat.readingInboxResult, isFalse);
+      await chat.composer.editText('Explain this result');
+      await controller.send(chat);
+      expect(
+        fixture.calls.where((c) => c.$2 == 'prompt.submit').single.$3,
+        containsPair('session_id', chat.runtime.runtimeId),
+      );
+      expect(fixture.calls.where((c) => c.$2 == 'session.create'), isEmpty);
+      expect(
+        chat.reading.messages.any((m) => m['content'] == 'Saved reply'),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'finished Inbox notification and retry preserve shared read acknowledgements',
+    () async {
+      fixture.inboxRows['personal'] = [inboxItem('shared-id', unread: true)];
+      await controller.refreshRecents();
+      final key = ProfileSessionKey(controller.current!.scope, 'shared-id');
+      await controller.openNotification(key, inboxReading: true);
+      final chat = controller.current!.chat!;
+      expect(chat.readingInboxResult, isFalse);
+      controller.setRouteVisibility(controller, true);
+      await controller.acknowledgeVisibleReading(chat, 1);
+      expect(fixture.inboxReads, [('personal', 'shared-id')]);
+      expect(fixture.readWrites, 0);
+      expect(
+        controller.recentChats().singleWhere((row) => row.key == key).unread,
+        isFalse,
+      );
+
+      fixture.inboxRows['personal']!.single['unread'] = true;
+      await controller.refreshRecents();
+      await controller.retryConversation(chat);
+      expect(chat.readingInboxResult, isFalse);
+      await controller.acknowledgeVisibleReading(chat, 1);
+      expect(fixture.inboxReads, [
+        ('personal', 'shared-id'),
+        ('personal', 'shared-id'),
+      ]);
+      expect(fixture.readWrites, 0);
+      expect(
+        controller.recentChats().singleWhere((row) => row.key == key).unread,
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'a running Inbox run stays read only until its observed run finishes',
+    () async {
+      fixture.inboxRows['personal'] = [inboxItem('shared-id', running: true)];
+      await controller.refreshRecents();
+      final key = ProfileSessionKey(controller.current!.scope, 'shared-id');
+      await controller.openNotification(key, inboxReading: true);
+      final chat = controller.current!.chat!;
+      expect(chat.readingInboxResult, isTrue);
+      expect(chat.readOnlyReason, 'cron_session_running');
+      expect(
+        () => chat.composer.editText('Explain this result'),
+        throwsStateError,
+      );
+      await expectLater(controller.send(chat), throwsStateError);
+      expect(fixture.calls.where((c) => c.$2 == 'prompt.submit'), isEmpty);
+      fixture.inboxRows['personal'] = [inboxItem('shared-id')];
+      await controller.refreshRecents();
+      expect(chat.readingInboxResult, isFalse);
+      expect(chat.readOnlyReason, isNull);
+      await controller.updateDraft(chat, 'Explain this result');
+      await controller.send(chat);
+      expect(fixture.calls.where((c) => c.$2 == 'prompt.submit'), hasLength(1));
+    },
+  );
+
+  test(
+    'a hello replay gap shares the active reconnect snapshot recovery',
+    () async {
+      final scope = controller.current!.scope;
+      await controller.openSession(ProfileSessionKey(scope, 'shared-id'));
+      final chat = controller.current!.chat!;
+      final gateway = controller.current!.gateway;
+      gateway.canonical.clear();
+      fixture.resumeAttempts = 0;
+      fixture.heldResume = Completer<void>();
+      fixture.resumeStarted = Completer<void>();
+      fixture.connectHook = (profile) async {
+        fixture.connectHook = null;
+        gateway.onEvent!(
+          StreamEvent(
+            type: 'session.replay_gap',
+            sessionId: chat.runtime.runtimeId,
+            data: {'replay_epoch': 'replacement-epoch', 'latest_seq': 0},
+            envelope: {'replay_epoch': 'replacement-epoch'},
+          ),
+        );
+      };
+      final recovery = controller.reconnect(scope);
+      await fixture.resumeStarted!.future;
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        fixture.resumeAttempts,
+        1,
+        reason: 'The reconnect already owns canonical snapshot recovery',
+      );
+      fixture.heldResume!.complete();
+      await recovery;
+      expect(fixture.resumeAttempts, 1);
+      expect(chat.runtime.error, isNull);
+      expect(chat.runtime.reconnecting, isFalse);
+      expect(controller.recoveryInProgress, isFalse);
+      expect(chat.reading.messages.single['content'], 'Saved reply');
+    },
+  );
 
   test('Recents retains project identity across session invalidation', () async {
     fixture.recentProject = 'p2';

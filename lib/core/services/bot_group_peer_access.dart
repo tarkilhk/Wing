@@ -27,17 +27,26 @@ final class BotGroupPeerAccess {
       if (!current()) throw const BotGroupPeerFailure('operation_retired');
     }
 
+    // Grants bind this seat and destination; unrelated local seats may change.
+    // A missing seat does not prove the room ended or authorize scope revocation.
+    bool hasCapturedSeat(BotGroup room) => room.members.any(
+      (entry) =>
+          entry.id == member.id &&
+          entry.profile == member.profile &&
+          entry.handle == member.handle &&
+          entry.target == member.target,
+    );
+    void checkSeat(BotGroup room) {
+      if (!hasCapturedSeat(room)) {
+        throw const BotGroupPeerFailure('peer_target_mismatch');
+      }
+    }
+
     try {
       checkCurrent();
       if (!member.target.isPeer ||
           member.profile != member.target.profile ||
-          !group.members.any(
-            (entry) =>
-                entry.id == member.id &&
-                entry.profile == member.profile &&
-                entry.handle == member.handle &&
-                entry.target == member.target,
-          )) {
+          !hasCapturedSeat(group)) {
         throw const BotGroupPeerFailure('peer_target_mismatch');
       }
       borrow(owner);
@@ -47,6 +56,7 @@ final class BotGroupPeerAccess {
       final before = await owner.peerRoomState(group);
       checkCurrent();
       if (before.ended) throw const BotGroupPeerFailure('room_ended');
+      checkSeat(before.room);
       // Any existing route, even an unhealthy one, makes this a renewal.
       final route = before.routes[member.id];
       final alreadyJoined = route != null && route != 'missing';
@@ -88,6 +98,7 @@ final class BotGroupPeerAccess {
       try {
         final afterInvite = await owner.peerRoomState(group);
         await rejectEnded(afterInvite.ended);
+        checkSeat(afterInvite.room);
         checkCurrent();
         final registering = await _resolve(member, borrow, checkCurrent);
         if (registering.source.scope != source.scope || !source.isCurrent) {
@@ -114,6 +125,7 @@ final class BotGroupPeerAccess {
         if (endedObserved) rethrow;
         final observed = await owner.peerRoomState(group);
         await rejectEnded(observed.ended);
+        checkSeat(observed.room);
         checkCurrent();
         if (!source.isCurrent) {
           throw const BotGroupPeerFailure('peer_gateway_changed');

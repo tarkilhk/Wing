@@ -433,7 +433,9 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                 ),
                 const SizedBox(height: WingSpacing.md),
                 if (draft.editing) ...[
-                  const Text('Members are fixed when the group is created.'),
+                  const Text(
+                    'Change members from Group options → Edit members.',
+                  ),
                   const SizedBox(height: 8),
                   for (final member in draft.existing!.members)
                     _ExistingGroupMember(

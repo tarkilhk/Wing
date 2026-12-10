@@ -12,6 +12,8 @@ class FlowFixture {
   Future<bool> Function(Uri)? receive;
   int closed = 0;
   String pollStatus = 'pending';
+  bool pluginOwned = false;
+  String? authentication = 'oauth';
   Future<Map<String, dynamic>> Function(String, Map<String, dynamic>)? override;
   late final flow = McpOAuth(
     profile: fixture.server.profile('personal'),
@@ -27,6 +29,34 @@ class FlowFixture {
     },
   );
   FlowFixture() {
+    fixture.override = (method, path, query, body) async {
+      if (path == 'profiles') {
+        return {
+          'profiles': [
+            {'name': 'personal'},
+            {'name': 'work'},
+          ],
+        };
+      }
+      if (path == 'profiles/active') return {'current': 'personal'};
+      if (path == 'config') return fixture.configs[query['profile']]!;
+      if (path == 'mcp/servers') {
+        return {
+          'servers': [
+            {
+              'name': 'aspire',
+              'url': 'https://example.test/mcp',
+              'transport': 'http',
+              'auth': authentication,
+              'enabled': true,
+              'source': pluginOwned ? 'plugin' : 'config',
+              'plugin': pluginOwned ? 'portable-docs' : null,
+            },
+          ],
+        };
+      }
+      throw StateError('Unexpected $method $path');
+    };
     fixture.configs['personal']!['mcp_servers'] = {
       'aspire': <String, dynamic>{
         'url': 'https://example.test/mcp',
@@ -66,6 +96,122 @@ class FlowFixture {
 }
 
 void main() {
+  test(
+    'fresh plugin HTTP OAuth starts and cancels without a saved grant',
+    () async {
+      final h = FlowFixture()
+        ..pluginOwned = true
+        ..authentication = null;
+      addTearDown(h.flow.dispose);
+      h.fixture.configs['personal']!.remove('mcp_servers');
+      await h.flow.start();
+      expect(h.flow.error, isNull);
+      expect(h.flow.pending, isTrue);
+      expect(h.flow.authUrl, isNotNull);
+      expect(h.fixture.requests.where((r) => r.$2 == 'config'), isEmpty);
+      expect(h.target, isNotNull);
+      expect(await h.flow.cancel(), isTrue);
+      expect(h.flow.status, 'cancelled');
+      expect(h.flow.pending, isFalse);
+      expect(h.closed, 1);
+      expect(h.requests.map((request) => request.$1), [
+        'mcp.servers.oauth.start',
+        'mcp.servers.oauth.cancel',
+      ]);
+      expect(
+        h.requests.every((request) => request.$2['profile'] == 'personal'),
+        isTrue,
+      );
+      expect(h.requests.last.$2, {
+        'profile': 'personal',
+        'name': 'aspire',
+        'session_id': 'session',
+      });
+    },
+  );
+
+  test('explicit header authentication never starts browser OAuth', () async {
+    for (final pluginOwned in [false, true]) {
+      final h = FlowFixture()
+        ..pluginOwned = pluginOwned
+        ..authentication = 'header';
+      addTearDown(h.flow.dispose);
+      await h.flow.start();
+      expect(h.flow.error, contains('existing remote connector'));
+      expect(h.flow.authUrl, isNull);
+      expect(h.flow.pending, isFalse);
+      expect(h.requests, isEmpty);
+      expect(h.target, isNull);
+    }
+  });
+
+  test(
+    'opaque plugin headers remain subject to the stock OAuth refusal',
+    () async {
+      final h = FlowFixture()
+        ..pluginOwned = true
+        ..authentication = null;
+      addTearDown(h.flow.dispose);
+      h.fixture.configs['personal']!.remove('mcp_servers');
+      // The inventory reports auth:null for non-Authorization private headers.
+      // Only the stock owner sees those headers and can admit the actual start.
+      h.override = (method, _) async => throw JsonRpcError(
+        method,
+        'this server uses header/API-key auth, not OAuth',
+        code: 4001,
+      );
+      await h.flow.start();
+      expect(h.flow.error, contains('header/API-key auth'));
+      expect(h.flow.authUrl, isNull);
+      expect(h.flow.pending, isFalse);
+      expect(h.flow.status, isNot('approved'));
+      expect(h.target, isNull);
+      expect(h.requests.map((request) => request.$1), [
+        'mcp.servers.oauth.start',
+      ]);
+      expect(h.fixture.requests.where((r) => r.$2 == 'config'), isEmpty);
+      expect(await h.flow.cancel(), isTrue);
+      expect(h.requests, hasLength(1));
+    },
+  );
+
+  test(
+    'plugin OAuth uses resolved callback without a config-owned definition',
+    () async {
+      final h = FlowFixture()..pluginOwned = true;
+      addTearDown(h.flow.dispose);
+      h.fixture.configs['personal']!.remove('mcp_servers');
+      h.override = (method, params) async => h.response(method, {
+        ...params,
+        'client_redirect_uri': 'http://localhost:42123/plugin-callback',
+      });
+      await h.flow.start();
+      expect(h.flow.error, isNull);
+      expect(h.flow.pending, isTrue);
+      expect(h.target.toString(), 'http://localhost:42123/plugin-callback');
+      expect(h.fixture.requests.where((r) => r.$2 == 'config'), isEmpty);
+      expect(await h.receive!(h.callback()), isTrue);
+      h.pollStatus = 'approved';
+      await h.flow.poll();
+      expect(h.flow.status, 'approved');
+      expect(h.requests.every((r) => r.$2['profile'] == 'personal'), isTrue);
+    },
+  );
+
+  test('plugin OAuth rejects malformed authoritative callbacks', () async {
+    final h = FlowFixture()..pluginOwned = true;
+    addTearDown(h.flow.dispose);
+    h.fixture.configs['personal']!.remove('mcp_servers');
+    h.override = (method, params) async => h.response(method, {
+      ...params,
+      'client_redirect_uri': 'https://user:secret@example.test/callback',
+    });
+    await h.flow.start();
+    expect(h.flow.authUrl, isNull);
+    expect(h.flow.error, contains('invalid callback'));
+    expect(h.target, isNull);
+    await h.flow.cancel();
+  });
   test('only temporary poll failures permit event recovery', () async {
     final h = FlowFixture();
     addTearDown(h.flow.dispose);

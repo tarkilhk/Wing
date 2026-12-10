@@ -51,6 +51,7 @@ void main() {
     'groups.context',
     'groups.continue',
     'groups.discard',
+    'groups.members.update',
   ]) {
     test(
       'production group adapter dispatches $method with its captured profile',
@@ -64,6 +65,13 @@ void main() {
           }
           writes.add(Map.of(params));
           return switch (method) {
+            'groups.members.update' => {
+              'room': {
+                ...fixture.room,
+                'revision': (fixture.room['revision'] as int) + 2,
+                'members': params['members'],
+              },
+            },
             'groups.context' => {
               'context': const BotGroupContext(
                 purpose: 'Plan together',
@@ -111,6 +119,32 @@ void main() {
           'profile': 'default',
         };
         switch (method) {
+          case 'groups.members.update':
+            final members = [
+              ...group.members,
+              const BotGroupMember(
+                id: 'forge',
+                profile: 'forge',
+                handle: 'bot_forge',
+                name: 'Forge',
+                target: BotGroupTarget.local('forge'),
+              ),
+            ];
+            var dispatched = false;
+            final saved = await repository.saveGroupMembers(
+              group,
+              members,
+              'members-1',
+              () => true,
+              () => dispatched = true,
+            );
+            expect(dispatched, true);
+            expect(saved.members.length, 3);
+            expected.addAll({
+              'event_id': 'members-1',
+              'expected_revision': group.revision,
+              'members': members.map((member) => member.toJson()).toList(),
+            });
           case 'groups.context':
             const context = BotGroupContext(purpose: 'Plan together');
             expect(
@@ -1885,7 +1919,7 @@ void main() {
           ? {
               'room': {...fixture.room, 'latest_seq': 0},
               'driver_status': {
-          'peer_routes': <Object>[],
+                'peer_routes': <Object>[],
                 'working': true,
                 'blocked': false,
                 'counts': {'running': 1},
@@ -1934,7 +1968,7 @@ void main() {
           return {
             'room': {...fixture.room, 'latest_seq': 1},
             'driver_status': {
-          'peer_routes': <Object>[],
+              'peer_routes': <Object>[],
               'working': true,
               'blocked': false,
               'counts': {'running': 1},
@@ -2032,7 +2066,7 @@ void main() {
         'groups.state' => {
           'room': {...fixture.room, 'latest_seq': 0},
           'driver_status': {
-          'peer_routes': <Object>[],
+            'peer_routes': <Object>[],
             'working': true,
             'blocked': false,
             'counts': {'running': 1},
@@ -3593,7 +3627,7 @@ void main() {
       final roster = await fixture.repository.bots();
       final bot = roster.first;
       final foreign = BotRecord(
-    installationId: 'install:install-1',
+        installationId: 'install:install-1',
         scope: WorkspaceScope(
           connectionId: 'other-host',
           connectionIdentity: 'other-instance',
@@ -3675,8 +3709,8 @@ void main() {
       for (var index = 0; index < RecentGroupMessages.roomLimit; index++) {
         cache.record(
           BotGroup(
-    authorityGatewayId: 'install:install-1',
-    authorityEpoch: 1,
+            authorityGatewayId: 'install:install-1',
+            authorityEpoch: 1,
             scope: covered.scope,
             instance: covered.instance,
             id: 'other-$index',
@@ -4206,12 +4240,19 @@ void main() {
     );
     final local = (await fixture.repository.bots()).first;
     final remote = (await other.bots()).last;
-    final awaitFixtureCapabilities = await fixture.read('default', 'groups.capabilities', {});
+    final awaitFixtureCapabilities = await fixture.read(
+      'default',
+      'groups.capabilities',
+      {},
+    );
     await expectLater(
-      Future(() => BotGroupSelection(
-        BotGroupCapabilities.fromJson(awaitFixtureCapabilities, 'default'),
-        {local.id: BotGroupTarget.local(local.profile.name)}, const {},
-      ).intent('new-room', 'Team', [local, remote])),
+      Future(
+        () => BotGroupSelection(
+          BotGroupCapabilities.fromJson(awaitFixtureCapabilities, 'default'),
+          {local.id: BotGroupTarget.local(local.profile.name)},
+          const {},
+        ).intent('new-room', 'Team', [local, remote]),
+      ),
       throwsA(isA<BotGroupCreateRefused>()),
     );
     expect(fixture.commands, isEmpty);

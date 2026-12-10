@@ -48,6 +48,7 @@ class GroupHost {
     states[id] = {
       'room': {
         'room_id': id,
+        'revision': 1,
         'name': 'Group $id',
         'authority_gateway_id': 'install:install-1',
         'authority_epoch': 1,

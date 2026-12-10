@@ -105,6 +105,7 @@ class StreamEvent {
 
 typedef StreamCallback = void Function(StreamEvent event);
 typedef ConnectionCallback = void Function(bool connected);
+typedef GatewayReplayCursor = ({int sequence, String epoch, String profile});
 
 /// WebSocket client for the Hermes JSON-RPC gateway.
 class WsClient {
@@ -117,7 +118,13 @@ class WsClient {
   IOWebSocketChannel? _channel;
   bool _connected = false;
   bool canonicalClarifyBatch = false;
-  Future<void>? capabilitiesReady;
+  Future<void>? helloReady;
+  final Map<String, GatewayReplayCursor> _replayCursors;
+  final Map<String, List<StreamEvent>> _heldReplayEvents = {};
+  final Map<String, Map<String, dynamic>> _heldReplayRequests = {};
+  final Set<String> retiredReplaySessions = {};
+  final Map<String, GatewayReplayCursor> restoredReplayCursors = {};
+  bool _helloPending = false;
   int _nextId = 1;
   int _connectionGeneration = 0;
 
@@ -142,6 +149,7 @@ class WsClient {
     String? ticket,
     Map<String, String> gatewayHeaders = const {},
     Map<String, Object?> diagnosticContext = const {},
+    Map<String, GatewayReplayCursor> replayCursors = const {},
   }) {
     return WsClient._(
       baseUrl,
@@ -150,6 +158,7 @@ class WsClient {
       ticket,
       validateGatewayHeaders(gatewayHeaders),
       Map<String, Object?>.unmodifiable(diagnosticContext),
+      Map<String, GatewayReplayCursor>.unmodifiable(replayCursors),
     );
   }
 
@@ -160,6 +169,7 @@ class WsClient {
     this._ticket,
     this._gatewayHeaders,
     this._diagnosticContext,
+    this._replayCursors,
   );
 
   /// Connect to the WebSocket gateway.
@@ -173,7 +183,12 @@ class WsClient {
       'ws.connect_started',
       details: {..._diagnosticContext, 'generation': generation},
     );
-    capabilitiesReady = null;
+    helloReady = null;
+    _helloPending = true;
+    _heldReplayEvents.clear();
+    _heldReplayRequests.clear();
+    retiredReplaySessions.clear();
+    restoredReplayCursors.clear();
     _gatewayReadyFrame = null;
     _gatewayReadyCanonical = null;
     _gatewayReadyFailure = null;
@@ -227,27 +242,44 @@ class WsClient {
       }
       _connected = true;
       canonicalClarifyBatch = false;
-      capabilitiesReady =
-          send('client.capabilities', {
-            'server_requests': true,
-            'client': _clientIdentity.wire,
+      helloReady =
+          send('client.hello', {
+            'capabilities': {
+              'server_requests': true,
+              'client': _clientIdentity.wire,
+            },
+            'watermarks': {
+              for (final entry in _replayCursors.entries)
+                entry.key: entry.value.sequence,
+            },
+            'session_epochs': {
+              for (final entry in _replayCursors.entries)
+                entry.key: entry.value.epoch,
+            },
+            'session_profiles': {
+              for (final entry in _replayCursors.entries)
+                entry.key: entry.value.profile,
+            },
           }).then((capabilities) {
             final error = capabilities['error'];
             if (error is Map) {
               throw JsonRpcError.fromGateway(
-                'client.capabilities',
+                'client.hello',
                 error,
                 fallbackMessage: 'Capability negotiation failed',
               );
             }
             final result = capabilities['result'];
-            if (result is! Map) {
-              throw const FormatException('Missing client capabilities result');
+            if (result is! Map || result['capabilities_result'] is! Map) {
+              throw const FormatException('Missing client hello result');
             }
             if (generation != _connectionGeneration) return;
-            canonicalClarifyBatch = result['canonical_clarify_batch'] == true;
+            canonicalClarifyBatch =
+                result['capabilities_result']['canonical_clarify_batch'] ==
+                true;
+            _restoreHello(Map<String, dynamic>.from(result), generation);
           });
-      capabilitiesReady!.ignore();
+      helloReady!.ignore();
       logConnectionDiagnostic(
         'ws.connected',
         details: {..._diagnosticContext, 'generation': generation},
@@ -367,6 +399,10 @@ class WsClient {
           params is Map<String, dynamic>) {
         final sessionId = params['session_id'];
         if (sessionId is! String || sessionId.isEmpty) return;
+        if (_helloPending && _replayCursors.containsKey(sessionId)) {
+          _heldReplayRequests[id] = data;
+          return;
+        }
         _dispatchEvent(
           StreamEvent(
             type: method!,
@@ -426,7 +462,13 @@ class WsClient {
               }
             }
           }
-          _dispatchEvent(event);
+          if (_helloPending && _replayCursors.containsKey(event.sessionId)) {
+            _heldReplayEvents
+                .putIfAbsent(event.sessionId!, () => [])
+                .add(event);
+          } else {
+            _dispatchEvent(event);
+          }
         }
         return;
       }
@@ -444,6 +486,139 @@ class WsClient {
     } catch (_) {
       // Ignore parse errors
     }
+  }
+
+  void _restoreHello(Map<String, dynamic> result, int generation) {
+    final windows = result['per_session_replay'];
+    final requests = result['open_requests'];
+    if (windows is! List || requests is! List) {
+      throw const FormatException('Missing hello replay or open requests');
+    }
+    final seen = <String>{};
+    final sequences = <String, int>{};
+    final epochs = <String, String>{};
+    final replay = <StreamEvent>[];
+    for (final raw in windows) {
+      if (raw is! Map || raw['session_id'] is! String) {
+        throw const FormatException('Invalid hello replay session');
+      }
+      final id = raw['session_id'] as String;
+      final cursor = _replayCursors[id];
+      if (cursor == null || !seen.add(id)) {
+        throw const FormatException('Unexpected hello replay session');
+      }
+      if (raw['error'] != null) {
+        if (raw['error'] == 'not_found') retiredReplaySessions.add(id);
+        continue;
+      }
+      final epoch = raw['replay_epoch'];
+      final latest = raw['latest_seq'];
+      final events = raw['events'];
+      if (epoch is! String || latest is! int || latest < 0 || events is! List) {
+        throw const FormatException('Invalid hello replay window');
+      }
+      epochs[id] = epoch;
+      if (raw['snapshot_required'] == true ||
+          raw['truncated'] == true ||
+          epoch != cursor.epoch ||
+          latest < cursor.sequence) {
+        retiredReplaySessions.add(id);
+        sequences[id] = latest;
+        replay.add(
+          StreamEvent(
+            type: 'session.replay_gap',
+            sessionId: id,
+            data: {'replay_epoch': epoch, 'latest_seq': latest},
+            envelope: {'replay_epoch': epoch},
+          ),
+        );
+        continue;
+      }
+      var sequence = cursor.sequence;
+      final restored = <StreamEvent>[];
+      for (final value in events) {
+        if (value is! Map<String, dynamic>) {
+          throw const FormatException('Invalid hello replay event');
+        }
+        final event = parseGatewayEvent({...value, 'replayed': true});
+        final seq = value['seq'];
+        if (event == null ||
+            event.sessionId != id ||
+            value['replay_epoch'] != epoch ||
+            seq is! int ||
+            seq > latest) {
+          throw const FormatException('Hello replay event owner mismatch');
+        }
+        if (seq <= sequence) continue;
+        if (seq != sequence + 1) {
+          throw const FormatException('Hello replay event gap');
+        }
+        sequence = seq;
+        restored.add(event);
+      }
+      if (sequence != latest) {
+        throw const FormatException('Hello replay did not reach its head');
+      }
+      sequences[id] = sequence;
+      restoredReplayCursors[id] = (
+        sequence: sequence,
+        epoch: epoch,
+        profile: cursor.profile,
+      );
+      replay.addAll(restored);
+    }
+    if (seen.length != _replayCursors.length) {
+      throw const FormatException('Hello omitted a replay session');
+    }
+    _helloPending = false;
+    for (final event in replay) {
+      if (generation != _connectionGeneration) return;
+      _dispatchEvent(event);
+    }
+    // Replayed questions use the same request parser and socket response owner.
+    // Neither their answers nor a previous socket's response is retained.
+    final open = <String, Map<String, dynamic>>{};
+    for (final raw in requests) {
+      if (raw is! Map<String, dynamic> ||
+          raw['id'] is! String ||
+          raw['params'] is! Map ||
+          !_replayCursors.containsKey(raw['params']['session_id'])) {
+        throw const FormatException('Hello request owner mismatch');
+      }
+      open[raw['id'] as String] = raw;
+    }
+    open.addAll(_heldReplayRequests);
+    _heldReplayRequests.clear();
+    for (final request in open.values) {
+      if (generation != _connectionGeneration) return;
+      _handleMessage(request, generation);
+    }
+    for (final entry in _heldReplayEvents.entries.toList()) {
+      var sequence =
+          sequences[entry.key] ?? _replayCursors[entry.key]!.sequence;
+      final epoch = epochs[entry.key] ?? _replayCursors[entry.key]!.epoch;
+      for (final event in entry.value) {
+        if (generation != _connectionGeneration) return;
+        final seq = event.envelope['seq'];
+        if (seq is int) {
+          if (event.envelope['replay_epoch'] != epoch || seq <= sequence) {
+            continue;
+          }
+          sequence = seq;
+        }
+        _dispatchEvent(event);
+      }
+    }
+    _heldReplayEvents.clear();
+    logConnectionDiagnostic(
+      'ws.hello',
+      details: {
+        ..._diagnosticContext,
+        'rpc_method': 'client.hello',
+        'replayed_sessions': windows.length,
+        'open_requests': requests.length,
+      },
+    );
   }
 
   void _handleGatewayReady(Map<String, dynamic> data, int generation) {

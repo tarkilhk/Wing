@@ -7117,6 +7117,42 @@
       "source": "docs/features/conversation.md",
       "status": "supported",
       "selector": "main"
+    },
+    {
+      "id": "device-or-live-test-integration_test/hermes_v1_admin_prod_test.dart",
+      "kind": "device-or-live-test",
+      "path": "integration_test/hermes_v1_admin_prod_test.dart",
+      "purpose": "Explicit test/driver entry; owned production resources and exact outcomes apply",
+      "source": "docs/features/multi-surface-journeys.md; integration_test/hermes_v1_admin_prod_test.dart",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
+      "id": "device-or-live-test-integration_test/hermes_v1_sessions_prod_test.dart",
+      "kind": "device-or-live-test",
+      "path": "integration_test/hermes_v1_sessions_prod_test.dart",
+      "purpose": "Explicit test/driver entry; owned production resources and exact outcomes apply",
+      "source": "docs/features/multi-surface-journeys.md; integration_test/hermes_v1_sessions_prod_test.dart",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
+      "id": "device-or-live-test-integration_test/hermes_v1_worktrees_prod_test.dart",
+      "kind": "device-or-live-test",
+      "path": "integration_test/hermes_v1_worktrees_prod_test.dart",
+      "purpose": "Explicit test/driver entry; owned production resources and exact outcomes apply",
+      "source": "docs/features/multi-surface-journeys.md; integration_test/hermes_v1_worktrees_prod_test.dart",
+      "status": "supported",
+      "selector": "main"
+    },
+    {
+      "id": "host-test-test/hermes_v1_groups_test.dart",
+      "kind": "host-test",
+      "path": "test/hermes_v1_groups_test.dart",
+      "purpose": "Explicit test/driver entry; owned production resources and exact outcomes apply",
+      "source": "docs/features/multi-surface-journeys.md; test/hermes_v1_groups_test.dart",
+      "status": "supported",
+      "selector": "main"
     }
   ],
   "files": [
@@ -16772,6 +16808,31 @@
     },
     {
       "path": "test/interactive_answer_test.dart",
+      "area": "test",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "lib/core/screens/bots/bot_group_members_sheet.dart",
+      "area": "lib",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "integration_test/hermes_v1_admin_prod_test.dart",
+      "area": "integration_test",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "integration_test/hermes_v1_sessions_prod_test.dart",
+      "area": "integration_test",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "integration_test/hermes_v1_worktrees_prod_test.dart",
+      "area": "integration_test",
+      "provenance": "task-authored"
+    },
+    {
+      "path": "test/hermes_v1_groups_test.dart",
       "area": "test",
       "provenance": "task-authored"
     }

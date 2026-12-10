@@ -13,6 +13,11 @@ import 'profile_message.dart';
 import 'user_message_attachment.dart';
 import '../models/chat_output.dart';
 import 'wing_app_bar.dart';
+import 'profile_tool_activity.dart';
+import 'compact_activity_row.dart';
+import 'activity_time.dart';
+import 'profile_tool_call.dart';
+import '../presentation/tool_call_presentation.dart';
 
 /// One discussion frame for live chats and passive Recents preparation.
 /// Callers supply content and action authority; this widget owns only paint.
@@ -178,18 +183,69 @@ class BotGroupMessage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => BotMentionScope(
     names: {for (final member in group.members) member.handle: member.name},
-    child: ProfileMessage(
-      message: message,
-      senderAppearance: appearance,
-      senderAvatarVisible: senderAvatarVisible,
-      botBubbleColors: message.sender == null
-          ? null
-          : _GroupBubblePalette.forMessage(context, message.senderHandle),
-      onSenderTap: onSenderTap,
-      onReply: onReply,
-      loadImages: loadImages,
-      loadAttachmentImage: loadAttachmentImage,
-      onDownloadRemoteFile: onDownloadAttachment,
+    child: Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        ProfileMessage(
+          message: message,
+          senderAppearance: appearance,
+          senderAvatarVisible: senderAvatarVisible,
+          botBubbleColors: message.sender == null
+              ? null
+              : _GroupBubblePalette.forMessage(context, message.senderHandle),
+          onSenderTap: onSenderTap,
+          onReply: onReply,
+          loadImages: loadImages,
+          loadAttachmentImage: loadAttachmentImage,
+          onDownloadRemoteFile: onDownloadAttachment,
+        ),
+        if (message.groupTools.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 8),
+            child: ProfileActivitySection(
+              key: ValueKey(('group-tool-receipts', message.id)),
+              label:
+                  'Activity · ${message.groupTools.length} ${message.groupTools.length == 1 ? 'tool' : 'tools'}',
+              detailsBuilder: (context) => Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  for (final tool in message.groupTools)
+                    CompactActivityRow(
+                      icon: Icon(ProfileToolCall.iconFor(tool.name)),
+                      title: Text(
+                        ToolCallPresentation.titleFor(
+                          tool.name,
+                          completed: true,
+                        ),
+                        style: const TextStyle(
+                          fontSize: 14,
+                          fontWeight: FontWeight.w500,
+                          height: 1.3,
+                        ),
+                      ),
+                      lines: tool.error
+                          ? [
+                              Text(
+                                'Failed',
+                                style: TextStyle(
+                                  fontSize: 12,
+                                  color: Theme.of(context).colorScheme.error,
+                                ),
+                              ),
+                            ]
+                          : const [],
+                      time: ActivityTime(durationSeconds: tool.durationSeconds),
+                    ),
+                  if (message.groupToolsOmitted > 0)
+                    Text(
+                      '${message.groupToolsOmitted} more tool calls were not included',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                ],
+              ),
+            ),
+          ),
+      ],
     ),
   );
 }

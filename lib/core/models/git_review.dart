@@ -1,3 +1,47 @@
+/// A surviving checkout reported by the captured conversation's stock reader.
+class GitReviewWorktree {
+  const GitReviewWorktree({
+    required this.path,
+    required this.branch,
+    required this.repo,
+    required this.subagentId,
+    required this.goal,
+  });
+
+  final String path;
+  final String? branch, repo, subagentId, goal;
+
+  static List<GitReviewWorktree> decode(Map<String, dynamic> response) {
+    final rows = response['worktrees'];
+    if (rows is! List) throw const FormatException('Missing worktrees');
+    return List.unmodifiable(
+      rows.map((row) {
+        if (row is! Map ||
+            row['path'] is! String ||
+            !const [
+              'branch',
+              'repo',
+              'subagent_id',
+              'goal',
+            ].every((key) => row[key] == null || row[key] is String)) {
+          throw const FormatException('Invalid worktree');
+        }
+        final path = row['path'] as String;
+        if (!path.startsWith('/') || path.contains('\x00')) {
+          throw const FormatException('Invalid worktree path');
+        }
+        return GitReviewWorktree(
+          path: path,
+          branch: row['branch'] as String?,
+          repo: row['repo'] as String?,
+          subagentId: row['subagent_id'] as String?,
+          goal: row['goal'] as String?,
+        );
+      }),
+    );
+  }
+}
+
 /// A stock Git review row. Paths remain relative to the captured workspace.
 class GitReviewFile {
   const GitReviewFile({

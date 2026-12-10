@@ -64,7 +64,7 @@ Use the order below for a broad pass; finish with [connected journeys](features/
 
 <a id="chat-activity"></a>
 
-- [Inspect and supervise agent work](features/chat-activity.md) — `chat-activity`; includes full saved tool-output loading, typed command, folder and website approval review, plus saved child transcripts with bounded refresh and older-history reading.
+- [Inspect and supervise agent work](features/chat-activity.md) — `chat-activity`; includes full saved tool-output loading, typed approval review, saved child transcripts and server-reported worktree selection in Git review.
 
 <a id="chat-inputs"></a>
 

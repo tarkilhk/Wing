@@ -1123,7 +1123,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
       _groups[identity] = List.unmodifiable(
         catalogRooms.map((room) {
           final previous = old[room.key];
-          if (previous != null && !previous.sameRoster(room)) {
+          if (previous != null && !previous.sameAuthority(room)) {
             _stateJobs.remove(room.key);
             _previewJobs.remove(room.key);
             _roomStates.remove(room.key);
@@ -1170,7 +1170,7 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
   ) async {
     bool current() =>
         _sourceCurrent(source, generation) &&
-        (groupForKey(room.key)?.sameRoster(room) ?? false);
+        (groupForKey(room.key)?.sameAuthority(room) ?? false);
     final stateJob = _job(
       _stateJobs,
       room.key,

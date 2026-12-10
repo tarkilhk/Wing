@@ -1,4 +1,5 @@
 """Ownership, credential isolation and completion guards for live acceptance."""
+import io
 import json
 import os
 import signal
@@ -10,7 +11,163 @@ import unittest
 from unittest.mock import patch
 
 from scripts import test_vanilla_hermes as runner
+from scripts import test_existing_hermes_next as existing_runner
 from scripts.tests.test_journey_runner import events
+
+
+class HermesV1ProductionOwnership(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix='wing-v1-receipts-')
+        self.addCleanup(self.directory.cleanup)
+        self.output = Path(self.directory.name)
+        self.nonce = 'wing-qa-owned-v1'
+
+    def write(self, kind, **changes):
+        receipt = {'nonce': self.nonce, 'kind': kind, 'profile': self.nonce,
+                   'cleanup': 'confirmed absent', **changes}
+        (self.output / f'wing-prod-owned-{self.nonce}-{kind}.json').write_text(json.dumps(receipt))
+
+    def validate(self, suite, cases, profiles=None):
+        existing_runner.validate_v1_manifests(
+            self.output, self.nonce, suite, cases, profiles or [self.nonce])
+
+    def test_worktree_profile_retained_until_chat_and_files_are_both_clean(self):
+        self.write('v1-worktrees-chat')
+        with self.assertRaises(AssertionError):
+            self.validate('v1-worktrees', ['HERMES_V1_WORKTREES'])
+        self.write('v1-worktrees-files', cleanup='unconfirmed')
+        with self.assertRaises(AssertionError):
+            self.validate('v1-worktrees', ['HERMES_V1_WORKTREES'])
+        self.write('v1-worktrees-files')
+        self.validate('v1-worktrees', ['HERMES_V1_WORKTREES'])
+
+    def test_a_different_profile_cannot_satisfy_plugin_cleanup(self):
+        self.write('v1-plugin-mcp', profile='default')
+        with self.assertRaises(AssertionError):
+            self.validate('v1-admin', ['HERMES_V1_PLUGIN_MCP'])
+        self.write('v1-plugin-mcp')
+        self.validate('v1-admin', ['HERMES_V1_PLUGIN_MCP'])
+
+    def test_membership_cleanup_accounts_for_the_third_profile(self):
+        profiles = [self.nonce + suffix for suffix in ('-a', '-b', '-c')]
+        self.write('membership', profiles=profiles[:2], room_id=self.nonce + '-membership')
+        with self.assertRaises(AssertionError):
+            self.validate('v1-groups', ['HERMES_V1_GROUP_MEMBERSHIP'], profiles)
+        self.write('membership', profiles=profiles, room_id=self.nonce + '-membership')
+        self.validate('v1-groups', ['HERMES_V1_GROUP_MEMBERSHIP'], profiles)
+
+    def test_unexpected_resource_receipt_prevents_profile_deletion(self):
+        self.write('v1-reconnect')
+        self.write('v1-inbox', cleanup='still running')
+        with self.assertRaises(AssertionError):
+            self.validate('v1-sessions', ['HERMES_V1_RECONNECT'])
+
+
+class ProductionRequestEvidence(unittest.TestCase):
+    def exercise_setup(self, failure=None):
+        """Drive real runner setup/cleanup through a fake HTTP transport only."""
+        directory = tempfile.TemporaryDirectory(prefix='wing-prod-requests-')
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        output = root / 'evidence'
+        secret = 'synthetic-credential-must-stay-private'
+        login = root / 'login.json'
+        login.write_text(json.dumps(dict(provider='basic', username=secret, password=secret)))
+        calls = []
+        profiles = {'default'}
+
+        class Response(io.BytesIO):
+            status = 200
+
+            def read(self, *args):
+                if failure == 'body' and getattr(self, 'creation', False):
+                    raise TimeoutError(secret)
+                return super().read(*args)
+
+        def open_request(request, *, timeout):
+            method = request.get_method()
+            path = existing_runner.urlsplit(request.full_url).path
+            # A durable start record must already exist if this call hangs or
+            # the runner is interrupted before the transport returns headers.
+            current = json.loads((output / 'requests.jsonl').read_text().splitlines()[-1])
+            self.assertEqual((current['event'], current['method'], current['endpoint']),
+                             ('started', method, path))
+            calls.append((method, path, timeout))
+            value = {}
+            creation = method == 'POST' and path == '/api/profiles'
+            if creation:
+                profiles.add(json.loads(request.data)['name'])
+                if failure == 'headers':
+                    raise TimeoutError(secret)
+                value = {'model_set': True}
+            elif path == '/auth/password-login':
+                value = {'token': secret}
+            elif path == '/api/health':
+                value = {'commit': 'a' * 40, 'version': '1.0.0'}
+            elif path == '/api/profiles':
+                value = {'profiles': [{'name': name} for name in sorted(profiles)]}
+            elif path == '/api/model/info':
+                value = {'provider': 'fixture', 'model': 'fixture-model'}
+            elif method == 'DELETE':
+                profiles.remove(path.rsplit('/', 1)[-1])
+            else:
+                self.fail('Unexpected setup request: ' + method + ' ' + path)
+            response = Response(json.dumps(value).encode())
+            response.creation = creation
+            return response
+
+        arguments = ['test_existing_hermes_next.py', '--url', 'https://example.invalid',
+                     '--login-file', str(login), '--output', str(output), '--suite', 'v1-sessions']
+        with patch.object(sys, 'argv', arguments), \
+             patch.object(existing_runner.urllib.request, 'build_opener') as transport, \
+             patch.object(existing_runner, 'fingerprint', return_value='stable'), \
+             patch.object(existing_runner.subprocess, 'check_output', return_value='b' * 40), \
+             patch.object(existing_runner, 'Runner') as android_runner, \
+             patch.object(existing_runner.android, 'owned_emulator') as emulator, \
+             patch('builtins.print'):
+            transport.return_value.open.side_effect = open_request
+            android_runner.return_value.steps = []
+            android_runner.return_value.build.side_effect = RuntimeError('Stop before Android')
+            with self.assertRaises(SystemExit):
+                existing_runner.main()
+        emulator.assert_not_called()
+        journal = (output / 'requests.jsonl').read_text()
+        self.assertNotIn(secret, journal)
+        self.assertNotIn('?profile=', journal)
+        self.assertNotIn(secret, (output / 'receipt.json').read_text())
+        self.assertEqual(profiles, {'default'}, 'Server-created profile must still be cleaned after response loss')
+        self.assertEqual(json.loads((output / 'receipt.json').read_text())['profile_cleanup'], 'confirmed-absent')
+        return [json.loads(line) for line in journal.splitlines()], calls, android_runner.return_value
+
+    def test_profile_provisioning_budget_does_not_expand_reads_or_cleanup(self):
+        journal, calls, android_runner = self.exercise_setup()
+        self.assertEqual([timeout for method, path, timeout in calls
+                          if method == 'POST' and path == '/api/profiles'], [150])
+        self.assertTrue(all(timeout == 60 for method, path, timeout in calls
+                            if (method, path) != ('POST', '/api/profiles')))
+        android_runner.build.assert_called_once()
+        for request in {row['request'] for row in journal}:
+            events = [row['event'] for row in journal if row['request'] == request]
+            self.assertEqual(events, ['started', 'headers', 'complete'])
+        self.assertTrue(all(isinstance(row['elapsed_ms'], int) and row['elapsed_ms'] >= 0
+                            for row in journal))
+
+    def test_failed_headers_and_body_leave_distinct_evidence_without_retrying_mutation(self):
+        for phase in ('headers', 'body'):
+            with self.subTest(phase=phase):
+                journal, calls, android_runner = self.exercise_setup(phase)
+                self.assertEqual(sum(method == 'POST' and path == '/api/profiles'
+                                     for method, path, _ in calls), 1)
+                android_runner.build.assert_not_called()
+                failures = [row for row in journal if row['event'] == 'failed']
+                self.assertEqual(len(failures), 1)
+                self.assertEqual((failures[0]['endpoint'], failures[0]['phase'],
+                                  failures[0]['error_type']),
+                                 ('/api/profiles', phase, 'TimeoutError'))
+                creation = [row['event'] for row in journal
+                            if row['request'] == failures[0]['request']]
+                self.assertEqual(creation, ['started', 'failed'] if phase == 'headers'
+                                 else ['started', 'headers', 'failed'])
 
 
 class VanillaSourceAdmission(unittest.TestCase):

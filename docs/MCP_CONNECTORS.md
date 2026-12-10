@@ -30,7 +30,9 @@ After external login, return to **Test connection**. Use **Reconnect MCP tools**
 ## Choose tools for a profile
 
 In **MCP connectors**, open a connector and choose **Tool access** to see its tools.
-Plugin-managed connectors open a read-only list.
+Plugin-provided connectors use the same enable switch, tool selection and OAuth
+sign-in controls. Their definitions remain owned by the plugin; Remove connector
+stays unavailable. Hermes enforces administrator-managed settings.
 **All tools** also allows future tools the connector exposes. **Selected tools**
 lets you search the list and choose which tools the profile can use. An empty
 selection allows zero server-native tools. If the connector changes while you're

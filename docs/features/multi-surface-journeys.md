@@ -22,6 +22,9 @@ Start with [connection setup](connections.md), then [Chats](chat-browser.md), [c
 An Inbox result links [scheduled work](scheduled-tasks.md) to the saved run in
 [Recents](chat-browser.md). Reading its visible answer settles the shared Inbox
 receipt through the run's owning Hermes profile.
+After completion, the ordinary composer continues that original run; a run still
+executing remains read-only. Reopening or retrying keeps its Inbox origin and
+shared read receipt independently from that execution restriction.
 
 The [Hub skill updates recipe](administration-skills-tools.md#driving-it-with-wing-harnesses)
 starts in Skills and tools → Manage capabilities → Discover skills. Its one
@@ -167,6 +170,33 @@ With operator authorization for isolated QA profile/chat creation, cleanup and
 real provider usage, run the dedicated production-connected Android recipe.
 Credentials are read at runtime from a private file containing `provider`,
 `username` and `password`; they are never compiled into the APK.
+
+The v1 integration suites use fresh QA profiles, real stock contracts and exact
+named outcomes:
+
+```sh
+python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite v1-admin --output build/feature-verification/prod-v1-admin-UNIQUE
+python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite v1-sessions --output build/feature-verification/prod-v1-sessions-UNIQUE
+python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite v1-worktrees --output build/feature-verification/prod-v1-worktrees-UNIQUE
+python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite v1-groups --output build/feature-verification/prod-v1-groups-UNIQUE
+```
+
+`v1-admin` installs ordinary catalog plugins only in its isolated profile, drives
+plugin-owned MCP toggles/tool access and Wing's actual activation guidance, and
+removes exact installed identities. It does not approve a shared gateway restart.
+External OAuth completion needs an eligible real account; connector policy and
+callback isolation also have focused host coverage.
+`v1-sessions` verifies a completed routine result's first follow-up in the same
+conversation, plus an actual reconnect through the combined handshake.
+`v1-worktrees` creates an owned local Git repository and linked worktree through
+real agent tools, requires a delegated child's reported checkout, and selects it
+in Git review to read its real diff.
+`v1-groups` uses three uniquely owned profiles to inspect real member tool
+receipts and add/remove local group seats while preserving old messages.
+Exact resource manifests must confirm cleanup before any QA profile is deleted;
+missing receipts or uncertain cleanup retain identities for recovery. A failed
+precondition is not a passing substitute. Use exact `--case` names for focused
+recovery and retain the failed predecessor receipt.
 
 ```sh
 python3 scripts/test_existing_hermes_next.py --url http://GATEWAY:PORT --login-file /private/login.json --suite admin --output build/feature-verification/prod-admin-UNIQUE

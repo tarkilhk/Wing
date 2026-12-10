@@ -73,8 +73,8 @@ void main() {
               return;
             }
             final params = frame['params'] as Map;
-            if (method == 'client.capabilities') {
-              expect(params, {
+            if (method == 'client.hello') {
+              expect(params['capabilities'], {
                 'server_requests': true,
                 'client': testWingClientIdentity.wire,
               });
@@ -82,7 +82,12 @@ void main() {
                 jsonEncode({
                   'jsonrpc': '2.0',
                   'id': frame['id'],
-                  'result': {'canonical_clarify_batch': true},
+                  'result': {
+                    'capabilities_result': {'canonical_clarify_batch': true},
+                    'per_session_replay': <Object>[],
+                    'open_requests': <Object>[],
+                    'skin_etag': '',
+                  },
                 }),
               );
               advertised.complete();

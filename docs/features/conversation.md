@@ -26,7 +26,7 @@ Feature ID: `conversation`.
 - Child activity uses this same reading viewport. Its bounded saved window preserves a surviving reading point; automatic replacement waits when that point would disappear. Explicit Refresh can return to Latest. See [child reading and recovery](chat-activity.md#gotchas).
 - `conversation.recovery` — Read the structured reason for a failed turn, inspect its details and use a supplied model or provider recovery action. When Hermes blocks a turn over connected-app data, the error explains which kind of model the chat requires and how to recover. Selecting a model preserves the draft and never resends the failed turn.
 - `conversation.context` — Tap the composer context ring to inspect occupancy and separately reported prompt-cache timing. Opening and Retry show local progress; failed reads retain the previous report. The popover preserves the draft and keyboard and closes when leaving the chat. See [cache details and their focused recipe](model-selection.md#driving-it-with-wing-harnesses).
-- `conversation.git-review` — Chat actions shows Git review once Hermes reports a local terminal and working directory for the chat. Read changed files, All changes (working tree versus HEAD) and Staged (index versus HEAD), then copy an exact changed-line or hunk reference.
+- `conversation.git-review` — Open Git review from Chat actions to discover the conversation’s stock-reported local checkouts. Read changed files, All changes (working tree versus HEAD) and Staged (index versus HEAD), then copy an exact changed-line or hunk reference.
 
 Refused prompts remain readable with their explanation in a distinct passive
 block. They retain their saved identity through Find, reopening and offline
@@ -272,17 +272,20 @@ rejected resume snapshot followed by valid updates, and recovery when a replay
 gap requires a replacement snapshot. Rejected data leaves the last accepted
 conversation authority intact.
 
-Git review uses read-only stock Hermes endpoints. It does not stage, revert,
-commit or push. SSH, Modal and per-session container paths are not treated as
-host paths. An empty response says no changed files were reported, rather than
-claiming the workspace is a clean Git repository. The host suites
-`git_review_test.dart` and `git_review_screen_test.dart` cover read ownership,
-late replies, comparisons, copy references, pending feedback and recovery.
+Git review opens from Chat actions and discovers the local checkouts actually
+reported by `session.worktrees`. It never treats an arbitrary chat directory,
+including an SSH, Modal or container path, as a host checkout. An empty report
+says no local Git checkout is reported; a checkout with no changed files has a
+separate empty state. This view uses read-only stock endpoints and does not
+stage, revert, commit or push. See [Git review](chat-activity.md) for branch
+selection, attribution and read recovery.
 
 Run `flutter test --no-pub test/profile_combined_activity_test.dart --plain-name 'shared chat menu and screen'`
-to check Git review in the real Chat actions menu. It appears for a reported
-local directory and is hidden if the directory is unknown or the terminal uses
-SSH. The test also checks a workspace that changes while the menu is open.
+to check the real Chat actions route with an unknown or SSH namespace, empty
+stock discovery without Git HTTP reads, and current conversation ownership
+captured when selecting the action. `git_review_test.dart` and
+`git_review_screen_test.dart` cover reported checkout selection, late replies,
+comparisons, copy references, pending feedback and recovery.
 
 Seeing the latest saved answer in the active conversation marks the chat read, including after opening, returning or tapping Latest. This also applies while live attachment is pending or refused; readable saved history does not require a live runtime to acknowledge shared read status. Older-history and passive previews do not acknowledge an unseen latest answer. Saved reading positions last until Wing restarts. Long-history host tests cover paging beyond the small Android fixture.
 Pending-input navigation stays outside the form: below it at normal height,

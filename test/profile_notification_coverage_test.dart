@@ -167,13 +167,14 @@ class NotificationCoverageHost {
           return {
             ...state,
             'room': {
+              'revision': 1,
               'authority_gateway_id': 'install:install-1',
               'authority_epoch': 1,
               'members': <Map<String, dynamic>>[],
               ...Map<String, dynamic>.from(state['room']),
             },
             'driver_status': {
-          'peer_routes': <Object>[],
+              'peer_routes': <Object>[],
               'pending_actions': <Map<String, dynamic>>[],
               ...Map<String, dynamic>.from(state['driver_status'] ?? {}),
             },

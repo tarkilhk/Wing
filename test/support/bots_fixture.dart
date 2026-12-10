@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/bots_repository.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/ws_client.dart';
 
 /// Modern stock shapes, with explicit authority and per-key revisions.
 class BotsFixture {
@@ -256,6 +257,7 @@ class BotsFixture {
           'groups.approve',
           'groups.context',
           'groups.continue',
+          'groups.members.update',
         ],
       },
       'groups.list' => {
@@ -430,6 +432,38 @@ class BotsFixture {
       case 'groups.rename':
         room['name'] = params['name'];
         return {'room': room};
+      case 'groups.members.update':
+        final id = 'members:${params['event_id']}';
+        var receipt = events
+            .where((event) => event['event_id'] == id)
+            .firstOrNull;
+        if (receipt == null) {
+          if (params['expected_revision'] != room['revision']) {
+            throw JsonRpcError(
+              method,
+              'Group changed. Review the current members.',
+              code: 4129,
+            );
+          }
+          receipt = {
+            'room_id': room['room_id'],
+            'event_id': id,
+            'kind': 'room.members_changed',
+            'seq': events.isEmpty ? 1 : (events.last['seq'] as int) + 1,
+            'actor': {'kind': 'gateway', 'id': room['authority_gateway_id']},
+            'created_at': 1791756000.0,
+            'payload': {
+              'previous_members': room['members'],
+              'members': params['members'],
+            },
+          };
+          events.add(receipt);
+          room['members'] = params['members'];
+          room['revision'] = (room['revision'] as int) + 2;
+        }
+        return {
+          'room': {...room, 'event': receipt},
+        };
       case 'groups.stop':
         final cancelled = pending.length;
         pending.clear();

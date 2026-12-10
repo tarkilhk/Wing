@@ -671,6 +671,7 @@ void main() {
       ) async {
         fixture.rooms.add({
           'room_id': 'release',
+          'revision': 1,
           'authority_gateway_id': 'install:tasks-test',
           'authority_epoch': 1,
           'name': 'Release team',

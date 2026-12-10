@@ -177,6 +177,7 @@ class ProfileGateway {
   final WingClientIdentityLoader _loadClientIdentity;
   late final Future<WingClientIdentity> _clientIdentity = _loadClientIdentity();
   final canonical = CanonicalSessionProtocol();
+  final _replayCursors = <String, GatewayReplayCursor>{};
   bool canonicalClarifyBatch = false;
   static const commandTimeout = Duration(seconds: 60);
   late final _skillReader = SkillReaderRepository(_get);
@@ -222,6 +223,7 @@ class ProfileGateway {
     Future<T> Function() send,
   ) async {
     final generation = _connectionGeneration;
+    final transportAdmitted = _transportAdmitted;
     final command = const {'command.dispatch', 'slash.exec'}.contains(method);
     final elapsed = Stopwatch()..start();
     try {
@@ -247,8 +249,11 @@ class ProfileGateway {
           (failure is TimeoutException ||
               failure is JsonRpcError && failure.reason == 'request_timeout');
       // A slow command is not evidence that its event socket is disconnected.
+      // An unsent read during setup owns no admitted transport: its refusal
+      // must not close the new socket being prepared by another caller.
       if (!_closed &&
           generation == _connectionGeneration &&
+          transportAdmitted &&
           !commandTimedOut &&
           isTemporaryWorkspaceFailure(failure)) {
         disconnect();
@@ -273,8 +278,10 @@ class ProfileGateway {
   // by the workspace. Their lifetime must not determine live chat availability.
   bool reportsLiveChat = true;
   bool _closed = false;
+  bool _transportAdmitted = false;
   int _connectionGeneration = 0;
   void _liveChanged(bool connected) {
+    _transportAdmitted = connected;
     if (!_closed && reportsLiveChat) {
       connectionStatus?.liveChanged(scope.profileName, connected);
     }
@@ -450,22 +457,30 @@ class ProfileGateway {
           'profile': scope.profileName,
         },
       );
+      gateway._rememberReplayCursors();
+      gateway.canonical.clear();
       final candidate = WsClient(
         connection.desktopGatewayUrl ?? dashboard.baseUrl,
         clientIdentity: clientIdentity,
         token: credentials.token,
         ticket: credentials.ticket,
         gatewayHeaders: connection.gatewayHeaders,
+        replayCursors: gateway._replayCursors,
         diagnosticContext: {
           'connection': scope.connectionId,
           'profile': scope.profileName,
         },
       );
       openingSocket = candidate;
+      final openingEvents = <StreamEvent>[];
       candidate.onStreamEvent = (event) {
         if (!gateway._closed &&
             openingGeneration == gateway._connectionGeneration) {
-          gateway.onEvent?.call(event);
+          if (!identical(socket, candidate)) {
+            openingEvents.add(event);
+          } else {
+            gateway.onEvent?.call(event);
+          }
         }
       };
       candidate.onConnectionChanged = (value) {
@@ -487,7 +502,12 @@ class ProfileGateway {
       };
       try {
         await candidate.connect();
-        await candidate.capabilitiesReady;
+        await candidate.helloReady;
+        requireCurrent();
+        gateway._replayCursors.addAll(candidate.restoredReplayCursors);
+        for (final id in candidate.retiredReplaySessions) {
+          gateway._replayCursors.remove(id);
+        }
         gateway.canonicalClarifyBatch = candidate.canonicalClarifyBatch;
         final ready = await candidate.waitForGatewayReady();
         requireCurrent();
@@ -520,6 +540,11 @@ class ProfileGateway {
         requireCurrent();
         socket = candidate;
         connected = true;
+        for (final event in openingEvents) {
+          requireCurrent();
+          gateway.onEvent?.call(event);
+        }
+        openingEvents.clear();
         try {
           gateway.onConnectionChanged?.call(true);
         } catch (_) {
@@ -728,17 +753,28 @@ class ProfileGateway {
   }
 
   void disconnect() {
+    _transportAdmitted = false;
+    _rememberReplayCursors();
     canonical.clear();
     _resumeVersions.updateAll((_, version) => version + 1);
     _connectionGeneration++;
     _disconnect();
   }
 
+  void _rememberReplayCursors() {
+    _replayCursors.addAll(canonical.replayCursors(scope.profileName));
+    while (_replayCursors.length > 256) {
+      _replayCursors.remove(_replayCursors.keys.first);
+    }
+  }
+
   void close() {
     if (_closed) return;
     _closed = true;
+    _transportAdmitted = false;
     _connectionGeneration++;
     canonical.clear();
+    _replayCursors.clear();
     _resumeVersions.updateAll((_, version) => version + 1);
     modelCatalog.close();
     _close();
@@ -1840,6 +1876,7 @@ class ProfileGateway {
       'groups.continue',
       'groups.discard',
       'groups.rename',
+      'groups.members.update',
       'groups.stop',
       'groups.disband',
       'groups.approve',

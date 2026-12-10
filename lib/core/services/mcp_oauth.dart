@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 
+import '../models/profile_connectors.dart';
 import 'administration_repository.dart';
 import 'mcp_error.dart';
 import 'ws_client.dart';
@@ -208,10 +209,29 @@ class McpOAuth extends ChangeNotifier {
       if (_disposed) return;
       await _administration.requireProfile();
       if (_disposed) return;
-      // Read only the settings needed for this flow; never retain/log raw config.
-      final config = await _administration.config();
-      final servers = config['mcp_servers'];
-      final entry = servers is Map ? servers[name] : null;
+      final inventory = await _administration.read('mcp/servers');
+      if (_disposed) return;
+      final connector = ProfileConnector.decodeList(
+        inventory,
+      ).where((row) => row.name == name).firstOrNull;
+      if (connector?.canSignIn != true) {
+        throw const AdministrationFailure(
+          'This browser sign-in needs an existing remote connector. Refresh the connector list.',
+        );
+      }
+      final pluginOwned = connector!.plugin != null;
+      // Config-owned callbacks remain explicit. Plugin definitions belong to
+      // Hermes; its returned authorization URL supplies their effective callback.
+      final config = pluginOwned ? null : await _administration.config();
+      if (_disposed) return;
+      final servers = config?['mcp_servers'];
+      final entry = pluginOwned
+          ? (inventory['servers'] as List).whereType<Map>().firstWhere(
+              (row) => row['name'] == name,
+            )
+          : servers is Map
+          ? servers[name]
+          : null;
       if (entry is! Map || entry['url'] is! String) {
         throw const AdministrationFailure(
           'This browser sign-in needs an existing remote connector. Refresh the connector list.',
@@ -228,24 +248,17 @@ class McpOAuth extends ChangeNotifier {
       final target = configured is String && configured.isNotEmpty
           ? Uri.tryParse(configured)
           : defaultCallback;
-      if (target == null ||
-          !{'http', 'https'}.contains(target.scheme) ||
-          target.host.isEmpty ||
-          target.userInfo.isNotEmpty ||
-          target.hasQuery ||
-          target.hasFragment) {
+      if (!_validCallback(target)) {
         throw const AdministrationFailure(
           'The connector has an invalid callback address. Correct its OAuth settings on Hermes before signing in.',
         );
       }
+      final callback = target!;
       _callbackUri = target;
-      _manualOnly =
-          !(target.scheme == 'http' &&
-              {'127.0.0.1', 'localhost', '::1'}.contains(target.host) &&
-              target.hasPort);
-      if (!_manualOnly) {
+      _manualOnly = !_isPhoneCallback(callback);
+      if (!_manualOnly && !pluginOwned) {
         _listener = await bindLoopback(
-          target,
+          callback,
           (uri) => submitCallback(uri.toString()),
         );
       }
@@ -279,7 +292,26 @@ class McpOAuth extends ChangeNotifier {
           'Hermes returned an invalid sign-in link. Cancel this sign-in and try again.',
         );
       }
-      if (url.queryParameters['redirect_uri'] != _callbackUri.toString()) {
+      if (pluginOwned) {
+        final returned = Uri.tryParse(
+          url.queryParameters['redirect_uri'] ?? '',
+        );
+        if (!_validCallback(returned)) {
+          throw const AdministrationFailure(
+            'Hermes returned an invalid callback address. Cancel this sign-in and check the connector’s OAuth settings.',
+          );
+        }
+        _callbackUri = returned;
+        _manualOnly = !_isPhoneCallback(returned!);
+        if (!_manualOnly) {
+          _listener = await bindLoopback(
+            returned,
+            (uri) => submitCallback(uri.toString()),
+          );
+          if (_disposed) return;
+        }
+      } else if (url.queryParameters['redirect_uri'] !=
+          _callbackUri.toString()) {
         throw const AdministrationFailure(
           'Hermes returned a different callback address. Cancel this sign-in and check the connector’s OAuth settings.',
         );
@@ -436,5 +468,18 @@ class McpOAuth extends ChangeNotifier {
     if (_notificationDepth == 0) super.dispose();
   }
 }
+
+bool _validCallback(Uri? uri) =>
+    uri != null &&
+    {'http', 'https'}.contains(uri.scheme) &&
+    uri.host.isNotEmpty &&
+    uri.userInfo.isEmpty &&
+    !uri.hasQuery &&
+    !uri.hasFragment;
+
+bool _isPhoneCallback(Uri uri) =>
+    uri.scheme == 'http' &&
+    {'127.0.0.1', 'localhost', '::1'}.contains(uri.host) &&
+    uri.hasPort;
 
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";

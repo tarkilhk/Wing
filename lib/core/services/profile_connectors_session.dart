@@ -219,8 +219,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
   }
 
   Future<void> toggle(ProfileConnector row, bool enabled) async {
-    if (!_connectors.any((candidate) => identical(candidate, row)) ||
-        !row.canConfigure) {
+    if (!_connectors.any((candidate) => identical(candidate, row))) {
       return;
     }
     await _command(
@@ -236,8 +235,10 @@ class ProfileConnectorsSession extends ChangeNotifier {
       ),
       preflight: (rows) {
         final current = rows.where((r) => r.name == row.name).firstOrNull;
-        if (current?.canConfigure != true) {
-          throw const AdministrationFailure('This connector cannot be edited.');
+        if (current == null || current.plugin != row.plugin) {
+          throw const AdministrationFailure(
+            'This connector changed. Refresh to continue.',
+          );
         }
       },
       acknowledge: (result) =>

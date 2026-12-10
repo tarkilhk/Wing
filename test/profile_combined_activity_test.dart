@@ -24,6 +24,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_actions_fixture.dart';
+import 'support/git_review_fixture.dart';
+import 'support/wing_client_identity_fixture.dart';
+import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/screens/git_review_screen.dart';
 import 'support/browser_mutations_fixture.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
@@ -37,6 +41,29 @@ class _WorkspaceRefreshFixture extends BrowserMutationsFixture {
   List<Map<String, dynamic>> historyRows(String profile, String id) => [
     {'id': 1, 'role': 'user', 'content': 'Keep this conversation visible'},
   ];
+}
+
+class _ChatMenuFixture extends ProfileActionsFixture {
+  List<Map<String, dynamic>> worktrees = [];
+  final worktreeReads = <(String, Map<String, dynamic>)>[];
+  @override
+  ProfileGateway gateway(WorkspaceScope scope) {
+    final base = super.gateway(scope);
+    return ProfileGateway(
+      loadClientIdentity: loadTestWingClientIdentity,
+      scope: scope,
+      discover: base.discover,
+      get: base.read,
+      rpc: (method, params) async {
+        if (method == 'session.worktrees') {
+          worktreeReads.add((scope.profileName, Map.of(params)));
+          return {'worktrees': worktrees};
+        }
+        return base.call(method, params);
+      },
+      close: base.close,
+    );
+  }
 }
 
 Future<void> _capture(WidgetTester tester, GlobalKey frame, String name) async {
@@ -440,10 +467,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(
-      find.byKey(const ValueKey('live-activity-toggle')),
-      findsOneWidget,
-    );
+    expect(find.byKey(const ValueKey('live-activity-toggle')), findsOneWidget);
     expect(find.text('Tool activity'), findsNothing);
     expect(find.text('68 tools'), findsOneWidget);
     expect(find.text('Activity · 1 tool'), findsNothing);
@@ -480,7 +504,8 @@ void main() {
             SharedPreferences.setMockInitialValues({});
             final preferences = await SharedPreferences.getInstance();
             final appPreferences = AppPreferences(preferences);
-            final host = ProfileActionsFixture();
+            final host = _ChatMenuFixture();
+            final git = GitReviewFixture();
             final controller = ProfileWorkspaceController(
               access: ConnectionAccess(
                 connection: SavedConnection(
@@ -497,7 +522,10 @@ void main() {
               appPreferences: appPreferences,
               gatewayFactory: host.gateway,
             );
+            git.connectionStatus = controller.connectionStatus;
+            controller.healthSession(repository: git.server);
             addTearDown(controller.dispose);
+            addTearDown(git.server.close);
             addTearDown(appPreferences.dispose);
             await controller.initialize();
             final chat = await controller.createChat(canDispatch: () => true);
@@ -565,8 +593,29 @@ void main() {
             });
             await tester.pump();
             await openMenu();
-            expect(find.text('Git review'), findsNothing);
+            expect(find.text('Git review'), findsOneWidget);
             await _capture(tester, frame, '$name-menu-without-workspace');
+            await tester.tap(find.text('Git review'));
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(find.byType(GitReviewScreen), findsOneWidget);
+            expect(
+              find.text('No local Git checkout reported by this conversation.'),
+              findsOneWidget,
+            );
+            expect(
+              git.requests.where((read) => read.$2.startsWith('git/')),
+              isEmpty,
+            );
+            expect(
+              host.worktreeReads.single.$1,
+              chat.key.workspace.profileName,
+            );
+            expect(
+              host.worktreeReads.single.$2['session_id'],
+              chat.runtime.runtimeId,
+            );
             await tester.binding.handlePopRoute();
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 300));
@@ -626,12 +675,62 @@ void main() {
               'terminal_backend': 'ssh',
               'cwd': '/work/remote-repo',
             });
+            // Menu construction cannot capture obsolete conversation authority.
+            // The selected action captures the then-current canonical owner.
+            final gateway = controller.current!.gateway;
+            final authority = gateway.canonical.session(
+              chat.runtime.runtimeId,
+            )!;
+            expect(
+              gateway.canonical.snapshot({
+                'session_id': chat.runtime.runtimeId,
+                'revision': authority.revision + 1,
+                'execution_generation': authority.generation,
+                'authority_epoch': authority.authorityEpoch + 1,
+                'replay_epoch': authority.replayEpoch,
+                'last_sequence': authority.sequence,
+                'subscription_id': authority.subscriptionId,
+                'pending': <Object>[],
+              }),
+              isTrue,
+            );
+            host.worktrees = [
+              {
+                'path': '/host/reported-checkout',
+                'branch': 'reported-main',
+                'repo': '/host/reported-checkout',
+              },
+            ];
             await tester.pump();
             await tester.tap(find.text('Git review'));
             await tester.pump();
             await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
+            expect(find.byType(GitReviewScreen), findsOneWidget);
+            final review = tester
+                .widget<GitReviewScreen>(find.byType(GitReviewScreen))
+                .session;
+            expect(review.error, isNull);
+            expect(review.workspace, '/host/reported-checkout');
+            expect(find.text('lib/phone.dart'), findsOneWidget);
+            expect(host.worktreeReads.last.$1, chat.key.workspace.profileName);
+            expect(
+              host.worktreeReads.last.$2['session_id'],
+              chat.runtime.runtimeId,
+            );
+            expect(
+              git.requests
+                  .where((read) => read.$2.startsWith('git/'))
+                  .single
+                  .$3['path'],
+              '/host/reported-checkout',
+            );
+            await tester.binding.handlePopRoute();
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 300));
+            await tester.pump(const Duration(milliseconds: 300));
             await openMenu();
-            expect(find.text('Git review'), findsNothing);
+            expect(find.text('Git review'), findsOneWidget);
 
             await tester.tap(find.text('View screen'));
             await tester.pump();

@@ -1,4 +1,7 @@
 import 'support/wing_client_identity_fixture.dart';
+import 'support/git_review_fixture.dart';
+import 'package:wing/core/screens/git_review_screen.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/services/group_observations.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'dart:io';
@@ -29,6 +32,11 @@ import 'profile_workspace_controller_test.dart' show Host;
 class _ReferenceWorkspaceHost extends Host {
   final references = ReferenceHost();
   String? terminal = 'local';
+  String cwd = '/work';
+  int authorityEpoch = 1;
+  String replayEpoch = 'fixture-epoch';
+  List<Map<String, dynamic>> worktrees = [];
+  Completer<void>? worktreesGate, worktreesStarted;
 
   @override
   ProfileGateway gateway(WorkspaceScope scope) {
@@ -51,12 +59,21 @@ class _ReferenceWorkspaceHost extends Host {
         if (method == 'session.create' || method == 'session.resume') {
           return {
             ...result,
+            'authority_epoch': authorityEpoch,
+            'replay_epoch': replayEpoch,
             'info': {
               ...result['info'] as Map,
-              'cwd': '/work',
+              'cwd': cwd,
               if (terminal != null) 'terminal_backend': terminal,
             },
           };
+        }
+        if (method == 'session.worktrees') {
+          if (worktreesStarted?.isCompleted == false) {
+            worktreesStarted!.complete();
+          }
+          await worktreesGate?.future;
+          return {'worktrees': worktrees};
         }
         if (method == 'session.context_breakdown') {
           return {
@@ -184,6 +201,236 @@ void main() {
 
   Map<String, dynamic> lastCall(String method) =>
       host.calls.lastWhere((c) => c.$2 == method).$3;
+
+  Future<void> useUnknownGitNamespace(String runtime) async {
+    host.terminal = null;
+    host.cwd = '/container/absolute/work';
+    host.runtimeForResume['a'] = runtime;
+    await controller.reconnect(chat.key.workspace);
+    expect(chat.runtime.runtimeId, runtime);
+  }
+
+  test(
+    'Git review empty stock discovery never reads an absolute unknown cwd',
+    () async {
+      await useUnknownGitNamespace('unknown-git-runtime');
+      final git = GitReviewFixture();
+      controller.healthSession(repository: git.server);
+      final review = controller.openGitReview(chat);
+      addTearDown(review.dispose);
+      await review.refresh();
+      expect(review.observed, isTrue);
+      expect(review.error, isNull);
+      expect(review.workspace, isNull);
+      expect(review.worktrees, isEmpty);
+      expect(review.files, isEmpty);
+      expect(git.requests, isEmpty);
+      final discovery = lastCall('session.worktrees');
+      expect(discovery['session_id'], 'unknown-git-runtime');
+      expect(discovery['profile'], chat.key.workspace.profileName);
+    },
+  );
+
+  test(
+    'Git review reads only stock reported paths that differ from cwd',
+    () async {
+      await useUnknownGitNamespace('unknown-git-runtime');
+      host.worktrees = [
+        {'path': '/host/repo', 'branch': 'main', 'repo': '/host/repo'},
+        {
+          'path': '/host/agent-checkout',
+          'branch': 'agent/mobile',
+          'repo': '/host/repo',
+          'subagent_id': 'child-17',
+        },
+      ];
+      final git = GitReviewFixture();
+      controller.healthSession(repository: git.server);
+      final review = controller.openGitReview(chat);
+      addTearDown(review.dispose);
+      await review.refresh();
+      expect(review.error, isNull);
+      expect(review.workspace, '/host/repo');
+      expect(review.worktrees.map((entry) => entry.path), [
+        '/host/repo',
+        '/host/agent-checkout',
+      ]);
+      await review.selectWorktree(review.worktrees.last);
+      await review.open(review.files.first);
+      expect(review.diff, isNotNull);
+      expect(git.requests.map((request) => request.$2), [
+        'git/review/list',
+        'git/review/list',
+        'git/file-diff',
+      ]);
+      expect(git.requests.map((request) => request.$3['path']), [
+        '/host/repo',
+        '/host/agent-checkout',
+        '/host/agent-checkout',
+      ]);
+      expect(
+        git.requests.every(
+          (request) => request.$1 == 'GET' && request.$4 == null,
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'Git review rejects held stock discovery after runtime replacement in the same namespace',
+    () async {
+      await useUnknownGitNamespace('old-git-runtime');
+      host.worktrees = [
+        {'path': '/host/repo', 'branch': 'main'},
+      ];
+      host.worktreesGate = Completer<void>();
+      host.worktreesStarted = Completer<void>();
+      final git = GitReviewFixture();
+      controller.healthSession(repository: git.server);
+      final review = controller.openGitReview(chat);
+      addTearDown(review.dispose);
+      final pending = review.refresh();
+      await host.worktreesStarted!.future;
+      expect(review.loading, isTrue);
+      await useUnknownGitNamespace('new-git-runtime');
+      host.worktreesGate!.complete();
+      await pending;
+      expect(review.loading, isFalse);
+      expect(review.error, isNotNull);
+      expect(review.observed, isFalse);
+      expect(review.worktrees, isEmpty);
+      expect(review.files, isEmpty);
+      expect(git.requests, isEmpty);
+    },
+  );
+
+  for (final replacement in ['runtime', 'authority epoch', 'replay epoch']) {
+    test(
+      'Git review rejects held HTTP diff after $replacement replacement at an unchanged unknown cwd',
+      () async {
+        await useUnknownGitNamespace('old-git-runtime');
+        host.worktrees = [
+          {'path': '/host/repo', 'branch': 'main'},
+        ];
+        final git = GitReviewFixture();
+        controller.healthSession(repository: git.server);
+        final review = controller.openGitReview(chat);
+        addTearDown(review.dispose);
+        await review.refresh();
+        git.diffGate = Completer<void>();
+        final pending = review.open(review.files.first);
+        await until(
+          () => git.requests.any((request) => request.$2 == 'git/file-diff'),
+        );
+        expect(review.loading, isTrue);
+        if (replacement == 'authority epoch') host.authorityEpoch = 2;
+        if (replacement == 'replay epoch') {
+          host.replayEpoch = 'next-fixture-epoch';
+        }
+        await useUnknownGitNamespace(
+          replacement == 'runtime' ? 'new-git-runtime' : 'old-git-runtime',
+        );
+        git.diffGate!.complete();
+        await pending;
+        expect(review.loading, isFalse);
+        expect(review.diff, isNull);
+        expect(review.error, isNotNull);
+        expect(git.requests, hasLength(2));
+        expect(
+          git.requests.every((request) => request.$3['path'] == '/host/repo'),
+          isTrue,
+        );
+      },
+    );
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'Chat actions opens Git review before stock discovery ${brightness.name} $scale',
+        (tester) async {
+          // Reconnect is fixture preparation using the controller created by
+          // asynchronous setUp, before the widget owns or pumps a frame.
+          await tester.runAsync(
+            () => useUnknownGitNamespace('unknown-git-runtime'),
+          );
+          host.worktreesGate = Completer<void>();
+          host.worktreesStarted = Completer<void>();
+          final git = GitReviewFixture();
+          controller.healthSession(repository: git.server);
+          tester.view.physicalSize = const Size(390, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  disableAnimations: true,
+                ),
+                child: child!,
+              ),
+              home: ProfileWorkspaceScreen(
+                controller: controller,
+                createBotsSession: () =>
+                    BotsSession((_) async => [botRepository]),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Chat actions'));
+          await tester.pumpAndSettle();
+          expect(find.text('Git review').hitTestable(), findsOneWidget);
+          final menuRoute = ModalRoute.of(
+            tester.element(find.text('Git review')),
+          )!;
+          await tester.tap(find.text('Git review'));
+          // Complete only the framework popup's reverse transition; discovery
+          // remains held while the destination gets its first layout.
+          await tester.pump();
+          await tester.pump(menuRoute.reverseTransitionDuration);
+          await tester.pump();
+          expect(find.byType(GitReviewScreen), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(GitReviewScreen),
+              matching: find.text('Git review'),
+            ),
+            findsOneWidget,
+          );
+          expect(host.worktreesStarted!.isCompleted, isTrue);
+          // Shared loading publishes the body's operation after layout so the
+          // header and body can register together without build-time mutation.
+          await tester.pump();
+          final loading = find.descendant(
+            of: find.byType(GitReviewScreen),
+            matching: find.byType(StudioLoading),
+          );
+          expect(loading, findsOneWidget);
+          expect(tester.getSize(loading).isEmpty, isFalse);
+          expect(
+            tester
+                .getRect(loading)
+                .overlaps(const Rect.fromLTWH(0, 0, 390, 844)),
+            isTrue,
+          );
+          expect(git.requests, isEmpty);
+          host.worktreesGate!.complete();
+          await tester.pumpAndSettle();
+          expect(
+            find.text('No local Git checkout reported by this conversation.'),
+            findsOneWidget,
+          );
+          expect(loading, findsNothing);
+          expect(git.requests, isEmpty);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
 
   const photo =
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aK7sAAAAASUVORK5CYII=';

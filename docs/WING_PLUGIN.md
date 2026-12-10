@@ -5,8 +5,8 @@ to Wing through your Hermes server. It is a separate, optional server plugin.
 Installing or updating the Android app does not install it on Hermes. Ordinary
 text chats, dictation and read-aloud work without it.
 
-The plugin runs on current upstream Hermes (at least 0.23.6), with its
-dashboard and gateway reachable from Wing. Use Wing plugin 0.4.0 or newer
+The plugin runs on current upstream Hermes, with its dashboard and gateway
+reachable from Wing. Use Wing plugin 0.4.0 or newer
 with the matching Android app. [Wing plugin releases](https://github.com/tarkilhk/wing-hermes-plugin/releases)
 The plugin's version is separate from Wing's Android version.
 
@@ -19,11 +19,12 @@ The plugin's version is separate from Wing's Android version.
 3. Use the action beside the profile where you want voice or email drafts. You
    can instead use the all-profiles action to install or update across the server.
    Review any confirmation before continuing.
-4. Read the result for each profile. If Hermes needs to restart, Wing opens a
-   confirmation naming the gateway and warning that active work will be interrupted.
-   Confirm to restart directly from Wing. You can also use the restart icon beside
-   **Gateway restart required**.
-   Open a new chat so newly enabled tools are available.
+4. Read Hermes' activation result for each profile. If the gateway needs a
+   restart, Wing opens a confirmation warning that active work will be interrupted.
+   Confirm to restart directly from Wing, or use the restart icon beside
+   **Gateway restart required** later. A dashboard or Desktop dependency restart
+   is reported separately. When tools or instructions are deferred, open a new
+   chat to use them. Live activation does not require a gateway restart.
 
 Install and enable the plugin in every profile where you want these features.
 Enabling it in `default` alone does not enable it in your other profiles.

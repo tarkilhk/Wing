@@ -13,6 +13,7 @@ import 'package:wing/core/screens/administration/admin_scheduled_task_editor_pag
 import 'package:wing/core/screens/administration/admin_scheduled_task_detail_page.dart';
 import 'package:wing/core/screens/bots/bot_group_context_sheet.dart';
 import 'package:wing/core/screens/bots/bot_group_screen.dart';
+import 'package:wing/core/screens/bots/bot_group_members_sheet.dart';
 import 'package:wing/core/services/bot_group_session.dart';
 import 'package:wing/core/services/bots_repository.dart';
 import 'package:wing/core/services/bots_session.dart';
@@ -29,6 +30,8 @@ import 'support/journey_capture.dart';
 const _nonce = String.fromEnvironment('WING_QA_NONCE');
 const _profileA = String.fromEnvironment('WING_QA_PROFILE');
 const _profileB = String.fromEnvironment('WING_QA_PROFILE_B');
+const _profileC = String.fromEnvironment('WING_QA_PROFILE_C');
+const _v1Groups = bool.fromEnvironment('WING_QA_V1_GROUPS');
 
 /// Both members are fresh runner-owned profiles. Only the exact room and
 /// jobs recorded here may be changed. The runner deletes the profiles after
@@ -71,6 +74,13 @@ class _OwnedObjects {
     expect(RegExp(r'^[a-z0-9-]{8,60}$').hasMatch(_nonce), isTrue);
     expect(_profileA, '$_nonce-a');
     expect(_profileB, '$_nonce-b');
+    if (kind == 'membership') {
+      expect(_profileC, '$_nonce-c');
+      expect(
+        (await bots.bots()).any((bot) => bot.profile.name == _profileC),
+        isTrue,
+      );
+    }
     expect(await file.exists(), isFalse);
     expect((await bots.groupCatalog()).any((row) => row.id == roomId), isFalse);
     expect(await tasks.list(), isEmpty, reason: 'Fresh QA profile has no jobs');
@@ -82,7 +92,7 @@ class _OwnedObjects {
       'nonce': _nonce,
       'origin': const String.fromEnvironment('WING_HERMES_URL'),
       'kind': kind,
-      'profiles': [_profileA, _profileB],
+      'profiles': [_profileA, _profileB, if (kind == 'membership') _profileC],
       'room_id': roomId,
       'room_name': roomName,
       'host_profile': 'default',
@@ -93,8 +103,16 @@ class _OwnedObjects {
     await checkpoint();
     creationRequested = true;
     final capabilities = await bots.groupCapabilities('default');
-    final selection = BotGroupSelection(capabilities, {for (final bot in members) if (capabilities.seatableProfiles.contains(bot.profile.name)) bot.id: BotGroupTarget.local(bot.profile.name)}, const {});
-    await bots.createGroup(selection.intent(roomId, roomName, members), () => true, () {});
+    final selection = BotGroupSelection(capabilities, {
+      for (final bot in members)
+        if (capabilities.seatableProfiles.contains(bot.profile.name))
+          bot.id: BotGroupTarget.local(bot.profile.name),
+    }, const {});
+    await bots.createGroup(
+      selection.intent(roomId, roomName, members),
+      () => true,
+      () {},
+    );
     room = (await bots.groupCatalog()).singleWhere((row) => row.id == roomId);
     _verifyRoom(room!);
     receipt['creation'] = 'group confirmed';
@@ -105,10 +123,22 @@ class _OwnedObjects {
     expect(value.id, roomId);
     expect(value.name, roomName);
     expect(value.scope.profileName, 'default');
-    expect(
-      value.members.map((member) => member.profile),
-      unorderedEquals([_profileA, _profileB]),
-    );
+    if (kind == 'membership') {
+      expect(value.members.length, inInclusiveRange(2, 3));
+      expect(
+        value.members.every(
+          (member) =>
+              [_profileA, _profileB, _profileC].contains(member.profile) &&
+              !member.target.isPeer,
+        ),
+        isTrue,
+      );
+    } else {
+      expect(
+        value.members.map((member) => member.profile),
+        unorderedEquals([_profileA, _profileB]),
+      );
+    }
   }
 
   Future<ScheduledTask> createTask(String suffix, String prompt) async {
@@ -436,9 +466,202 @@ Future<void> _editTask(WidgetTester tester, ScheduledTask task) async {
   );
 }
 
+void _registerV1Groups() {
+  testWidgets('HERMES_V1_GROUP_TOOL_RECEIPTS', (tester) async {
+    await _journey(tester, 'toolreceipts', (owned) async {
+      final session = await _showGroup(tester, owned);
+      final member = session.group.members.singleWhere(
+        (member) => member.profile == _profileA,
+      );
+      final marker = 'WING_TOOL_$_nonce';
+      await _enter(
+        tester,
+        find.byKey(const ValueKey('group-message-composer')),
+        '@${member.handle} This is isolated QA. Use the terminal tool exactly once '
+        'to run printf "$marker\\n". Do not read or change files, use the network, '
+        'delegate, mention or message another member. Then reply with exactly $marker.',
+      );
+      await _tap(tester, find.byTooltip('Send group message'));
+      await waitForProductionState(
+        tester,
+        () =>
+            session.reading.messages.any(
+              (row) => session.reading.messageForRow(row).groupTools.isNotEmpty,
+            ) &&
+            session.runtime?.working == false &&
+            session.runtime?.blocked == false,
+        'Real provider reply and bounded tool receipts arrive',
+        seconds: 240,
+      );
+      final row = session.reading.messages.singleWhere(
+        (row) => session.reading.messageForRow(row).groupTools.isNotEmpty,
+      );
+      final reply = session.reading.messageForRow(row);
+      expect(reply.text, contains(marker));
+      expect(
+        reply.groupTools.any((tool) => tool.name == 'terminal' && !tool.error),
+        isTrue,
+      );
+      final count = reply.groupTools.length;
+      await _tap(
+        tester,
+        find.text('Activity · $count ${count == 1 ? 'tool' : 'tools'}'),
+      );
+      await captureJourney(tester, 'prod-v1-group-tool-receipts');
+      final reopened = await _showGroup(tester, owned);
+      await waitForProductionState(
+        tester,
+        () => reopened.reading.messages.any(
+          (row) => reopened.reading
+              .messageForRow(row)
+              .groupTools
+              .any((tool) => tool.name == 'terminal' && !tool.error),
+        ),
+        'Tool receipts survive reopening the same group',
+      );
+      expect(
+        reopened.reading.messages.any(
+          (row) => row['content'].toString().contains(marker),
+        ),
+        isTrue,
+      );
+      owned.receipt['message_linked_terminal_receipt'] = true;
+      owned.receipt['receipt_survived_reopen'] = true;
+      await owned.checkpoint();
+    });
+  });
+
+  testWidgets('HERMES_V1_GROUP_MEMBERSHIP', (tester) async {
+    await _journey(tester, 'membership', (owned) async {
+      final session = await _showGroup(tester, owned);
+      final removed = session.group.members.singleWhere(
+        (member) => member.profile == _profileB,
+      );
+      final marker = 'WING_BEFORE_$_nonce';
+      await _enter(
+        tester,
+        find.byKey(const ValueKey('group-message-composer')),
+        '@${removed.handle} Reply exactly $marker. Do not use tools, files, network, delegation or mentions.',
+      );
+      await _tap(tester, find.byTooltip('Send group message'));
+      await waitForProductionState(
+        tester,
+        () =>
+            session.events.any(
+              (event) =>
+                  event.kind == 'message.member' &&
+                  event.actorId == removed.id &&
+                  event.text.contains(marker),
+            ) &&
+            session.runtime?.working == false &&
+            session.runtime?.blocked == false,
+        'Removed member has a real settled reply to preserve',
+        seconds: 240,
+      );
+      final oldReply = session.events.singleWhere(
+        (event) =>
+            event.kind == 'message.member' &&
+            event.actorId == removed.id &&
+            event.text.contains(marker),
+      );
+      final before = await owned.bots.groupLog(session.group);
+      await _enter(
+        tester,
+        find.byKey(const ValueKey('group-message-composer')),
+        'Preserved draft $_nonce',
+      );
+      await _tap(tester, find.byTooltip('Group options'));
+      await _tap(tester, find.text('Edit members'));
+      await waitForProductionState(
+        tester,
+        () =>
+            find.byType(BotGroupMembersSheet).evaluate().isNotEmpty &&
+            find.byTooltip('Add $_profileC').evaluate().isNotEmpty,
+        'Scoped local member editor loads QA profile C',
+      );
+      await _tap(tester, find.byTooltip('Add $_profileC'));
+      await _tap(tester, find.byTooltip('Remove ${removed.name}'));
+      await _tap(tester, find.byTooltip('Save group members'));
+      await captureJourney(tester, 'prod-v1-group-members-saving');
+      await waitForProductionState(
+        tester,
+        () => find.byType(BotGroupMembersSheet).evaluate().isEmpty,
+        'Same-room roster edit confirmed',
+      );
+      expect(session.error, isNull);
+      expect(session.group.id, owned.roomId);
+      expect(
+        session.group.members.map((member) => member.profile),
+        unorderedEquals([_profileA, _profileC]),
+      );
+      expect(session.draftText, 'Preserved draft $_nonce');
+      final after = await owned.bots.groupLog(session.group);
+      expect(
+        after.events.take(before.events.length).map((event) => event.eventId),
+        before.events.map((event) => event.eventId),
+      );
+      expect(
+        after.events.any((event) => event.kind == 'room.members_changed'),
+        isTrue,
+      );
+      final reopened = await _showGroup(tester, owned);
+      await waitForProductionState(
+        tester,
+        () => reopened.events.any((event) => event.eventId == oldReply.eventId),
+        'Historical reply remains in the reopened mutable room',
+      );
+      expect(
+        reopened.group.members.map((member) => member.profile),
+        unorderedEquals([_profileA, _profileC]),
+      );
+      expect(reopened.draftText, 'Preserved draft $_nonce');
+      final oldRow = reopened.reading.messages.singleWhere(
+        (row) =>
+            (row['_discussion_event'] as BotGroupEvent).eventId ==
+            oldReply.eventId,
+      );
+      expect(reopened.reading.messageForRow(oldRow).sender, oldReply.actorName);
+      final added = reopened.group.members.singleWhere(
+        (member) => member.profile == _profileC,
+      );
+      final nextMarker = 'WING_AFTER_$_nonce';
+      await _enter(
+        tester,
+        find.byKey(const ValueKey('group-message-composer')),
+        '@${added.handle} Reply exactly $nextMarker. No tools, files, network, delegation or mentions.',
+      );
+      await _tap(tester, find.byTooltip('Send group message'));
+      await waitForProductionState(
+        tester,
+        () =>
+            reopened.events.any(
+              (event) =>
+                  event.kind == 'message.member' &&
+                  event.actorId == added.id &&
+                  event.text.contains(nextMarker),
+            ) &&
+            reopened.runtime?.working == false &&
+            reopened.runtime?.blocked == false,
+        'New local member actually replies in the original room',
+        seconds: 240,
+      );
+      await captureJourney(tester, 'prod-v1-group-members-confirmed');
+      owned.receipt['same_room_members_replaced'] = true;
+      owned.receipt['historical_reply_preserved'] = oldReply.eventId;
+      owned.receipt['draft_preserved'] = true;
+      owned.receipt['added_member_real_reply'] = true;
+      await owned.checkpoint();
+    });
+  });
+}
+
 void main() {
   IntegrationTestWidgetsFlutterBinding.ensureInitialized();
   WidgetController.hitTestWarningShouldBeFatal = true;
+  if (_v1Groups) {
+    _registerV1Groups();
+    return;
+  }
 
   testWidgets('Production N09 N10 group settings persist and N03 work stops', (
     tester,

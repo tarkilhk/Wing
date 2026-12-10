@@ -45,6 +45,8 @@ final class TranscriptMessage {
     this.sender,
     this.senderHandle,
     this.tool,
+    this.groupTools = const [],
+    this.groupToolsOmitted = 0,
     Iterable<UserMessageAttachment> attachments = const [],
   }) : attachments = List.unmodifiable([
          for (final attachment in attachments)
@@ -74,6 +76,8 @@ final class TranscriptMessage {
   final String? sender;
   final String? senderHandle;
   final TranscriptToolResult? tool;
+  final List<BotGroupToolRecord> groupTools;
+  final int groupToolsOmitted;
   final List<UserMessageAttachment> attachments;
 
   /// Hosted discussion events already carry validated sender/time facts.
@@ -101,13 +105,15 @@ final class TranscriptMessage {
       timestamp: event.timestamp,
       sender: user
           ? null
-          : member?.name ??
+          : (event.actorName.isNotEmpty ? event.actorName : member?.name) ??
                 (event.isPass
                     ? event.memberId
                     : event.actorName.isNotEmpty
                     ? event.actorName
                     : event.actor),
       senderHandle: user ? null : member?.handle,
+      groupTools: event.tools,
+      groupToolsOmitted: event.toolsOmitted,
       attachments: event.attachments.map(
         (attachment) => UserMessageAttachment(
           name: attachment.name,

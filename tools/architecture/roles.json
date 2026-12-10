@@ -311,6 +311,11 @@
       "feature": "administration-connectors",
       "library": "lib/core/models/hosted_connector_accounts.dart"
     },
+    "lib/core/models/interactive_answer.dart": {
+      "role": "domain",
+      "feature": "conversation",
+      "library": "lib/core/models/interactive_answer.dart"
+    },
     "lib/core/models/live_voice_turn.dart": {
       "role": "domain",
       "feature": "voice",
@@ -950,6 +955,11 @@
       "role": "view",
       "feature": "bots",
       "library": "lib/core/screens/bots/bot_group_context_sheet.dart"
+    },
+    "lib/core/screens/bots/bot_group_members_sheet.dart": {
+      "role": "view",
+      "feature": "bots",
+      "library": "lib/core/screens/bots/bot_group_members_sheet.dart"
     },
     "lib/core/screens/bots/bot_group_screen.dart": {
       "role": "view",
@@ -2401,6 +2411,11 @@
       "feature": "versions-updates",
       "library": "lib/core/widgets/installed_app_version_card.dart"
     },
+    "lib/core/widgets/interactive_answer_card.dart": {
+      "role": "presentation",
+      "feature": "conversation",
+      "library": "lib/core/widgets/interactive_answer_card.dart"
+    },
     "lib/core/widgets/live_voice_scope.dart": {
       "role": "view",
       "feature": "voice",
@@ -2800,16 +2815,6 @@
       "role": "view",
       "feature": "app-shell",
       "library": "lib/main.dart"
-    },
-    "lib/core/models/interactive_answer.dart": {
-      "role": "domain",
-      "feature": "conversation",
-      "library": "lib/core/models/interactive_answer.dart"
-    },
-    "lib/core/widgets/interactive_answer_card.dart": {
-      "role": "presentation",
-      "feature": "conversation",
-      "library": "lib/core/widgets/interactive_answer_card.dart"
     }
   }
 }

@@ -19,6 +19,66 @@ import 'package:http/testing.dart';
 
 void main() {
   test(
+    'an unsent read cannot retire a socket still completing admission',
+    () async {
+      final fixture = await _ProfileAdmissionHost.start();
+      addTearDown(fixture.close);
+      final changes = <bool>[];
+      fixture.gateway.onConnectionChanged = changes.add;
+      final connecting = fixture.gateway.connect();
+      connecting.ignore();
+      final admission = await fixture.admission.future.timeout(
+        const Duration(seconds: 2),
+      );
+      await expectLater(
+        fixture.gateway.call('projects.tree'),
+        throwsA(
+          isA<JsonRpcError>().having(
+            (error) => error.reason,
+            'reason',
+            'connection_closed',
+          ),
+        ),
+      );
+      expect(changes, isEmpty);
+      fixture.reply(admission, result: {'sessions': []});
+      await connecting;
+      expect(changes, [true]);
+      expect(await fixture.gateway.read('sessions'), {'sessions': []});
+    },
+  );
+
+  test(
+    'a current admitted transport failure still retires that connection',
+    () async {
+      var disconnected = 0;
+      final status = ServerConnectionStatus('Fixture');
+      addTearDown(status.dispose);
+      final failure = JsonRpcError(
+        'projects.tree',
+        'Current socket failed',
+        reason: 'connection_closed',
+      );
+      final gateway = ProfileGateway(
+        scope: WorkspaceScope(connectionId: 'fixture', profileName: 'work'),
+        get: (_, _) async => {},
+        rpc: (_, _) async => throw failure,
+        discover: () async => throw StateError('No discovery expected'),
+        disconnect: () => disconnected++,
+      )..connectionStatus = status;
+      addTearDown(gateway.close);
+      final changes = <bool>[];
+      gateway.onConnectionChanged = changes.add;
+      await gateway.connect();
+      expect(status.liveAvailable('work'), isTrue);
+      await expectLater(gateway.call('projects.tree'), throwsA(same(failure)));
+      expect(disconnected, 1);
+      expect(changes, [false]);
+      expect(status.liveAvailable('work'), isFalse);
+    },
+  );
+
+  test(
     'profile admission holds REST browsing until its store is ready',
     () async {
       final fixture = await _ProfileAdmissionHost.start();
@@ -571,12 +631,17 @@ class _ProfileAdmissionHost {
         socket = active;
         active.listen((raw) {
           final frame = jsonDecode(raw as String) as Map<String, dynamic>;
-          if (frame['method'] == 'client.capabilities') {
+          if (frame['method'] == 'client.hello') {
             active.add(
               jsonEncode({
                 'jsonrpc': '2.0',
                 'id': frame['id'],
-                'result': {'canonical_clarify_batch': true},
+                'result': {
+                  'capabilities_result': {'canonical_clarify_batch': true},
+                  'per_session_replay': <Object>[],
+                  'open_requests': <Object>[],
+                  'skin_etag': '',
+                },
               }),
             );
             return;

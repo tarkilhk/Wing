@@ -219,9 +219,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
         trailing: CompactSwitch(
           semanticLabel: 'Enable ${row.name}',
           value: row.enabled,
-          onChanged: state.canMutate && row.canConfigure
-              ? (value) => _toggle(row, value)
-              : null,
+          onChanged: state.canMutate ? (value) => _toggle(row, value) : null,
         ),
         onTap: state.canMutate
             ? () => _open(
@@ -479,9 +477,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                 children: [
                   AdminRow(
                     title: 'Tool access',
-                    subtitle: _configuration?.canConfigure == true
-                        ? 'Choose which tools this profile can use'
-                        : 'View tools managed by the connector plugin',
+                    subtitle: 'Choose which tools this profile can use',
                     icon: Icons.tune,
                     onTap: _session.canViewToolAccess(_route)
                         ? _openToolAccess

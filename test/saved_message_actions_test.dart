@@ -184,8 +184,15 @@ void main() {
               isEmpty,
             );
             expect(tester.getRect(fork), before);
+            // Long accessible copy scrolls inside the floating surface. Its
+            // content bounds can extend beyond the visible clipped notice.
             final notice = tester.getRect(
-              find.widgetWithText(StudioError, reason),
+              find.ancestor(
+                of: find.widgetWithText(StudioError, reason),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is StudioErrorFrame && widget.floating,
+                ),
+              ),
             );
             expect(notice.overlaps(before), isFalse);
             expect(notice.left, greaterThanOrEqualTo(0));

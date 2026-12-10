@@ -35,7 +35,7 @@ final class RecentGroupMessages {
     required bool complete,
   }) {
     if (_closed || !group.observationComplete) return;
-    final all = messages.where((event) => event.isTranscriptEntry).toList();
+    final all = groupMessagesWithTools(messages);
     final retained = all.skip((all.length - messageLimit).clamp(0, all.length));
     final tail = List<BotGroupEvent>.unmodifiable(retained);
     if (tail.isEmpty && !complete) return;
@@ -48,7 +48,11 @@ final class RecentGroupMessages {
               (event.text.length +
                   event.actor.length +
                   event.actorId.length +
-                  event.actorName.length),
+                  event.actorName.length) +
+          event.tools.fold<int>(
+            0,
+            (size, tool) => size + 64 + tool.name.length * 2,
+          ),
     );
     if (bytes > byteLimit) return;
     _entries.remove(group.key);
@@ -85,7 +89,7 @@ final class RecentGroupMessages {
     final entry = _entries[previous.key];
     if (entry == null ||
         !identical(entry.group, previous) ||
-        !previous.sameRoster(updated) ||
+        !previous.sameAuthority(updated) ||
         previous.messageCoverageSequence != updated.messageCoverageSequence ||
         previous.lastMessageSequence != updated.lastMessageSequence ||
         previous.lastAnswerSequence != updated.lastAnswerSequence) {

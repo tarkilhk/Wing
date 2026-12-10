@@ -179,6 +179,7 @@ void main() {
       final f = ScheduledTasksFixture();
       f.rooms.add({
         'room_id': 'room-1',
+        'revision': 1,
         'name': 'Release team',
         'authority_gateway_id': 'install:task-host',
         'authority_epoch': 1,
