@@ -19,6 +19,20 @@ enum _PluginsTab {
   final String label;
 }
 
+enum _InstalledFilter {
+  all('All'),
+  custom('Custom'),
+  enabled('Enabled'),
+  updates('Updates'),
+  bundled('Bundled');
+
+  const _InstalledFilter(this.label);
+  final String label;
+}
+
+String _compactDescription(String text) =>
+    text.replaceAll(RegExp(r'\s+'), ' ').trim();
+
 class AdminPluginsPage extends StatefulWidget {
   const AdminPluginsPage({
     super.key,
@@ -35,9 +49,14 @@ class AdminPluginsPage extends StatefulWidget {
 
 class _AdminPluginsPageState extends State<AdminPluginsPage> {
   late final _session = widget.createSession();
+  final _installedSearchController = TextEditingController();
   final _marketSearchController = TextEditingController();
   _PluginsTab _tab = _PluginsTab.installed;
+  _InstalledFilter _installedFilter = _InstalledFilter.all;
+  String _installedQuery = '';
   String _marketQuery = '';
+  bool? _bundledExpanded;
+  int _bundledVisibleLimit = 20;
 
   @override
   void initState() {
@@ -48,6 +67,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
 
   @override
   void dispose() {
+    _installedSearchController.dispose();
     _marketSearchController.dispose();
     _session.dispose();
     super.dispose();
@@ -378,8 +398,151 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ],
   );
 
+  List<ProfilePlugin> _filterInstalled(
+    List<ProfilePlugin> rows,
+    _InstalledFilter filter,
+  ) {
+    final needle = _installedQuery.trim().toLowerCase();
+    return [
+      for (final row in rows)
+        if (_matchesFilter(row, filter) &&
+            (needle.isEmpty ||
+                row.name.toLowerCase().contains(needle) ||
+                row.key.toLowerCase().contains(needle) ||
+                row.description.toLowerCase().contains(needle)))
+          row,
+    ];
+  }
+
+  bool _matchesFilter(ProfilePlugin row, _InstalledFilter filter) =>
+      switch (filter) {
+        _InstalledFilter.all => true,
+        _InstalledFilter.custom => row.isUserInstall,
+        _InstalledFilter.enabled => row.enabled,
+        _InstalledFilter.updates => row.updateAvailable == true,
+        _InstalledFilter.bundled => !row.isUserInstall,
+      };
+
+  Widget _buildSectionHeader(
+    BuildContext context, {
+    required String title,
+    required String trailing,
+  }) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(top: WingSpacing.md, bottom: WingSpacing.xs),
+      child: Row(
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                title,
+                style: theme.textTheme.labelLarge?.copyWith(color: muted),
+              ),
+            ),
+          ),
+          Text(
+            trailing,
+            style: theme.textTheme.bodySmall?.copyWith(color: muted),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildBundledHeader(
+    BuildContext context, {
+    required int count,
+    required int enabledCount,
+    required bool expanded,
+  }) {
+    final theme = Theme.of(context);
+    final muted = theme.colorScheme.onSurfaceVariant;
+    return Padding(
+      padding: const EdgeInsets.only(top: WingSpacing.sm),
+      child: StudioButtonPress(
+        child: InkWell(
+          key: const ValueKey('plugins-bundled-toggle'),
+          borderRadius: WingRadius.control,
+          onTap: () => setState(() => _bundledExpanded = !expanded),
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(
+                horizontal: WingSpacing.xs,
+                vertical: WingSpacing.sm,
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Semantics(
+                      header: true,
+                      child: Text(
+                        'Bundled with Hermes ($count)',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                  Text(
+                    '$enabledCount on',
+                    style: theme.textTheme.bodySmall?.copyWith(color: muted),
+                  ),
+                  const SizedBox(width: WingSpacing.xs),
+                  Icon(
+                    expanded ? Icons.expand_less : Icons.expand_more,
+                    size: 20,
+                    color: muted,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _buildInstalledTab(BuildContext context, ProfilePluginsState state) {
     final autoUpdate = state.autoUpdate;
+    final rows = state.rows;
+    final customCount = rows.where((r) => r.isUserInstall).length;
+    final bundledCount = rows.length - customCount;
+    final enabledCount = rows.where((r) => r.enabled).length;
+    final updatesCount = rows.where((r) => r.updateAvailable == true).length;
+
+    final availableFilters = <_InstalledFilter>[
+      _InstalledFilter.all,
+      if (customCount > 0) _InstalledFilter.custom,
+      _InstalledFilter.enabled,
+      if (updatesCount > 0) _InstalledFilter.updates,
+      if (bundledCount > 0) _InstalledFilter.bundled,
+    ];
+    final activeFilter = availableFilters.contains(_installedFilter)
+        ? _installedFilter
+        : _InstalledFilter.all;
+
+    final filtered = _filterInstalled(rows, activeFilter);
+    final customRows = filtered.where((r) => r.isUserInstall).toList();
+    final bundledRows = filtered.where((r) => !r.isUserInstall).toList();
+    final searching =
+        _installedQuery.trim().isNotEmpty ||
+        activeFilter != _InstalledFilter.all;
+    final bundledExpanded =
+        searching || (_bundledExpanded ?? (bundledRows.length <= 8));
+    final visibleBundled = !bundledExpanded
+        ? const <ProfilePlugin>[]
+        : (searching || bundledRows.length <= _bundledVisibleLimit)
+        ? bundledRows
+        : bundledRows.take(_bundledVisibleLimit).toList();
+    final remainingBundled = bundledRows.length - visibleBundled.length;
+
+    final hasUtilityRows =
+        widget.onOpenWingCompanion != null || autoUpdate != null;
+
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -408,13 +571,60 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         ]),
         const SizedBox(height: WingSpacing.sm),
         if (state.error != null) AdminNotice.error(state.error!),
-        if (state.maintenance == null && state.rows.isNotEmpty)
-          const AdminNotice(
-            'Held installs stay unchanged. Updates needing review are skipped.',
-          ),
         if (state.maintenance case final result?)
           _MaintenanceResults(result: result),
-        if (state.verified && state.rows.isEmpty) ...[
+        if (rows.isNotEmpty) ...[
+          viewportSelection(
+            TextField(
+              key: const ValueKey('plugin-installed-search'),
+              controller: _installedSearchController,
+              decoration: InputDecoration(
+                labelText: 'Search ${rows.length} installed plugins',
+                prefixIcon: const Icon(Icons.search),
+                suffixIcon: _installedQuery.isEmpty
+                    ? null
+                    : StudioButtonPress(
+                        child: IconButton(
+                          tooltip: 'Clear search',
+                          onPressed: () {
+                            _installedSearchController.clear();
+                            setState(() => _installedQuery = '');
+                          },
+                          icon: const Icon(Icons.close),
+                        ),
+                      ),
+              ),
+              onChanged: (value) => setState(() => _installedQuery = value),
+            ),
+          ),
+          const SizedBox(height: WingSpacing.sm),
+          Wrap(
+            spacing: WingSpacing.xs,
+            runSpacing: WingSpacing.xs,
+            children: [
+              for (final filter in availableFilters)
+                StudioButtonPress(
+                  child: ChoiceChip(
+                    key: ValueKey('plugins-filter-${filter.name}'),
+                    showCheckmark: false,
+                    label: Text(
+                      '${filter.label} (${switch (filter) {
+                        _InstalledFilter.all => rows.length,
+                        _InstalledFilter.custom => customCount,
+                        _InstalledFilter.enabled => enabledCount,
+                        _InstalledFilter.updates => updatesCount,
+                        _InstalledFilter.bundled => bundledCount,
+                      }})',
+                    ),
+                    selected: activeFilter == filter,
+                    onSelected: (_) =>
+                        setState(() => _installedFilter = filter),
+                  ),
+                ),
+            ],
+          ),
+        ],
+        if (state.verified && rows.isEmpty) ...[
           const AdminNotice('No agent plugins installed in this profile yet.'),
           AdminGroup(
             children: [
@@ -433,45 +643,93 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
             ],
           ),
         ],
-        if (state.rows.isNotEmpty)
-          AdminGroup(
-            children: [
-              for (final row in state.rows) _buildPluginRow(context, row, state),
-            ],
+        if (rows.isNotEmpty && filtered.isEmpty) ...[
+          const SizedBox(height: WingSpacing.sm),
+          const AdminNotice('No installed plugins match this filter.'),
+        ],
+        if (customRows.isNotEmpty) ...[
+          _buildSectionHeader(
+            context,
+            title: 'Installed by you',
+            trailing: '${customRows.length}',
           ),
-        if (autoUpdate != null) ...[
-          const SizedBox(height: WingSpacing.md),
           AdminGroup(
             children: [
-              CompactSwitchListTile(
-                key: const ValueKey('plugins-auto-update-switch'),
-                title: const Text('Auto-apply plugin updates'),
-                subtitle: Text(
-                  autoUpdate.checkHours != null
-                      ? 'Checks every ${autoUpdate.checkHours!.toStringAsFixed(autoUpdate.checkHours! == autoUpdate.checkHours!.roundToDouble() ? 0 : 1)}h for unattended updates'
-                      : 'Automatically apply safe plugin updates',
-                ),
-                value: autoUpdate.autoApply,
-                onChanged: state.busy
-                    ? null
-                    : (value) => _session.setAutoUpdate(value),
-              ),
+              for (final row in customRows)
+                _buildPluginRow(context, row, state),
             ],
           ),
         ],
-        if (widget.onOpenWingCompanion case final openCompanion?) ...[
+        if (hasUtilityRows && !searching) ...[
           const SizedBox(height: WingSpacing.md),
           AdminGroup(
             children: [
-              AdminRow(
-                title: 'Wing companion plugin',
-                subtitle:
-                    'Install or update Wing releases and interactive cards across profiles',
-                icon: Icons.auto_awesome_outlined,
-                onTap: openCompanion,
-              ),
+              if (widget.onOpenWingCompanion case final openCompanion?)
+                AdminRow(
+                  title: 'Wing companion plugin',
+                  subtitle:
+                      'Manage Wing releases and interactive cards across profiles',
+                  icon: Icons.auto_awesome_outlined,
+                  onTap: openCompanion,
+                ),
+              if (autoUpdate != null)
+                CompactSwitchListTile(
+                  key: const ValueKey('plugins-auto-update-switch'),
+                  title: const Text('Auto-apply plugin updates'),
+                  subtitle: Text(
+                    autoUpdate.checkHours != null
+                        ? 'Checks every ${autoUpdate.checkHours!.toStringAsFixed(autoUpdate.checkHours! == autoUpdate.checkHours!.roundToDouble() ? 0 : 1)}h · pinned & review-required skipped'
+                        : 'Applies safe updates · pinned & review-required skipped',
+                  ),
+                  value: autoUpdate.autoApply,
+                  onChanged: state.busy
+                      ? null
+                      : (value) => _session.setAutoUpdate(value),
+                ),
             ],
           ),
+        ],
+        if (bundledRows.isNotEmpty) ...[
+          _buildBundledHeader(
+            context,
+            count: bundledRows.length,
+            enabledCount: bundledRows.where((r) => r.enabled).length,
+            expanded: bundledExpanded,
+          ),
+          if (bundledExpanded)
+            AdminGroup(
+              children: [
+                for (final row in visibleBundled)
+                  _buildPluginRow(context, row, state),
+                if (remainingBundled > 0)
+                  StudioButtonPress(
+                    child: InkWell(
+                      key: const ValueKey('plugins-bundled-show-more'),
+                      onTap: () => setState(() => _bundledVisibleLimit += 20),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 48),
+                        child: Center(
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: WingSpacing.lg,
+                              vertical: WingSpacing.sm,
+                            ),
+                            child: Text(
+                              'Show more ($remainingBundled remaining)',
+                              style: Theme.of(context).textTheme.labelLarge
+                                  ?.copyWith(
+                                    color: Theme.of(
+                                      context,
+                                    ).colorScheme.primary,
+                                  ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+              ],
+            ),
         ],
       ],
     );
@@ -482,21 +740,69 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ProfilePlugin row,
     ProfilePluginsState state,
   ) {
-    final subtitleLines = <String>[
-      '${row.source} · ${row.status.label}',
-      if (row.version.isNotEmpty) 'Version ${row.version}',
-      if (row.updateAvailable == true)
-        'Update available${(row.catalogVersion ?? row.updateTarget) == null ? '' : ': ${row.catalogVersion ?? row.updateTarget}'}',
-      if (row.pinnedSha case final pin? when pin.isNotEmpty) 'Pinned to $pin',
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final summary = _compactDescription(row.description);
+    final updateTarget = row.catalogVersion ?? row.updateTarget;
+    final metaParts = <String>[
+      if (row.version.isNotEmpty) 'v${row.version}',
       if (row.hasSettings)
         '${row.settingsSchema.length} ${row.settingsSchema.length == 1 ? 'setting' : 'settings'}',
-      if (row.description.isNotEmpty) row.description,
     ];
     return StudioButtonPress(
       child: ListTile(
         key: ValueKey('plugin-row-${row.key}'),
-        title: Text(row.name),
-        subtitle: Text(subtitleLines.join('\n')),
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: WingSpacing.md,
+          vertical: WingSpacing.xs,
+        ),
+        title: Wrap(
+          spacing: WingSpacing.sm,
+          runSpacing: WingSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              row.name,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            if (row.updateAvailable == true)
+              _CatalogChip(
+                label: updateTarget == null || updateTarget.isEmpty
+                    ? 'Update'
+                    : 'Update $updateTarget',
+                color: tokens.warning,
+              ),
+            if (row.pinnedSha case final pin? when pin.isNotEmpty)
+              _CatalogChip(label: 'Pinned', color: tokens.muted),
+          ],
+        ),
+        subtitle: (summary.isEmpty && metaParts.isEmpty)
+            ? null
+            : Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (summary.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(
+                      summary,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                  if (metaParts.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      metaParts.join(' · '),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: tokens.muted,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
         onTap: () => _openDetail(row),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -653,8 +959,8 @@ class _CatalogEntryCard extends StatelessWidget {
                 if (entry.description.isNotEmpty) ...[
                   const SizedBox(height: WingSpacing.xs),
                   Text(
-                    entry.description,
-                    maxLines: 3,
+                    _compactDescription(entry.description),
+                    maxLines: 2,
                     overflow: TextOverflow.ellipsis,
                   ),
                 ],

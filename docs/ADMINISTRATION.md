@@ -49,7 +49,7 @@ the existing group update for the selected profile after confirmation. Review it
 operation result; Wing refreshes the library and checks availability again.
 Cancelling confirmation preserves the existing check and result.
 
-In **Agent plugins**, use the **Market** tab to browse and install curated plugins, tap **`+`** to inspect and install a plugin from a Git URL, or open **Wing companion plugin** to manage Wing releases across profiles. **Update installed plugins** checks and updates eligible installed
+In **Agent plugins**, search or filter installed plugins (**All**, **Custom**, **Enabled**, **Updates**, **Bundled**) with user-installed plugins grouped above a collapsible **Bundled with Hermes** list. Use the **Market** tab to browse and install curated plugins, tap **`+`** to inspect and install a plugin from a Git URL, or open **Wing companion plugin** to manage Wing releases across profiles. **Update installed plugins** checks and updates eligible installed
 plugins in the selected profile. The receipt separates updated, current, failed,
 review-required and skipped items. Held or pinned installs stay under Hermes'
 policy; changes needing review remain for the operator. Refresh reads the current

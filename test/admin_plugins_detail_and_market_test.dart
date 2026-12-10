@@ -460,11 +460,28 @@ void main() {
       await tester.pumpAndSettle();
 
       // Toggle auto-update switch on Installed tab.
+      final listScrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('plugins-auto-update-switch')),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('plugins-auto-update-switch')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('plugins-auto-update-switch')));
       await tester.pumpAndSettle();
       expect(fixture.autoApply, isTrue);
 
       // Open Wing plugin detail -> link to Wing Companion works, no remove button (bundled).
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('plugin-row-wing')),
+        200,
+        scrollable: listScrollable,
+      );
+      await tester.ensureVisible(find.byKey(const ValueKey('plugin-row-wing')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('plugin-row-wing')));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Remove plugin'), findsNothing);
@@ -477,6 +494,15 @@ void main() {
       await tester.pumpAndSettle();
 
       // Open user plugin 'meshy' detail page.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('plugin-row-meshy')),
+        -200,
+        scrollable: listScrollable,
+      );
+      await tester.ensureVisible(
+        find.byKey(const ValueKey('plugin-row-meshy')),
+      );
+      await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('plugin-row-meshy')));
       await tester.pumpAndSettle();
 
@@ -742,6 +768,170 @@ void main() {
         await tester.pumpAndSettle();
         expect(fixture.catalogFetches, 1);
         expect(find.text('Obsidian Notes'), findsOneWidget);
+
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        fixture.http.server.close();
+      }
+    },
+  );
+
+  testWidgets(
+    'Installed tab groups custom above collapsible bundled plugins, clamps multiline descriptions, and filters by search/chips in light and dark at 2.0x text',
+    (tester) async {
+      for (final (dark, width, scale) in [
+        (false, 390.0, 1.0),
+        (true, 320.0, 2.0),
+      ]) {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = scale;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final fixture = _FullPluginsFixture();
+        // Add 24 more bundled plugins (25 bundled + 1 custom = 26 total)
+        // including a long multiline description like a2a-platform.
+        fixture.installed.add({
+          'key': 'a2a-platform',
+          'name': 'a2a-platform',
+          'source': 'bundled',
+          'description':
+              'A2A protocol v1.0 support.\nOUTBOUND (client tools): a2a_discover.\nINBOUND: /.well-known/agent-card.json.\nSecurity is on by default.',
+          'status': 'enabled',
+          'version': '1.0.0',
+        });
+        for (var i = 1; i <= 23; i++) {
+          fixture.installed.add({
+            'key': 'bundled-extra-$i',
+            'name': 'bundled-extra-$i',
+            'source': 'bundled',
+            'description': 'Bundled helper plugin $i',
+            'status': 'disabled',
+            'version': '1.0.0',
+          });
+        }
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+            home: AdminPluginsPage(
+              createSession: () =>
+                  ProfilePluginsSession(fixture.http.server.profile('work')),
+              onOpenWingCompanion: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Custom section + utility controls appear before the collapsed Bundled section.
+        final listScrollable = find.byType(Scrollable).first;
+        await tester.scrollUntilVisible(
+          find.text('Installed by you'),
+          200,
+          scrollable: listScrollable,
+        );
+        expect(find.text('Installed by you'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugin-row-meshy')),
+          200,
+          scrollable: listScrollable,
+        );
+        expect(find.byKey(const ValueKey('plugin-row-meshy')), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugins-bundled-toggle')),
+          200,
+          scrollable: listScrollable,
+        );
+        expect(
+          find.byKey(const ValueKey('plugins-bundled-toggle')),
+          findsOneWidget,
+        );
+        // Bundled > 8 starts collapsed.
+        expect(
+          find.byKey(const ValueKey('plugin-row-a2a-platform')),
+          findsNothing,
+        );
+
+        // Expand Bundled section and check multiline description is clamped to 2 lines.
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('plugins-bundled-toggle')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugins-bundled-toggle')));
+        await tester.pumpAndSettle();
+
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugin-row-a2a-platform')),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(
+          find.byKey(const ValueKey('plugin-row-a2a-platform')),
+          findsOneWidget,
+        );
+        final descWidget = tester.widget<Text>(
+          find.descendant(
+            of: find.byKey(const ValueKey('plugin-row-a2a-platform')),
+            matching: find.textContaining('A2A protocol v1.0 support.'),
+          ),
+        );
+        expect(descWidget.maxLines, 2);
+        expect(descWidget.overflow, TextOverflow.ellipsis);
+        expect(descWidget.data, isNot(contains('\n')));
+
+        // Search auto-filters and surfaces matching bundled plugin immediately.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugin-installed-search')),
+          -300,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('plugin-installed-search')),
+        );
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byKey(const ValueKey('plugin-installed-search')),
+          'a2a',
+        );
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugin-row-a2a-platform')),
+          200,
+          scrollable: listScrollable,
+        );
+        expect(
+          find.byKey(const ValueKey('plugin-row-a2a-platform')),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('plugin-row-meshy')), findsNothing);
+
+        // Clear search and test Updates filter chip.
+        await tester.scrollUntilVisible(
+          find.byTooltip('Clear search'),
+          -200,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(find.byTooltip('Clear search'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Clear search'));
+        await tester.pumpAndSettle();
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('plugins-filter-updates')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugins-filter-updates')));
+        await tester.pumpAndSettle();
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('plugin-row-meshy')),
+          200,
+          scrollable: listScrollable,
+        );
+        expect(find.byKey(const ValueKey('plugin-row-meshy')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('plugin-row-a2a-platform')),
+          findsNothing,
+        );
 
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
