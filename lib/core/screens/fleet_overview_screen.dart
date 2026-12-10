@@ -1,0 +1,1794 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+
+import '../models/connection.dart';
+import '../models/fleet_machine.dart';
+import '../models/host_resources.dart';
+import '../services/fleet_session.dart';
+import '../theme/wing_theme.dart';
+import '../widgets/connection_icon_picker.dart';
+import '../widgets/selection_viewport.dart';
+import '../widgets/studio_loading.dart';
+import '../widgets/wing_app_bar.dart';
+
+/// Width threshold (dp) for switching between compact phone list and wide
+/// Samsung DeX / tablet two-pane cockpit layout.
+const double fleetTwoPaneBreakpoint = 840;
+
+/// Left master pane width (dp) in two-pane mode.
+const double fleetMasterPaneWidth = 340;
+
+/// Full standalone route hosting [FleetOverviewView] inside a Studio [Scaffold]
+/// with [WingAppBar] and an icon-only Add instance floating action button.
+class FleetOverviewScreen extends StatelessWidget {
+  const FleetOverviewScreen({
+    super.key,
+    required this.connections,
+    this.session,
+    this.title = 'Fleet',
+    this.twoPane,
+    this.autoRefreshOnOpen = true,
+    this.drawer,
+    this.onOpenWorkspace,
+    this.onOpenHealth,
+    this.onEditConnection,
+    this.onRemoveConnection,
+    this.onAddConnection,
+    this.onRestoreConfig,
+    this.onPickIcon,
+    this.leadingBuilder,
+  });
+
+  final List<SavedConnection> connections;
+  final FleetSession? session;
+  final String title;
+  final bool? twoPane;
+  final bool autoRefreshOnOpen;
+  final Widget? drawer;
+  final ValueChanged<SavedConnection>? onOpenWorkspace;
+  final ValueChanged<SavedConnection>? onOpenHealth;
+  final ValueChanged<SavedConnection>? onEditConnection;
+  final ValueChanged<SavedConnection>? onRemoveConnection;
+  final VoidCallback? onAddConnection;
+  final VoidCallback? onRestoreConfig;
+  final ValueChanged<SavedConnection>? onPickIcon;
+  final Widget Function(SavedConnection)? leadingBuilder;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      drawer: drawer,
+      appBar: WingAppBar(
+        context: context,
+        title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ),
+      body: FleetOverviewView(
+        connections: connections,
+        session: session,
+        twoPane: twoPane,
+        autoRefreshOnOpen: autoRefreshOnOpen,
+        onOpenWorkspace: onOpenWorkspace,
+        onOpenHealth: onOpenHealth,
+        onEditConnection: onEditConnection,
+        onRemoveConnection: onRemoveConnection,
+        onAddConnection: onAddConnection,
+        onRestoreConfig: onRestoreConfig,
+        onPickIcon: onPickIcon,
+      ),
+      floatingActionButton: connections.isNotEmpty && onAddConnection != null
+          ? StudioButtonPress(
+              child: FloatingActionButton(
+                tooltip: 'Add instance',
+                onPressed: onAddConnection,
+                child: const Icon(Icons.add),
+              ),
+            )
+          : null,
+    );
+  }
+}
+
+/// Embeddable multi-machine Fleet cockpit view.
+///
+/// Designed for both compact phones (single-column cards that open a machine's
+/// workspace on tap) and wide Samsung DeX / tablet displays (`>= 840dp` or
+/// [twoPane] override: 340dp master machine list on the left paired with
+/// [FleetMachineInspector] on the right).
+class FleetOverviewView extends StatefulWidget {
+  const FleetOverviewView({
+    super.key,
+    required this.connections,
+    this.session,
+    this.twoPane,
+    this.autoRefreshOnOpen = true,
+    this.showRefreshAction = true,
+    this.onOpenWorkspace,
+    this.onOpenHealth,
+    this.onEditConnection,
+    this.onRemoveConnection,
+    this.onAddConnection,
+    this.onRestoreConfig,
+    this.onPickIcon,
+    this.leadingBuilder,
+  });
+
+  final List<SavedConnection> connections;
+
+  /// Optional caller-owned [FleetSession]. When omitted, this view creates and
+  /// disposes an internal session automatically.
+  final FleetSession? session;
+
+  /// Optional layout override. When null, automatically switches to two-pane
+  /// when `MediaQuery.sizeOf(context).width >= 840`.
+  final bool? twoPane;
+
+  /// When true, triggers one initial [FleetSession.refreshAll] on mount if
+  /// [connections] is non-empty. Never starts background polling.
+  final bool autoRefreshOnOpen;
+
+  /// Shows the icon-only Refresh fleet button in the summary strip header.
+  final bool showRefreshAction;
+
+  final ValueChanged<SavedConnection>? onOpenWorkspace;
+  final ValueChanged<SavedConnection>? onOpenHealth;
+  final ValueChanged<SavedConnection>? onEditConnection;
+  final ValueChanged<SavedConnection>? onRemoveConnection;
+  final VoidCallback? onAddConnection;
+  final VoidCallback? onRestoreConfig;
+  final ValueChanged<SavedConnection>? onPickIcon;
+  final Widget Function(SavedConnection)? leadingBuilder;
+
+  @override
+  State<FleetOverviewView> createState() => _FleetOverviewViewState();
+}
+
+class _FleetOverviewViewState extends State<FleetOverviewView> {
+  late FleetSession _session;
+  bool _ownsSession = false;
+  String? _selectedConnectionId;
+
+  @override
+  void initState() {
+    super.initState();
+    _attachSession(widget.session);
+    _reconcileSelection();
+    if (widget.connections.isNotEmpty) {
+      _session.syncConnections(widget.connections);
+      if (widget.autoRefreshOnOpen) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted && widget.connections.isNotEmpty) {
+            unawaited(_session.refreshAll(widget.connections));
+          }
+        });
+      }
+    }
+  }
+
+  @override
+  void didUpdateWidget(FleetOverviewView oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.session, widget.session)) {
+      if (_ownsSession) _session.dispose();
+      _attachSession(widget.session);
+      _session.syncConnections(widget.connections);
+    } else if (oldWidget.connections != widget.connections) {
+      _session.syncConnections(widget.connections);
+    }
+    _reconcileSelection();
+  }
+
+  void _attachSession(FleetSession? provided) {
+    if (provided != null) {
+      _session = provided;
+      _ownsSession = false;
+    } else {
+      _session = FleetSession();
+      _ownsSession = true;
+    }
+  }
+
+  void _reconcileSelection() {
+    if (widget.connections.isEmpty) {
+      _selectedConnectionId = null;
+      return;
+    }
+    final stillPresent = widget.connections.any(
+      (connection) => connection.id == _selectedConnectionId,
+    );
+    if (!stillPresent) {
+      _selectedConnectionId = widget.connections.first.id;
+    }
+  }
+
+  @override
+  void dispose() {
+    if (_ownsSession) {
+      _session.dispose();
+    }
+    super.dispose();
+  }
+
+  Future<void> _refreshAll() => _session.refreshAll(widget.connections);
+
+  Future<void> _refreshOne(SavedConnection connection) =>
+      _session.refreshOne(connection);
+
+  List<FleetMachineSnapshot> _orderedSnapshots() {
+    return <FleetMachineSnapshot>[
+      for (final connection in widget.connections)
+        _session.snapshotFor(connection.id) ??
+            FleetMachineSnapshot.checking(connection),
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (widget.connections.isEmpty) {
+      return _FleetEmptyState(
+        onAddConnection: widget.onAddConnection,
+        onRestoreConfig: widget.onRestoreConfig,
+      );
+    }
+
+    final isTwoPane =
+        widget.twoPane ??
+        MediaQuery.sizeOf(context).width >= fleetTwoPaneBreakpoint;
+
+    return ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) {
+        final snapshots = _orderedSnapshots();
+        final summary = FleetSummary.fromSnapshots(snapshots);
+        final refreshing = _session.isRefreshing;
+        final hasAnyObservation = snapshots.any((s) => s.hasObservation);
+
+        return StudioPageLoading(
+          active: refreshing,
+          label: 'Refreshing fleet',
+          child: isTwoPane
+              ? _buildTwoPane(
+                  context,
+                  snapshots: snapshots,
+                  summary: summary,
+                  refreshing: refreshing,
+                  hasAnyObservation: hasAnyObservation,
+                )
+              : _buildCompact(
+                  context,
+                  snapshots: snapshots,
+                  summary: summary,
+                  refreshing: refreshing,
+                  hasAnyObservation: hasAnyObservation,
+                ),
+        );
+      },
+    );
+  }
+
+  Widget _buildCompact(
+    BuildContext context, {
+    required List<FleetMachineSnapshot> snapshots,
+    required FleetSummary summary,
+    required bool refreshing,
+    required bool hasAnyObservation,
+  }) {
+    return StudioRefresh(
+      available: hasAnyObservation,
+      onRefresh: _refreshAll,
+      label: 'Refreshing fleet',
+      child: Align(
+        alignment: Alignment.topCenter,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 720),
+          child: ListView.builder(
+            key: const Key('fleet-compact-list'),
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.lg,
+              WingSpacing.md,
+              WingSpacing.lg,
+              96,
+            ),
+            itemCount: snapshots.length + 1,
+            itemBuilder: (context, index) {
+              if (index == 0) {
+                return Padding(
+                  padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                  child: _FleetSummaryStrip(
+                    summary: summary,
+                    refreshing: refreshing,
+                    showRefreshAction: widget.showRefreshAction,
+                    onRefreshAll: _refreshAll,
+                  ),
+                );
+              }
+              final snapshot = snapshots[index - 1];
+              return Padding(
+                padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+                child: _FleetMachineCard(
+                  snapshot: snapshot,
+                  selected: false,
+                  refreshing: _session.isRefreshingMachine(
+                    snapshot.connection.id,
+                  ),
+                  onTap: widget.onOpenWorkspace == null
+                      ? null
+                      : () => widget.onOpenWorkspace!(snapshot.connection),
+                  onPickIcon: widget.onPickIcon == null
+                      ? null
+                      : () => widget.onPickIcon!(snapshot.connection),
+                  leading: widget.leadingBuilder?.call(snapshot.connection),
+                  onRefresh: () => unawaited(_refreshOne(snapshot.connection)),
+                  onOpenHealth: widget.onOpenHealth == null
+                      ? null
+                      : () => widget.onOpenHealth!(snapshot.connection),
+                  onEdit: widget.onEditConnection == null
+                      ? null
+                      : () => widget.onEditConnection!(snapshot.connection),
+                  onRemove: widget.onRemoveConnection == null
+                      ? null
+                      : () => widget.onRemoveConnection!(snapshot.connection),
+                ),
+              );
+            },
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildTwoPane(
+    BuildContext context, {
+    required List<FleetMachineSnapshot> snapshots,
+    required FleetSummary summary,
+    required bool refreshing,
+    required bool hasAnyObservation,
+  }) {
+    final selectedSnapshot = snapshots.firstWhere(
+      (s) => s.connection.id == _selectedConnectionId,
+      orElse: () => snapshots.first,
+    );
+    final tokens = WingTokens.of(context);
+
+    return Column(
+      key: const Key('fleet-two-pane'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(
+            WingSpacing.lg,
+            WingSpacing.md,
+            WingSpacing.lg,
+            WingSpacing.md,
+          ),
+          child: _FleetSummaryStrip(
+            summary: summary,
+            refreshing: refreshing,
+            showRefreshAction: widget.showRefreshAction,
+            onRefreshAll: _refreshAll,
+          ),
+        ),
+        Divider(height: 1, color: tokens.border),
+        Expanded(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              SizedBox(
+                width: fleetMasterPaneWidth,
+                child: StudioRefresh(
+                  available: hasAnyObservation,
+                  onRefresh: _refreshAll,
+                  label: 'Refreshing fleet',
+                  child: ListView.separated(
+                    key: const Key('fleet-master-list'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.md,
+                      WingSpacing.md,
+                      WingSpacing.md,
+                      96,
+                    ),
+                    itemCount: snapshots.length,
+                    separatorBuilder: (_, _) =>
+                        const SizedBox(height: WingSpacing.sm),
+                    itemBuilder: (context, index) {
+                      final snapshot = snapshots[index];
+                      final isSelected =
+                          snapshot.connection.id ==
+                          selectedSnapshot.connection.id;
+                      return _FleetMachineCard(
+                        snapshot: snapshot,
+                        selected: isSelected,
+                        refreshing: _session.isRefreshingMachine(
+                          snapshot.connection.id,
+                        ),
+                        onTap: () => setState(
+                          () => _selectedConnectionId = snapshot.connection.id,
+                        ),
+                        onPickIcon: widget.onPickIcon == null
+                            ? null
+                            : () => widget.onPickIcon!(snapshot.connection),
+                        leading: widget.leadingBuilder?.call(
+                          snapshot.connection,
+                        ),
+                        onRefresh: () =>
+                            unawaited(_refreshOne(snapshot.connection)),
+                        onOpenHealth: widget.onOpenHealth == null
+                            ? null
+                            : () => widget.onOpenHealth!(snapshot.connection),
+                        onEdit: widget.onEditConnection == null
+                            ? null
+                            : () =>
+                                  widget.onEditConnection!(snapshot.connection),
+                        onRemove: widget.onRemoveConnection == null
+                            ? null
+                            : () => widget.onRemoveConnection!(
+                                snapshot.connection,
+                              ),
+                      );
+                    },
+                  ),
+                ),
+              ),
+              VerticalDivider(width: 1, thickness: 1, color: tokens.border),
+              Expanded(
+                child: FleetMachineInspector(
+                  snapshot: selectedSnapshot,
+                  refreshing: _session.isRefreshingMachine(
+                    selectedSnapshot.connection.id,
+                  ),
+                  onOpenWorkspace: widget.onOpenWorkspace == null
+                      ? null
+                      : () =>
+                            widget.onOpenWorkspace!(selectedSnapshot.connection),
+                  onOpenHealth: widget.onOpenHealth == null
+                      ? null
+                      : () => widget.onOpenHealth!(selectedSnapshot.connection),
+                  onRefresh: () =>
+                      unawaited(_refreshOne(selectedSnapshot.connection)),
+                  onEdit: widget.onEditConnection == null
+                      ? null
+                      : () =>
+                            widget.onEditConnection!(selectedSnapshot.connection),
+                  onRemove: widget.onRemoveConnection == null
+                      ? null
+                      : () => widget.onRemoveConnection!(
+                          selectedSnapshot.connection,
+                        ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Right-hand DeX / tablet inspector displaying detailed telemetry, profiles,
+/// local activity, alerts, and icon-only controls for the selected machine.
+class FleetMachineInspector extends StatelessWidget {
+  const FleetMachineInspector({
+    super.key,
+    required this.snapshot,
+    required this.refreshing,
+    this.onOpenWorkspace,
+    this.onOpenHealth,
+    this.onRefresh,
+    this.onEdit,
+    this.onRemove,
+  });
+
+  final FleetMachineSnapshot snapshot;
+  final bool refreshing;
+  final VoidCallback? onOpenWorkspace;
+  final VoidCallback? onOpenHealth;
+  final VoidCallback? onRefresh;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRemove;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final connection = snapshot.connection;
+    final healthColor = _healthColor(tokens, snapshot.health);
+
+    return SingleChildScrollView(
+      key: const Key('fleet-inspector'),
+      padding: const EdgeInsets.all(WingSpacing.xl),
+      child: Align(
+        alignment: Alignment.topLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              // Reserved 2dp progress bar so refresh feedback never shifts layout.
+              SizedBox(
+                height: 2,
+                child: refreshing
+                    ? LinearProgressIndicator(
+                        minHeight: 2,
+                        color: tokens.accent,
+                        backgroundColor: tokens.border,
+                      )
+                    : null,
+              ),
+              const SizedBox(height: WingSpacing.sm),
+              // Header: icon + LED + label + selectable endpoint + icon-only actions.
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  _MachineIdentityAvatar(
+                    icon: connection.icon,
+                    health: snapshot.health,
+                  ),
+                  const SizedBox(width: WingSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          connection.label,
+                          style: theme.textTheme.titleLarge,
+                        ),
+                        const SizedBox(height: 2),
+                        viewportSelection(
+                          SelectableText(
+                            snapshot.endpointSummary,
+                            style: tokens.typography.mono.copyWith(
+                              color: tokens.muted,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: WingSpacing.md),
+              // Icon-only inspector action bar.
+              Wrap(
+                spacing: WingSpacing.xs,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  if (onOpenWorkspace != null)
+                    _FleetIconAction(
+                      key: const Key('fleet-inspector-open-workspace'),
+                      tooltip: 'Open workspace',
+                      icon: Icons.open_in_new,
+                      filled: true,
+                      onPressed: onOpenWorkspace,
+                    ),
+                  if (onOpenHealth != null)
+                    _FleetIconAction(
+                      key: const Key('fleet-inspector-open-health'),
+                      tooltip: 'Open health',
+                      icon: Icons.health_and_safety_outlined,
+                      onPressed: onOpenHealth,
+                    ),
+                  if (onRefresh != null)
+                    _FleetIconAction(
+                      key: const Key('fleet-inspector-refresh'),
+                      tooltip: 'Refresh machine',
+                      icon: Icons.refresh,
+                      onPressed: refreshing ? null : onRefresh,
+                    ),
+                  if (onEdit != null)
+                    _FleetIconAction(
+                      key: const Key('fleet-inspector-edit'),
+                      tooltip: 'Edit instance',
+                      icon: Icons.edit_outlined,
+                      onPressed: onEdit,
+                    ),
+                  if (onRemove != null)
+                    _FleetIconAction(
+                      key: const Key('fleet-inspector-remove'),
+                      tooltip: 'Remove instance',
+                      icon: Icons.delete_outline,
+                      color: tokens.danger,
+                      onPressed: onRemove,
+                    ),
+                ],
+              ),
+              const SizedBox(height: WingSpacing.lg),
+              // Status badges row.
+              Wrap(
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  _StatusPill(
+                    label: _healthLabel(snapshot.health),
+                    color: healthColor,
+                    dot: true,
+                  ),
+                  _StatusPill(
+                    label: snapshot.gatewayLabel,
+                    color: _gatewayColor(tokens, snapshot),
+                  ),
+                  if (snapshot.displayVersion case final version?)
+                    _StatusPill(label: version, color: tokens.muted),
+                  if (snapshot.updateAvailable &&
+                      !connection.cloudManagedUpdates)
+                    _StatusPill(
+                      label: _updateBadgeText(snapshot),
+                      color: tokens.accent,
+                      tintedFill: true,
+                    ),
+                ],
+              ),
+              if (snapshot.error case final error?) ...[
+                const SizedBox(height: WingSpacing.md),
+                Container(
+                  padding: const EdgeInsets.all(WingSpacing.md),
+                  decoration: BoxDecoration(
+                    color: tokens.dangerSurface,
+                    borderRadius: WingRadius.card,
+                    border: Border.all(
+                      color: tokens.danger.withValues(alpha: 0.4),
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      viewportSelection(
+                        SelectableText(
+                          error,
+                          style: theme.textTheme.bodyMedium?.copyWith(
+                            color: tokens.onSurface,
+                          ),
+                        ),
+                      ),
+                      if (snapshot.checkedAt != null) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'Showing retained observation from ${_formatTime(context, snapshot.checkedAt!)}.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ],
+              const SizedBox(height: WingSpacing.lg),
+              // Host resources section.
+              _InspectorSection(
+                title: 'Host resources',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _InspectorMeterRow(
+                      label: 'CPU',
+                      percent: snapshot.cpuPercent,
+                    ),
+                    const SizedBox(height: WingSpacing.sm),
+                    _InspectorMeterRow(
+                      label: 'Memory',
+                      percent: snapshot.memoryPercent,
+                    ),
+                    const SizedBox(height: WingSpacing.sm),
+                    _InspectorMeterRow(
+                      label: 'Disk',
+                      percent: snapshot.diskPercent,
+                    ),
+                    const SizedBox(height: WingSpacing.md),
+                    Divider(height: 1, color: tokens.border),
+                    const SizedBox(height: WingSpacing.sm),
+                    _InspectorFactRow(
+                      label: 'Hostname',
+                      value: snapshot.hostname ?? '—',
+                      selectable: snapshot.hostname != null,
+                    ),
+                    _InspectorFactRow(
+                      label: 'System',
+                      value: snapshot.osSummary ?? '—',
+                    ),
+                    _InspectorFactRow(
+                      label: 'Uptime',
+                      value: _formatUptime(snapshot.uptime),
+                    ),
+                    if (snapshot.loadAverage case final load?)
+                      _InspectorFactRow(
+                        label: 'Load (1 / 5 / 15m)',
+                        value: _formatLoad(load),
+                      ),
+                    _InspectorFactRow(
+                      label: 'Active sessions',
+                      value: '${snapshot.activeSessions}',
+                    ),
+                    _InspectorFactRow(
+                      label: 'Last checked',
+                      value: snapshot.checkedAt == null
+                          ? 'Not yet checked'
+                          : _formatTime(context, snapshot.checkedAt!),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: WingSpacing.md),
+              // Profiles section.
+              _InspectorSection(
+                title: 'Profiles (${snapshot.profileCount})',
+                child: snapshot.profileNames.isEmpty
+                    ? Text(
+                        snapshot.profileCount > 0
+                            ? '${snapshot.profileCount} profiles reported'
+                            : 'No profiles reported yet.',
+                        style: theme.textTheme.bodySmall,
+                      )
+                    : Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: WingSpacing.sm,
+                        children: [
+                          for (final profile in snapshot.profileNames)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: WingSpacing.md,
+                                vertical: 6,
+                              ),
+                              decoration: BoxDecoration(
+                                color: tokens.surface,
+                                borderRadius: WingRadius.control,
+                                border: Border.all(color: tokens.border),
+                              ),
+                              child: Text(
+                                profile,
+                                style: theme.textTheme.bodyMedium?.copyWith(
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+              ),
+              const SizedBox(height: WingSpacing.md),
+              // Local activity & alerts section.
+              _InspectorSection(
+                title: 'Activity & alerts',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _InspectorFactRow(
+                      label: 'Active agents',
+                      value: '${snapshot.activeAgents}',
+                    ),
+                    _InspectorFactRow(
+                      label: 'Active chats on device',
+                      value: '${snapshot.localActiveChats}',
+                    ),
+                    _InspectorFactRow(
+                      label: 'Unresolved alerts',
+                      value: '${snapshot.unresolvedAlerts}',
+                      valueColor: snapshot.unresolvedAlerts > 0
+                          ? tokens.danger
+                          : null,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FleetSummaryStrip extends StatelessWidget {
+  const _FleetSummaryStrip({
+    required this.summary,
+    required this.refreshing,
+    required this.showRefreshAction,
+    required this.onRefreshAll,
+  });
+
+  final FleetSummary summary;
+  final bool refreshing;
+  final bool showRefreshAction;
+  final Future<void> Function() onRefreshAll;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final onlineColor = summary.total == 0
+        ? tokens.muted
+        : summary.online == summary.total
+        ? tokens.success
+        : summary.online > 0 || summary.degraded > 0
+        ? tokens.warning
+        : summary.checking == summary.total
+        ? tokens.muted
+        : tokens.danger;
+
+    final tiles = <Widget>[
+      _SummaryMetricTile(
+        key: const Key('fleet-summary-online'),
+        label: 'Online',
+        value: '${summary.online}/${summary.total}',
+        valueColor: onlineColor,
+      ),
+      _SummaryMetricTile(
+        key: const Key('fleet-summary-agents'),
+        label: 'Active agents',
+        value: '${summary.activeAgents}',
+        valueColor: summary.activeAgents > 0
+            ? tokens.running
+            : tokens.onSurface,
+      ),
+      _SummaryMetricTile(
+        key: const Key('fleet-summary-alerts'),
+        label: 'Alerts',
+        value: '${summary.unresolvedAlerts}',
+        valueColor: summary.unresolvedAlerts > 0
+            ? tokens.danger
+            : tokens.onSurface,
+      ),
+    ];
+
+    return Column(
+      key: const Key('fleet-summary-strip'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showRefreshAction)
+          Padding(
+            padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    summary.degraded > 0
+                        ? '${summary.degraded} degraded · ${summary.offline} offline'
+                        : summary.offline > 0
+                        ? '${summary.offline} offline'
+                        : '${summary.total} ${summary.total == 1 ? 'instance' : 'instances'}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+                _FleetIconAction(
+                  key: const Key('fleet-refresh-all'),
+                  tooltip: 'Refresh fleet',
+                  icon: Icons.refresh,
+                  onPressed: refreshing ? null : () => unawaited(onRefreshAll()),
+                ),
+              ],
+            ),
+          ),
+        LayoutBuilder(
+          builder: (context, constraints) {
+            final scaledFont = MediaQuery.textScalerOf(context).scale(14);
+            final useRow = constraints.maxWidth >= 320 && scaledFont <= 22;
+            if (useRow) {
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(child: tiles[0]),
+                  const SizedBox(width: WingSpacing.sm),
+                  Expanded(child: tiles[1]),
+                  const SizedBox(width: WingSpacing.sm),
+                  Expanded(child: tiles[2]),
+                ],
+              );
+            }
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                tiles[0],
+                const SizedBox(height: WingSpacing.sm),
+                tiles[1],
+                const SizedBox(height: WingSpacing.sm),
+                tiles[2],
+              ],
+            );
+          },
+        ),
+      ],
+    );
+  }
+}
+
+class _SummaryMetricTile extends StatelessWidget {
+  const _SummaryMetricTile({
+    super.key,
+    required this.label,
+    required this.value,
+    required this.valueColor,
+  });
+
+  final String label;
+  final String value;
+  final Color valueColor;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    return Semantics(
+      container: true,
+      label: '$label: $value',
+      child: ExcludeSemantics(
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: WingSpacing.md,
+            vertical: WingSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: tokens.raised,
+            borderRadius: WingRadius.card,
+            border: Border.all(color: tokens.border),
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                label,
+                style: theme.textTheme.bodySmall,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+              ),
+              const SizedBox(height: 2),
+              Text(
+                value,
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: valueColor,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _FleetMachineCard extends StatelessWidget {
+  const _FleetMachineCard({
+    required this.snapshot,
+    required this.selected,
+    required this.refreshing,
+    required this.onTap,
+    required this.onPickIcon,
+    required this.onRefresh,
+    required this.onOpenHealth,
+    required this.onEdit,
+    required this.onRemove,
+    this.leading,
+  });
+
+  final FleetMachineSnapshot snapshot;
+  final bool selected;
+  final bool refreshing;
+  final VoidCallback? onTap;
+  final VoidCallback? onPickIcon;
+  final VoidCallback onRefresh;
+  final VoidCallback? onOpenHealth;
+  final VoidCallback? onEdit;
+  final VoidCallback? onRemove;
+  final Widget? leading;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final connection = snapshot.connection;
+    final showMeters =
+        (snapshot.health == FleetMachineHealth.online ||
+            snapshot.health == FleetMachineHealth.degraded) &&
+        snapshot.hasResourceMetrics;
+
+    final metadataParts = <String>[
+      ?snapshot.osSummary,
+      ?snapshot.displayVersion,
+    ];
+    final subtitleText = metadataParts.isNotEmpty
+        ? metadataParts.join(' · ')
+        : snapshot.endpointSummary;
+
+    final cardColor = selected
+        ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+        : tokens.raised;
+    final borderColor = selected ? tokens.accent : tokens.border;
+
+    return Card(
+      key: Key('fleet-machine-card-${connection.id}'),
+      color: cardColor,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.card,
+        side: BorderSide(color: borderColor, width: selected ? 1.5 : 1),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          SizedBox(
+            height: 2,
+            child: refreshing
+                ? LinearProgressIndicator(
+                    minHeight: 2,
+                    color: tokens.accent,
+                    backgroundColor: Colors.transparent,
+                  )
+                : null,
+          ),
+          StudioButtonPress(
+            child: InkWell(
+              onTap: onTap,
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  WingSpacing.md,
+                  WingSpacing.md,
+                  WingSpacing.md,
+                  WingSpacing.xs,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        if (leading != null)
+                          leading!
+                        else if (onPickIcon != null)
+                          Tooltip(
+                            message: 'Change connection icon',
+                            child: StudioButtonPress(
+                              child: InkWell(
+                                borderRadius: WingRadius.control,
+                                onTap: onPickIcon,
+                                child: SizedBox(
+                                  width: 48,
+                                  height: 48,
+                                  child: Center(
+                                    child: _MachineIdentityAvatar(
+                                      icon: connection.icon,
+                                      health: snapshot.health,
+                                    ),
+                                  ),
+                                ),
+                              ),
+                            ),
+                          )
+                        else
+                          _MachineIdentityAvatar(
+                            icon: connection.icon,
+                            health: snapshot.health,
+                          ),
+                        const SizedBox(width: WingSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                connection.label,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                subtitleText,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                        ),
+                        if (onEdit != null || onRemove != null)
+                          StudioButtonPress(
+                            child: PopupMenuButton<String>(
+                              tooltip: 'Instance options',
+                              onSelected: (action) {
+                                if (action == 'edit') {
+                                  onEdit?.call();
+                                } else if (action == 'delete') {
+                                  onRemove?.call();
+                                }
+                              },
+                              itemBuilder: (_) => [
+                                if (onEdit != null)
+                                  const StudioPopupMenuItem(
+                                    value: 'edit',
+                                    child: Text('Edit instance'),
+                                  ),
+                                if (onRemove != null)
+                                  StudioPopupMenuItem(
+                                    value: 'delete',
+                                    child: Text(
+                                      'Remove instance',
+                                      style: TextStyle(
+                                        color: theme.colorScheme.error,
+                                      ),
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: WingSpacing.sm),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        _StatusPill(
+                          label: snapshot.gatewayLabel,
+                          color: _gatewayColor(tokens, snapshot),
+                          dot: true,
+                        ),
+                        if (snapshot.updateAvailable &&
+                            !connection.cloudManagedUpdates)
+                          _StatusPill(
+                            label: _updateBadgeText(snapshot),
+                            color: tokens.accent,
+                            tintedFill: true,
+                          ),
+                        if (snapshot.unresolvedAlerts > 0)
+                          _StatusPill(
+                            label:
+                                '${snapshot.unresolvedAlerts} ${snapshot.unresolvedAlerts == 1 ? 'alert' : 'alerts'}',
+                            color: tokens.danger,
+                            dangerFill: true,
+                          ),
+                        if (snapshot.profileCount > 0)
+                          Text(
+                            '${snapshot.profileCount} ${snapshot.profileCount == 1 ? 'profile' : 'profiles'}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        if (snapshot.localActiveChats > 0)
+                          Text(
+                            '${snapshot.localActiveChats} ${snapshot.localActiveChats == 1 ? 'chat' : 'chats'}',
+                            style: theme.textTheme.bodySmall,
+                          ),
+                      ],
+                    ),
+                    if (showMeters) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      _CompactResourceMeters(
+                        cpuPercent: snapshot.cpuPercent,
+                        memoryPercent: snapshot.memoryPercent,
+                        diskPercent: snapshot.diskPercent,
+                      ),
+                    ],
+                    if (snapshot.error case final error?) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      Text(
+                        snapshot.checkedAt != null
+                            ? '$error · Showing last reading'
+                            : error,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.danger,
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+          ),
+          // Icon-only quick actions footer.
+          Padding(
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.xs,
+              0,
+              WingSpacing.xs,
+              WingSpacing.xs,
+            ),
+            child: Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: Wrap(
+                spacing: 0,
+                runSpacing: 0,
+                children: [
+                  _FleetIconAction(
+                    key: Key('fleet-refresh-${connection.id}'),
+                    tooltip: 'Refresh ${connection.label}',
+                    icon: Icons.refresh,
+                    onPressed: refreshing ? null : onRefresh,
+                  ),
+                  if (onOpenHealth != null)
+                    _FleetIconAction(
+                      key: Key('fleet-health-${connection.id}'),
+                      tooltip: 'Open health for ${connection.label}',
+                      icon: Icons.health_and_safety_outlined,
+                      onPressed: onOpenHealth,
+                    ),
+                  if (onEdit != null)
+                    _FleetIconAction(
+                      key: Key('fleet-edit-${connection.id}'),
+                      tooltip: 'Edit ${connection.label}',
+                      icon: Icons.edit_outlined,
+                      onPressed: onEdit,
+                    ),
+                  if (onRemove != null)
+                    _FleetIconAction(
+                      key: Key('fleet-remove-${connection.id}'),
+                      tooltip: 'Remove ${connection.label}',
+                      icon: Icons.delete_outline,
+                      color: tokens.danger,
+                      onPressed: onRemove,
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MachineIdentityAvatar extends StatelessWidget {
+  const _MachineIdentityAvatar({required this.icon, required this.health});
+
+  final ConnectionIcon icon;
+  final FleetMachineHealth health;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final ledColor = _healthColor(tokens, health);
+    return Semantics(
+      label: '${icon.label}, ${_healthLabel(health)}',
+      child: ExcludeSemantics(
+        child: Stack(
+          clipBehavior: Clip.none,
+          children: [
+            ConnectionIconBadge(icon: icon),
+            PositionedDirectional(
+              end: -2,
+              bottom: -2,
+              child: Container(
+                width: 12,
+                height: 12,
+                decoration: BoxDecoration(
+                  color: tokens.raised,
+                  shape: BoxShape.circle,
+                ),
+                alignment: Alignment.center,
+                child: health == FleetMachineHealth.checking
+                    ? SizedBox(
+                        width: 8,
+                        height: 8,
+                        child: CircularProgressIndicator(
+                          strokeWidth: 1.5,
+                          color: tokens.muted,
+                        ),
+                      )
+                    : Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: ledColor,
+                          shape: BoxShape.circle,
+                        ),
+                      ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _CompactResourceMeters extends StatelessWidget {
+  const _CompactResourceMeters({
+    required this.cpuPercent,
+    required this.memoryPercent,
+    required this.diskPercent,
+  });
+
+  final double? cpuPercent;
+  final double? memoryPercent;
+  final double? diskPercent;
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final scaledLabel = MediaQuery.textScalerOf(context).scale(12);
+        final horizontal = constraints.maxWidth >= 260 && scaledLabel <= 18;
+        final items = <Widget>[
+          _MiniMeter(label: 'CPU', percent: cpuPercent),
+          _MiniMeter(label: 'RAM', percent: memoryPercent),
+          _MiniMeter(label: 'Disk', percent: diskPercent),
+        ];
+        if (horizontal) {
+          return Row(
+            children: [
+              Expanded(child: items[0]),
+              const SizedBox(width: WingSpacing.sm),
+              Expanded(child: items[1]),
+              const SizedBox(width: WingSpacing.sm),
+              Expanded(child: items[2]),
+            ],
+          );
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            items[0],
+            const SizedBox(height: 6),
+            items[1],
+            const SizedBox(height: 6),
+            items[2],
+          ],
+        );
+      },
+    );
+  }
+}
+
+class _MiniMeter extends StatelessWidget {
+  const _MiniMeter({required this.label, required this.percent});
+
+  final String label;
+  final double? percent;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final valueText = percent == null ? '—' : '${percent!.round()}%';
+    final fillColor = _meterColor(tokens, percent);
+
+    return Semantics(
+      label: '$label: ${percent == null ? 'unavailable' : valueText}',
+      child: ExcludeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodySmall,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                ),
+                Text(
+                  valueText,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: tokens.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 3),
+            SizedBox(
+              height: 4,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: ColoredBox(
+                  color: tokens.border,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FractionallySizedBox(
+                      widthFactor: percent == null
+                          ? 0
+                          : (percent! / 100).clamp(0.0, 1.0),
+                      child: ColoredBox(
+                        color: fillColor,
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectorSection extends StatelessWidget {
+  const _InspectorSection({required this.title, required this.child});
+
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.all(WingSpacing.md),
+      decoration: BoxDecoration(
+        color: tokens.raised,
+        borderRadius: WingRadius.card,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(title, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: WingSpacing.sm),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _InspectorMeterRow extends StatelessWidget {
+  const _InspectorMeterRow({required this.label, required this.percent});
+
+  final String label;
+  final double? percent;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final valueText = percent == null ? 'Unavailable' : '${percent!.round()}%';
+    final fillColor = _meterColor(tokens, percent);
+
+    return Semantics(
+      label: '$label: $valueText',
+      child: ExcludeSemantics(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: theme.textTheme.bodyMedium?.copyWith(fontSize: 14),
+                  ),
+                ),
+                Text(
+                  valueText,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: percent == null ? tokens.muted : tokens.onSurface,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            SizedBox(
+              height: 6,
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(3),
+                child: ColoredBox(
+                  color: tokens.border,
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: FractionallySizedBox(
+                      widthFactor: percent == null
+                          ? 0
+                          : (percent! / 100).clamp(0.0, 1.0),
+                      child: ColoredBox(
+                        color: fillColor,
+                        child: const SizedBox.expand(),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectorFactRow extends StatelessWidget {
+  const _InspectorFactRow({
+    required this.label,
+    required this.value,
+    this.valueColor,
+    this.selectable = false,
+  });
+
+  final String label;
+  final String value;
+  final Color? valueColor;
+  final bool selectable;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final labelWidget = Text(label, style: theme.textTheme.bodySmall);
+    final valueStyle = theme.textTheme.bodyMedium?.copyWith(
+      fontSize: 14,
+      color: valueColor,
+    );
+    final valueWidget = selectable
+        ? viewportSelection(SelectableText(value, style: valueStyle))
+        : Text(value, style: valueStyle);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: largeText
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [labelWidget, const SizedBox(height: 2), valueWidget],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Expanded(child: labelWidget),
+                const SizedBox(width: WingSpacing.md),
+                Flexible(child: valueWidget),
+              ],
+            ),
+    );
+  }
+}
+
+class _StatusPill extends StatelessWidget {
+  const _StatusPill({
+    required this.label,
+    required this.color,
+    this.dot = false,
+    this.tintedFill = false,
+    this.dangerFill = false,
+  });
+
+  final String label;
+  final Color color;
+  final bool dot;
+  final bool tintedFill;
+  final bool dangerFill;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final fill = dangerFill
+        ? tokens.dangerSurface
+        : tintedFill
+        ? Theme.of(context).colorScheme.primaryContainer
+        : tokens.surface;
+    final border = dangerFill || tintedFill
+        ? color.withValues(alpha: 0.45)
+        : tokens.border;
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: fill,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: border),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (dot) ...[
+            Container(
+              width: 7,
+              height: 7,
+              decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              label,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                color: dangerFill || tintedFill ? color : tokens.onSurface,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Icon-only Studio control enforcing 48dp touch targets, tooltips, and
+/// [StudioButtonPress] without visible text beside the icon.
+class _FleetIconAction extends StatelessWidget {
+  const _FleetIconAction({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.color,
+    this.filled = false,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final Color? color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final style = IconButton.styleFrom(
+      minimumSize: const Size(48, 48),
+      shape: const RoundedRectangleBorder(borderRadius: WingRadius.control),
+      backgroundColor: filled ? scheme.primary : null,
+      foregroundColor: filled ? scheme.onPrimary : color,
+    );
+
+    return StudioButtonPress(
+      child: IconButton(
+        tooltip: tooltip,
+        onPressed: onPressed,
+        style: style,
+        icon: Icon(icon, size: 20),
+      ),
+    );
+  }
+}
+
+class _FleetEmptyState extends StatelessWidget {
+  const _FleetEmptyState({
+    required this.onAddConnection,
+    required this.onRestoreConfig,
+  });
+
+  final VoidCallback? onAddConnection;
+  final VoidCallback? onRestoreConfig;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+
+    return SafeArea(
+      top: false,
+      child: LayoutBuilder(
+        builder: (context, constraints) => SingleChildScrollView(
+          key: const Key('fleet-empty-state'),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(minHeight: constraints.maxHeight),
+            child: Center(
+              child: Padding(
+                padding: const EdgeInsets.all(WingSpacing.xl),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 400),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Container(
+                        width: 56,
+                        height: 56,
+                        decoration: BoxDecoration(
+                          color: theme.colorScheme.primaryContainer,
+                          borderRadius: WingRadius.card,
+                          border: Border.all(color: tokens.border),
+                        ),
+                        child: Icon(
+                          Icons.dns_outlined,
+                          size: 28,
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                      const SizedBox(height: WingSpacing.lg),
+                      Text(
+                        'No Hermes instances yet',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.titleLarge,
+                      ),
+                      const SizedBox(height: WingSpacing.sm),
+                      Text(
+                        'Add a Hermes host to monitor gateway status, host resources, and active agents across your fleet.',
+                        textAlign: TextAlign.center,
+                        style: theme.textTheme.bodyMedium?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                      if (onAddConnection != null) ...[
+                        const SizedBox(height: WingSpacing.xl),
+                        SizedBox(
+                          width: double.infinity,
+                          child: StudioButtonPress(
+                            child: FilledButton(
+                              key: const Key('fleet-empty-add'),
+                              style: FilledButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: onAddConnection,
+                              child: const Text(
+                                'Add instance',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                      if (onRestoreConfig != null) ...[
+                        const SizedBox(height: WingSpacing.md),
+                        SizedBox(
+                          width: double.infinity,
+                          child: StudioButtonPress(
+                            child: OutlinedButton(
+                              key: const Key('fleet-empty-restore'),
+                              style: OutlinedButton.styleFrom(
+                                minimumSize: const Size(48, 48),
+                              ),
+                              onPressed: onRestoreConfig,
+                              child: const Text(
+                                'Restore configuration',
+                                textAlign: TextAlign.center,
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+Color _healthColor(WingTokens tokens, FleetMachineHealth health) =>
+    switch (health) {
+      FleetMachineHealth.online => tokens.success,
+      FleetMachineHealth.degraded => tokens.warning,
+      FleetMachineHealth.offline => tokens.danger,
+      FleetMachineHealth.checking => tokens.muted,
+    };
+
+String _healthLabel(FleetMachineHealth health) => switch (health) {
+  FleetMachineHealth.online => 'Online',
+  FleetMachineHealth.degraded => 'Degraded',
+  FleetMachineHealth.offline => 'Offline',
+  FleetMachineHealth.checking => 'Checking',
+};
+
+Color _gatewayColor(WingTokens tokens, FleetMachineSnapshot snapshot) {
+  if (snapshot.health == FleetMachineHealth.offline) return tokens.danger;
+  if (snapshot.health == FleetMachineHealth.checking) return tokens.muted;
+  if (snapshot.gatewayRunning == false) return tokens.warning;
+  if (snapshot.activeAgents > 0 || snapshot.gatewayBusy) return tokens.running;
+  return tokens.success;
+}
+
+Color _meterColor(WingTokens tokens, double? percent) {
+  if (percent == null) return tokens.muted;
+  if (percent >= 90) return tokens.danger;
+  if (percent >= 75) return tokens.warning;
+  return tokens.accent;
+}
+
+String _updateBadgeText(FleetMachineSnapshot snapshot) {
+  final behind = snapshot.behindCommits;
+  if (behind != null && behind > 0) {
+    return '-$behind ${behind == 1 ? 'commit' : 'commits'}';
+  }
+  return 'Update';
+}
+
+String _formatUptime(Duration? uptime) {
+  if (uptime == null) return '—';
+  if (uptime.inDays > 0) return '${uptime.inDays}d ${uptime.inHours % 24}h';
+  if (uptime.inHours > 0) return '${uptime.inHours}h ${uptime.inMinutes % 60}m';
+  return '${uptime.inMinutes}m';
+}
+
+String _formatLoad(HostLoadAverage load) =>
+    '${load.oneMinute.toStringAsFixed(2)} / '
+    '${load.fiveMinutes.toStringAsFixed(2)} / '
+    '${load.fifteenMinutes.toStringAsFixed(2)}';
+
+String _formatTime(BuildContext context, DateTime timestamp) {
+  final local = timestamp.toLocal();
+  final now = DateTime.now();
+  final parts = <String>[
+    if (local.year != now.year ||
+        local.month != now.month ||
+        local.day != now.day)
+      MaterialLocalizations.of(context).formatShortDate(local),
+    TimeOfDay.fromDateTime(local).format(context),
+  ];
+  return parts.join(', ');
+}

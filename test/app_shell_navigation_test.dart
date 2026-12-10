@@ -517,7 +517,7 @@ void main() {
             ),
           ),
         );
-        expect(find.text('Hermes instances'), findsOneWidget);
+        expect(find.text('Fleet'), findsOneWidget);
         expect(find.text('Homelab'), findsOneWidget);
         final addInstanceFinder = find.byType(FloatingActionButton);
         expect(find.byTooltip('Add instance'), findsOneWidget);
@@ -574,7 +574,7 @@ void main() {
           ])
             ValueKey('nav-$name'),
         ]);
-        expect(find.text('Hermes instances'), findsOneWidget);
+        expect(find.text('Fleet'), findsOneWidget);
         await snapshot(tester, 'drawer-${brightness.name}-$scale');
         final analytics = find.byKey(const ValueKey('nav-analytics'));
         await tester.ensureVisible(analytics);

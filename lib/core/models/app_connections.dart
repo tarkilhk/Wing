@@ -41,6 +41,220 @@ final class AppConnectionSourceError {
   final bool retryable;
 }
 
+/// Formats a positive countdown duration (`14m`, `2h 15m`, `1d 3h`, `45s`).
+String formatQuotaCountdownDuration(Duration remaining) {
+  if (remaining <= Duration.zero) return '0s';
+  if (remaining.inDays >= 1) {
+    final hours = remaining.inHours % 24;
+    return hours > 0 ? '${remaining.inDays}d ${hours}h' : '${remaining.inDays}d';
+  }
+  if (remaining.inHours >= 1) {
+    final minutes = remaining.inMinutes % 60;
+    return minutes > 0
+        ? '${remaining.inHours}h ${minutes}m'
+        : '${remaining.inHours}h';
+  }
+  if (remaining.inMinutes >= 1) {
+    return '${remaining.inMinutes}m';
+  }
+  final seconds = remaining.inSeconds < 1 ? 1 : remaining.inSeconds;
+  return '${seconds}s';
+}
+
+/// One subscription plan quota or rate-limit reset window parsed from stock
+/// `/api/model/options` (`usage.windows`, `usage.accounts`, `plan_usage`, or `limit`).
+final class AppConnectionQuotaWindow {
+  const AppConnectionQuotaWindow({
+    required this.label,
+    this.usedPercent,
+    this.resetsAt,
+  });
+
+  final String label;
+  final double? usedPercent;
+  final DateTime? resetsAt;
+
+  bool get isExhausted => usedPercent != null && usedPercent! >= 100.0;
+
+  bool isActiveAt(DateTime now) => resetsAt != null && resetsAt!.isAfter(now);
+
+  String remainingLabel(DateTime now) {
+    final reset = resetsAt;
+    if (reset == null) return 'Ready';
+    final remaining = reset.difference(now);
+    if (remaining <= Duration.zero) return 'Ready';
+    return 'Resets in ${formatQuotaCountdownDuration(remaining)}';
+  }
+
+  String summaryLabel(DateTime now) {
+    final trimmed = label.trim();
+    final active = isActiveAt(now);
+    final showPercent = usedPercent != null && (resetsAt == null || active);
+    final parts = <String>[
+      if (trimmed.isNotEmpty) trimmed,
+      if (showPercent) '${usedPercent!.round().clamp(0, 100)}%',
+      if (resetsAt != null) remainingLabel(now),
+    ];
+    return parts.isEmpty ? 'Ready' : parts.join(' · ');
+  }
+
+  static double? _parsePercent(Object? value) {
+    if (value is num && value.isFinite && value >= 0) {
+      return value.toDouble().clamp(0.0, 100.0);
+    }
+    return null;
+  }
+
+  static int _comparePriority(
+    AppConnectionQuotaWindow a,
+    AppConnectionQuotaWindow b,
+  ) {
+    final aExhausted = a.isExhausted ? 1 : 0;
+    final bExhausted = b.isExhausted ? 1 : 0;
+    if (aExhausted != bExhausted) return bExhausted.compareTo(aExhausted);
+    final aPct = a.usedPercent ?? -1.0;
+    final bPct = b.usedPercent ?? -1.0;
+    if (aPct != bPct) return bPct.compareTo(aPct);
+    final aReset = a.resetsAt;
+    final bReset = b.resetsAt;
+    if (aReset != null && bReset != null) return aReset.compareTo(bReset);
+    if (aReset != null) return -1;
+    if (bReset != null) return 1;
+    return 0;
+  }
+
+  static void _collectWindows(
+    Object? rawWindows,
+    List<AppConnectionQuotaWindow> out,
+  ) {
+    if (rawWindows is! List) return;
+    for (final entry in rawWindows) {
+      if (entry is! Map) continue;
+      final used = _parsePercent(entry['used_percent']);
+      final reset = providerStatusDate(
+        entry['resets_at'] ?? entry['resets_at_ms'],
+      );
+      if (used == null && reset == null) continue;
+      final rawLabel = entry['label'];
+      final label = rawLabel is String ? rawLabel.trim() : '';
+      out.add(
+        AppConnectionQuotaWindow(
+          label: label,
+          usedPercent: used,
+          resetsAt: reset,
+        ),
+      );
+    }
+  }
+
+  /// Parses subscription quota/reset windows from a stock `/api/model/options`
+  /// payload, keyed by normalized lowercase provider slug.
+  static Map<String, AppConnectionQuotaWindow> decodeModelOptions(
+    Map<String, dynamic> response,
+  ) {
+    final providers = response['providers'];
+    if (providers is! List) return const {};
+    final result = <String, AppConnectionQuotaWindow>{};
+    for (final row in providers) {
+      if (row is! Map) continue;
+      final rawSlug = row['slug'];
+      if (rawSlug is! String || rawSlug.trim().isEmpty) continue;
+      final slug = rawSlug.trim().toLowerCase();
+      final candidates = <AppConnectionQuotaWindow>[];
+
+      final usage = row['usage'];
+      if (usage is Map) {
+        _collectWindows(usage['windows'], candidates);
+        final accounts = usage['accounts'];
+        if (accounts is List) {
+          for (final account in accounts) {
+            if (account is! Map) continue;
+            final beforeCount = candidates.length;
+            _collectWindows(account['windows'], candidates);
+            final accountReset = providerStatusDate(account['resets_at']);
+            if (accountReset != null && candidates.length == beforeCount) {
+              final rawLabel = account['label'];
+              candidates.add(
+                AppConnectionQuotaWindow(
+                  label: rawLabel is String && rawLabel.trim().isNotEmpty
+                      ? rawLabel.trim()
+                      : 'Account',
+                  usedPercent: account['state'] == 'limited' ? 100.0 : null,
+                  resetsAt: accountReset,
+                ),
+              );
+            }
+          }
+        }
+      }
+
+      final planUsage = row['plan_usage'];
+      if (planUsage is Map && planUsage['gauges'] is List) {
+        for (final gauge in planUsage['gauges'] as List) {
+          if (gauge is! Map) continue;
+          final rawFraction = gauge['used_fraction'];
+          final used = rawFraction is num && rawFraction.isFinite
+              ? (rawFraction.toDouble() * 100.0).clamp(0.0, 100.0)
+              : null;
+          final reset = providerStatusDate(
+            gauge['resets_at_ms'] ?? gauge['resets_at'],
+          );
+          if (used == null && reset == null) continue;
+          final rawTitle = gauge['title'] ?? gauge['label'];
+          candidates.add(
+            AppConnectionQuotaWindow(
+              label: rawTitle is String ? rawTitle.trim() : '',
+              usedPercent: used,
+              resetsAt: reset,
+            ),
+          );
+        }
+      }
+
+      final limit = row['limit'];
+      if (limit is Map && limit['scope'] == 'account') {
+        final reset = providerStatusDate(limit['resets_at']);
+        if (reset != null) {
+          candidates.add(
+            AppConnectionQuotaWindow(
+              label: 'Rate limit',
+              usedPercent: 100.0,
+              resetsAt: reset,
+            ),
+          );
+        }
+      }
+
+      if (candidates.isEmpty) continue;
+      candidates.sort(_comparePriority);
+      result[slug] = candidates.first;
+    }
+    return Map.unmodifiable(result);
+  }
+
+  /// Matches an OAuth provider id (`openai-codex`, `claude-code`, `anthropic`,
+  /// `nous`, etc.) to its decoded `/api/model/options` quota window.
+  static AppConnectionQuotaWindow? lookupForProvider(
+    Map<String, AppConnectionQuotaWindow> windows,
+    String providerId,
+  ) {
+    final normalized = providerId.trim().toLowerCase();
+    if (normalized.isEmpty || windows.isEmpty) return null;
+    if (windows[normalized] case final direct?) return direct;
+    final aliases = switch (normalized) {
+      'claude-code' => const ['anthropic', 'claude'],
+      'anthropic' => const ['claude-code', 'claude'],
+      'openai-codex' => const ['codex'],
+      'codex' => const ['openai-codex'],
+      _ => const <String>[],
+    };
+    for (final alias in aliases) {
+      if (windows[alias] case final matched?) return matched;
+    }
+    return null;
+  }
+}
+
 /// One app or service connection with three strictly separate user-facing facts:
 /// 1. [accountSummary] — which account or auth mechanism is configured.
 /// 2. [agentAccessSummary] — whether and how the selected profile can use it.
@@ -58,6 +272,7 @@ final class AppConnectionItem {
     required this.needsAttention,
     this.description,
     this.pluginName,
+    this.quotaWindow,
   });
 
   final String id;
@@ -71,6 +286,7 @@ final class AppConnectionItem {
   final bool needsAttention;
   final String? description;
   final String? pluginName;
+  final AppConnectionQuotaWindow? quotaWindow;
 
   bool matches(String query, AppConnectionsFilter filter) {
     final filterMatch = switch (filter) {
@@ -120,6 +336,7 @@ final class AppConnectionItem {
   static AppConnectionItem fromProvider(
     ProviderInventoryEntry entry, {
     required String profileName,
+    AppConnectionQuotaWindow? quotaWindow,
   }) {
     final accountSummary = switch (entry.state) {
       ProviderAccessState.connected => 'Signed in · ${entry.sourceLabel}',
@@ -168,6 +385,7 @@ final class AppConnectionItem {
       statusLabel: statusLabel,
       statusTone: statusTone,
       needsAttention: entry.needsAttention,
+      quotaWindow: quotaWindow,
     );
   }
 

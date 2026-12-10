@@ -15,6 +15,7 @@ class AppConnectionsSession extends ChangeNotifier {
     ProviderInventorySession? providers,
     HostedConnectorAccountsSession? hostedApps,
     ProfileConnectorsSession? mcpConnectors,
+    this.readQuotaWindows,
   }) : _providers =
            providers ??
            ProviderInventorySession(
@@ -34,6 +35,9 @@ class AppConnectionsSession extends ChangeNotifier {
   final ProviderInventorySession _providers;
   final HostedConnectorAccountsSession _hostedApps;
   final ProfileConnectorsSession _mcpConnectors;
+  final Future<Map<String, AppConnectionQuotaWindow>> Function()?
+  readQuotaWindows;
+  Map<String, AppConnectionQuotaWindow> _quotaWindows = const {};
 
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
@@ -84,7 +88,14 @@ class AppConnectionsSession extends ChangeNotifier {
     if (providerObservation != null) {
       for (final entry in providerObservation.providers) {
         items.add(
-          AppConnectionItem.fromProvider(entry, profileName: profileName),
+          AppConnectionItem.fromProvider(
+            entry,
+            profileName: profileName,
+            quotaWindow: AppConnectionQuotaWindow.lookupForProvider(
+              _quotaWindows,
+              entry.id,
+            ),
+          ),
         );
       }
     }
@@ -167,6 +178,21 @@ class AppConnectionsSession extends ChangeNotifier {
     _recompute();
   }
 
+  Future<void> _refreshQuotaWindows(int generation) async {
+    try {
+      final windows = readQuotaWindows != null
+          ? await readQuotaWindows!()
+          : AppConnectionQuotaWindow.decodeModelOptions(
+              await _profile.read('model/options'),
+            );
+      if (!_disposed && generation == _generation) {
+        _quotaWindows = Map.unmodifiable(windows);
+      }
+    } catch (_) {
+      // Best-effort: subscription quota windows must never fail Connections.
+    }
+  }
+
   Future<void> refresh() async {
     if (_disposed || _refreshing) return;
     final generation = ++_generation;
@@ -178,6 +204,7 @@ class AppConnectionsSession extends ChangeNotifier {
         _providers.refresh(),
         _hostedApps.refresh(),
         _mcpConnectors.refresh(),
+        _refreshQuotaWindows(generation),
       ]);
     } finally {
       _profile.server.release();

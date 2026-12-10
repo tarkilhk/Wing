@@ -12,6 +12,7 @@ import '../services/server_connection_status.dart';
 import '../services/workspace_library_session.dart';
 import '../theme/profile_colors.dart';
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
 import '../utils/relative_time.dart';
 import '../widgets/chat_image_preview.dart';
 import '../widgets/markdown_code_block.dart';
@@ -61,6 +62,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
   LibraryFilter _filter = LibraryFilter.all;
   String? _selectedProfile;
   String _query = '';
+  (String, String, String)? _selectedItemKey;
   String? _workingLabel;
 
   bool get _working => _workingLabel != null;
@@ -569,6 +571,10 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
   }
 
   Future<void> _openDetails(LibraryItem item) async {
+    if (WingWindowLayout.of(context).isTwoPane) {
+      setState(() => _selectedItemKey = item.identityKey);
+      return;
+    }
     await showModalBottomSheet<void>(
       context: context,
       isScrollControlled: true,
@@ -634,8 +640,19 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
         if (item.output.kind == ChatOutputKind.link) item,
     ];
 
+    final windowLayout = WingWindowLayout.of(context);
+    final twoPane = windowLayout.isTwoPane;
+    final selectedItem = visibleItems.isEmpty
+        ? null
+        : visibleItems
+                  .where((item) => item.identityKey == _selectedItemKey)
+                  .firstOrNull ??
+              visibleItems.first;
+
     final canPop = ModalRoute.of(context)?.impliesAppBarDismissal ?? false;
-    final leading = widget.onOpenMenu != null
+    final leading = twoPane
+        ? null
+        : widget.onOpenMenu != null
         ? StudioButtonPress(
             child: IconButton(
               tooltip: 'Open navigation menu',
@@ -702,8 +719,10 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
       body: StudioPageLoading(
         active: observation.refreshing || observation.loading || _working,
         label: _workingLabel ?? 'Refreshing library',
-        child: CustomScrollView(
-          key: const ValueKey('library-scroll'),
+        child: Builder(
+          builder: (context) {
+            final masterList = CustomScrollView(
+              key: const ValueKey('library-scroll'),
           slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(
@@ -934,7 +953,177 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
               ),
             ),
           ],
+        );
+        if (!twoPane) return masterList;
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            SizedBox(
+              width: windowLayout.masterPaneWidth,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: BorderDirectional(
+                    end: BorderSide(color: tokens.border),
+                  ),
+                ),
+                child: masterList,
+              ),
+            ),
+            Expanded(
+              child: selectedItem == null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.xl),
+                        child: Text(
+                          'Select an item from Library to inspect or open it.',
+                          style: tokens.typography.body.copyWith(
+                            color: tokens.muted,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : _buildWideDetailPane(context, selectedItem),
+            ),
+          ],
+        );
+          },
         ),
+      ),
+    );
+  }
+
+  Widget _buildWideDetailPane(BuildContext context, LibraryItem item) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final targetText = item.output.path ?? item.output.url ?? '';
+    return SingleChildScrollView(
+      key: ValueKey(('library-wide-detail', item.identityKey)),
+      padding: const EdgeInsets.all(WingSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              _LibraryProfileSquare(
+                profileName: item.profileName,
+                isDefaultProfile: item.isDefaultProfile,
+              ),
+              const SizedBox(width: WingSpacing.sm),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(item.output.label, style: theme.textTheme.titleLarge),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${item.profileName} · ${item.chatTitle} · ${_relativeAge(item.updatedAt)}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: WingSpacing.md),
+          Wrap(
+            spacing: WingSpacing.xs,
+            runSpacing: WingSpacing.xs,
+            children: [
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('library-detail-preview'),
+                  tooltip: item.output.kind == ChatOutputKind.link
+                      ? 'Open link'
+                      : 'Open preview',
+                  icon: Icon(
+                    item.output.kind == ChatOutputKind.link
+                        ? Icons.open_in_new
+                        : Icons.visibility_outlined,
+                  ),
+                  onPressed: _working
+                      ? null
+                      : () => unawaited(
+                          _runPageAction(
+                            () => _previewItem(item),
+                            offerRetry: true,
+                            label: item.output.kind == ChatOutputKind.link
+                                ? 'Opening link'
+                                : 'Opening preview',
+                          ),
+                        ),
+                ),
+              ),
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('library-detail-source-chat'),
+                  tooltip: 'Open in chat',
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  onPressed: _working
+                      ? null
+                      : () => unawaited(
+                          _runPageAction(
+                            () => widget.session.openSourceMessage(item),
+                            label: 'Opening chat',
+                          ),
+                        ),
+                ),
+              ),
+              if (item.output.path != null)
+                StudioButtonPress(
+                  child: IconButton.filledTonal(
+                    key: const ValueKey('library-detail-share'),
+                    tooltip: 'Share file',
+                    icon: const Icon(Icons.share_outlined),
+                    onPressed: _working
+                        ? null
+                        : () => unawaited(
+                            _runPageAction(
+                              () => widget.session.shareItem(item),
+                              offerRetry: true,
+                              label: 'Sharing file',
+                            ),
+                          ),
+                  ),
+                ),
+              if (targetText.isNotEmpty)
+                StudioButtonPress(
+                  child: IconButton.filledTonal(
+                    key: const ValueKey('library-detail-copy'),
+                    tooltip: item.output.kind == ChatOutputKind.link
+                        ? 'Copy link'
+                        : 'Copy path',
+                    icon: const Icon(Icons.copy_outlined),
+                    onPressed: () {
+                      unawaited(
+                        Clipboard.setData(ClipboardData(text: targetText)),
+                      );
+                    },
+                  ),
+                ),
+            ],
+          ),
+          if (targetText.isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.lg),
+            Container(
+              padding: const EdgeInsets.all(WingSpacing.md),
+              decoration: BoxDecoration(
+                color: tokens.raised,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: tokens.border),
+              ),
+              child: viewportSelection(
+                SelectableText(
+                  targetText,
+                  style: tokens.typography.body.copyWith(
+                    fontFamily: 'monospace',
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ],
       ),
     );
   }

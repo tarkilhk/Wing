@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
@@ -19,6 +21,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.onOpenMcpServer,
     this.onOpenAllProviders,
     this.onOpenAllMcp,
+    this.now = DateTime.now,
   });
 
   final AppConnectionsSession Function() createSession;
@@ -34,6 +37,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
   onOpenMcpServer;
   final Future<void> Function(BuildContext context)? onOpenAllProviders;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
+  final DateTime Function() now;
 
   @override
   State<AdminAppConnectionsPage> createState() =>
@@ -43,15 +47,60 @@ class AdminAppConnectionsPage extends StatefulWidget {
 class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   late final AppConnectionsSession _session = widget.createSession();
   final _searchController = TextEditingController();
+  Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
+    _session.addListener(_syncCountdownTimer);
+    _syncCountdownTimer();
     _session.refresh();
   }
 
   @override
+  void didUpdateWidget(AdminAppConnectionsPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.now, widget.now)) {
+      _syncCountdownTimer();
+    }
+  }
+
+  void _syncCountdownTimer() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    if (!mounted) return;
+    final current = widget.now();
+    DateTime? soonest;
+    for (final item in _session.state.items) {
+      final reset = item.quotaWindow?.resetsAt;
+      if (reset == null || !reset.isAfter(current)) continue;
+      if (soonest == null || reset.isBefore(soonest)) {
+        soonest = reset;
+      }
+    }
+    if (soonest == null) return;
+    final remaining = soonest.difference(current);
+    final Duration delay;
+    if (remaining <= const Duration(seconds: 60)) {
+      delay = const Duration(seconds: 1);
+    } else {
+      final untilFast = remaining - const Duration(seconds: 60);
+      delay = untilFast < const Duration(minutes: 1)
+          ? untilFast
+          : const Duration(minutes: 1);
+    }
+    _countdownTimer = Timer(delay, () {
+      if (!mounted) return;
+      setState(() {});
+      _syncCountdownTimer();
+    });
+  }
+
+  @override
   void dispose() {
+    _countdownTimer?.cancel();
+    _countdownTimer = null;
+    _session.removeListener(_syncCountdownTimer);
     _searchController.dispose();
     _session.dispose();
     super.dispose();
@@ -178,6 +227,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                 for (final item in visible) ...[
                   _AppConnectionCard(
                     item: item,
+                    now: widget.now(),
                     onTap: _canOpen(item) ? () => _openItem(item) : null,
                   ),
                   const SizedBox(height: WingSpacing.sm),
@@ -223,9 +273,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
 }
 
 class _AppConnectionCard extends StatelessWidget {
-  const _AppConnectionCard({required this.item, required this.onTap});
+  const _AppConnectionCard({
+    required this.item,
+    required this.now,
+    required this.onTap,
+  });
 
   final AppConnectionItem item;
+  final DateTime now;
   final VoidCallback? onTap;
 
   IconData _kindIcon(AppConnectionKind kind) => switch (kind) {
@@ -314,6 +369,14 @@ class _AppConnectionCard extends StatelessWidget {
                   label: 'Agent access',
                   value: item.agentAccessSummary,
                 ),
+                if (item.quotaWindow case final quota?) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  _QuotaRow(
+                    key: ValueKey('connection-quota-${item.id}'),
+                    quota: quota,
+                    now: now,
+                  ),
+                ],
               ],
             ),
           ),
@@ -355,6 +418,43 @@ class _Badge extends StatelessWidget {
       ),
     ),
   );
+}
+
+class _QuotaRow extends StatelessWidget {
+  const _QuotaRow({super.key, required this.quota, required this.now});
+
+  final AppConnectionQuotaWindow quota;
+  final DateTime now;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final active = quota.isActiveAt(now);
+    final color = quota.isExhausted && active
+        ? tokens.warning
+        : active
+        ? tokens.muted
+        : tokens.success;
+    return Wrap(
+      spacing: WingSpacing.sm,
+      runSpacing: WingSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text(
+          'Plan quota',
+          style: theme.textTheme.labelMedium?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        _Badge(
+          label: quota.summaryLabel(now),
+          color: color,
+          filled: !active || quota.isExhausted,
+        ),
+      ],
+    );
+  }
 }
 
 class _FactRow extends StatelessWidget {

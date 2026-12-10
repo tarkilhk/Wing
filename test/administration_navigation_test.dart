@@ -694,6 +694,11 @@ void main() {
     await show(tester, Brightness.dark, scale: 1.3, healthOnly: true);
     expect(find.byType(TabBar), findsNothing);
     expect(find.textContaining('Runtime profile:'), findsNothing);
+    await tester.scrollUntilVisible(
+      find.byTooltip('Run all diagnostics'),
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
     expect(find.byTooltip('Run all diagnostics'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await screenshot(tester, 'large-text-missing-profile');

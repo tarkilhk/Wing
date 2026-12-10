@@ -4,6 +4,7 @@ import 'connection_diagnostics.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/io_client.dart' show IOClient;
@@ -1413,6 +1414,49 @@ class DashboardClient {
     if (res.statusCode == 401 && !retried) {
       _resetAuth(headers);
       return apiPost(endpoint, body: body, retried: true);
+    }
+    if (res.statusCode < 200 || res.statusCode >= 300) {
+      throw DashboardHttpException.response(res, endpoint);
+    }
+    return _decodeMapResponse(res);
+  }
+
+  Future<Map<String, dynamic>> apiPostMultipart(
+    String endpoint, {
+    Map<String, String>? queryParameters,
+    required String fieldName,
+    required Uint8List bytes,
+    required String filename,
+    Map<String, String> fields = const {},
+    bool retried = false,
+  }) async {
+    final headers = await _authHeaders();
+    _requireCurrentAccess();
+    final uri = Uri.parse(
+      '$_baseUrl/api/$endpoint',
+    ).replace(queryParameters: queryParameters);
+    final request = http.MultipartRequest('POST', uri);
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == 'content-type') continue;
+      request.headers[entry.key] = entry.value;
+    }
+    request.fields.addAll(fields);
+    request.files.add(
+      http.MultipartFile.fromBytes(fieldName, bytes, filename: filename),
+    );
+    final streamed = await _http.send(request);
+    final res = await http.Response.fromStream(streamed);
+    if (res.statusCode == 401 && !retried) {
+      _resetAuth(headers);
+      return apiPostMultipart(
+        endpoint,
+        queryParameters: queryParameters,
+        fieldName: fieldName,
+        bytes: bytes,
+        filename: filename,
+        fields: fields,
+        retried: true,
+      );
     }
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DashboardHttpException.response(res, endpoint);

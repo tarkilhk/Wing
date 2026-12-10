@@ -2,14 +2,21 @@ import 'package:flutter/material.dart';
 
 import '../../models/host_resources.dart';
 import '../../services/host_resources_session.dart';
+import '../../services/operator_tools_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/studio_loading.dart';
+import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
 
 /// A borrowed connection-owned observation. Refresh only reads host data.
 class AdminHostHealth extends StatelessWidget {
-  const AdminHostHealth({super.key, required this.resources});
+  const AdminHostHealth({
+    super.key,
+    required this.resources,
+    this.operatorTools,
+  });
   final HostResourcesSession resources;
+  final HealthOperatorToolsSession? operatorTools;
 
   @override
   Widget build(BuildContext context) => _HostResourcesConsumer(
@@ -100,6 +107,8 @@ class AdminHostHealth extends StatelessWidget {
                   ),
               ],
             ),
+            if (operatorTools case final tools?)
+              AdminCheckpointsStorageRow(session: tools),
           ],
         ),
       ],

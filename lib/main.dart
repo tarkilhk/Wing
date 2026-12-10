@@ -67,10 +67,14 @@ import 'core/services/chat_notification_application.dart';
 import 'core/services/chat_notification_coordinator.dart';
 import 'core/services/notification_diagnostics.dart';
 import 'core/theme/wing_theme.dart';
+import 'core/theme/wing_window_class.dart';
 import 'core/theme/profile_workspace_theme.dart';
+import 'core/widgets/adaptive_workspace_shell.dart';
 import 'core/widgets/app_drawer.dart';
 import 'core/widgets/wing_welcome.dart';
 import 'core/screens/app_settings_content.dart';
+import 'core/screens/fleet_overview_screen.dart';
+import 'core/services/fleet_session.dart';
 import 'core/widgets/config_backup_card.dart';
 import 'core/widgets/config_backup_actions.dart';
 import 'core/services/diagnostic_export.dart';
@@ -849,6 +853,7 @@ class HomeScreenState extends State<HomeScreen> {
   late final BackupSession _backupSession;
   late final WorkspaceEntrySession _entrySession;
   late final SharedDraftSession _sharedDraft;
+  late final FleetSession _fleetSession;
   bool _settingUpConnection = false;
 
   AppDestination _destination = AppDestination.connections;
@@ -859,6 +864,7 @@ class HomeScreenState extends State<HomeScreen> {
     _connectionOwners.removeWhere(
       (connection, _) => !connections.contains(connection),
     );
+    _fleetSession.syncConnections(connections);
     setState(() => _connections = connections);
     widget.onConfigurationChanged?.call();
   }
@@ -975,6 +981,7 @@ class HomeScreenState extends State<HomeScreen> {
     _entrySession.addListener(_entryChanged);
     _sharedDraft = widget.createSharedDraftSession(_entrySession);
     _sharedDraft.addListener(_shareChanged);
+    _fleetSession = FleetSession(accessFor: widget.connManager.accessFor);
     _sharedDraft.start(
       startupReady: widget.startupExternalNavigationReady,
       deferredShareId: widget.deferredShareId,
@@ -1125,6 +1132,7 @@ class HomeScreenState extends State<HomeScreen> {
   void dispose() {
     _sharedDraft.removeListener(_shareChanged);
     _sharedDraft.dispose();
+    _fleetSession.dispose();
     _entrySession.removeListener(_entryChanged);
     _entrySession.dispose();
     _backupSession.close();
@@ -1346,61 +1354,17 @@ class HomeScreenState extends State<HomeScreen> {
         ),
       );
 
-  Widget _buildConnectionCard(SavedConnection conn) {
-    return Card(
-      margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-      child: StudioButtonPress(
-        child: ListTile(
-          horizontalTitleGap: 0,
-          leading: _serverIndicator(conn),
-          title: Text(conn.label),
-          subtitle: Text(
-            '${conn.host}:${conn.dashboardPort}${conn.dashboardPrefix ?? ''}',
-            style: TextStyle(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-          trailing: StudioButtonPress(
-            child: PopupMenuButton<String>(
-              onSelected: (v) async {
-                if (v == 'delete') {
-                  try {
-                    await widget.connManager.deleteConnection(conn.id);
-                    if (mounted) _refresh();
-                  } on CredentialStorageException {
-                    if (!mounted) return;
-                    showStudioError(
-                      context,
-                      'The saved instance could not be removed safely.',
-                    );
-                  }
-                } else if (v == 'edit') {
-                  _editConnection(conn);
-                }
-              },
-              itemBuilder: (_) => [
-                const StudioPopupMenuItem(
-                  value: 'edit',
-                  child: Text('Edit instance'),
-                ),
-                StudioPopupMenuItem(
-                  value: 'delete',
-                  child: Text(
-                    'Remove instance',
-                    style: TextStyle(
-                      color: Theme.of(context).colorScheme.error,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          onTap: _opening || _entrySession.state.opening
-              ? null
-              : () => _navigateToWorkspace(conn),
-        ),
-      ),
-    );
+  Future<void> _removeConnection(SavedConnection conn) async {
+    try {
+      await widget.connManager.deleteConnection(conn.id);
+      if (mounted) _refresh();
+    } on CredentialStorageException {
+      if (!mounted) return;
+      showStudioError(
+        context,
+        'The saved instance could not be removed safely.',
+      );
+    }
   }
 
   void _selectDestination(AppDestination destination) {
@@ -1418,6 +1382,105 @@ class HomeScreenState extends State<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final connection = _connectionForExternalAction();
+    final windowLayout = WingWindowLayout.of(context);
+    final alertsCount =
+        HealthAlertsScope.maybeOf(context)?.alerts.alerts.length ?? 0;
+    final body = _destination == AppDestination.settings
+        ? AppSettingsContent(
+            pluginServer: null,
+            preferences: widget.appPreferences,
+            createVoiceSession: () => VoicePreferencesSession(
+              preferences: widget.appPreferences,
+              device: AndroidVoice.instance,
+              hermesProfileLabel: null,
+              openHermesSettings: null,
+            ),
+            enableNotifications: widget.enableProfileNotifications,
+            backgroundMonitoringState: widget.backgroundMonitoringState,
+            retryBackgroundMonitoring: widget.retryBackgroundMonitoring,
+            openMonitoringBatterySettings:
+                widget.openMonitoringBatterySettings,
+            onChanged: () {
+              setState(() {});
+              widget.onPreferencesChanged?.call();
+            },
+          )
+        : StudioLoadingRegion(
+            available: true,
+            busy: _opening || _entrySession.state.opening,
+            label: 'Opening workspace',
+            child: Column(
+              children: [
+                if (_sharedDraft.state.hasPending)
+                  ListTile(
+                    title: const Text('Shared draft ready'),
+                    subtitle: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const Text(
+                          'Choose where to add it before sending.',
+                        ),
+                        Wrap(
+                          children: [
+                            StudioButtonPress(
+                              child: TextButton(
+                                onPressed: !_sharedDraft.state.canReview
+                                    ? null
+                                    : _reviewPendingShare,
+                                child: const Text('Review'),
+                              ),
+                            ),
+                            StudioButtonPress(
+                              child: TextButton(
+                                onPressed:
+                                    _sharedDraft.state.reviewing ||
+                                        _sharedDraft.state.discarding
+                                    ? null
+                                    : _discardIncomingShare,
+                                child: const Text('Discard'),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                Expanded(
+                  child: _connections.isEmpty
+                      ? WingWelcome(
+                          onConnect: _addConnection,
+                          onRestore: () => _showRestoreConfig(context),
+                        )
+                      : FleetOverviewView(
+                          connections: _connections,
+                          session: _fleetSession,
+                          autoRefreshOnOpen: true,
+                          showRefreshAction: true,
+                          onOpenWorkspace:
+                              _opening || _entrySession.state.opening
+                              ? null
+                              : (conn) => unawaited(_navigateToWorkspace(conn)),
+                          onOpenHealth: _opening || _entrySession.state.opening
+                              ? null
+                              : (conn) => unawaited(
+                                  _navigateToWorkspace(
+                                    conn,
+                                    destination: AppDestination.health,
+                                  ),
+                                ),
+                          onEditConnection: _editConnection,
+                          onRemoveConnection: (conn) =>
+                              unawaited(_removeConnection(conn)),
+                          onAddConnection: _addConnection,
+                          onRestoreConfig: () => _showRestoreConfig(context),
+                          onPickIcon: (conn) =>
+                              unawaited(_pickConnectionIcon(conn)),
+                          leadingBuilder: _serverIndicator,
+                        ),
+                ),
+              ],
+            ),
+          );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
@@ -1446,12 +1509,14 @@ class HomeScreenState extends State<HomeScreen> {
                 : widget.connManager.accessFor(connection),
             connectionStatus: snapshot.data?.connectionStatus,
             hasConnection: connection != null,
+            badges: {
+              if (alertsCount > 0) AppDestination.health: alertsCount,
+            },
             onSelected: _selectDestination,
           ),
         ),
         appBar: WingAppBar(
           context: context,
-
           title:
               _connections.isEmpty && _destination == AppDestination.connections
               ? null
@@ -1461,93 +1526,24 @@ class HomeScreenState extends State<HomeScreen> {
               buildConfigurationActions(context),
           ],
         ),
-        body: _destination == AppDestination.settings
-            ? AppSettingsContent(
-                pluginServer: null,
-                preferences: widget.appPreferences,
-                createVoiceSession: () => VoicePreferencesSession(
-                  preferences: widget.appPreferences,
-                  device: AndroidVoice.instance,
-                  hermesProfileLabel: null,
-                  openHermesSettings: null,
-                ),
-                enableNotifications: widget.enableProfileNotifications,
-                backgroundMonitoringState: widget.backgroundMonitoringState,
-                retryBackgroundMonitoring: widget.retryBackgroundMonitoring,
-                openMonitoringBatterySettings:
-                    widget.openMonitoringBatterySettings,
-                onChanged: () {
-                  setState(() {});
-                  widget.onPreferencesChanged?.call();
-                },
-              )
-            : StudioLoadingRegion(
-                available: true,
-                busy: _opening || _entrySession.state.opening,
-                label: 'Opening workspace',
-                child: Column(
-                  children: [
-                    if (_sharedDraft.state.hasPending)
-                      ListTile(
-                        title: const Text('Shared draft ready'),
-                        subtitle: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            const Text(
-                              'Choose where to add it before sending.',
-                            ),
-                            Wrap(
-                              children: [
-                                StudioButtonPress(
-                                  child: TextButton(
-                                    onPressed: !_sharedDraft.state.canReview
-                                        ? null
-                                        : _reviewPendingShare,
-                                    child: const Text('Review'),
-                                  ),
-                                ),
-                                StudioButtonPress(
-                                  child: TextButton(
-                                    onPressed:
-                                        _sharedDraft.state.reviewing ||
-                                            _sharedDraft.state.discarding
-                                        ? null
-                                        : _discardIncomingShare,
-                                    child: const Text('Discard'),
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ],
-                        ),
-                      ),
-                    Expanded(
-                      child: _connections.isEmpty
-                          ? WingWelcome(
-                              onConnect: _addConnection,
-                              onRestore: () => _showRestoreConfig(context),
-                            )
-                          : Align(
-                              alignment: Alignment.topCenter,
-                              child: ConstrainedBox(
-                                constraints: const BoxConstraints(
-                                  maxWidth: 720,
-                                ),
-                                child: ListView.builder(
-                                  padding: const EdgeInsets.only(
-                                    top: 12,
-                                    bottom: 96,
-                                  ),
-                                  itemCount: _connections.length,
-                                  itemBuilder: (_, i) =>
-                                      _buildConnectionCard(_connections[i]),
-                                ),
-                              ),
-                            ),
+        body: windowLayout.isTwoPane
+            ? Row(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AdaptiveNavigationRail(
+                    items: AdaptiveNavigationRail.defaultItems(
+                      hasConnection: connection != null,
+                      badgedDestinations: {
+                        if (alertsCount > 0) AppDestination.health,
+                      },
                     ),
-                  ],
-                ),
-              ),
+                    selected: _destination,
+                    onSelected: _selectDestination,
+                  ),
+                  Expanded(child: body),
+                ],
+              )
+            : body,
         floatingActionButton:
             _destination == AppDestination.connections &&
                 _connections.isNotEmpty

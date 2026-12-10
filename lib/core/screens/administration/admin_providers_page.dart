@@ -1,9 +1,12 @@
+import 'dart:async';
 import '../../widgets/selection_viewport.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:flutter/material.dart';
 import '../../models/provider_inventory.dart';
 import '../../services/administration_repository.dart';
+import '../../services/operator_tools_session.dart';
 import '../../services/provider_inventory_session.dart';
+import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
 import 'provider_recovery_routes.dart';
 import 'admin_provider_credentials.dart';
@@ -20,14 +23,21 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
     widget.profile,
     scope: ProviderInventoryScope.inventory,
   );
+  late final CredentialPoolSession _poolSession = CredentialPoolSession(
+    widget.profile,
+  );
   @override
   void initState() {
     super.initState();
     session.refresh();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(_poolSession.refresh());
+    });
   }
 
   @override
   void dispose() {
+    _poolSession.dispose();
     session.dispose();
     super.dispose();
   }
@@ -93,7 +103,10 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
             children: [
               StudioButtonPress(
                 child: TextButton.icon(
-                  onPressed: session.refresh,
+                  onPressed: () {
+                    unawaited(session.refresh());
+                    unawaited(_poolSession.refresh());
+                  },
                   icon: const Icon(Icons.refresh, size: 18),
                   label: const Text('Check status'),
                 ),
@@ -153,6 +166,8 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
                 ),
             ],
           ),
+          const SizedBox(height: 16),
+          AdminCredentialPoolSection(session: _poolSession),
           const SizedBox(height: 12),
           Text('Service keys', style: Theme.of(context).textTheme.titleMedium),
           Align(

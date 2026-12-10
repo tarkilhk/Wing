@@ -3372,11 +3372,6 @@
       "provenance": "tracked"
     },
     {
-      "path": ".gitattributes",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
       "path": ".githooks/pre-commit",
       "area": ".githooks",
       "provenance": "intentional-untracked"
@@ -3449,61 +3444,6 @@
     {
       "path": ".github/workflows/release.yml",
       "area": ".github",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".gitignore",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".metadata",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "AGENTS.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "CONTRIBUTING.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "LICENSE",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "NOTICE.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "PRIVACY.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "README.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "SECURITY.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "analysis_options.yaml",
-      "area": "root",
       "provenance": "tracked"
     },
     {
@@ -5297,6 +5237,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/models/fleet_machine.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/gateway_activity.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -5455,6 +5400,11 @@
       "path": "lib/core/models/operational_error.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/models/operator_tools.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/models/profile_capabilities.dart",
@@ -5627,11 +5577,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "lib/core/models/transcript_timeline_rail.dart",
-      "area": "lib",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "lib/core/models/skill_reader.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -5678,6 +5623,11 @@
     },
     {
       "path": "lib/core/models/transcript_timeline.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/models/transcript_timeline_rail.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
     },
@@ -5912,6 +5862,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/administration/admin_operator_panels.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/administration/admin_personalities_page.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -6123,6 +6078,11 @@
     },
     {
       "path": "lib/core/screens/connection_setup_screen.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/fleet_overview_screen.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -6637,6 +6597,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/services/fleet_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/gateway_endpoint.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -6820,6 +6785,11 @@
       "path": "lib/core/services/notification_diagnostics.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/operator_tools_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/services/owned_remote_files.dart",
@@ -7242,6 +7212,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/theme/wing_window_class.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/utils/expansion_scroll_controller.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7298,6 +7273,11 @@
     },
     {
       "path": "lib/core/widgets/adaptive_markdown_table.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/adaptive_workspace_shell.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -7415,6 +7395,11 @@
       "path": "lib/core/widgets/chat_notice_activity_scope.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/widgets/chat_overview_inspector.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/widgets/chat_overview_sheet.dart",
@@ -7922,11 +7907,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "lib/core/widgets/transcript_timeline_rail.dart",
-      "area": "lib",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "lib/core/widgets/text_size_settings_card.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7940,6 +7920,11 @@
       "path": "lib/core/widgets/transcript_latest_button.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/transcript_timeline_rail.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/turn_failure_view.dart",
@@ -8024,6 +8009,66 @@
     {
       "path": "lib/main.dart",
       "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".gitattributes",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".gitignore",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".metadata",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "AGENTS.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "LICENSE",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "NOTICE.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "PRIVACY.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "README.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "SECURITY.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "analysis_options.yaml",
+      "area": "root",
       "provenance": "tracked"
     },
     {
@@ -8285,6 +8330,11 @@
       "path": "test/activity_worktree_context_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/adaptive_workspace_shell_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/admin_plugins_detail_and_market_test.dart",
@@ -9392,6 +9442,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/fleet_overview_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/flutter_launcher_test.ps1",
       "area": "test",
       "provenance": "tracked"
@@ -9845,6 +9900,11 @@
       "path": "test/notification_review_routing_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/operator_tools_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/outputs_view_dependency_guard_test.dart",
@@ -11312,6 +11372,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "test/transcript_timeline_rail_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/turn_failure_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -11372,11 +11437,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "test/transcript_timeline_rail_test.dart",
-      "area": "test",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "test/visibility_key_owner_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -11418,6 +11478,16 @@
     },
     {
       "path": "test/wave3_composer_queue_discoverability_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/wave4_pr_and_rate_limit_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/wave5_drawer_and_dex_panes_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -12862,13 +12932,13 @@
       "provenance": "tracked"
     },
     {
-      "path": "tools/website/capture_release_media_test.dart",
-      "area": "website",
+      "path": "tools/website/review.cjs",
+      "area": "tools",
       "provenance": "tracked"
     },
     {
-      "path": "tools/website/review.cjs",
-      "area": "tools",
+      "path": "tools/website/capture_release_media_test.dart",
+      "area": "website",
       "provenance": "tracked"
     },
     {

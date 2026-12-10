@@ -13,7 +13,7 @@ enum AppDestination {
   library('Library', Icons.collections_bookmark_outlined),
   routines('Routines', Icons.event_repeat_outlined),
   bots('Bots', Icons.smart_toy_outlined),
-  connections('Hermes instances', Icons.dns_outlined),
+  connections('Fleet', Icons.dns_outlined),
   settings('App settings', Icons.tune_outlined),
   administration('Hermes administration', Icons.manage_accounts_outlined),
   health('Hermes health', Icons.health_and_safety_outlined),
@@ -34,6 +34,7 @@ class AppDrawer extends StatelessWidget {
     this.versionsControllerFactory,
     this.connectionStatus,
     this.hasConnection = true,
+    this.badges = const {},
   });
 
   final AppDestination selected;
@@ -42,6 +43,7 @@ class AppDrawer extends StatelessWidget {
   final VersionsControllerFactory? versionsControllerFactory;
   final ServerConnectionStatus? connectionStatus;
   final bool hasConnection;
+  final Map<AppDestination, int> badges;
 
   @override
   Widget build(BuildContext context) {
@@ -90,10 +92,13 @@ class AppDrawer extends StatelessWidget {
                           ),
                         _DrawerTile(
                           tileKey: ValueKey('nav-${destination.name}'),
+                          destination: destination,
                           label: destination.label,
                           icon: destination.icon,
                           largeText: largeText,
                           selected: selected == destination,
+                          badgeCount: badges[destination] ?? 0,
+                          isAlert: destination == AppDestination.health,
                           enabled:
                               hasConnection ||
                               destination == AppDestination.connections ||
@@ -124,36 +129,72 @@ class AppDrawer extends StatelessWidget {
 class _DrawerTile extends StatelessWidget {
   const _DrawerTile({
     required this.tileKey,
+    required this.destination,
     required this.label,
     required this.icon,
     required this.largeText,
     required this.onTap,
     this.selected = false,
     this.enabled = true,
+    this.badgeCount = 0,
+    this.isAlert = false,
   });
 
   final Key tileKey;
+  final AppDestination destination;
   final String label;
   final IconData icon;
-  final bool largeText, selected, enabled;
+  final bool largeText, selected, enabled, isAlert;
+  final int badgeCount;
   final VoidCallback onTap;
 
   @override
-  Widget build(BuildContext context) => StudioButtonPress(
-    child: ListTile(
-      key: tileKey,
-      shape: RoundedRectangleBorder(borderRadius: WingRadius.control),
-      selected: selected,
-      selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
-      leading: largeText ? null : Icon(icon),
-      title: largeText
-          ? Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [Icon(icon), const SizedBox(height: 4), Text(label)],
-            )
-          : Text(label),
-      enabled: enabled,
-      onTap: onTap,
-    ),
-  );
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final badgeColor = isAlert ? tokens.danger : tokens.accent;
+    final badgeText = badgeCount > 99 ? '99+' : '$badgeCount';
+    final badge = badgeCount > 0
+        ? ExcludeSemantics(
+            child: Container(
+              key: ValueKey('nav-badge-${destination.name}'),
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              decoration: BoxDecoration(
+                color: badgeColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(999),
+                border: Border.all(color: badgeColor.withValues(alpha: 0.35)),
+              ),
+              child: Text(
+                badgeText,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  color: badgeColor,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          )
+        : null;
+    final tile = StudioButtonPress(
+      child: ListTile(
+        key: tileKey,
+        shape: RoundedRectangleBorder(borderRadius: WingRadius.control),
+        selected: selected,
+        selectedTileColor: Theme.of(context).colorScheme.primaryContainer,
+        leading: largeText ? null : Icon(icon),
+        title: largeText
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [Icon(icon), const SizedBox(height: 4), Text(label)],
+              )
+            : Text(label),
+        trailing: badge,
+        enabled: enabled,
+        onTap: onTap,
+      ),
+    );
+    if (badgeCount <= 0) return tile;
+    return Semantics(
+      label: '$label, $badgeCount ${isAlert ? 'alerts' : 'unread'}',
+      child: tile,
+    );
+  }
 }

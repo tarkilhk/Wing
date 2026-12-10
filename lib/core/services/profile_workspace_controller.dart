@@ -7394,6 +7394,55 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  /// Retries a retryable or rate-limit-recovered failed turn by re-submitting
+  /// the last user prompt (or `'continue'` when continuation is offered)
+  /// without disturbing the user's current composer draft.
+  Future<void> retryFailedTurn(
+    ProfileChat chat,
+    TurnFailure expected,
+  ) async {
+    final gateway = _commandOwner(chat).gateway;
+    if (!identical(chat.runtime.failure, expected) ||
+        gateway.canonical.session(chat.runtime.runtimeId)?.pending.isNotEmpty ==
+            true ||
+        chat.runtime.blocksTurnAdmission ||
+        chat.composer.observation.sending ||
+        chat.composer.observation.preparing ||
+        _current?.chat != chat) {
+      throw StateError('Review the current conversation before retrying.');
+    }
+    String? prompt;
+    for (var i = chat.reading.messages.length - 1; i >= 0; i--) {
+      final entry = chat.reading.messages[i];
+      if (entry['role'] == 'user') {
+        final content = (entry['content'] ?? entry['text'] ?? '')
+            .toString()
+            .trim();
+        if (content.isNotEmpty) {
+          prompt = content;
+          break;
+        }
+      }
+    }
+    if (prompt == null) {
+      if (expected.canContinue) {
+        await continueFailedTurn(chat, expected);
+        return;
+      }
+      throw StateError('No previous prompt is available to retry.');
+    }
+    await _submitRevisionPrompt(chat, prompt);
+    if (identical(chat.runtime.failure, expected) &&
+        gateway.canonical
+                .session(chat.runtime.runtimeId)
+                ?.pending
+                .any((row) => !row.queued) ==
+            true) {
+      chat._runtime.beginTurn(submitting: false);
+      _changed();
+    }
+  }
+
   Future<void> _submitRevisionPrompt(ProfileChat chat, String text) async {
     final gateway = _commandOwner(chat).gateway;
     final runtime = chat.runtime.runtimeId;

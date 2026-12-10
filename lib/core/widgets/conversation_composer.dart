@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../theme/wing_theme.dart';
 import 'adaptive_conversation_composer.dart';
 import 'conversation_reading_scope.dart';
+import 'adaptive_workspace_shell.dart' show isHardwareSendShortcut;
 import 'selection_viewport.dart';
 
 enum ComposerAttachmentSource { camera, photos, files }
@@ -143,6 +144,7 @@ class ConversationComposerField extends StatelessWidget {
     this.readOnly = false,
     this.microphone,
     this.onChanged,
+    this.onHardwareSend,
     this.contentInsertionConfiguration,
     this.contextMenuBuilder,
   });
@@ -154,47 +156,66 @@ class ConversationComposerField extends StatelessWidget {
   final bool enabled, readOnly;
   final Widget? microphone;
   final ValueChanged<String>? onChanged;
+  final VoidCallback? onHardwareSend;
   final ContentInsertionConfiguration? contentInsertionConfiguration;
   final EditableTextContextMenuBuilder? contextMenuBuilder;
 
   @override
-  Widget build(BuildContext context) => viewportSelection(
-    TextField(
-      key: fieldKey,
-      controller: controller,
-      focusNode: focusNode,
-      enabled: enabled,
-      readOnly: readOnly,
-      minLines: 1,
-      maxLines: ConversationReadingScope.compact(context)
-          ? 1
-          : ConversationReadingScope.keyboardOpen(context) &&
-                MediaQuery.textScalerOf(context).scale(16) >= 24
-          ? 2
-          : 5,
-      keyboardType: TextInputType.multiline,
-      textInputAction: TextInputAction.newline,
-      onChanged: onChanged,
-      contentInsertionConfiguration: contentInsertionConfiguration,
-      contextMenuBuilder:
-          contextMenuBuilder ??
-          (context, editableText) => AdaptiveTextSelectionToolbar.editableText(
-            editableTextState: editableText,
+  Widget build(BuildContext context) {
+    final textField = viewportSelection(
+      TextField(
+        key: fieldKey,
+        controller: controller,
+        focusNode: focusNode,
+        enabled: enabled,
+        readOnly: readOnly,
+        minLines: 1,
+        maxLines: ConversationReadingScope.compact(context)
+            ? 1
+            : ConversationReadingScope.keyboardOpen(context) &&
+                  MediaQuery.textScalerOf(context).scale(16) >= 24
+            ? 2
+            : 5,
+        keyboardType: TextInputType.multiline,
+        textInputAction: TextInputAction.newline,
+        onChanged: onChanged,
+        contentInsertionConfiguration: contentInsertionConfiguration,
+        contextMenuBuilder:
+            contextMenuBuilder ??
+            (context, editableText) =>
+                AdaptiveTextSelectionToolbar.editableText(
+                  editableTextState: editableText,
+                ),
+        decoration: InputDecoration(
+          suffixIcon: microphone,
+          isDense: true,
+          hintMaxLines: 1,
+          hintText: hintText,
+          border: InputBorder.none,
+          enabledBorder: InputBorder.none,
+          focusedBorder: InputBorder.none,
+          filled: false,
+          contentPadding: EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: ConversationReadingScope.compactKeyboard(context)
+                ? 4
+                : 12,
           ),
-      decoration: InputDecoration(
-        suffixIcon: microphone,
-        isDense: true,
-        hintMaxLines: 1,
-        hintText: hintText,
-        border: InputBorder.none,
-        enabledBorder: InputBorder.none,
-        focusedBorder: InputBorder.none,
-        filled: false,
-        contentPadding: EdgeInsets.symmetric(
-          horizontal: 12,
-          vertical: ConversationReadingScope.compactKeyboard(context) ? 4 : 12,
         ),
       ),
-    ),
-  );
+    );
+    if (onHardwareSend == null) return textField;
+    return Focus(
+      canRequestFocus: false,
+      skipTraversal: true,
+      onKeyEvent: (_, event) {
+        if (isHardwareSendShortcut(event)) {
+          onHardwareSend!();
+          return KeyEventResult.handled;
+        }
+        return KeyEventResult.ignored;
+      },
+      child: textField,
+    );
+  }
 }

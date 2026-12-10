@@ -14,6 +14,7 @@ import 'admin_health_alerts.dart';
 import 'admin_runtime_health.dart';
 import 'admin_host_health.dart';
 import '../../services/host_resources_session.dart';
+import '../../services/operator_tools_session.dart';
 import 'admin_health_section.dart';
 import 'admin_providers_page.dart';
 import 'admin_connector_routes.dart';
@@ -44,6 +45,7 @@ StudioErrorSeverity? _findingSeverity(AdministrationHealthFinding finding) {
 class AdminHealthContent extends StatelessWidget {
   final AdministrationHealth health;
   final HostResourcesSession hostResources;
+  final HealthOperatorToolsSession? operatorTools;
   final String? persistenceError;
   final ProfileAdministration? profile;
   final ProfileDiagnosticsController? Function() accessChecks;
@@ -63,6 +65,7 @@ class AdminHealthContent extends StatelessWidget {
     super.key,
     required this.health,
     required this.hostResources,
+    this.operatorTools,
     this.persistenceError,
     required this.profile,
     required this.onRefresh,
@@ -91,10 +94,14 @@ class AdminHealthContent extends StatelessWidget {
         children: [
           if (persistenceError case final message?) AdminNotice.error(message),
           const AdminHealthAlerts(),
-          AdminHostHealth(resources: hostResources),
+          AdminHostHealth(
+            resources: hostResources,
+            operatorTools: operatorTools,
+          ),
           const SizedBox(height: 16),
           AdminRuntimeHealth(
             health: health,
+            operatorTools: operatorTools,
             chatController: chatController,
             onOpenSession: onOpenSession,
           ),

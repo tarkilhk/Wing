@@ -16,10 +16,12 @@ class AdminProfilesPage extends StatefulWidget {
   const AdminProfilesPage({
     super.key,
     required this.createSession,
+    this.footer,
     this.initialProfile,
     this.initialAction,
   });
   final ProfilesManagementSession Function() createSession;
+  final Widget? footer;
   final String? initialProfile;
   final ProfileManagementEntry? initialAction;
   @override
@@ -222,6 +224,10 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
                 child: const Text('Refresh'),
               ),
             ),
+            if (widget.footer case final footer?) ...[
+              const SizedBox(height: 16),
+              footer,
+            ],
           ],
         ),
       ),

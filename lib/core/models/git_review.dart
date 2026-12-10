@@ -90,6 +90,147 @@ class GitReviewFile {
 
 enum GitReviewComparison { all, staged }
 
+/// Stock GitHub pull request metadata returned by `/api/git/review/ship-info`
+/// or `/api/git/review/pr-list`.
+final class GitPullRequestInfo {
+  const GitPullRequestInfo({
+    required this.number,
+    required this.state,
+    required this.url,
+    this.title = '',
+    this.draft = false,
+    this.branch,
+  });
+
+  final int number;
+  final String title;
+
+  /// Normalized uppercase state (`OPEN`, `MERGED`, `CLOSED`, etc.).
+  final String state;
+  final bool draft;
+  final String url;
+  final String? branch;
+
+  Uri? get uri {
+    final parsed = Uri.tryParse(url.trim());
+    if (parsed == null ||
+        !const {'http', 'https'}.contains(parsed.scheme) ||
+        parsed.host.isEmpty ||
+        parsed.userInfo.isNotEmpty) {
+      return null;
+    }
+    return parsed;
+  }
+
+  String get stateLabel {
+    if (draft && state == 'OPEN') return 'Draft';
+    return switch (state) {
+      'OPEN' => 'Open',
+      'MERGED' => 'Merged',
+      'CLOSED' => 'Closed',
+      _ => state.isEmpty ? 'Open' : state,
+    };
+  }
+
+  String get pillLabel =>
+      number > 0 ? 'PR #$number · $stateLabel' : 'PR · $stateLabel';
+
+  static GitPullRequestInfo? fromJson(
+    Object? raw, {
+    String? fallbackBranch,
+  }) {
+    if (raw is! Map) return null;
+    final rawUrl = raw['url'];
+    if (rawUrl is! String || rawUrl.trim().isEmpty) return null;
+    final rawNumber = raw['number'];
+    final number = rawNumber is int
+        ? rawNumber
+        : rawNumber is num && rawNumber.isFinite
+        ? rawNumber.toInt()
+        : 0;
+    final rawState = raw['state'];
+    final normalizedState =
+        rawState is String && rawState.trim().isNotEmpty
+        ? rawState.trim().toUpperCase()
+        : 'OPEN';
+    final rawTitle = raw['title'];
+    final title = rawTitle is String ? rawTitle.trim() : '';
+    final draft = raw['draft'] == true || raw['isDraft'] == true;
+    final rawBranch = raw['branch'] ?? raw['headRefName'];
+    final branch = rawBranch is String && rawBranch.trim().isNotEmpty
+        ? rawBranch.trim()
+        : (fallbackBranch != null && fallbackBranch.trim().isNotEmpty
+              ? fallbackBranch.trim()
+              : null);
+    return GitPullRequestInfo(
+      number: number,
+      title: title,
+      state: normalizedState,
+      draft: draft,
+      url: rawUrl.trim(),
+      branch: branch,
+    );
+  }
+
+  static GitPullRequestInfo? decodeShipInfo(
+    Map<String, dynamic> response, {
+    String? fallbackBranch,
+  }) {
+    if (response['ghReady'] == false) return null;
+    return fromJson(response['pr'], fallbackBranch: fallbackBranch);
+  }
+
+  static Map<String, GitPullRequestInfo> decodePrList(
+    Map<String, dynamic> response,
+  ) {
+    if (response['ghReady'] == false) return const {};
+    final rows = response['prs'];
+    if (rows is! List) return const {};
+    final result = <String, GitPullRequestInfo>{};
+    for (final row in rows) {
+      final pr = fromJson(row);
+      final branch = pr?.branch;
+      if (pr != null && branch != null && branch.isNotEmpty) {
+        result[branch] = pr;
+      }
+    }
+    return Map.unmodifiable(result);
+  }
+}
+
+/// Immutable read-only snapshot of the active Git review session.
+final class GitReviewSnapshot {
+  GitReviewSnapshot({
+    required this.workspace,
+    required this.selectedWorktree,
+    required Iterable<GitReviewWorktree> worktrees,
+    required Iterable<GitReviewFile> files,
+    required this.selected,
+    required this.comparison,
+    required this.diff,
+    required this.loading,
+    required this.observed,
+    required this.error,
+    this.pullRequest,
+    Map<String, GitPullRequestInfo> branchPullRequests = const {},
+  }) : worktrees = List.unmodifiable(worktrees),
+       files = List.unmodifiable(files),
+       branchPullRequests = Map.unmodifiable(branchPullRequests);
+
+  final String? workspace;
+  final GitReviewWorktree? selectedWorktree;
+  final List<GitReviewWorktree> worktrees;
+  final List<GitReviewFile> files;
+  final GitReviewFile? selected;
+  final GitReviewComparison comparison;
+  final GitReviewDiff? diff;
+  final bool loading;
+  final bool observed;
+  final String? error;
+  final GitPullRequestInfo? pullRequest;
+  final Map<String, GitPullRequestInfo> branchPullRequests;
+}
+
 class GitReviewLine {
   const GitReviewLine(
     this.text, {

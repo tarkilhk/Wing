@@ -13,8 +13,20 @@ Feature ID: `administration-health`.
 ## How to get to it (user POV)
 
 Choose **Hermes health**. Review current issues in the [Alerts section](health-alerts.md)
-or inspect Host, Server and Profile. Open Doctor, Security audit or Logs, and use the
-relevant refresh or retry action. Findings can offer Ask Hermes.
+or inspect Host, Server and Profile. Under **Host**, inspect rollback
+**Checkpoints** storage and prune checkpoints (`/api/ops/checkpoints`). Under
+**Server**, use icon-only **Gateway** Start / Restart / Stop controls (with
+busy-session interrupt confirmation on `409`), or open Doctor, Security audit or
+Logs, and use the relevant refresh or retry action. Findings can offer Ask
+Hermes.
+
+Profile-level operator tools live in **Hermes administration**:
+- **Access and connectors → Messaging pairing** (`/api/pairing/*`) to approve or
+  revoke messaging platform pairings.
+- **Access and connectors → Provider access → Credential key pool**
+  (`/api/credentials/pool`) to manage API key pool entries per provider.
+- **Manage profiles → Profile archive (`.zip`)** (`/api/ops/backup*` and
+  `/api/ops/import-upload`) to export or restore profile archives.
 
 Under **Profile → Configuration**, review the errors, warnings and repair hints
 Hermes reports for the selected profile. Use **Refresh profile status** to check

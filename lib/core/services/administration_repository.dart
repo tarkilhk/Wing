@@ -9,6 +9,7 @@ import 'connection_access.dart';
 import 'bot_display_client.dart';
 import 'dart:async';
 import 'dart:io';
+import 'dart:typed_data';
 
 import '../models/hermes_profile.dart';
 import '../models/administration_operation.dart';
@@ -49,6 +50,22 @@ typedef AdministrationMutation =
       bool Function() canDispatch,
       void Function() onDispatched,
     );
+
+typedef AdministrationBinaryDownload =
+    Future<({Uint8List bytes, String? contentDisposition})> Function(
+      String endpoint,
+      Map<String, String> query,
+    );
+
+typedef AdministrationMultipartUpload =
+    Future<Map<String, dynamic>> Function(
+      String endpoint,
+      Map<String, String> query, {
+      required String fieldName,
+      required Uint8List bytes,
+      required String filename,
+      Map<String, String> fields,
+    });
 
 /// One connection, independent of the currently selected workspace.
 /// Profile views capture an explicit canonical scope.
@@ -116,6 +133,8 @@ class AdministrationRepository {
   final ProfileGateway Function(String name) gateway;
   final ProviderConsoleCommand? providerCommand;
   final Future<BotDisplayClient> Function(String ticket)? displayConnect;
+  final AdministrationBinaryDownload? downloadBytes;
+  final AdministrationMultipartUpload? uploadMultipart;
   final void Function() _close;
   int _leases = 0;
   bool _closing = false;
@@ -132,6 +151,8 @@ class AdministrationRepository {
     required this.gateway,
     this.providerCommand,
     this.displayConnect,
+    this.downloadBytes,
+    this.uploadMultipart,
     void Function()? close,
   }) : // The named dependency is an injectable public seam.
        // ignore: prefer_initializing_formals
@@ -196,6 +217,40 @@ class AdministrationRepository {
         ticket,
         connection.gatewayHeaders,
       ),
+      downloadBytes: (endpoint, query) async {
+        final response = await connectionStatus.observeAccess(
+          () => dashboard
+              .apiGetBytes(
+                endpoint,
+                queryParameters: query.isEmpty ? null : query,
+              )
+              .timeout(const Duration(seconds: 90)),
+        );
+        return (
+          bytes: response.bodyBytes,
+          contentDisposition: response.headers['content-disposition'],
+        );
+      },
+      uploadMultipart:
+          (
+            endpoint,
+            query, {
+            required fieldName,
+            required bytes,
+            required filename,
+            fields = const {},
+          }) => connectionStatus.observeAccess(
+            () => dashboard
+                .apiPostMultipart(
+                  endpoint,
+                  queryParameters: query.isEmpty ? null : query,
+                  fieldName: fieldName,
+                  bytes: bytes,
+                  filename: filename,
+                  fields: fields,
+                )
+                .timeout(const Duration(seconds: 90)),
+          ),
       ownedMutation:
           (method, endpoint, query, body, canDispatch, onDispatched) async {
             var dispatchAllowed = true;

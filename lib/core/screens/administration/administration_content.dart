@@ -3,6 +3,9 @@ import '../../models/scheduled_task.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import '../../widgets/wing_app_bar.dart';
 import '../../services/administration_logs_session.dart';
+import '../../services/operator_tools_session.dart';
+import '../../theme/wing_window_class.dart';
+import 'admin_operator_panels.dart';
 import 'admin_plugins_page.dart';
 import 'admin_app_connections_page.dart';
 import 'admin_personalities_page.dart';
@@ -84,7 +87,10 @@ class _HermesAdministrationContentState
     repository: widget.repository,
   );
   late final _server = _healthSession.server;
+  HealthOperatorToolsSession? _operatorTools;
   String _search = '';
+  String? _wideDetailKey;
+  Widget Function(BuildContext, ProfileAdministration)? _wideDetailBuilder;
   ProfileOverviewSession? _overviewSession;
   String? _healthProfileName;
   bool _refreshingHealth = false;
@@ -159,6 +165,7 @@ class _HermesAdministrationContentState
     super.initState();
     if (widget.healthOnly) {
       _healthProfileName = _profile?.name;
+      _operatorTools = HealthOperatorToolsSession(_server);
     }
     widget.controller.addListener(_workspaceChanged);
     _selectHealthProfile();
@@ -167,6 +174,7 @@ class _HermesAdministrationContentState
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted) {
           unawaited(_healthSession.health.refreshDiagnostics());
+          unawaited(_operatorTools?.refresh());
         }
       });
     }
@@ -213,6 +221,7 @@ class _HermesAdministrationContentState
         widget.controller
             .hostResources(repository: widget.repository)
             .refresh(),
+        if (_operatorTools case final tools?) tools.refresh(),
       ]);
     } catch (error) {
       if (mounted) {
@@ -229,6 +238,7 @@ class _HermesAdministrationContentState
     widget.controller.removeListener(_workspaceChanged);
     _overviewSession?.removeListener(_overviewChanged);
     _overviewSession?.dispose();
+    _operatorTools?.dispose();
     _searchInput.dispose();
     super.dispose();
   }
@@ -243,6 +253,7 @@ class _HermesAdministrationContentState
 
   Future<void> _manageProfiles() async {
     final controller = widget.controller;
+    final archiveProfile = _profile ?? _server.profile('default');
     await adminPush(
       context,
       (context) => AdminProfilesPage(
@@ -250,9 +261,25 @@ class _HermesAdministrationContentState
           server: _server,
           openProfile: controller.switchProfile,
         ),
+        footer: _AdminProfileArchiveHost(profile: archiveProfile),
       ),
     );
     if (mounted) setState(() {});
+  }
+
+  Future<void> _openAdminSection(
+    ProfileAdministration profile,
+    String key,
+    Widget Function(BuildContext, ProfileAdministration) builder,
+  ) {
+    if (!widget.healthOnly && WingWindowLayout.of(context).isTwoPane) {
+      setState(() {
+        _wideDetailKey = key;
+        _wideDetailBuilder = builder;
+      });
+      return Future.value();
+    }
+    return adminPushProfile(context, profile, builder);
   }
 
   Widget _selector({bool manage = false}) {
@@ -385,9 +412,9 @@ class _HermesAdministrationContentState
       Icons.tune,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'models',
               (context, profile) => AdminDefaultsPage(profile: profile),
             ),
       overviewDestination: ProfileOverviewDestination.models,
@@ -407,9 +434,9 @@ class _HermesAdministrationContentState
       Icons.auto_awesome_outlined,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'styles',
               (context, profile) => AdminPersonalitiesPage(profile: profile),
             ),
       overviewDestination: null,
@@ -421,9 +448,9 @@ class _HermesAdministrationContentState
       Icons.bookmark_border,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'memory',
               (context, profile) => AdminMemoryPage(profile: profile),
             ),
       overviewDestination: ProfileOverviewDestination.memory,
@@ -435,9 +462,9 @@ class _HermesAdministrationContentState
       Icons.extension_outlined,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'skills',
               (context, profile) => profileCapabilitiesPage(context, profile),
             ),
       overviewDestination: ProfileOverviewDestination.skills,
@@ -452,9 +479,9 @@ class _HermesAdministrationContentState
           : () {
               final root = ModalRoute.of(context);
               final navigator = Navigator.of(context);
-              return adminPushProfile(
-                context,
+              return _openAdminSection(
                 p,
+                'scheduled-tasks',
                 (context, profile) => AdminScheduledTasksPage(
                   profile: profile,
                   onInvestigate: widget.onInvestigate == null
@@ -487,9 +514,9 @@ class _HermesAdministrationContentState
       Icons.link,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'access',
               (context, profile) =>
                   _menu('Access and connectors', profile.label, [
                     AdminRow(
@@ -504,7 +531,7 @@ class _HermesAdministrationContentState
                     ),
                     AdminRow(
                       title: 'Provider access',
-                      subtitle: 'Accounts and API keys for this profile',
+                      subtitle: 'Accounts, key pool and API keys for this profile',
                       icon: Icons.key_outlined,
                       onTap: () => adminPushProfile(
                         context,
@@ -534,6 +561,18 @@ class _HermesAdministrationContentState
                         (context, profile) => profileConnectorsPage(profile),
                       ),
                     ),
+                    AdminRow(
+                      title: 'Messaging pairing',
+                      subtitle: 'Approve or revoke messaging platform pairings',
+                      icon: Icons.phonelink_lock_outlined,
+                      onTap: () => adminPushProfile(
+                        context,
+                        profile,
+                        (context, profile) => AdminMessagingPairingPage(
+                          createSession: () => MessagingPairingSession(profile),
+                        ),
+                      ),
+                    ),
                   ]),
             ),
       overviewDestination: ProfileOverviewDestination.access,
@@ -545,9 +584,9 @@ class _HermesAdministrationContentState
       Icons.settings_outlined,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'behavior',
               (context, profile) => _menu('Behavior', profile.label, [
                 AdminRow(
                   title: 'Execution',
@@ -671,10 +710,26 @@ class _HermesAdministrationContentState
       Icons.hub_outlined,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
+          : () => _openAdminSection(
               p,
+              'connections',
               (context, profile) => _appConnectionsPage(profile),
+            ),
+      overviewDestination: ProfileOverviewDestination.access,
+    ),
+    _Destination(
+      'Profile',
+      'Messaging pairing',
+      'Approve or revoke messaging platform pairings',
+      Icons.phonelink_lock_outlined,
+      p == null
+          ? null
+          : () => _openAdminSection(
+              p,
+              'pairing',
+              (context, profile) => AdminMessagingPairingPage(
+                createSession: () => MessagingPairingSession(profile),
+              ),
             ),
       overviewDestination: ProfileOverviewDestination.access,
     ),
@@ -792,6 +847,7 @@ class _HermesAdministrationContentState
           hostResources: widget.controller.hostResources(
             repository: widget.repository,
           ),
+          operatorTools: _operatorTools,
           persistenceError: _healthSession.persistenceError,
           profile: _profile,
           chatController: widget.controller,
@@ -824,16 +880,55 @@ class _HermesAdministrationContentState
       );
     }
     final profile = _profile;
+    final windowLayout = WingWindowLayout.of(context);
+    final tokens = WingTokens.of(context);
+    final overviewPane = profile == null
+        ? ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              _selector(manage: true),
+              const SizedBox(height: 12),
+              _searchField(),
+              ?_searchResults(profile),
+              if (_search.isEmpty)
+                const AdminNotice(
+                  'Choose an available profile to manage its settings. Health remains accessible.',
+                ),
+            ],
+          )
+        : AdminProfileOverview(
+            key: ValueKey(profile.scope.storageNamespace),
+            metadata: widget.controller.discovery?.named(profile.name),
+            session: _overviewSession!,
+            selector: _selector(manage: true),
+            search: _searchField(),
+            searchResults: _searchResults(profile),
+            destinations: {
+              for (final d in _destinations(profile))
+                ?d.overviewDestination: d.open,
+            },
+            onOpenBotChat: widget.onOpenBotChat == null
+                ? null
+                : () => widget.onOpenBotChat!(profile.name),
+            onOpenRoutines: widget.onOpenRoutines == null
+                ? null
+                : () => widget.onOpenRoutines!(profile.name),
+            onOpenLibrary: widget.onOpenLibrary == null
+                ? null
+                : () => widget.onOpenLibrary!(profile.name),
+          );
     return Scaffold(
       appBar: WingAppBar(
         context: context,
-        leading: StudioButtonPress(
-          child: IconButton(
-            tooltip: 'Open navigation menu',
-            icon: const Icon(Icons.menu),
-            onPressed: widget.onOpenMenu,
-          ),
-        ),
+        leading: windowLayout.isTwoPane
+            ? null
+            : StudioButtonPress(
+                child: IconButton(
+                  tooltip: 'Open navigation menu',
+                  icon: const Icon(Icons.menu),
+                  onPressed: widget.onOpenMenu,
+                ),
+              ),
         title: const Text('Administration'),
         contextRow: ServerConnectionLabel(
           label: _server.connectionLabel,
@@ -878,43 +973,41 @@ class _HermesAdministrationContentState
                 ),
               ),
             Expanded(
-              child: profile == null
-                  ? ListView(
-                      padding: const EdgeInsets.all(16),
+              child: windowLayout.isTwoPane && profile != null
+                  ? Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        _selector(manage: true),
-                        const SizedBox(height: 12),
-                        _searchField(),
-                        ?_searchResults(profile),
-                        if (_search.isEmpty)
-                          const AdminNotice(
-                            'Choose an available profile to manage its settings. Health remains accessible.',
+                        SizedBox(
+                          width: windowLayout.masterPaneWidth,
+                          child: DecoratedBox(
+                            decoration: BoxDecoration(
+                              border: BorderDirectional(
+                                end: BorderSide(color: tokens.border),
+                              ),
+                            ),
+                            child: overviewPane,
                           ),
+                        ),
+                        Expanded(
+                          child: Navigator(
+                            key: ValueKey((
+                              'admin-wide-detail',
+                              profile.scope.storageNamespace,
+                              _wideDetailKey ?? 'models',
+                            )),
+                            onGenerateRoute: (_) => MaterialPageRoute<void>(
+                              builder: (detailContext) =>
+                                  (_wideDetailBuilder ??
+                                  (ctx, p) => AdminDefaultsPage(profile: p))(
+                                    detailContext,
+                                    profile,
+                                  ),
+                            ),
+                          ),
+                        ),
                       ],
                     )
-                  : AdminProfileOverview(
-                      key: ValueKey(profile.scope.storageNamespace),
-                      metadata: widget.controller.discovery?.named(
-                        profile.name,
-                      ),
-                      session: _overviewSession!,
-                      selector: _selector(manage: true),
-                      search: _searchField(),
-                      searchResults: _searchResults(profile),
-                      destinations: {
-                        for (final d in _destinations(profile))
-                          ?d.overviewDestination: d.open,
-                      },
-                      onOpenBotChat: widget.onOpenBotChat == null
-                          ? null
-                          : () => widget.onOpenBotChat!(profile.name),
-                      onOpenRoutines: widget.onOpenRoutines == null
-                          ? null
-                          : () => widget.onOpenRoutines!(profile.name),
-                      onOpenLibrary: widget.onOpenLibrary == null
-                          ? null
-                          : () => widget.onOpenLibrary!(profile.name),
-                    ),
+                  : overviewPane,
             ),
           ],
         ),
@@ -990,6 +1083,32 @@ class _Destination {
       query.trim().toLowerCase(),
     );
   }
+}
+
+/// Hosts a route-owned [ProfileArchiveSession] inside [AdminProfilesPage].
+class _AdminProfileArchiveHost extends StatefulWidget {
+  const _AdminProfileArchiveHost({required this.profile});
+  final ProfileAdministration profile;
+
+  @override
+  State<_AdminProfileArchiveHost> createState() =>
+      _AdminProfileArchiveHostState();
+}
+
+class _AdminProfileArchiveHostState extends State<_AdminProfileArchiveHost> {
+  late final ProfileArchiveSession _session = ProfileArchiveSession.live(
+    widget.profile,
+  );
+
+  @override
+  void dispose() {
+    _session.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) =>
+      AdminProfileArchiveSection(session: _session);
 }
 
 /// Shared composition for the profile menu and alert recovery.

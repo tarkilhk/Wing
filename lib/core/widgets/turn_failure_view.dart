@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/turn_failure.dart';
@@ -15,6 +17,8 @@ class TurnFailureView extends StatefulWidget {
     this.onSelectModel,
     this.onContinue,
     this.onReviewEndpoint,
+    this.onRetry,
+    this.now = DateTime.now,
   });
   final TurnFailure failure;
   final Future<void> Function()? onChooseModel,
@@ -22,6 +26,8 @@ class TurnFailureView extends StatefulWidget {
       onContinue,
       onReviewEndpoint;
   final Future<bool> Function(TurnModelSuggestion)? onSelectModel;
+  final VoidCallback? onRetry;
+  final DateTime Function() now;
 
   @override
   State<TurnFailureView> createState() => _TurnFailureViewState();
@@ -31,6 +37,48 @@ class _TurnFailureViewState extends State<TurnFailureView> {
   Object? _pending;
   String? _error;
   String? _selected;
+  Timer? _resetTimer;
+
+  DateTime? get _effectiveReset =>
+      widget.failure.usageLimit?.resetsAt ?? widget.failure.resetsAt;
+
+  @override
+  void initState() {
+    super.initState();
+    _syncResetTimer();
+  }
+
+  void _syncResetTimer() {
+    _resetTimer?.cancel();
+    _resetTimer = null;
+    if (!mounted) return;
+    final reset = _effectiveReset;
+    if (reset == null) return;
+    final current = widget.now();
+    if (!reset.isAfter(current)) return;
+    final remaining = reset.difference(current);
+    final Duration delay;
+    if (remaining <= const Duration(seconds: 60)) {
+      delay = const Duration(seconds: 1);
+    } else {
+      final untilFast = remaining - const Duration(seconds: 60);
+      delay = untilFast < const Duration(minutes: 1)
+          ? untilFast
+          : const Duration(minutes: 1);
+    }
+    _resetTimer = Timer(delay, () {
+      if (!mounted) return;
+      setState(() {});
+      _syncResetTimer();
+    });
+  }
+
+  @override
+  void dispose() {
+    _resetTimer?.cancel();
+    _resetTimer = null;
+    super.dispose();
+  }
 
   Future<void> _perform(
     Object action,
@@ -74,7 +122,31 @@ class _TurnFailureViewState extends State<TurnFailureView> {
       _pending = null;
       _error = null;
       _selected = null;
+      _syncResetTimer();
+    } else if (!identical(oldWidget.now, widget.now)) {
+      _syncResetTimer();
     }
+  }
+
+  static String _formatCountdown(Duration remaining) {
+    if (remaining <= Duration.zero) return '0s';
+    if (remaining.inDays >= 1) {
+      final hours = remaining.inHours % 24;
+      return hours > 0
+          ? '${remaining.inDays}d ${hours}h'
+          : '${remaining.inDays}d';
+    }
+    if (remaining.inHours >= 1) {
+      final minutes = remaining.inMinutes % 60;
+      return minutes > 0
+          ? '${remaining.inHours}h ${minutes}m'
+          : '${remaining.inHours}h';
+    }
+    if (remaining.inMinutes >= 1) {
+      return '${remaining.inMinutes}m';
+    }
+    final seconds = remaining.inSeconds < 1 ? 1 : remaining.inSeconds;
+    return '${seconds}s';
   }
 
   @override
@@ -82,6 +154,10 @@ class _TurnFailureViewState extends State<TurnFailureView> {
     final failure = widget.failure;
     final limit = failure.usageLimit;
     final reset = limit?.resetsAt ?? failure.resetsAt;
+    final current = widget.now();
+    final resetReady = reset != null && !current.isBefore(reset);
+    final canRetry =
+        widget.onRetry != null && (failure.retryable == true || resetReady);
     final colors = WingTokens.of(context);
     final local = reset?.toLocal();
     final material = MaterialLocalizations.of(context);
@@ -98,10 +174,27 @@ class _TurnFailureViewState extends State<TurnFailureView> {
         if (failure.description case final description? when limit == null)
           Text(description),
         if (failure.recovery case final recovery?) Text(recovery),
-        if (local != null)
-          Text(
-            'Resets ${material.formatShortDate(local)} · ${material.formatTimeOfDay(TimeOfDay.fromDateTime(local))}',
-            style: colors.typography.label.copyWith(color: colors.muted),
+        if (local != null && reset != null)
+          Wrap(
+            spacing: WingSpacing.sm,
+            runSpacing: WingSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              Text(
+                'Resets ${material.formatShortDate(local)} · ${material.formatTimeOfDay(TimeOfDay.fromDateTime(local))}',
+                style: colors.typography.label.copyWith(color: colors.muted),
+              ),
+              Text(
+                resetReady
+                    ? 'Ready to retry'
+                    : 'Resets in ${_formatCountdown(reset.difference(current))}',
+                key: const ValueKey('turn-failure-countdown'),
+                style: colors.typography.label.copyWith(
+                  color: resetReady ? colors.success : colors.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ],
           ),
         for (final suggestion
             in limit?.suggestions ?? const <TurnModelSuggestion>[])
@@ -135,6 +228,12 @@ class _TurnFailureViewState extends State<TurnFailureView> {
           ),
         Wrap(
           children: [
+            if (canRetry)
+              _FailureAction(
+                label: 'Retry turn',
+                icon: Icons.refresh,
+                onPressed: _pending == null ? widget.onRetry : null,
+              ),
             if (failure.canContinue && widget.onContinue != null)
               _FailureAction(
                 label: 'Continue',

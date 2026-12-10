@@ -8,7 +8,9 @@ import 'admin_logs_page.dart';
 import '../../services/profile_workspace_controller.dart';
 import '../../theme/wing_theme.dart';
 import '../../services/administration_health.dart';
+import '../../services/operator_tools_session.dart';
 import 'admin_operations_page.dart';
+import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
 import 'admin_health_section.dart';
 
@@ -17,10 +19,12 @@ class AdminRuntimeHealth extends StatefulWidget {
   const AdminRuntimeHealth({
     super.key,
     required this.health,
+    this.operatorTools,
     this.chatController,
     this.onOpenSession,
   });
   final AdministrationHealth health;
+  final HealthOperatorToolsSession? operatorTools;
   final ProfileWorkspaceController? chatController;
   final Future<void> Function(ProfileSessionKey)? onOpenSession;
   @override
@@ -197,6 +201,8 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
         ),
         AdminGroup(
           children: [
+            if (widget.operatorTools case final tools?)
+              AdminGatewayControlsRow(session: tools),
             _check(AdministrationDiagnostic.doctor, scope),
             _check(AdministrationDiagnostic.securityAudit, scope),
             AdminRow(

@@ -1,11 +1,14 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import '../models/app_preferences.dart';
 import '../models/git_review.dart';
 import '../services/git_review_session.dart';
+import '../services/web_preview.dart';
 import '../theme/wing_theme.dart';
 import '../widgets/studio_error.dart';
 import '../widgets/selection_viewport.dart';
 import '../widgets/studio_loading.dart';
+import '../widgets/web_link_scope.dart';
 import '../widgets/wing_app_bar.dart';
 
 /// Phone-width read-only review; the captured session owns all backend reads.
@@ -14,9 +17,13 @@ class GitReviewScreen extends StatefulWidget {
     super.key,
     required this.session,
     required this.scope,
+    this.loadPullRequest = true,
+    this.onOpenPullRequest,
   });
   final GitReviewSession session;
   final String scope;
+  final bool loadPullRequest;
+  final Future<bool> Function(Uri uri)? onOpenPullRequest;
   @override
   State<GitReviewScreen> createState() => _GitReviewScreenState();
 }
@@ -28,7 +35,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
   @override
   void initState() {
     super.initState();
-    _session.refresh();
+    _session.refresh(includePullRequest: widget.loadPullRequest);
   }
 
   @override
@@ -90,7 +97,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
 
   Future<void> _refresh() {
     _retireCopy();
-    return _session.refresh();
+    return _session.refresh(includePullRequest: widget.loadPullRequest);
   }
 
   String _branchLabel(GitReviewWorktree entry) =>
@@ -98,7 +105,44 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
 
   Future<void> _chooseBranch(GitReviewWorktree entry) {
     _retireCopy();
-    return _session.selectWorktree(entry);
+    return _session.selectWorktree(
+      entry,
+      includePullRequest: widget.loadPullRequest,
+    );
+  }
+
+  Future<void> _openPullRequest(
+    BuildContext anchor,
+    GitPullRequestInfo pr,
+  ) async {
+    final uri = externalWebLink(pr.url);
+    if (uri == null) return;
+    const key = 'open-git-pr';
+    dismissTransientError(anchor, errorKey: key);
+    final opened =
+        await (widget.onOpenPullRequest?.call(uri) ??
+            (WebLinkScope.destinationOf(anchor) != null
+                ? WebLinkScope.open(anchor, uri)
+                : openWebLink(uri, WebLinkDestination.externalBrowser)));
+    if (!opened && anchor.mounted) {
+      showTransientError(
+        anchor,
+        'Could not open pull request.',
+        errorKey: key,
+        icon: Icons.open_in_new,
+      );
+    }
+  }
+
+  Color _pullRequestColor(BuildContext context, GitPullRequestInfo pr) {
+    final tokens = WingTokens.of(context);
+    if (pr.draft && pr.state == 'OPEN') return tokens.muted;
+    return switch (pr.state) {
+      'OPEN' => tokens.success,
+      'MERGED' => Theme.of(context).colorScheme.primary,
+      'CLOSED' => tokens.danger,
+      _ => tokens.muted,
+    };
   }
 
   Future<void> _open(
@@ -212,12 +256,31 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                             ),
                             if (_session.selectedWorktree
                                 case final entry?) ...[
-                              if (entry.branch?.isNotEmpty == true)
-                                Text(
-                                  entry.branch!,
-                                  style: Theme.of(
-                                    context,
-                                  ).textTheme.titleMedium,
+                              if (entry.branch?.isNotEmpty == true ||
+                                  _session.snapshot.pullRequest != null)
+                                Wrap(
+                                  spacing: WingSpacing.sm,
+                                  runSpacing: WingSpacing.xs,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    if (entry.branch?.isNotEmpty == true)
+                                      Text(
+                                        entry.branch!,
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.titleMedium,
+                                      ),
+                                    if (_session.snapshot.pullRequest
+                                        case final pr?)
+                                      _GitPullRequestPill(
+                                        pr: pr,
+                                        color: _pullRequestColor(context, pr),
+                                        onOpen: externalWebLink(pr.url) == null
+                                            ? null
+                                            : (anchor) =>
+                                                  _openPullRequest(anchor, pr),
+                                      ),
+                                  ],
                                 ),
                               for (final contributor
                                   in _session.workspaceContributors) ...[
@@ -422,6 +485,59 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
           ),
         );
       },
+    );
+  }
+}
+
+class _GitPullRequestPill extends StatelessWidget {
+  const _GitPullRequestPill({
+    required this.pr,
+    required this.color,
+    required this.onOpen,
+  });
+
+  final GitPullRequestInfo pr;
+  final Color color;
+  final Future<void> Function(BuildContext anchor)? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Wrap(
+      spacing: WingSpacing.xs,
+      runSpacing: WingSpacing.xs,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Container(
+          key: const ValueKey('git-review-pr-pill'),
+          padding: const EdgeInsets.symmetric(
+            horizontal: WingSpacing.sm,
+            vertical: 2,
+          ),
+          decoration: BoxDecoration(
+            color: color.withValues(alpha: 0.14),
+            borderRadius: WingRadius.control,
+            border: Border.all(color: color.withValues(alpha: 0.35)),
+          ),
+          child: Text(
+            pr.pillLabel,
+            style: theme.textTheme.labelSmall?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+        ),
+        if (onOpen != null)
+          Builder(
+            builder: (anchor) => StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Open pull request',
+                onPressed: () => onOpen!(anchor),
+                icon: const Icon(Icons.open_in_new, size: 18),
+              ),
+            ),
+          ),
+      ],
     );
   }
 }

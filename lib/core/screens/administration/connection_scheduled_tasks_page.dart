@@ -10,6 +10,7 @@ import '../../services/scheduled_tasks_controller.dart';
 import '../../services/server_connection_status.dart';
 import '../../theme/profile_colors.dart';
 import '../../theme/wing_theme.dart';
+import '../../theme/wing_window_class.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_error.dart';
@@ -47,6 +48,7 @@ class _ConnectionScheduledTasksPageState
     extends State<ConnectionScheduledTasksPage> {
   late final ConnectionScheduledTasksSession _session = widget.createSession();
   final TextEditingController _search = TextEditingController();
+  String? _selectedRoutineKey;
 
   @override
   void initState() {
@@ -77,6 +79,12 @@ class _ConnectionScheduledTasksPageState
   }
 
   void _openDetail(ConnectionScheduledTaskEntry entry) {
+    if (WingWindowLayout.of(context).isTwoPane) {
+      setState(() {
+        _selectedRoutineKey = '${entry.profileName}:${entry.task.id}';
+      });
+      return;
+    }
     adminPush(
       context,
       (context) => AdminTaskRoute(
@@ -275,11 +283,27 @@ class _ConnectionScheduledTasksPageState
           ),
         );
         final showAgentBadge = _session.selectedProfile == null;
+        final windowLayout = WingWindowLayout.of(context);
+        final twoPane = windowLayout.isTwoPane;
+        final tokens = WingTokens.of(context);
+        final allVisibleEntries = [
+          for (final group in groups) ...group.entries,
+        ];
+        final selectedEntry = allVisibleEntries.isEmpty
+            ? null
+            : allVisibleEntries
+                      .where(
+                        (entry) =>
+                            '${entry.profileName}:${entry.task.id}' ==
+                            _selectedRoutineKey,
+                      )
+                      .firstOrNull ??
+                  allVisibleEntries.first;
 
         return Scaffold(
           appBar: WingAppBar(
             context: context,
-            leading: widget.onOpenMenu == null
+            leading: twoPane || widget.onOpenMenu == null
                 ? null
                 : StudioButtonPress(
                     child: IconButton(
@@ -330,11 +354,13 @@ class _ConnectionScheduledTasksPageState
           body: StudioPageLoading(
             active: _session.refreshing,
             label: 'Refreshing routines',
-            child: StudioRefresh(
-              available: _session.initialized,
-              label: 'Refreshing routines',
-              onRefresh: _session.refresh,
-              child: ListView(
+            child: Builder(
+              builder: (context) {
+                final masterList = StudioRefresh(
+                  available: _session.initialized,
+                  label: 'Refreshing routines',
+                  onRefresh: _session.refresh,
+                  child: ListView(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 96),
                 physics: const AlwaysScrollableScrollPhysics(),
                 children: [
@@ -461,6 +487,62 @@ class _ConnectionScheduledTasksPageState
                     ),
                 ],
               ),
+            );
+                if (!twoPane) return masterList;
+                return Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    SizedBox(
+                      width: windowLayout.masterPaneWidth,
+                      child: DecoratedBox(
+                        decoration: BoxDecoration(
+                          border: BorderDirectional(
+                            end: BorderSide(color: tokens.border),
+                          ),
+                        ),
+                        child: masterList,
+                      ),
+                    ),
+                    Expanded(
+                      child: selectedEntry == null
+                          ? Center(
+                              child: Padding(
+                                padding: const EdgeInsets.all(WingSpacing.xl),
+                                child: Text(
+                                  'Select a routine to inspect its schedule and run history.',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .bodyMedium
+                                      ?.copyWith(color: tokens.muted),
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
+                            )
+                          : Navigator(
+                              key: ValueKey(
+                                'routines-wide-detail-${selectedEntry.profileName}-${selectedEntry.task.id}',
+                              ),
+                              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                builder: (_) => AdminTaskRoute(
+                                  profile: selectedEntry.profile,
+                                  acquireController:
+                                      selectedEntry.controller.acquireLease,
+                                  title: 'Task details',
+                                  taskId: selectedEntry.task.id,
+                                  builder: (controller, selectedTask) =>
+                                      AdminScheduledTaskDetailPage(
+                                        controller: controller,
+                                        initial: selectedTask!,
+                                        onOpenSession: widget.onOpenSession,
+                                        onInvestigate: widget.onInvestigate,
+                                      ),
+                                ),
+                              ),
+                            ),
+                    ),
+                  ],
+                );
+              },
             ),
           ),
         );

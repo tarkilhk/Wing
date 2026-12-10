@@ -637,6 +637,7 @@ void main() {
             expect(items, [
               'screen',
               'items',
+              'files',
               'find',
               'export',
               'git',
@@ -722,7 +723,7 @@ void main() {
             );
             expect(
               git.requests
-                  .where((read) => read.$2.startsWith('git/'))
+                  .where((read) => read.$2 == 'git/review/list')
                   .single
                   .$3['path'],
               '/host/reported-checkout',

@@ -14,13 +14,17 @@ import '../widgets/conversation_composer.dart';
 import '../widgets/conversation_reading_scope.dart';
 import '../widgets/selection_viewport.dart';
 import '../theme/wing_icons.dart';
+import '../theme/wing_window_class.dart';
+import '../widgets/adaptive_workspace_shell.dart';
+import '../widgets/chat_overview_inspector.dart';
+import '../widgets/health_alerts/health_alerts_scope.dart';
 import '../widgets/profile_subagent_panel.dart';
 import 'package:wing/core/models/transcript_presentation.dart';
+import '../models/transcript_timeline_rail.dart';
 import '../widgets/conversation_activity.dart';
 import '../widgets/studio_form_actions.dart';
 import '../widgets/profile_live_work_dock.dart';
 import '../models/scheduled_task.dart';
-import '../models/transcript_timeline_rail.dart';
 import '../services/scheduled_task_detail_session.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'bots/bot_group_screen.dart';
@@ -1365,16 +1369,205 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   ProfileWorkspaceController? _browserOwner;
   ProfileWorkspaceBrowser? _browser;
+  bool _showWideInspector = false;
+
+  ProfileWorkspaceBrowser _ensureBrowser() {
+    if (_browser == null || _browserOwner != controller) {
+      _browserOwner = controller;
+      _browser = ProfileWorkspaceBrowser(
+        key: ValueKey(controller),
+        createData: () => ChatBrowserData(controller),
+        connectionLabel: controller.connection.label,
+        connectionIcon: controller.connection.icon,
+        connectionStatus: controller.connectionStatus,
+        createColors: controller.createProfileColors,
+        deletionRecovery: DeletedChatRecoveryNotice(
+          presentation: controller.deletedDraftCleanupPresentation,
+        ),
+        newProject: _projectDialog,
+        onOpenBotChat: _openProfileBotChat,
+        onBrowseProjectFiles: (scope, project) =>
+            _openProjectFiles(scope, project),
+        drawer: _drawer(),
+        searchFocusNode: _chatSearchFocus,
+      );
+    }
+    return _browser!;
+  }
+
+  Map<AppDestination, int> _destinationBadges(BuildContext context) {
+    final inboxUnread = _recents.inboxUnreadCount;
+    final healthAlerts =
+        HealthAlertsScope.maybeOf(context)?.alerts.alerts.length ?? 0;
+    return {
+      if (inboxUnread > 0) AppDestination.activity: inboxUnread,
+      if (healthAlerts > 0) AppDestination.health: healthAlerts,
+    };
+  }
+
+  Widget _navigationRail(BuildContext context) {
+    final badges = _destinationBadges(context);
+    return AdaptiveNavigationRail(
+      items: AdaptiveNavigationRail.defaultItems(
+        badgedDestinations: badges.keys.toSet(),
+      ),
+      selected: _destination,
+      onSelected: (destination) {
+        if (destination == AppDestination.chats) {
+          _leaveConversation(AppDestination.chats);
+        } else {
+          _selectDestination(destination);
+        }
+      },
+    );
+  }
+
+  Widget _emptyWideChatPane(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Scaffold(
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 360),
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.chat_bubble_outline,
+                  size: 40,
+                  color: tokens.muted,
+                ),
+                const SizedBox(height: WingSpacing.md),
+                Text(
+                  'Select a conversation',
+                  style: theme.textTheme.titleMedium,
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: WingSpacing.xs),
+                Text(
+                  'Choose a chat from the list or press Ctrl+N to start a new conversation.',
+                  style: theme.textTheme.bodySmall,
+                  textAlign: TextAlign.center,
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _chatDetailPane(BuildContext context, ProfileChat chat) {
+    _conversationBot ??= _bots.botForConversation(chat.key);
+    return ListenableBuilder(
+      listenable: _bots,
+      builder: (context, _) => FutureBuilder<BotRecord?>(
+        future: _conversationBot,
+        initialData: _bots.cachedAppearance(chat.key),
+        builder: (context, snapshot) {
+          final candidate = _bots.cachedAppearance(chat.key);
+          final bot = candidate?.describesConversation(chat.key) == true
+              ? candidate
+              : null;
+          _bindDeliveries(chat, bot);
+          return _conversationPage(context, chat, bot);
+        },
+      ),
+    );
+  }
+
+  Widget _chatInspectorPane(BuildContext context, ProfileChat chat) {
+    final candidate = _bots.cachedAppearance(chat.key);
+    final bot = candidate?.describesConversation(chat.key) == true
+        ? candidate
+        : null;
+    final profileName = chat.key.workspace.profileName;
+    return ChatOverviewInspector(
+      key: ValueKey(('inspector', chat.key)),
+      snapshot: _buildChatOverviewSnapshot(chat, bot),
+      acquireTasks: () => controller.acquireScheduledTasks(profileName),
+      onReviewNeed: () {
+        if (_readingFocus(chat) != null) {
+          controller.backToLatest(chat);
+        }
+      },
+      onOpenChatItems: () => unawaited(_run(() => _openChatItems(chat))),
+      onOpenFiles: () => unawaited(_openChatFiles(chat)),
+      filesSubtitle: controller.chatFilesInitialDirectory(chat),
+      onOpenRoutines: () => _openRoutines(profileName: profileName),
+      onOpenBotOverview: () {
+        unawaited(
+          _run(() async {
+            if (controller.current?.scope.profileName != profileName) {
+              await controller.switchProfile(profileName);
+            }
+            if (mounted) _selectDestination(AppDestination.administration);
+          }),
+        );
+      },
+      onOpenScreen: () => unawaited(_run(() => _openScreen(chat))),
+      onCloseInspector: () => setState(() => _showWideInspector = false),
+    );
+  }
+
+  Widget _wrapWorkspaceShortcuts(BuildContext context, Widget child) {
+    final windowLayout = WingWindowLayout.of(context);
+    return WingWorkspaceShortcuts(
+      onSearch: () {
+        final activeChat = controller.notificationChat ?? controller.current?.chat;
+        if (_destination == AppDestination.chats && activeChat != null) {
+          unawaited(_openFind(activeChat));
+        } else {
+          if (_destination != AppDestination.chats) {
+            _selectDestination(AppDestination.chats);
+          }
+          _chatSearchFocus.requestFocus();
+        }
+      },
+      onNewChat: () => unawaited(
+        _run(() async {
+          await controller.createChat(canDispatch: () => mounted);
+          if (mounted) _selectDestination(AppDestination.chats);
+        }),
+      ),
+      onToggleInspector: windowLayout.supportsInspector
+          ? () => setState(() => _showWideInspector = !_showWideInspector)
+          : null,
+      onEscape: () {
+        if (_showWideInspector) {
+          setState(() => _showWideInspector = false);
+        } else {
+          FocusManager.instance.primaryFocus?.unfocus();
+        }
+      },
+      onSelectDestinationIndex: (index) {
+        if (index < 0 || index >= AppDestination.values.length) return;
+        final target = AppDestination.values[index];
+        if (target == AppDestination.chats) {
+          _leaveConversation(AppDestination.chats);
+        } else {
+          _selectDestination(target);
+        }
+      },
+      child: child,
+    );
+  }
 
   Widget _buildWorkspace(BuildContext context) => ListenableBuilder(
     listenable: Listenable.merge([
       controller,
+      _recents,
       _voiceInput,
       _voiceOutput,
       ?_recentVisit,
     ]),
     builder: (context, _) {
-      if (_pendingChatTitle != null) return _chatOpening(context);
+      final windowLayout = WingWindowLayout.of(context);
+      if (_pendingChatTitle != null) {
+        return _wrapWorkspaceShortcuts(context, _chatOpening(context));
+      }
       final current = controller.current;
       final selectedChat = controller.notificationChat ?? current?.chat;
       final chat = _recentVisit?.selecting == true
@@ -1388,7 +1581,40 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _syncComposer(chat);
       if (_destination != AppDestination.chats) {
         _browser = null;
-        return _secondaryDestination(context);
+        final secondary = _secondaryDestination(context);
+        return _wrapWorkspaceShortcuts(
+          context,
+          windowLayout.isTwoPane
+              ? Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    _navigationRail(context),
+                    Expanded(child: secondary),
+                  ],
+                )
+              : secondary,
+        );
+      }
+      if (windowLayout.isTwoPane) {
+        if (chat == null) {
+          _bots.setSelectedAvatar(null);
+          _disposeRecentVisit();
+        }
+        return _wrapWorkspaceShortcuts(
+          context,
+          AdaptiveSplitWorkspace(
+            layout: windowLayout,
+            rail: _navigationRail(context),
+            masterPane: _ensureBrowser(),
+            detailPane: chat == null ? null : _chatDetailPane(context, chat),
+            emptyDetailPane: _emptyWideChatPane(context),
+            inspectorPane: chat == null
+                ? null
+                : _chatInspectorPane(context, chat),
+            showingDetail: chat != null,
+            showInspector: _showWideInspector,
+          ),
+        );
       }
       if (chat == null) {
         _bots.setSelectedAvatar(null);
@@ -1396,45 +1622,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         // Transcript notifications must not recreate the Chats subtree.
         // The list spans profiles. Capturing a menu's target profile keeps the
         // same visit alive; leaving the list or changing its connection does not.
-        if (_browser == null || _browserOwner != controller) {
-          _browserOwner = controller;
-          _browser = ProfileWorkspaceBrowser(
-            key: ValueKey(controller),
-            createData: () => ChatBrowserData(controller),
-            connectionLabel: controller.connection.label,
-            connectionIcon: controller.connection.icon,
-            connectionStatus: controller.connectionStatus,
-            createColors: controller.createProfileColors,
-            deletionRecovery: DeletedChatRecoveryNotice(
-              presentation: controller.deletedDraftCleanupPresentation,
-            ),
-            newProject: _projectDialog,
-            onOpenBotChat: _openProfileBotChat,
-            onBrowseProjectFiles: (scope, project) =>
-                _openProjectFiles(scope, project),
-            drawer: _drawer(),
-            searchFocusNode: _chatSearchFocus,
-          );
-        }
-        return _browser!;
+        return _wrapWorkspaceShortcuts(context, _ensureBrowser());
       }
       _browser = null;
-      _conversationBot ??= _bots.botForConversation(chat.key);
-      return ListenableBuilder(
-        listenable: _bots,
-        builder: (context, _) => FutureBuilder<BotRecord?>(
-          future: _conversationBot,
-          initialData: _bots.cachedAppearance(chat.key),
-          builder: (context, snapshot) {
-            final candidate = _bots.cachedAppearance(chat.key);
-            final bot = candidate?.describesConversation(chat.key) == true
-                ? candidate
-                : null;
-            _bindDeliveries(chat, bot);
-            return _conversationPage(context, chat, bot);
-          },
-        ),
-      );
+      return _wrapWorkspaceShortcuts(context, _chatDetailPane(context, chat));
     },
   );
 
@@ -3275,6 +3466,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           );
   }
 
+  void _handleHardwareSend(ProfileChat chat) {
+    if (chat.composer.observation.editingEntry != null) {
+      unawaited(_run(() => controller.saveQueuedPromptEdit(chat)));
+      return;
+    }
+    final primary = chat.composer.actions().primaryAction(
+      controller.appPreferences.current.preferredRunningAction,
+    );
+    if (primary != null && primary != ComposerAction.stop) {
+      _performComposerAction(chat, primary);
+    }
+  }
+
   Object? _composerFieldInputs;
   Widget? _composerField;
 
@@ -3344,6 +3548,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         }
         unawaited(_saveComposerDraft(chat, value));
       },
+      onHardwareSend: () => _handleHardwareSend(chat),
       microphone: chat.composer.observation.editingEntry == null
           ? _dictationButton(chat)
           : null,
@@ -3670,6 +3875,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     return TurnFailureView(
       key: ValueKey(('failure', chat.key, failure)),
       failure: failure,
+      onRetry: () => unawaited(_run(() => controller.retryFailedTurn(chat, failure))),
       onContinue: () => controller.continueFailedTurn(chat, failure),
       onChooseModel: () => _chooseIntelligence(chat, context),
       onReviewProvider: () => openProfileProviderAccess(
@@ -4355,17 +4561,20 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
   }
 
-  Widget _drawer() => AppDrawer(
-    selected: _destination,
-    access: controller.access,
-    connectionStatus: controller.connectionStatus,
-    onSelected: (destination) {
-      if (destination == AppDestination.chats) {
-        _leaveConversation(AppDestination.chats);
-      } else {
-        _selectDestination(destination);
-      }
-    },
+  Widget _drawer() => Builder(
+    builder: (context) => AppDrawer(
+      selected: _destination,
+      access: controller.access,
+      connectionStatus: controller.connectionStatus,
+      badges: _destinationBadges(context),
+      onSelected: (destination) {
+        if (destination == AppDestination.chats) {
+          _leaveConversation(AppDestination.chats);
+        } else {
+          _selectDestination(destination);
+        }
+      },
+    ),
   );
 
   void _leaveChat() {
@@ -4438,8 +4647,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _selectDestination(AppDestination.library);
   }
 
-  void _openChatOverview(
-    BuildContext context,
+  ChatOverviewSnapshot _buildChatOverviewSnapshot(
     ProfileChat chat,
     BotRecord? bot,
   ) {
@@ -4476,7 +4684,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final itemsCount = chat.reading.messages.isEmpty
         ? null
         : extractChatOutputs(chat.reading.messages).length;
-    final snapshot = ChatOverviewSnapshot(
+    return ChatOverviewSnapshot(
       agentName: agentName,
       profileName: profileName,
       isDefaultProfile: isDefault,
@@ -4488,6 +4696,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       needs: needs,
       chatItemsCount: itemsCount,
     );
+  }
+
+  void _openChatOverview(
+    BuildContext context,
+    ProfileChat chat,
+    BotRecord? bot,
+  ) {
+    if (WingWindowLayout.of(context).supportsInspector) {
+      setState(() => _showWideInspector = !_showWideInspector);
+      return;
+    }
+    final profileName = chat.key.workspace.profileName;
+    final snapshot = _buildChatOverviewSnapshot(chat, bot);
     unawaited(
       showChatOverviewSheet(
         context,

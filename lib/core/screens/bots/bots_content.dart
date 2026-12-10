@@ -8,6 +8,7 @@ import '../../services/bot_profile_edit_session.dart';
 import '../../services/bot_screen_session.dart';
 import '../../services/bots_session.dart';
 import '../../theme/wing_theme.dart';
+import '../../theme/wing_window_class.dart';
 import '../../widgets/bot_avatar.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/wing_app_bar.dart';
@@ -53,6 +54,8 @@ class BotsContent extends StatefulWidget {
 
 class _BotsContentState extends State<BotsContent> {
   late final _search = TextEditingController(text: widget.viewState.query);
+  String? _selectedBotId;
+  String? _selectedGroupId;
   BotsViewState get view => widget.viewState;
   bool _canUse() => mounted && ModalRoute.of(context)?.isCurrent == true;
   @override
@@ -85,7 +88,13 @@ class _BotsContentState extends State<BotsContent> {
     }
   }
 
-  Future<void> _open(BotRecord bot) => widget.onOpenChat(bot);
+  Future<void> _open(BotRecord bot) {
+    if (WingWindowLayout.of(context).isTwoPane) {
+      setState(() => _selectedBotId = bot.id);
+      return Future.value();
+    }
+    return widget.onOpenChat(bot);
+  }
 
   Future<void> _editAppearance(BotRecord bot) {
     final repository = widget.session.repository(bot.scope.connectionIdentity);
@@ -316,19 +325,110 @@ class _BotsContentState extends State<BotsContent> {
               final pin = (b.pinned ? 1 : 0).compareTo(a.pinned ? 1 : 0);
               return pin != 0 ? pin : a.name.compareTo(b.name);
             });
+      final windowLayout = WingWindowLayout.of(context);
+      final twoPane = windowLayout.isTwoPane;
+      final tokens = WingTokens.of(context);
+      final selectedBot = bots.isEmpty
+          ? null
+          : bots.where((b) => b.id == _selectedBotId).firstOrNull ?? bots.first;
+      final selectedGroup = groups.isEmpty
+          ? null
+          : groups.where((g) => g.id == _selectedGroupId).firstOrNull ??
+                groups.first;
+
+      final masterPane = Column(
+        children: [
+          TabBar(
+            onTap: (tab) => _change(tab: tab),
+            tabs: const [
+              StudioButtonPress(child: Tab(text: 'Bots')),
+              StudioButtonPress(child: Tab(text: 'Groups')),
+            ],
+          ),
+          Expanded(
+            child: StudioLoadingRegion(
+              busy: state.loading || state.busy,
+              available:
+                  !state.busy &&
+                  (view.tab == 0 ? state.botsAvailable : state.groupsAvailable),
+              label: 'Loading bots and groups',
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+                children: [
+                  viewportSelection(
+                    TextField(
+                      key: const ValueKey('bots-search'),
+                      controller: _search,
+                      onChanged: (text) => _change(query: text),
+                      decoration: InputDecoration(
+                        hintText: view.tab == 0
+                            ? 'Search bots'
+                            : 'Search groups',
+                        prefixIcon: const Icon(Icons.search),
+                        suffixIcon: view.query.isEmpty
+                            ? null
+                            : StudioButtonPress(
+                                child: IconButton(
+                                  tooltip: 'Clear search',
+                                  onPressed: () {
+                                    _search.clear();
+                                    _change(query: '');
+                                  },
+                                  icon: const Icon(Icons.close),
+                                ),
+                              ),
+                      ),
+                    ),
+                  ),
+                  for (final error in state.errors)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 12),
+                      child: StudioError(error),
+                    ),
+                  const SizedBox(height: 16),
+                  if ((view.tab == 0 ? bots.isEmpty : groups.isEmpty) &&
+                      !state.loading)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 40),
+                      child: Text(
+                        query.isNotEmpty
+                            ? 'No matches. Try another search.'
+                            : view.tab == 0
+                            ? 'Your saved profiles appear here as bots.'
+                            : 'No groups yet. Create a group to bring bots into one discussion.',
+                      ),
+                    ),
+                  if (view.tab == 0 && bots.isNotEmpty)
+                    _roster(context, [
+                      for (final bot in bots) _botRow(context, bot, state.busy),
+                    ]),
+                  if (view.tab == 1 && groups.isNotEmpty)
+                    _roster(context, [
+                      for (final group in groups)
+                        _groupRow(context, group, state.busy),
+                    ]),
+                ],
+              ),
+            ),
+          ),
+        ],
+      );
+
       return DefaultTabController(
         length: 2,
         initialIndex: view.tab,
         child: Scaffold(
           appBar: WingAppBar(
             context: context,
-            leading: StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Open menu',
-                onPressed: widget.onOpenMenu,
-                icon: const Icon(Icons.menu),
-              ),
-            ),
+            leading: twoPane
+                ? null
+                : StudioButtonPress(
+                    child: IconButton(
+                      tooltip: 'Open menu',
+                      onPressed: widget.onOpenMenu,
+                      icon: const Icon(Icons.menu),
+                    ),
+                  ),
             title: const Text('Bots'),
             contextRow: widget.instanceHeader,
             actions: [
@@ -352,86 +452,37 @@ class _BotsContentState extends State<BotsContent> {
           ),
           body: SafeArea(
             top: false,
-            child: Column(
-              children: [
-                TabBar(
-                  onTap: (tab) => _change(tab: tab),
-                  tabs: const [
-                    StudioButtonPress(child: Tab(text: 'Bots')),
-                    StudioButtonPress(child: Tab(text: 'Groups')),
-                  ],
-                ),
-                Expanded(
-                  child: StudioLoadingRegion(
-                    busy: state.loading || state.busy,
-                    available:
-                        !state.busy &&
-                        (view.tab == 0
-                            ? state.botsAvailable
-                            : state.groupsAvailable),
-                    label: 'Loading bots and groups',
-                    child: ListView(
-                      padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
-                      children: [
-                        viewportSelection(
-                          TextField(
-                            key: const ValueKey('bots-search'),
-                            controller: _search,
-                            onChanged: (text) => _change(query: text),
-                            decoration: InputDecoration(
-                              hintText: view.tab == 0
-                                  ? 'Search bots'
-                                  : 'Search groups',
-                              prefixIcon: const Icon(Icons.search),
-                              suffixIcon: view.query.isEmpty
-                                  ? null
-                                  : StudioButtonPress(
-                                      child: IconButton(
-                                        tooltip: 'Clear search',
-                                        onPressed: () {
-                                          _search.clear();
-                                          _change(query: '');
-                                        },
-                                        icon: const Icon(Icons.close),
-                                      ),
-                                    ),
+            child: !twoPane
+                ? masterPane
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      SizedBox(
+                        width: windowLayout.masterPaneWidth,
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            border: BorderDirectional(
+                              end: BorderSide(color: tokens.border),
                             ),
                           ),
+                          child: masterPane,
                         ),
-                        for (final error in state.errors)
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12),
-                            child: StudioError(error),
-                          ),
-                        const SizedBox(height: 16),
-                        if ((view.tab == 0 ? bots.isEmpty : groups.isEmpty) &&
-                            !state.loading)
-                          Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 40),
-                            child: Text(
-                              query.isNotEmpty
-                                  ? 'No matches. Try another search.'
-                                  : view.tab == 0
-                                  ? 'Your saved profiles appear here as bots.'
-                                  : 'No groups yet. Create a group to bring bots into one discussion.',
-                            ),
-                          ),
-                        if (view.tab == 0 && bots.isNotEmpty)
-                          _roster(context, [
-                            for (final bot in bots)
-                              _botRow(context, bot, state.busy),
-                          ]),
-                        if (view.tab == 1 && groups.isNotEmpty)
-                          _roster(context, [
-                            for (final group in groups)
-                              _groupRow(context, group, state.busy),
-                          ]),
-                      ],
-                    ),
+                      ),
+                      Expanded(
+                        child: view.tab == 0
+                            ? _buildWideBotInspector(
+                                context,
+                                selectedBot,
+                                state.busy,
+                              )
+                            : _buildWideGroupInspector(
+                                context,
+                                selectedGroup,
+                                state.busy,
+                              ),
+                      ),
+                    ],
                   ),
-                ),
-              ],
-            ),
           ),
           floatingActionButton: StudioButtonPress(
             child: FloatingActionButton(
@@ -653,7 +704,15 @@ class _BotsContentState extends State<BotsContent> {
       identity: 'group-${group.key}',
       main: StudioButtonPress(
         child: InkWell(
-          onTap: busy ? null : () => _openGroup(group),
+          onTap: busy
+              ? null
+              : () {
+                  if (WingWindowLayout.of(context).isTwoPane) {
+                    setState(() => _selectedGroupId = group.id);
+                  } else {
+                    _openGroup(group);
+                  }
+                },
           onLongPress: busy
               ? null
               : () => _groupMenu(key.currentContext!, group),
@@ -766,6 +825,263 @@ class _BotsContentState extends State<BotsContent> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildWideBotInspector(
+    BuildContext context,
+    BotRecord? bot,
+    bool busy,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    if (bot == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(WingSpacing.xl),
+          child: Text(
+            'Select a bot to view its status and quick controls.',
+            style: theme.textTheme.bodyMedium?.copyWith(color: tokens.muted),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    final repository = widget.session.repository(bot.scope.connectionIdentity);
+    final server = repository.server;
+    final presenceLabel = bot.presence == BotPresence.working
+        ? 'Running'
+        : bot.presence == BotPresence.groupWorking
+        ? 'Group running'
+        : bot.presence == BotPresence.needsInput
+        ? 'Needs input'
+        : bot.presence == BotPresence.unknown
+        ? 'Unknown'
+        : 'Ready';
+    return SingleChildScrollView(
+      key: ValueKey('bots-wide-inspector-${bot.id}'),
+      padding: const EdgeInsets.all(WingSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              LiveBotAvatar(
+                bot: bot,
+                name: bot.profile.name,
+                size: 64,
+                mood: bot.presence == BotPresence.needsInput
+                    ? BotAvatarMood.think
+                    : BotAvatarMood.idle,
+              ),
+              const SizedBox(width: WingSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(bot.title, style: theme.textTheme.headlineSmall),
+                    const SizedBox(height: 2),
+                    Text(
+                      '${bot.instance} · ${bot.profile.name}',
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 6),
+                    status(presenceLabel),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: WingSpacing.lg),
+          Wrap(
+            spacing: WingSpacing.xs,
+            runSpacing: WingSpacing.xs,
+            children: [
+              StudioButtonPress(
+                child: IconButton.filled(
+                  key: const ValueKey('bots-inspector-open-chat'),
+                  tooltip: 'Open chat with ${bot.title}',
+                  icon: const Icon(Icons.chat_bubble_outline),
+                  onPressed: busy ? null : () => widget.onOpenChat(bot),
+                ),
+              ),
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('bots-inspector-screen'),
+                  tooltip: 'View screen',
+                  icon: const Icon(Icons.desktop_windows_outlined),
+                  onPressed: busy
+                      ? null
+                      : () => _push(
+                          BotScreenView(
+                            createSession: () =>
+                                BotScreenSession(repository, bot),
+                            conversation: widget.session,
+                            readConversation: () => [],
+                            readRequest: () =>
+                                'Open the screen from a bot chat to see its conversation here.',
+                            sendMessage: null,
+                          ),
+                        ),
+                ),
+              ),
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('bots-inspector-appearance'),
+                  tooltip: 'Edit name & appearance for ${bot.title}',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: busy ? null : () => _editAppearance(bot),
+                ),
+              ),
+              if (server != null)
+                StudioButtonPress(
+                  child: IconButton.filledTonal(
+                    key: const ValueKey('bots-inspector-settings'),
+                    tooltip: 'Bot settings',
+                    icon: const Icon(Icons.tune_outlined),
+                    onPressed: busy
+                        ? null
+                        : () => _push(
+                            BotSettingsScreen(
+                              profile: server.profile(bot.profile.name),
+                              bot: bot,
+                              session: widget.session,
+                            ),
+                          ),
+                  ),
+                ),
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('bots-inspector-pin'),
+                  tooltip: bot.pinned ? 'Unpin' : 'Pin',
+                  icon: Icon(
+                    bot.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => widget.session.setPinned(bot, canUse: _canUse),
+                ),
+              ),
+            ],
+          ),
+          if ((bot.profile.description ?? '').trim().isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.lg),
+            Container(
+              padding: const EdgeInsets.all(WingSpacing.md),
+              decoration: BoxDecoration(
+                color: tokens.raised,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: tokens.border),
+              ),
+              child: viewportSelection(
+                SelectableText(bot.profile.description!.trim()),
+              ),
+            ),
+          ],
+          if (bot.preview.trim().isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.md),
+            Text('Latest activity', style: theme.textTheme.labelMedium),
+            const SizedBox(height: WingSpacing.xs),
+            Container(
+              padding: const EdgeInsets.all(WingSpacing.md),
+              decoration: BoxDecoration(
+                color: tokens.raised,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: tokens.border),
+              ),
+              child: viewportSelection(SelectableText(bot.preview.trim())),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _buildWideGroupInspector(
+    BuildContext context,
+    BotGroup? group,
+    bool busy,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    if (group == null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(WingSpacing.xl),
+          child: Text(
+            'Select a group to inspect its members and actions.',
+            style: theme.textTheme.bodyMedium?.copyWith(color: tokens.muted),
+            textAlign: TextAlign.center,
+          ),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      key: ValueKey('groups-wide-inspector-${group.id}'),
+      padding: const EdgeInsets.all(WingSpacing.xl),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(group.name, style: theme.textTheme.headlineSmall),
+          const SizedBox(height: 2),
+          Text(group.instance, style: theme.textTheme.bodySmall),
+          const SizedBox(height: WingSpacing.md),
+          Wrap(
+            spacing: WingSpacing.xs,
+            runSpacing: WingSpacing.xs,
+            children: [
+              StudioButtonPress(
+                child: IconButton.filled(
+                  key: const ValueKey('groups-inspector-open'),
+                  tooltip: 'Open discussion',
+                  icon: const Icon(Icons.forum_outlined),
+                  onPressed: busy ? null : () => _openGroup(group),
+                ),
+              ),
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('groups-inspector-edit'),
+                  tooltip: 'Edit group',
+                  icon: const Icon(Icons.edit_outlined),
+                  onPressed: busy ? null : () => _editGroup(group),
+                ),
+              ),
+              StudioButtonPress(
+                child: IconButton.filledTonal(
+                  key: const ValueKey('groups-inspector-pin'),
+                  tooltip: group.pinned ? 'Unpin' : 'Pin to top',
+                  icon: Icon(
+                    group.pinned ? Icons.push_pin : Icons.push_pin_outlined,
+                  ),
+                  onPressed: busy
+                      ? null
+                      : () => widget.session.groupAction(
+                          group,
+                          'pin',
+                          canUse: _canUse,
+                        ),
+                ),
+              ),
+            ],
+          ),
+          if (group.members.isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.lg),
+            Text(
+              'Members (${group.members.length})',
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: WingSpacing.sm),
+            Wrap(
+              spacing: WingSpacing.sm,
+              runSpacing: WingSpacing.sm,
+              children: [
+                for (final member in group.members)
+                  Chip(label: Text(member.name)),
+              ],
+            ),
+          ],
+        ],
       ),
     );
   }

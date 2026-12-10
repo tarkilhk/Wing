@@ -8,12 +8,14 @@ class GitReviewSession extends ChangeNotifier {
     required this.server,
     required this.requireCurrent,
     required this.readWorktrees,
+    this.includePullRequest = false,
   }) {
     server.retain();
   }
   final AdministrationRepository server;
   final VoidCallback requireCurrent;
   final Future<List<GitReviewWorktree>> Function() readWorktrees;
+  final bool includePullRequest;
   List<GitReviewWorktree> _worktrees = const [];
   List<GitReviewWorktree> _reportedWorktrees = const [];
   List<GitReviewWorktree> get worktrees => _worktrees;
@@ -37,16 +39,64 @@ class GitReviewSession extends ChangeNotifier {
   bool get observed => _observed;
   String? _error;
   String? get error => _error;
+  GitPullRequestInfo? _pullRequest;
+  GitPullRequestInfo? get pullRequest => _pullRequest;
+  Map<String, GitPullRequestInfo> _branchPullRequests = const {};
+  Map<String, GitPullRequestInfo> get branchPullRequests => _branchPullRequests;
+  GitReviewSnapshot get snapshot => GitReviewSnapshot(
+    workspace: _workspace,
+    selectedWorktree: selectedWorktree,
+    worktrees: _worktrees,
+    files: _files,
+    selected: _selected,
+    comparison: _comparison,
+    diff: _diff,
+    loading: _loading,
+    observed: _observed,
+    error: _error,
+    pullRequest: _pullRequest,
+    branchPullRequests: _branchPullRequests,
+  );
   int _generation = 0;
   bool _owns(int generation) => !_closed && generation == _generation;
 
-  Future<void> refresh() async {
+  Future<void> _loadPullRequest(String path, int generation) async {
+    try {
+      final shipInfo = await server.read('git/review/ship-info', {
+        'path': path,
+      });
+      if (!_owns(generation)) return;
+      requireCurrent();
+      if (!_owns(generation)) return;
+      final branch = selectedWorktree?.branch;
+      final pr = GitPullRequestInfo.decodeShipInfo(
+        shipInfo,
+        fallbackBranch: branch,
+      );
+      _pullRequest = pr;
+      if (pr != null) {
+        final key = pr.branch ?? branch;
+        if (key != null && key.isNotEmpty) {
+          _branchPullRequests = Map.unmodifiable({
+            ..._branchPullRequests,
+            key: pr,
+          });
+        }
+      }
+    } catch (_) {
+      // Best-effort: gh missing, unauthenticated, 404, or older Hermes must
+      // never fail Git review or show an error banner.
+    }
+  }
+
+  Future<void> refresh({bool? includePullRequest}) async {
     if (_closed || _loading) return;
     final generation = ++_generation;
     _loading = true;
     _selected = null;
     _diff = null;
     _error = null;
+    _pullRequest = null;
     notifyListeners();
     try {
       requireCurrent();
@@ -67,6 +117,7 @@ class GitReviewSession extends ChangeNotifier {
       );
       if (path == null) {
         _files = const [];
+        _branchPullRequests = const {};
         _observed = true;
         return;
       }
@@ -90,6 +141,9 @@ class GitReviewSession extends ChangeNotifier {
       _workspace = path;
       _files = files;
       _observed = true;
+      if (includePullRequest ?? this.includePullRequest) {
+        await _loadPullRequest(path, generation);
+      }
     } catch (failure) {
       if (_owns(generation)) {
         _error = failure is StateError
@@ -104,7 +158,10 @@ class GitReviewSession extends ChangeNotifier {
     }
   }
 
-  Future<void> selectWorktree(GitReviewWorktree entry) async {
+  Future<void> selectWorktree(
+    GitReviewWorktree entry, {
+    bool? includePullRequest,
+  }) async {
     if (_closed ||
         _loading ||
         !_worktrees.contains(entry) ||
@@ -117,6 +174,7 @@ class GitReviewSession extends ChangeNotifier {
     _files = const [];
     _diff = null;
     _error = null;
+    _pullRequest = null;
     _observed = false;
     _loading = true;
     notifyListeners();
@@ -132,6 +190,9 @@ class GitReviewSession extends ChangeNotifier {
       if (!_owns(generation)) return;
       _files = files;
       _observed = true;
+      if (includePullRequest ?? this.includePullRequest) {
+        await _loadPullRequest(entry.path, generation);
+      }
     } catch (_) {
       if (_owns(generation)) {
         _error =

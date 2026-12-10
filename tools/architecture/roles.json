@@ -241,6 +241,11 @@
       "feature": "model-selection",
       "library": "lib/core/models/fallback_model.dart"
     },
+    "lib/core/models/fleet_machine.dart": {
+      "role": "domain",
+      "feature": "connections",
+      "library": "lib/core/models/fleet_machine.dart"
+    },
     "lib/core/models/gateway_activity.dart": {
       "role": "domain",
       "feature": "chat-activity",
@@ -400,6 +405,11 @@
       "role": "domain",
       "feature": "health-alerts",
       "library": "lib/core/models/operational_error.dart"
+    },
+    "lib/core/models/operator_tools.dart": {
+      "role": "domain",
+      "feature": "administration-health",
+      "library": "lib/core/models/operator_tools.dart"
     },
     "lib/core/models/profile_capabilities.dart": {
       "role": "domain",
@@ -621,6 +631,11 @@
       "feature": "conversation",
       "library": "lib/core/models/transcript_timeline.dart"
     },
+    "lib/core/models/transcript_timeline_rail.dart": {
+      "role": "domain",
+      "feature": "conversation",
+      "library": "lib/core/models/transcript_timeline_rail.dart"
+    },
     "lib/core/models/turn_failure.dart": {
       "role": "domain",
       "feature": "conversation",
@@ -630,11 +645,6 @@
       "role": "domain",
       "feature": "usage-analytics",
       "library": "lib/core/models/usage_analytics.dart"
-    },
-    "lib/core/models/transcript_timeline_rail.dart": {
-      "role": "domain",
-      "feature": "conversation",
-      "library": "lib/core/models/transcript_timeline_rail.dart"
     },
     "lib/core/models/usage_cost.dart": {
       "role": "domain",
@@ -856,6 +866,11 @@
       "feature": "administration-health",
       "library": "lib/core/screens/administration/admin_operations_page.dart"
     },
+    "lib/core/screens/administration/admin_operator_panels.dart": {
+      "role": "view",
+      "feature": "administration-health",
+      "library": "lib/core/screens/administration/admin_operator_panels.dart"
+    },
     "lib/core/screens/administration/admin_personalities_page.dart": {
       "role": "view",
       "feature": "administration",
@@ -1070,6 +1085,11 @@
       "role": "view",
       "feature": "connections",
       "library": "lib/core/screens/connection_setup_screen.dart"
+    },
+    "lib/core/screens/fleet_overview_screen.dart": {
+      "role": "view",
+      "feature": "connections",
+      "library": "lib/core/screens/fleet_overview_screen.dart"
     },
     "lib/core/screens/git_review_screen.dart": {
       "role": "view",
@@ -1581,6 +1601,11 @@
       "feature": "outputs-and-viewers",
       "library": "lib/core/services/file_open_error_message.dart"
     },
+    "lib/core/services/fleet_session.dart": {
+      "role": "application",
+      "feature": "connections",
+      "library": "lib/core/services/fleet_session.dart"
+    },
     "lib/core/services/gateway_endpoint.dart": {
       "role": "domain",
       "feature": "connections",
@@ -1760,6 +1785,11 @@
       "role": "platform",
       "feature": "notifications",
       "library": "lib/core/services/notification_diagnostics.dart"
+    },
+    "lib/core/services/operator_tools_session.dart": {
+      "role": "application",
+      "feature": "administration-health",
+      "library": "lib/core/services/operator_tools_session.dart"
     },
     "lib/core/services/owned_remote_files.dart": {
       "role": "application",
@@ -2181,6 +2211,11 @@
       "feature": "ui-foundations",
       "library": "lib/core/theme/wing_theme.dart"
     },
+    "lib/core/theme/wing_window_class.dart": {
+      "role": "view",
+      "feature": "ui-foundations",
+      "library": "lib/core/theme/wing_window_class.dart"
+    },
     "lib/core/utils/expansion_scroll_controller.dart": {
       "role": "view",
       "feature": "conversation",
@@ -2240,6 +2275,11 @@
       "role": "view",
       "feature": "markdown",
       "library": "lib/core/widgets/adaptive_markdown_table.dart"
+    },
+    "lib/core/widgets/adaptive_workspace_shell.dart": {
+      "role": "view",
+      "feature": "app-shell",
+      "library": "lib/core/widgets/adaptive_workspace_shell.dart"
     },
     "lib/core/widgets/admin_model_picker.dart": {
       "role": "view",
@@ -2355,6 +2395,11 @@
       "role": "view",
       "feature": "conversation",
       "library": "lib/core/widgets/chat_notice_activity_scope.dart"
+    },
+    "lib/core/widgets/chat_overview_inspector.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/chat_overview_inspector.dart"
     },
     "lib/core/widgets/chat_overview_sheet.dart": {
       "role": "view",
@@ -2876,6 +2921,11 @@
       "feature": "conversation",
       "library": "lib/core/widgets/transcript_latest_button.dart"
     },
+    "lib/core/widgets/transcript_timeline_rail.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/transcript_timeline_rail.dart"
+    },
     "lib/core/widgets/turn_failure_view.dart": {
       "role": "view",
       "feature": "conversation",
@@ -2920,11 +2970,6 @@
       "role": "view",
       "feature": "app-preferences-backup",
       "library": "lib/core/widgets/wing_plugin_settings_card.dart"
-    },
-    "lib/core/widgets/transcript_timeline_rail.dart": {
-      "role": "view",
-      "feature": "conversation",
-      "library": "lib/core/widgets/transcript_timeline_rail.dart"
     },
     "lib/core/widgets/wing_welcome.dart": {
       "role": "view",
