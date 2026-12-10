@@ -932,13 +932,23 @@ final class PluginTerminalAction {
     r'`(hermes plugins [^`\r\n]+)`',
   );
   static final RegExp _unsafeOrTemplatePattern = RegExp(r'[<>;|&$\r\n`]');
+  static final RegExp _safePluginKeyPattern = RegExp(
+    r'^[A-Za-z0-9][A-Za-z0-9._-]*$',
+  );
 
-  String promptForProfile(String profileName) =>
-      'I reviewed and approved this plugin update for profile "$profileName".\n\n'
-      'Plugin: $pluginName\n'
-      'Details from Hermes: $reason\n\n'
-      'Please run `$command` in a terminal on the host (confirming the approved '
-      'dependency or capability prompt if asked) and report the result.';
+  bool get isAdopt => command.startsWith('hermes plugins adopt ');
+
+  String promptForProfile(String profileName) => isAdopt
+      ? 'I reviewed and approved adopting this plugin into Hermes provenance for profile "$profileName".\n\n'
+            'Plugin: $pluginName\n'
+            'Details from Hermes: $reason\n\n'
+            'Please run `$command` in a terminal on the host so Hermes can track future updates. '
+            'If the plugin directory is not a git clone with an origin remote, tell me how to reinstall it cleanly from its Git URL and report the result.'
+      : 'I reviewed and approved this plugin update for profile "$profileName".\n\n'
+            'Plugin: $pluginName\n'
+            'Details from Hermes: $reason\n\n'
+            'Please run `$command` in a terminal on the host (confirming the approved '
+            'dependency or capability prompt if asked) and report the result.';
 
   static PluginTerminalAction? tryExtract({
     required String pluginName,
@@ -955,6 +965,27 @@ final class PluginTerminalAction {
       pluginName: pluginName,
       command: command,
       reason: message.trim(),
+    );
+  }
+
+  /// Builds a terminal handoff for a skipped plugin with no provenance so the
+  /// user can approve running `hermes plugins adopt <key>` in Hermes chat.
+  static PluginTerminalAction? tryAdoptSkipped({
+    required String pluginKey,
+    required String pluginName,
+    required String? reason,
+  }) {
+    if (reason == null || !reason.toLowerCase().contains('no provenance')) {
+      return null;
+    }
+    final key = pluginKey.trim();
+    if (key.isEmpty || !_safePluginKeyPattern.hasMatch(key)) {
+      return null;
+    }
+    return PluginTerminalAction(
+      pluginName: pluginName.trim().isEmpty ? key : pluginName.trim(),
+      command: 'hermes plugins adopt $key',
+      reason: reason.trim(),
     );
   }
 }
@@ -1106,6 +1137,11 @@ final class ProfilePluginsState {
 
   PluginUpdateResult? maintenanceResultFor(ProfilePlugin plugin) => maintenance
       ?.results
+      .where((row) => row.name == plugin.key || row.name == plugin.name)
+      .firstOrNull;
+
+  PluginUpdateSkip? maintenanceSkipFor(ProfilePlugin plugin) => maintenance
+      ?.skipped
       .where((row) => row.name == plugin.key || row.name == plugin.name)
       .firstOrNull;
 

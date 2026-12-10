@@ -70,8 +70,10 @@ security-scan findings and apply the update directly in Wing. Explicit Hermes
 refusals (such as updates declaring new Python dependencies that stock Hermes
 restricts to terminal `hermes plugins update <name>`) display Hermes's error
 message while keeping inventory usable; when Hermes names a concrete
-`hermes plugins ...` command, Wing also offers an explicit approval dialog that
-opens a Hermes chat in the captured profile to run that approved command. Progress
+`hermes plugins ...` command (or skips a plugin with no provenance that can be
+adopted via `hermes plugins adopt <name>`), Wing also offers an explicit
+approval dialog that opens a new Hermes chat in the captured profile to run that
+approved command. Progress
 remains visible through inventory
 readback. A known result survives unavailable readback; refresh confirms current
 inventory before another update. Opening the page does not enable automatic updates.

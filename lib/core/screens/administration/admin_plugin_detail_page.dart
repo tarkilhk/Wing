@@ -576,12 +576,27 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             state.maintenanceResultFor(plugin)?.status ==
                                 PluginUpdateStatus.needsReview ||
                             state.maintenanceResultFor(plugin)?.status ==
-                                PluginUpdateStatus.failed)) ...[
+                                PluginUpdateStatus.failed ||
+                            (widget.onRunTerminalAction != null &&
+                                PluginTerminalAction.tryAdoptSkipped(
+                                      pluginKey: plugin.key,
+                                      pluginName: plugin.name,
+                                      reason: state
+                                          .maintenanceSkipFor(plugin)
+                                          ?.reason,
+                                    ) !=
+                                    null))) ...[
                       Builder(
                         builder: (context) {
                           final maintenance = state.maintenanceResultFor(
                             plugin,
                           );
+                          final skipped = state.maintenanceSkipFor(plugin);
+                          final showUpdateRow =
+                              plugin.updateAvailable == true ||
+                              maintenance?.status ==
+                                  PluginUpdateStatus.needsReview ||
+                              maintenance?.status == PluginUpdateStatus.failed;
                           final terminalAction =
                               widget.onRunTerminalAction == null
                               ? null
@@ -589,6 +604,11 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                   pluginName: plugin.name,
                                   message:
                                       state.error ?? maintenance?.detail,
+                                ) ??
+                                PluginTerminalAction.tryAdoptSkipped(
+                                  pluginKey: plugin.key,
+                                  pluginName: plugin.name,
+                                  reason: skipped?.reason,
                                 );
                           final target =
                               plugin.catalogVersion ??
@@ -613,15 +633,18 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                               : 'Tap to review and apply this plugin update';
                           return AdminGroup(
                             children: [
-                              AdminRow(
-                                key: const ValueKey('plugin-detail-update-row'),
-                                title: title,
-                                subtitle: subtitle,
-                                icon: Icons.system_update_alt,
-                                onTap: state.canToggle
-                                    ? () => _updatePlugin(plugin)
-                                    : null,
-                              ),
+                              if (showUpdateRow)
+                                AdminRow(
+                                  key: const ValueKey(
+                                    'plugin-detail-update-row',
+                                  ),
+                                  title: title,
+                                  subtitle: subtitle,
+                                  icon: Icons.system_update_alt,
+                                  onTap: state.canToggle
+                                      ? () => _updatePlugin(plugin)
+                                      : null,
+                                ),
                               if (terminalAction != null)
                                 AdminRow(
                                   key: const ValueKey(

@@ -1052,6 +1052,34 @@ void main() {
         message: 'run `hermes plugins update evil; rm -rf /` now',
       );
       expect(injected, isNull);
+
+      final adopt = PluginTerminalAction.tryAdoptSkipped(
+        pluginKey: 'mattpocock-skills',
+        pluginName: 'mattpocock-skills',
+        reason: 'no provenance; not auto-updatable',
+      );
+      expect(adopt, isNotNull);
+      expect(adopt!.isAdopt, isTrue);
+      expect(adopt.command, 'hermes plugins adopt mattpocock-skills');
+      expect(adopt.promptForProfile('work'), contains('hermes plugins adopt mattpocock-skills'));
+      expect(adopt.promptForProfile('work'), contains('reinstall'));
+
+      expect(
+        PluginTerminalAction.tryAdoptSkipped(
+          pluginKey: 'talk-desktop',
+          pluginName: 'talk-desktop',
+          reason: 'pinned @ 62c59b817298',
+        ),
+        isNull,
+      );
+      expect(
+        PluginTerminalAction.tryAdoptSkipped(
+          pluginKey: '--bad-flag',
+          pluginName: 'bad',
+          reason: 'no provenance; not auto-updatable',
+        ),
+        isNull,
+      );
     },
   );
 
@@ -1100,6 +1128,14 @@ void main() {
               'version': '0.4.0',
               'pinned_sha': '02c889d23afc',
             },
+            {
+              'key': 'mattpocock-skills',
+              'name': 'mattpocock-skills',
+              'source': 'user',
+              'description': 'Skills bundle',
+              'status': 'enabled',
+              'version': '1.0.0',
+            },
           ]);
         fixture
           ..updateNeedsConsent = true
@@ -1126,6 +1162,10 @@ void main() {
               ],
               'skipped': [
                 {'name': 'wing', 'reason': 'pinned @ 02c889d23afc'},
+                {
+                  'name': 'mattpocock-skills',
+                  'reason': 'no provenance; not auto-updatable',
+                },
               ],
               'current': 4,
             };
@@ -1293,6 +1333,33 @@ void main() {
         expect(approvedTerminalActions, hasLength(2));
         await tester.pageBack();
         await tester.pumpAndSettle();
+
+        // Tap skipped no-provenance 'mattpocock-skills' terminal icon -> approves `hermes plugins adopt`.
+        await tester.scrollUntilVisible(
+          find.byKey(const ValueKey('maintenance-adopt-mattpocock-skills')),
+          150,
+          scrollable: listScrollable,
+        );
+        await tester.ensureVisible(
+          find.byKey(const ValueKey('maintenance-adopt-mattpocock-skills')),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('maintenance-adopt-mattpocock-skills')),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Approve Hermes plugin command?'), findsOneWidget);
+        expect(
+          find.text('hermes plugins adopt mattpocock-skills'),
+          findsOneWidget,
+        );
+        await tester.tap(find.byTooltip('Approve and run with Hermes'));
+        await tester.pumpAndSettle();
+        expect(approvedTerminalActions, hasLength(3));
+        expect(
+          approvedTerminalActions.last.command,
+          'hermes plugins adopt mattpocock-skills',
+        );
 
         // Dismiss maintenance results with icon-only close button.
         await tester.scrollUntilVisible(

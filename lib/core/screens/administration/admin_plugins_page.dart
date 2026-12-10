@@ -1196,6 +1196,13 @@ class _MaintenanceResults extends StatelessWidget {
                   builder: (context) {
                     final matched = state.pluginByKeyOrName(row.name);
                     final onTap = tapHandlerFor(matched, skipped: true);
+                    final adoptAction = onRunTerminalAction == null
+                        ? null
+                        : PluginTerminalAction.tryAdoptSkipped(
+                            pluginKey: matched?.key ?? row.name,
+                            pluginName: matched?.name ?? row.name,
+                            reason: row.reason,
+                          );
                     return StudioButtonPress(
                       child: ListTile(
                         key: ValueKey('maintenance-skipped-${row.name}'),
@@ -1218,7 +1225,21 @@ class _MaintenanceResults extends StatelessWidget {
                           ),
                         ),
                         onTap: onTap,
-                        trailing: onTap != null
+                        trailing: adoptAction != null
+                            ? StudioButtonPress(
+                                child: IconButton(
+                                  key: ValueKey(
+                                    'maintenance-adopt-${row.name}',
+                                  ),
+                                  tooltip:
+                                      'Approve and adopt ${row.name} in Hermes',
+                                  onPressed: state.busy
+                                      ? null
+                                      : () => onRunTerminalAction!(adoptAction),
+                                  icon: const Icon(Icons.terminal),
+                                ),
+                              )
+                            : onTap != null
                             ? Icon(
                                 Icons.chevron_right,
                                 color: tokens.muted,

@@ -57,8 +57,9 @@ install), or tap the inline update icon on a review-required plugin to review
 widened capabilities or caution security-scan findings directly in Wing. Held or
 pinned installs stay under Hermes' policy; when stock Hermes restricts an update
 (such as new Python dependencies) to a concrete terminal command like
-`hermes plugins update <name>`, Wing shows an approval dialog to hand that
-approved command to Hermes in the captured profile.
+`hermes plugins update <name>`, or skips a plugin with no provenance that can be
+adopted via `hermes plugins adopt <name>`, Wing shows an approval dialog to hand
+that approved command to a new Hermes chat in the captured profile.
 Refresh reads the current inventory after an uncertain result. This action does
 not enable automatic updates.
 
