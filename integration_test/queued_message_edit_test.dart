@@ -279,7 +279,7 @@ void main() {
     await tester.longPress(row);
     await frames(tester);
     expect(find.text('Queued message'), findsOneWidget);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await frames(tester);
     expect(chat.composer.observation.displayedText, original);
     expect(find.byType(AlertDialog), findsNothing);
@@ -597,7 +597,7 @@ void main() {
       expect(row.hitTestable(), findsOneWidget);
       await tester.longPress(row);
       await frames(tester);
-      await tester.tap(find.byTooltip('Edit queued message'));
+      await tester.tap(find.byTooltip('Edit queued message').hitTestable());
       await frames(tester);
       await tester.enterText(composer, 'Check the attached notes');
       await frames(tester);
