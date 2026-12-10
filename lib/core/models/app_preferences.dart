@@ -20,6 +20,41 @@ enum AppVoiceProcessing { local, hermes }
 
 enum WebLinkDestination { wing, externalBrowser }
 
+enum ActivityDetailStyle { curated, technical, minimal }
+
+/// Immutable phone-local Activity display preferences shared down the widget tree.
+class ActivityDisplayOptions {
+  const ActivityDisplayOptions({
+    this.detailStyle = ActivityDetailStyle.curated,
+    this.inlineDiffs = true,
+    this.collapseLiveThinking = false,
+    this.stepTimestamps = false,
+  });
+
+  static const defaults = ActivityDisplayOptions();
+
+  final ActivityDetailStyle detailStyle;
+  final bool inlineDiffs;
+  final bool collapseLiveThinking;
+  final bool stepTimestamps;
+
+  bool get showRawDetails => detailStyle == ActivityDetailStyle.technical;
+  bool get useTechnicalLabels => detailStyle == ActivityDetailStyle.technical;
+  bool get minimal => detailStyle == ActivityDetailStyle.minimal;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ActivityDisplayOptions &&
+      other.detailStyle == detailStyle &&
+      other.inlineDiffs == inlineDiffs &&
+      other.collapseLiveThinking == collapseLiveThinking &&
+      other.stepTimestamps == stepTimestamps;
+
+  @override
+  int get hashCode =>
+      Object.hash(detailStyle, inlineDiffs, collapseLiveThinking, stepTimestamps);
+}
+
 /// Built-in GPT-Live voices. The plugin confirms availability at startup.
 const liveSubscriptionVoices = [
   'arbor',
@@ -53,7 +88,12 @@ enum AppPreferenceField {
   webLinkDestination('web_link_destination'),
   completedNotifications('completion_notifications'),
   attentionNotifications('attention_notifications'),
+  inboxNotifications('inbox_notifications'),
   notificationPreviews('notification_message_previews'),
+  activityDetailStyle('activity.detail_style'),
+  activityInlineDiffs('activity.inline_diffs'),
+  activityCollapseLiveThinking('activity.collapse_live_thinking'),
+  activityStepTimestamps('activity.step_timestamps'),
   liveSubscriptionVoice('voice.live_subscription_voice'),
   voiceInput('voice.input'),
   voiceOutput('voice.output'),
@@ -74,7 +114,12 @@ class AppPreferencesSnapshot {
     required this.webLinkDestination,
     required this.completedNotifications,
     required this.attentionNotifications,
+    required this.inboxNotifications,
     required this.notificationPreviews,
+    required this.activityDetailStyle,
+    required this.activityInlineDiffs,
+    required this.activityCollapseLiveThinking,
+    required this.activityStepTimestamps,
     required this.liveSubscriptionVoice,
     required this.voiceInput,
     required this.voiceOutput,
@@ -90,7 +135,12 @@ class AppPreferencesSnapshot {
   final WebLinkDestination webLinkDestination;
   final bool completedNotifications;
   final bool attentionNotifications;
+  final bool inboxNotifications;
   final bool notificationPreviews;
+  final ActivityDetailStyle activityDetailStyle;
+  final bool activityInlineDiffs;
+  final bool activityCollapseLiveThinking;
+  final bool activityStepTimestamps;
   final String liveSubscriptionVoice;
   final AppVoiceProcessing voiceInput;
   final AppVoiceProcessing voiceOutput;
@@ -107,7 +157,12 @@ class AppPreferencesSnapshot {
     webLinkDestination: WebLinkDestination.wing,
     completedNotifications: true,
     attentionNotifications: true,
+    inboxNotifications: true,
     notificationPreviews: true,
+    activityDetailStyle: ActivityDetailStyle.curated,
+    activityInlineDiffs: true,
+    activityCollapseLiveThinking: false,
+    activityStepTimestamps: false,
     liveSubscriptionVoice: 'cove',
     voiceInput: AppVoiceProcessing.local,
     voiceOutput: AppVoiceProcessing.local,
@@ -126,7 +181,14 @@ class AppPreferencesSnapshot {
         completedNotifications,
     AppPreferenceField.attentionNotifications.storageKey:
         attentionNotifications,
+    AppPreferenceField.inboxNotifications.storageKey: inboxNotifications,
     AppPreferenceField.notificationPreviews.storageKey: notificationPreviews,
+    AppPreferenceField.activityDetailStyle.storageKey: activityDetailStyle.name,
+    AppPreferenceField.activityInlineDiffs.storageKey: activityInlineDiffs,
+    AppPreferenceField.activityCollapseLiveThinking.storageKey:
+        activityCollapseLiveThinking,
+    AppPreferenceField.activityStepTimestamps.storageKey:
+        activityStepTimestamps,
     AppPreferenceField.liveSubscriptionVoice.storageKey: liveSubscriptionVoice,
     AppPreferenceField.voiceInput.storageKey: voiceInput.name,
     AppPreferenceField.voiceOutput.storageKey: voiceOutput.name,
@@ -185,8 +247,20 @@ class AppPreferencesValues {
       _values[AppPreferenceField.completedNotifications] as bool?;
   bool? get attentionNotifications =>
       _values[AppPreferenceField.attentionNotifications] as bool?;
+  bool? get inboxNotifications =>
+      _values[AppPreferenceField.inboxNotifications] as bool?;
   bool? get notificationPreviews =>
       _values[AppPreferenceField.notificationPreviews] as bool?;
+  ActivityDetailStyle? get activityDetailStyle => _named(
+    AppPreferenceField.activityDetailStyle,
+    ActivityDetailStyle.values,
+  );
+  bool? get activityInlineDiffs =>
+      _values[AppPreferenceField.activityInlineDiffs] as bool?;
+  bool? get activityCollapseLiveThinking =>
+      _values[AppPreferenceField.activityCollapseLiveThinking] as bool?;
+  bool? get activityStepTimestamps =>
+      _values[AppPreferenceField.activityStepTimestamps] as bool?;
   String? get liveSubscriptionVoice =>
       _values[AppPreferenceField.liveSubscriptionVoice] as String?;
   AppVoiceProcessing? get voiceInput =>
@@ -239,7 +313,13 @@ class AppPreferencesSchema {
         ),
         AppPreferenceField.completedNotifications ||
         AppPreferenceField.attentionNotifications ||
-        AppPreferenceField.notificationPreviews => value is bool,
+        AppPreferenceField.inboxNotifications ||
+        AppPreferenceField.notificationPreviews ||
+        AppPreferenceField.activityInlineDiffs ||
+        AppPreferenceField.activityCollapseLiveThinking ||
+        AppPreferenceField.activityStepTimestamps => value is bool,
+        AppPreferenceField.activityDetailStyle => ActivityDetailStyle.values
+            .any((choice) => choice.name == value),
         AppPreferenceField.liveSubscriptionVoice =>
           liveSubscriptionVoices.contains(value),
         AppPreferenceField.voiceInput || AppPreferenceField.voiceOutput =>

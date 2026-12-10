@@ -8,11 +8,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/gateway_activity.dart';
 import 'package:wing/core/models/hermes_question.dart';
 import 'package:wing/core/presentation/tool_call_presentation.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
+import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/profile_tool_call.dart';
@@ -53,6 +55,7 @@ Future<void> showQuestion(
   HermesQuestion value, {
   Brightness brightness = Brightness.light,
   double scale = 1,
+  ActivityDisplayOptions displayOptions = ActivityDisplayOptions.defaults,
 }) async {
   await showActivity(
     tester,
@@ -67,6 +70,7 @@ Future<void> showQuestion(
           ),
     brightness: brightness,
     scale: scale,
+    displayOptions: displayOptions,
   );
   if (value.status != HermesQuestionStatus.pending &&
       find.text('Asked a question').evaluate().isEmpty) {
@@ -80,6 +84,7 @@ Future<void> showActivity(
   Widget child, {
   Brightness brightness = Brightness.light,
   double scale = 1,
+  ActivityDisplayOptions displayOptions = ActivityDisplayOptions.defaults,
 }) => tester.pumpWidget(
   MaterialApp(
     theme: wingTheme(brightness),
@@ -89,9 +94,12 @@ Future<void> showActivity(
       ).copyWith(textScaler: TextScaler.linear(scale)),
       child: child!,
     ),
-    home: RepaintBoundary(
-      key: _frame,
-      child: Scaffold(body: SingleChildScrollView(child: child)),
+    home: ActivityDisplayScope(
+      options: displayOptions,
+      child: RepaintBoundary(
+        key: _frame,
+        child: Scaffold(body: SingleChildScrollView(child: child)),
+      ),
     ),
   ),
 );
@@ -165,7 +173,13 @@ void main() {
   testWidgets('request history uses the default Wing Activity presentation', (
     tester,
   ) async {
-    await showQuestion(tester, question(HermesQuestionStatus.expired));
+    await showQuestion(
+      tester,
+      question(HermesQuestionStatus.expired),
+      displayOptions: const ActivityDisplayOptions(
+        detailStyle: ActivityDetailStyle.technical,
+      ),
+    );
     expect(find.byType(ProfileToolCall), findsOneWidget);
     expect(
       find.ancestor(

@@ -1,4 +1,8 @@
 import '../models/email_draft.dart';
+import '../models/library_item.dart';
+import 'connection_scheduled_tasks_session.dart';
+import 'scheduled_tasks_controller.dart';
+import 'workspace_library_session.dart';
 import '../models/interactive_answer.dart';
 import '../models/chat_account_usage.dart';
 import '../models/git_review.dart';
@@ -164,6 +168,8 @@ class ProfileChat {
   final List<({GatewayNotice notice, String identity})> _reviewNotices = [];
   GatewayTodoState _taskState = GatewayTodoState();
   List<GatewaySubagentActivity> _subagents = [];
+  List<GitReviewWorktree> _worktrees = const [];
+  int _worktreesRevision = 0;
   final Map<String, int> _subagentCompletionTurns = {};
   final Set<String> _unconfirmedSubagentIds = {};
   int _subagentsRevision = 0;
@@ -213,6 +219,7 @@ class ProfileChat {
   String get source => _source;
   bool get _usesLocalTerminal => _terminalBackend == 'local';
   String? get parentSessionId => _parentSessionId;
+  List<GitReviewWorktree> get worktrees => List.unmodifiable(_worktrees);
   double get lastActive => _lastActive;
   String? get projectId => _projectId;
   bool get projectLoading => _projectLoading;
@@ -254,6 +261,7 @@ class ProfileChat {
       _taskState.todos,
       _taskState.revision,
       _subagentsRevision,
+      _worktreesRevision,
       _subagentsLoadGeneration,
       _subagentsLoading,
       _subagentsError,
@@ -456,6 +464,7 @@ class ProfileRecentChat {
   final BrowserProject? project;
   final String messagePreview;
   final ProfileInboxItem? inbox;
+  final String? parentSessionId;
 
   const ProfileRecentChat({
     required this.key,
@@ -467,6 +476,7 @@ class ProfileRecentChat {
     this.project,
     this.messagePreview = '',
     this.inbox,
+    this.parentSessionId,
   });
 
   ProfileLiveActivityState? get state => activity?.state;
@@ -1232,6 +1242,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   List<ProfileRecentChat> _savedRecents = const [];
   final _recentInbox = <ProfileSessionKey, ProfileInboxItem>{};
   final _inboxReadVersions = <ProfileSessionKey, int>{};
+  final _inboxNotifiedBaseline = <WorkspaceScope, Set<String>>{};
+  final _inboxNotificationTimers = <WorkspaceScope, Timer>{};
   int _inboxReadVersion = 0;
   final _recentSessionRows = <ProfileSessionKey, Map<String, dynamic>>{};
   final _recentMessageTimes = <ProfileSessionKey, double>{};
@@ -1504,6 +1516,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
               source: chat._source,
               lastActive: time,
               messagePreview: preview,
+              parentSessionId: chat._parentSessionId,
             ),
     ]) {
       if (!SessionVisibility.chats.includes(item.source) ||
@@ -1529,6 +1542,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         activity: live,
         messagePreview:
             previous?.messagePreview ?? _recentMessagePreviews[key] ?? '',
+        parentSessionId:
+            previous?.parentSessionId ??
+            _resources[key.workspace]?._chats[key.sessionId]?._parentSessionId,
       );
     }
     for (final MapEntry(key: key, value: inbox) in _recentInbox.entries) {
@@ -1544,6 +1560,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         unread: inbox.unread,
         messagePreview: recentMessageExcerpt(inbox.preview),
         inbox: inbox,
+        parentSessionId: items[key]?.parentSessionId,
       );
     }
     return [
@@ -1563,8 +1580,37 @@ class ProfileWorkspaceController extends ChangeNotifier {
           project: _recentProject(item.key),
           messagePreview: item.messagePreview,
           inbox: item.inbox,
+          parentSessionId:
+              _resources[item.key.workspace]
+                  ?._chats[item.key.sessionId]
+                  ?._parentSessionId ??
+              item.parentSessionId,
         ),
     ]..sort((a, b) => b.lastActive.compareTo(a.lastActive));
+  }
+
+  /// All observed Hermes Inbox routine deliveries across profiles, newest first,
+  /// without the 24-hour read cutoff used by the mixed Recents view.
+  List<ProfileRecentChat> inboxChats() {
+    final result = <ProfileRecentChat>[];
+    for (final MapEntry(key: key, value: inbox) in _recentInbox.entries) {
+      if (_resources[key.workspace]?.blocksSession(key.sessionId) == true) {
+        continue;
+      }
+      result.add(
+        ProfileRecentChat(
+          key: key,
+          title: inbox.title,
+          source: 'cron',
+          lastActive: inbox.deliveredAt,
+          unread: inbox.unread,
+          project: _recentProject(key),
+          messagePreview: recentMessageExcerpt(inbox.preview),
+          inbox: inbox,
+        ),
+      );
+    }
+    return result..sort((a, b) => b.lastActive.compareTo(a.lastActive));
   }
 
   BrowserProject? _recentProject(ProfileSessionKey key) {
@@ -1776,6 +1822,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     source: row['source'] as String?,
                     lastActive: time,
                     messagePreview: result.preview,
+                    parentSessionId: _serverParent(
+                      row['parent_session_id'],
+                      key.sessionId,
+                    ),
                   );
                 }
               }
@@ -1836,6 +1886,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   source: row['source'] as String?,
                   lastActive: time,
                   messagePreview: observation.preview,
+                  parentSessionId: _serverParent(
+                    row['parent_session_id'],
+                    observation.key.sessionId,
+                  ),
                 );
               }
             }
@@ -1897,6 +1951,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             chat._inboxRunActive = item.running;
           }
         }
+        _observeInboxNotifications(scope, inbox);
       }
       _inboxReadVersions.removeWhere(
         (key, _) => !_recentInbox.containsKey(key),
@@ -3715,7 +3770,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
         current?.replayEpoch != authority?.replayEpoch) {
       throw StateError('This conversation changed. Reopen Git review.');
     }
-    return GitReviewWorktree.decode(response);
+    final worktrees = GitReviewWorktree.decode(response);
+    chat._worktrees = worktrees;
+    chat._worktreesRevision++;
+    _changed();
+    return worktrees;
+  }
+
+  /// Passive runtime-bound refresh of server-reported worktrees for Activity.
+  /// Never guesses from cwd and ignores unavailable/older-server failures.
+  Future<void> refreshWorktrees(ProfileChat chat) async {
+    try {
+      await readGitWorktrees(chat);
+    } catch (_) {
+      // Passive enrichment never interrupts chat reading or supervision.
+    }
   }
 
   Future<EmailDraft> readEmailDraft(
@@ -3793,6 +3862,51 @@ class ProfileWorkspaceController extends ChangeNotifier {
               isVisitCurrent: isVisitCurrent,
             ),
     );
+  }
+
+  /// Leases the shared scheduled-task controller for one profile on this server.
+  ScheduledTasksController acquireScheduledTasks(String profileName) =>
+      ScheduledTasksController.acquire(
+        administration().profile(profileName),
+        preferences,
+      );
+
+  /// Opens a connection-wide Routines session across all profiles on this server.
+  ConnectionScheduledTasksSession openRoutinesSession({
+    String? initialProfile,
+  }) => ConnectionScheduledTasksSession(
+    server: administration(),
+    preferences: preferences,
+    initialProfile: initialProfile,
+  );
+
+  /// Opens a bounded cross-chat Library session over observed chats on this server.
+  WorkspaceLibrarySession openLibrarySession({
+    String? initialProfile,
+    required Future<void> Function(LibraryItem) onOpenSourceMessage,
+  }) {
+    if (_closed) {
+      throw StateError('This workspace controller is closed.');
+    }
+    return WorkspaceLibrarySession(
+      source: _WorkspaceLibrarySource(this, onOpenSourceMessage),
+      initialProfile: initialProfile,
+    );
+  }
+
+  /// Jumps the active chat reading window to a saved row ID when present in
+  /// recent saved history pages.
+  Future<bool> revealSavedRow(ProfileChat chat, int rowId) async {
+    final source = _captureChatReading(chat, ChatReadingOrigin.item);
+    ChatReadingContinuation? cursor;
+    for (var pageIndex = 0; pageIndex < 4 && source.current; pageIndex++) {
+      final page = await source.load(cursor);
+      final position = page.positionFor(rowId);
+      if (position != null) return source.show(position);
+      cursor = page.next;
+      if (cursor == null) break;
+    }
+    return false;
   }
 
   /// Captures the effective route, independently of a deferred Next turn choice.
@@ -10047,6 +10161,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       if (sessions) {
         unawaited(_scheduleNotificationReconciliation(resource));
+        _scheduleInboxNotificationCheck(resource);
         if (_sessionNoticeKeepsProjectMembership(resource, event.data)) return;
       }
       _invalidateProjectMembership(resource);
@@ -10707,6 +10822,93 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }),
       );
     }
+  }
+
+  /// Observes finished routine Inbox deliveries for [scope]. The first read
+  /// seeds a quiet baseline so launch/reconnect never replays history; any
+  /// newly finished unread delivery afterward fires a native Inbox alert.
+  void _observeInboxNotifications(
+    WorkspaceScope scope,
+    List<ProfileInboxItem> inbox,
+  ) {
+    final baseline = _inboxNotifiedBaseline[scope];
+    if (baseline == null) {
+      _inboxNotifiedBaseline[scope] = {
+        for (final item in inbox)
+          if (!item.running) item.sessionId,
+      };
+      return;
+    }
+    final callback = onAttention;
+    for (final item in inbox) {
+      if (item.running) continue;
+      final isNew = baseline.add(item.sessionId);
+      if (!isNew || !item.unread || callback == null) continue;
+      final key = ProfileSessionKey(scope, item.sessionId);
+      final suppressAlert = visible && _current?.chat?._key == key;
+      final notification = ProfileNotification(
+        key: key,
+        title: item.title,
+        connectionLabel: connection.label,
+        content: ChatNotificationContent.inboxResult(item.preview),
+        eventId: 'inbox:${item.sessionId}',
+        focus: NotificationFocus('inbox', item.sessionId),
+        alert: !suppressAlert,
+      );
+      _pendingNotifications++;
+      _changed();
+      unawaited(
+        Future<void>.sync(
+          () => callback(notification),
+        ).catchError((Object _) {}).whenComplete(() {
+          _pendingNotifications--;
+          _changed();
+        }),
+      );
+    }
+  }
+
+  void _scheduleInboxNotificationCheck(ProfileWorkspaceData resource) {
+    if (_closed || onAttention == null) return;
+    final scope = resource.scope;
+    _inboxNotificationTimers[scope]?.cancel();
+    _inboxNotificationTimers[scope] = Timer(
+      const Duration(milliseconds: 1500),
+      () {
+        _inboxNotificationTimers.remove(scope);
+        if (_closed || onAttention == null) return;
+        unawaited(_checkProfileInboxNotifications(resource));
+      },
+    );
+  }
+
+  Future<void> _checkProfileInboxNotifications(
+    ProfileWorkspaceData resource,
+  ) async {
+    if (_closed) return;
+    final capturedReadVersion = _inboxReadVersion;
+    final inbox = await _readRecentsInbox(
+      resource.scope,
+      canRead: () => !_closed,
+    );
+    if (_closed || inbox == null) return;
+    final scope = resource.scope;
+    final items = {
+      for (final item in inbox) ProfileSessionKey(scope, item.sessionId): item,
+    };
+    _recentInbox.removeWhere(
+      (key, _) => key.workspace == scope && !items.containsKey(key),
+    );
+    for (final MapEntry(key: key, value: item) in items.entries) {
+      if ((_inboxReadVersions[key] ?? 0) > capturedReadVersion) continue;
+      _recentInbox[key] = item;
+      final chat = _resources[scope]?._chats[key.sessionId];
+      if (chat != null && chat._inboxReading) {
+        chat._inboxRunActive = item.running;
+      }
+    }
+    _observeInboxNotifications(scope, inbox);
+    _changed();
   }
 
   Future<void> _scheduleNotificationReconciliation(
@@ -11884,6 +12086,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     appPreferences.state.removeListener(_visibilityChanged);
     _profileSelection.removeListener(_selectionChanged);
     _closed = true;
+    for (final timer in _inboxNotificationTimers.values) {
+      timer.cancel();
+    }
+    _inboxNotificationTimers.clear();
     _processWatchTimer?.cancel();
     _processWatchTarget = null;
     _processWatchRead = null;
@@ -12004,3 +12210,164 @@ Object? _readonlyWorkspaceValue(Object? value) => switch (value) {
   List value => List<dynamic>.unmodifiable(value.map(_readonlyWorkspaceValue)),
   _ => value,
 };
+
+final class _WorkspaceLibrarySource implements WorkspaceLibrarySource {
+  _WorkspaceLibrarySource(this._controller, this._onOpenSourceMessage);
+
+  final ProfileWorkspaceController _controller;
+  final Future<void> Function(LibraryItem) _onOpenSourceMessage;
+
+  bool _isDefaultProfile(String profileName) =>
+      _controller.discovery?.named(profileName)?.isDefault ??
+      (profileName == 'default');
+
+  DateTime _updatedAtFromSeconds(num? seconds) {
+    if (seconds == null || seconds <= 0) {
+      return DateTime.fromMillisecondsSinceEpoch(0);
+    }
+    return DateTime.fromMillisecondsSinceEpoch((seconds * 1000).round());
+  }
+
+  @override
+  Future<void> refreshObservedChats() => _controller.refreshRecents();
+
+  @override
+  List<LibraryChatSummary> observedChats() {
+    if (_controller._closed) return const [];
+    final byKey = <(String, String), LibraryChatSummary>{};
+
+    void record({
+      required String profileName,
+      required String sessionId,
+      required String title,
+      required DateTime updatedAt,
+    }) {
+      if (profileName.isEmpty || sessionId.isEmpty) return;
+      final scope = WorkspaceScope(
+        connectionId: _controller.connection.id,
+        connectionIdentity: _controller.connectionIdentity,
+        profileName: profileName,
+      );
+      if (_controller._resources[scope]?.blocksSession(sessionId) == true) {
+        return;
+      }
+      final key = (profileName, sessionId);
+      final normalizedTitle = title.trim().isEmpty
+          ? 'Untitled chat'
+          : title.trim();
+      final existing = byKey[key];
+      if (existing == null || updatedAt.isAfter(existing.updatedAt)) {
+        byKey[key] = LibraryChatSummary(
+          profileName: profileName,
+          sessionId: sessionId,
+          title: normalizedTitle,
+          updatedAt: updatedAt,
+          isDefaultProfile: _isDefaultProfile(profileName),
+        );
+      }
+    }
+
+    for (final item in [
+      ..._controller._savedRecents,
+      ..._controller.recentChats(),
+    ]) {
+      if (!SessionVisibility.chats.includes(item.source)) continue;
+      record(
+        profileName: item.key.workspace.profileName,
+        sessionId: item.key.sessionId,
+        title: item.title,
+        updatedAt: _updatedAtFromSeconds(item.lastActive),
+      );
+    }
+
+    for (final resource in _controller._resources.values) {
+      final profileName = resource.scope.profileName;
+      for (final chat in resource._chats.values) {
+        if (!SessionVisibility.chats.includes(chat._source)) continue;
+        final latest = _controller._recentReadingSummary(
+          chat.reading.messages,
+        ).time;
+        record(
+          profileName: profileName,
+          sessionId: chat._key.sessionId,
+          title: chat._title,
+          updatedAt: _updatedAtFromSeconds(latest),
+        );
+      }
+      for (final row in resource._sessions) {
+        final id = row['id']?.toString() ?? '';
+        final source = row['source']?.toString() ?? '';
+        if (id.isEmpty || !SessionVisibility.chats.includes(source)) continue;
+        final lastActive = row['last_active'];
+        final seconds = lastActive is num
+            ? lastActive
+            : num.tryParse(lastActive?.toString() ?? '');
+        record(
+          profileName: profileName,
+          sessionId: id,
+          title: row['title']?.toString() ?? '',
+          updatedAt: _updatedAtFromSeconds(seconds),
+        );
+      }
+    }
+
+    final result = byKey.values.toList()
+      ..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+    return result;
+  }
+
+  @override
+  List<Map<String, dynamic>> cachedMessages(
+    String profileName,
+    String sessionId,
+  ) {
+    if (_controller._closed) return const [];
+    final scope = WorkspaceScope(
+      connectionId: _controller.connection.id,
+      connectionIdentity: _controller.connectionIdentity,
+      profileName: profileName,
+    );
+    final chat = _controller._resources[scope]?._chats[sessionId];
+    if (chat == null || chat.reading.messages.isEmpty) return const [];
+    return List<Map<String, dynamic>>.unmodifiable(chat.reading.messages);
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> fetchRecentMessages(
+    String profileName,
+    String sessionId, {
+    int limit = 100,
+  }) async {
+    if (_controller._closed) {
+      throw StateError('This workspace controller is closed.');
+    }
+    final resource = _controller._resource(profileName);
+    if (resource.blocksSession(sessionId)) return const [];
+    final page = await resource.gateway.history(
+      sessionId,
+      limit: limit,
+      inlineImages: false,
+    );
+    return page.rows;
+  }
+
+  @override
+  OwnedRemoteFiles openRemoteFiles(String profileName, String sessionId) {
+    if (_controller._closed) {
+      throw StateError('This workspace controller is closed.');
+    }
+    final files = RemoteFilesClient(
+      dashboard: _controller._gatewayConnection.createFileReadClient(),
+    );
+    return OwnedRemoteFiles(
+      source: files,
+      profileName: profileName,
+      storedSessionId: sessionId,
+      release: files.close,
+    );
+  }
+
+  @override
+  Future<void> openSourceMessage(LibraryItem item) =>
+      _onOpenSourceMessage(item);
+}

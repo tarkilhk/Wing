@@ -81,7 +81,12 @@ class AppPreferencesState {
     required this.webLinkDestination,
     required this.completedNotifications,
     required this.attentionNotifications,
+    required this.inboxNotifications,
     required this.notificationPreviews,
+    required this.activityDetailStyle,
+    required this.activityInlineDiffs,
+    required this.activityCollapseLiveThinking,
+    required this.activityStepTimestamps,
     required this.liveSubscriptionVoice,
     required this.voiceInput,
     required this.voiceOutput,
@@ -110,7 +115,12 @@ class AppPreferencesState {
   final AppPreferenceControl<WebLinkDestination> webLinkDestination;
   final AppPreferenceControl<bool> completedNotifications;
   final AppPreferenceControl<bool> attentionNotifications;
+  final AppPreferenceControl<bool> inboxNotifications;
   final AppPreferenceControl<bool> notificationPreviews;
+  final AppPreferenceControl<ActivityDetailStyle> activityDetailStyle;
+  final AppPreferenceControl<bool> activityInlineDiffs;
+  final AppPreferenceControl<bool> activityCollapseLiveThinking;
+  final AppPreferenceControl<bool> activityStepTimestamps;
   final AppPreferenceControl<String> liveSubscriptionVoice;
   final AppPreferenceControl<AppVoiceProcessing> voiceInput;
   final AppPreferenceControl<AppVoiceProcessing> voiceOutput;
@@ -130,9 +140,27 @@ class AppPreferencesState {
   bool get attentionNotificationsAllowed =>
       isFieldCurrent(AppPreferenceField.attentionNotifications) &&
       values.attentionNotifications == true;
+  bool get inboxNotificationsAllowed =>
+      isFieldCurrent(AppPreferenceField.inboxNotifications) &&
+      values.inboxNotifications == true;
   bool get notificationPreviewsAllowed =>
       isFieldCurrent(AppPreferenceField.notificationPreviews) &&
       values.notificationPreviews == true;
+  ActivityDisplayOptions get activityDisplayOptions => ActivityDisplayOptions(
+    detailStyle: isFieldCurrent(AppPreferenceField.activityDetailStyle)
+        ? (values.activityDetailStyle ?? ActivityDetailStyle.curated)
+        : ActivityDetailStyle.curated,
+    inlineDiffs: isFieldCurrent(AppPreferenceField.activityInlineDiffs)
+        ? (values.activityInlineDiffs ?? true)
+        : true,
+    collapseLiveThinking:
+        isFieldCurrent(AppPreferenceField.activityCollapseLiveThinking)
+        ? (values.activityCollapseLiveThinking ?? false)
+        : false,
+    stepTimestamps: isFieldCurrent(AppPreferenceField.activityStepTimestamps)
+        ? (values.activityStepTimestamps ?? false)
+        : false,
+  );
   ComposerAction? get preferredRunningAction =>
       isFieldCurrent(AppPreferenceField.runningAction)
       ? values.runningAction
@@ -241,8 +269,19 @@ class AppPreferences {
       _save(AppPreferenceField.completedNotifications, value);
   Future<AppPreferenceSaveResult> setAttentionNotifications(bool value) =>
       _save(AppPreferenceField.attentionNotifications, value);
+  Future<AppPreferenceSaveResult> setInboxNotifications(bool value) =>
+      _save(AppPreferenceField.inboxNotifications, value);
   Future<AppPreferenceSaveResult> setNotificationPreviews(bool value) =>
       _save(AppPreferenceField.notificationPreviews, value);
+  Future<AppPreferenceSaveResult> setActivityDetailStyle(
+    ActivityDetailStyle value,
+  ) => _save(AppPreferenceField.activityDetailStyle, value.name);
+  Future<AppPreferenceSaveResult> setActivityInlineDiffs(bool value) =>
+      _save(AppPreferenceField.activityInlineDiffs, value);
+  Future<AppPreferenceSaveResult> setActivityCollapseLiveThinking(bool value) =>
+      _save(AppPreferenceField.activityCollapseLiveThinking, value);
+  Future<AppPreferenceSaveResult> setActivityStepTimestamps(bool value) =>
+      _save(AppPreferenceField.activityStepTimestamps, value);
   Future<AppPreferenceSaveResult> setLiveSubscriptionVoice(String value) =>
       _save(AppPreferenceField.liveSubscriptionVoice, value);
   Future<AppPreferenceSaveResult> setVoiceInput(AppVoiceProcessing value) =>
@@ -300,10 +339,35 @@ class AppPreferences {
       _values.attentionNotifications,
       setAttentionNotifications,
     ),
+    inboxNotifications: _control(
+      AppPreferenceField.inboxNotifications,
+      _values.inboxNotifications,
+      setInboxNotifications,
+    ),
     notificationPreviews: _control(
       AppPreferenceField.notificationPreviews,
       _values.notificationPreviews,
       setNotificationPreviews,
+    ),
+    activityDetailStyle: _control(
+      AppPreferenceField.activityDetailStyle,
+      _values.activityDetailStyle,
+      setActivityDetailStyle,
+    ),
+    activityInlineDiffs: _control(
+      AppPreferenceField.activityInlineDiffs,
+      _values.activityInlineDiffs,
+      setActivityInlineDiffs,
+    ),
+    activityCollapseLiveThinking: _control(
+      AppPreferenceField.activityCollapseLiveThinking,
+      _values.activityCollapseLiveThinking,
+      setActivityCollapseLiveThinking,
+    ),
+    activityStepTimestamps: _control(
+      AppPreferenceField.activityStepTimestamps,
+      _values.activityStepTimestamps,
+      setActivityStepTimestamps,
     ),
     liveSubscriptionVoice: _control(
       AppPreferenceField.liveSubscriptionVoice,

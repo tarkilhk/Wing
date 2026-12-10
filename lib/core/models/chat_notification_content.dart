@@ -1,7 +1,7 @@
 import 'package:flutter/widgets.dart' show StringCharacters;
 import 'turn_failure.dart';
 
-enum ChatNotificationCategory { update, inputNeeded, stopped }
+enum ChatNotificationCategory { update, inputNeeded, stopped, inbox }
 
 /// Event-owned content, captured before history refresh or platform delivery.
 /// Only user-facing reply/question/approval text may be used as an excerpt.
@@ -23,6 +23,14 @@ class ChatNotificationContent {
         ChatNotificationCategory.update,
         'Reply ready',
         _excerpt(text, 'Open the chat to read the reply.'),
+        false,
+      );
+
+  factory ChatNotificationContent.inboxResult(String text) =>
+      ChatNotificationContent._(
+        ChatNotificationCategory.inbox,
+        'Routine result',
+        _excerpt(text, 'Open to read the routine result.'),
         false,
       );
 

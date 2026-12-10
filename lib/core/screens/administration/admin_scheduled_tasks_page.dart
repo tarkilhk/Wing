@@ -254,79 +254,115 @@ class _AdminScheduledTasksPageState extends State<AdminScheduledTasksPage>
       );
     },
   );
-  Widget _row(BuildContext context, ScheduledTask task) => StudioButtonPress(
-    child: InkWell(
-      onTap: () => adminPushProfile(
-        context,
-        widget.profile,
-        (context, profile) => AdminTaskRoute(
-          profile: profile,
-          acquireController: controller.acquireLease,
-          title: 'Task details',
-          taskId: task.id,
-          builder: (controller, selectedTask) => AdminScheduledTaskDetailPage(
-            controller: controller,
-            initial: selectedTask!,
-            onOpenSession: widget.onOpenSession,
-            onInvestigate: widget.onInvestigate,
+  Widget _row(BuildContext context, ScheduledTask task) {
+    final tokens = WingTokens.of(context);
+    final statusColor = task.needsAttention
+        ? tokens.danger
+        : task.running
+        ? tokens.accent
+        : tokens.muted;
+    return StudioButtonPress(
+      child: InkWell(
+        onTap: () => adminPushProfile(
+          context,
+          widget.profile,
+          (context, profile) => AdminTaskRoute(
+            profile: profile,
+            acquireController: controller.acquireLease,
+            title: 'Task details',
+            taskId: task.id,
+            builder: (controller, selectedTask) => AdminScheduledTaskDetailPage(
+              controller: controller,
+              initial: selectedTask!,
+              onOpenSession: widget.onOpenSession,
+              onInvestigate: widget.onInvestigate,
+            ),
+          ),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 4, 12),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      task.title,
+                      style: tokens.typography.section.copyWith(
+                        fontSize: 15.5,
+                        fontWeight: FontWeight.w600,
+                        color: tokens.onSurface,
+                      ),
+                    ),
+                    const SizedBox(height: 4),
+                    Wrap(
+                      spacing: 6,
+                      runSpacing: 2,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (task.scheduleLabel.isNotEmpty) ...[
+                          Text(
+                            task.scheduleLabel,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          Text(
+                            '·',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                        Text(
+                          task.listStatusText ??
+                              taskTime(context, task.nextRun),
+                          style: TextStyle(
+                            fontSize: 13,
+                            height: 1.3,
+                            fontWeight: task.running || task.needsAttention
+                                ? FontWeight.w500
+                                : FontWeight.w400,
+                            color: statusColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    TaskStatus(
+                      task,
+                      confirmed:
+                          controller.checkedAt != null &&
+                          controller.error == null,
+                    ),
+                    if (controller.updating(task.id))
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Text(
+                          'Request in progress…',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ),
+                    if (controller.pendingNotice(task.id) != null)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          'Request outcome unknown',
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodySmall?.copyWith(color: tokens.danger),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              TaskMenu(
+                task: task,
+                controller: controller,
+                onEdit: () => edit(task),
+              ),
+            ],
           ),
         ),
       ),
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 4, 16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    task.title,
-                    style: const TextStyle(
-                      fontSize: 16,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    task.listStatusText ?? taskTime(context, task.nextRun),
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w500,
-                      color: Theme.of(context).colorScheme.primary,
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    task.scheduleLabel,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 10),
-                  TaskStatus(
-                    task,
-                    confirmed:
-                        controller.checkedAt != null &&
-                        controller.error == null,
-                  ),
-                  if (controller.updating(task.id))
-                    const Padding(
-                      padding: EdgeInsets.only(top: 8),
-                      child: Text('Request in progress…'),
-                    ),
-                  if (controller.pendingNotice(task.id) != null)
-                    const Text('Request outcome unknown'),
-                ],
-              ),
-            ),
-            TaskMenu(
-              task: task,
-              controller: controller,
-              onEdit: () => edit(task),
-            ),
-          ],
-        ),
-      ),
-    ),
-  );
+    );
+  }
 }

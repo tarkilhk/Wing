@@ -15,9 +15,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/gateway_activity.dart';
 import 'package:wing/core/models/gateway_todo.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/transcript_reading.dart';
@@ -1266,27 +1268,32 @@ void main() {
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
-          body: ListView(
-            children: [
-              ProfileLiveToolActivity(activities: [tool]),
-              const ProfileTodoPanel(
-                todos: [
-                  GatewayTodo(
-                    id: 'task-5',
-                    content: 'Inspect contract',
-                    status: GatewayTodoStatus.completed,
-                  ),
-                ],
-              ),
-              const ProfileReasoningDisclosure(text: 'Checked the contract.'),
-            ],
+          body: ActivityDisplayScope(
+            options: const ActivityDisplayOptions(
+              detailStyle: ActivityDetailStyle.technical,
+            ),
+            child: ListView(
+              children: [
+                ProfileLiveToolActivity(activities: [tool]),
+                const ProfileTodoPanel(
+                  todos: [
+                    GatewayTodo(
+                      id: 'task-5',
+                      content: 'Inspect contract',
+                      status: GatewayTodoStatus.completed,
+                    ),
+                  ],
+                ),
+                const ProfileReasoningDisclosure(text: 'Checked the contract.'),
+              ],
+            ),
           ),
         ),
       ),
     );
 
     expect(find.text('400 ms'), findsOneWidget);
-    await tester.tap(find.text('Searched files'));
+    await tester.tap(find.text('search_files'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Raw details'));
     await tester.pumpAndSettle();
@@ -1410,7 +1417,12 @@ void main() {
                     key: const ValueKey('draft'),
                     onChanged: (_) => setState(() {}),
                   ),
-                  ProfileLiveToolActivity(activities: [tool]),
+                  ActivityDisplayScope(
+                    options: const ActivityDisplayOptions(
+                      detailStyle: ActivityDetailStyle.technical,
+                    ),
+                    child: ProfileLiveToolActivity(activities: [tool]),
+                  ),
                 ],
               ),
             ),
@@ -1418,14 +1430,14 @@ void main() {
         ),
       );
 
-      expect(find.text('Searching files'), findsOneWidget);
+      expect(find.text('search_files'), findsOneWidget);
       expect(find.text('Raw details'), findsNothing);
       await tester.enterText(find.byKey(const ValueKey('draft')), 'typing');
       await tester.pump();
-      expect(find.text('Searching files'), findsOneWidget);
+      expect(find.text('search_files'), findsOneWidget);
       expect(find.text('Raw details'), findsNothing);
 
-      await tester.tap(find.text('Searching files'));
+      await tester.tap(find.text('search_files'));
       await tester.pump(const Duration(milliseconds: 300));
       expect(find.text('Raw details'), findsOneWidget);
 

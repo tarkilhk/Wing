@@ -9,10 +9,12 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/gateway_todo.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/widgets/profile_execution_activity.dart';
 import 'package:wing/core/widgets/activity_time.dart';
 import 'package:wing/core/widgets/compact_activity_row.dart';
@@ -118,6 +120,8 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
           rows,
           presentationId: (row) => row['id']!,
         );
+        final displayOptions = ValueNotifier(ActivityDisplayOptions.defaults);
+        addTearDown(displayOptions.dispose);
         Future<void> show(Widget child) => tester.pumpWidget(
           MaterialApp(
             theme: wingTheme(brightness),
@@ -130,7 +134,12 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
             home: Scaffold(
               body: SingleChildScrollView(
                 padding: const EdgeInsets.all(16),
-                child: child,
+                child: ValueListenableBuilder<ActivityDisplayOptions>(
+                  valueListenable: displayOptions,
+                  builder: (context, options, child) =>
+                      ActivityDisplayScope(options: options, child: child!),
+                  child: child,
+                ),
               ),
             ),
           ),
@@ -195,7 +204,13 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
         }
         await tester.tap(find.text('Read skill'));
         await tester.pumpAndSettle();
+        displayOptions.value = const ActivityDisplayOptions(
+          detailStyle: ActivityDetailStyle.technical,
+        );
+        await tester.pumpAndSettle();
         expect(find.text('Raw details'), findsOneWidget);
+        displayOptions.value = ActivityDisplayOptions.defaults;
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Agents 3'));
         await tester.tap(find.text('Agents 3'));
         await tester.pumpAndSettle();

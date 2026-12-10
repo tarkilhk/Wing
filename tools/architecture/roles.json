@@ -316,6 +316,11 @@
       "feature": "conversation",
       "library": "lib/core/models/interactive_answer.dart"
     },
+    "lib/core/models/library_item.dart": {
+      "role": "domain",
+      "feature": "outputs-and-viewers",
+      "library": "lib/core/models/library_item.dart"
+    },
     "lib/core/models/live_voice_turn.dart": {
       "role": "domain",
       "feature": "voice",
@@ -911,6 +916,11 @@
       "feature": "administration",
       "library": "lib/core/screens/administration/administration_content.dart"
     },
+    "lib/core/screens/administration/connection_scheduled_tasks_page.dart": {
+      "role": "view",
+      "feature": "scheduled-tasks",
+      "library": "lib/core/screens/administration/connection_scheduled_tasks_page.dart"
+    },
     "lib/core/screens/administration/provider_access_navigation.dart": {
       "role": "view",
       "feature": "administration-providers",
@@ -1080,6 +1090,11 @@
       "role": "view",
       "feature": "versions-updates",
       "library": "lib/core/screens/versions_updates_screen.dart"
+    },
+    "lib/core/screens/workspace_library_screen.dart": {
+      "role": "view",
+      "feature": "outputs-and-viewers",
+      "library": "lib/core/screens/workspace_library_screen.dart"
     },
     "lib/core/screens/workspace_overview_content.dart": {
       "role": "view",
@@ -1415,6 +1430,11 @@
       "role": "application",
       "feature": "connections",
       "library": "lib/core/services/connection_manager.dart"
+    },
+    "lib/core/services/connection_scheduled_tasks_session.dart": {
+      "role": "application",
+      "feature": "scheduled-tasks",
+      "library": "lib/core/services/connection_scheduled_tasks_session.dart"
     },
     "lib/core/services/connection_setup_probe.dart": {
       "role": "application",
@@ -2001,6 +2021,11 @@
       "feature": "app-shell",
       "library": "lib/core/services/workspace_entry_session.dart"
     },
+    "lib/core/services/workspace_library_session.dart": {
+      "role": "application",
+      "feature": "outputs-and-viewers",
+      "library": "lib/core/services/workspace_library_session.dart"
+    },
     "lib/core/services/workspace_recents_cache.dart": {
       "role": "application",
       "feature": "conversation",
@@ -2105,6 +2130,16 @@
       "role": "view",
       "feature": "chat-activity",
       "library": "lib/core/widgets/activity/skill_document_viewer.dart"
+    },
+    "lib/core/widgets/activity_display_scope.dart": {
+      "role": "view",
+      "feature": "app-preferences-backup",
+      "library": "lib/core/widgets/activity_display_scope.dart"
+    },
+    "lib/core/widgets/activity_display_settings_card.dart": {
+      "role": "view",
+      "feature": "app-preferences-backup",
+      "library": "lib/core/widgets/activity_display_settings_card.dart"
     },
     "lib/core/widgets/activity_time.dart": {
       "role": "view",
@@ -2235,6 +2270,11 @@
       "role": "view",
       "feature": "conversation",
       "library": "lib/core/widgets/chat_notice_activity_scope.dart"
+    },
+    "lib/core/widgets/chat_overview_sheet.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/chat_overview_sheet.dart"
     },
     "lib/core/widgets/chat_profile_bar.dart": {
       "role": "view",

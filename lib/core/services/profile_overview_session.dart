@@ -12,6 +12,38 @@ import 'administration_overview.dart';
 import 'administration_repository.dart';
 import 'scheduled_tasks_controller.dart';
 
+/// One actionable operational issue derived from existing profile observations.
+@immutable
+class ProfileOperationalAttention {
+  const ProfileOperationalAttention({
+    required this.destination,
+    required this.title,
+    required this.subtitle,
+    this.isError = false,
+  });
+
+  final ProfileOverviewDestination destination;
+  final String title;
+  final String subtitle;
+  final bool isError;
+}
+
+/// Passive overview summary including derived operational attention and
+/// routines status so the overview view never inspects wire or cache records.
+class ProfileOperationalOverviewSummary extends ProfileOverviewSummary {
+  ProfileOperationalOverviewSummary({
+    required super.modelTitle,
+    required super.modelMetadata,
+    required super.modelAttention,
+    required super.rows,
+    required Iterable<ProfileOperationalAttention> operationalAttention,
+    required this.routinesSummary,
+  }) : operationalAttention = List.unmodifiable(operationalAttention);
+
+  final List<ProfileOperationalAttention> operationalAttention;
+  final OverviewText routinesSummary;
+}
+
 /// Owns one overview route's coordination and projection. The existing owners
 /// remain the only observation cache and task action/journal owner respectively.
 class ProfileOverviewSession extends ChangeNotifier {
@@ -128,7 +160,79 @@ class ProfileOverviewSession extends ChangeNotifier {
     refreshWorkspace: false,
   );
 
-  ProfileOverviewSummary get summary {
+  List<ProfileOperationalAttention> get operationalAttention {
+    final items = <ProfileOperationalAttention>[];
+    final tasks = taskOwner.tasks;
+    if (tasks != null) {
+      final failing = tasks.where((task) => task.needsAttention).toList();
+      if (failing.isNotEmpty) {
+        final first = failing.first;
+        items.add(
+          ProfileOperationalAttention(
+            destination: ProfileOverviewDestination.scheduledTasks,
+            title: failing.length == 1
+                ? 'Routine needs attention'
+                : '${failing.length} routines need attention',
+            subtitle: failing.length == 1
+                ? (first.error.isNotEmpty
+                      ? '${first.title} · ${first.error}'
+                      : '${first.title} · Review recent runs')
+                : '${first.title} and ${failing.length - 1} more',
+            isError: true,
+          ),
+        );
+      }
+    }
+    final accessData = overviewOwner.observations['access']?.data;
+    if (accessData != null) {
+      final expired = _providers(
+        accessData,
+      ).where((row) => row.state == ProviderAccessState.expired).toList();
+      if (expired.isNotEmpty) {
+        items.add(
+          ProfileOperationalAttention(
+            destination: ProfileOverviewDestination.access,
+            title: expired.length == 1
+                ? 'Expired provider sign-in'
+                : '${expired.length} expired provider sign-ins',
+            subtitle: expired.length == 1
+                ? '${expired.first.name} · Sign in again'
+                : '${expired.first.name} and ${expired.length - 1} more',
+            isError: true,
+          ),
+        );
+      }
+    }
+    final toolsData = overviewOwner.observations['tools']?.data;
+    if (toolsData != null) {
+      final unconfigured = administrationRows(
+        toolsData['data'],
+      ).where((r) => r['enabled'] == true && r['configured'] == false).toList();
+      if (unconfigured.isNotEmpty) {
+        final first = unconfigured.first;
+        final label =
+            first['label'] is String && (first['label'] as String).trim().isNotEmpty
+            ? (first['label'] as String).trim()
+            : first['name'] is String && (first['name'] as String).trim().isNotEmpty
+            ? (first['name'] as String).trim()
+            : 'Enabled toolset';
+        items.add(
+          ProfileOperationalAttention(
+            destination: ProfileOverviewDestination.skills,
+            title: unconfigured.length == 1
+                ? 'Tool requires setup'
+                : '${unconfigured.length} tools require setup',
+            subtitle: unconfigured.length == 1
+                ? '$label · Complete tool configuration'
+                : '$label and ${unconfigured.length - 1} more',
+          ),
+        );
+      }
+    }
+    return List.unmodifiable(items);
+  }
+
+  ProfileOperationalOverviewSummary get summary {
     final modelObservation = overviewOwner.observations['model'];
     final modelData = modelObservation?.data;
     final model = modelData == null
@@ -285,11 +389,39 @@ class ProfileOverviewSession extends ChangeNotifier {
       activity,
       detail: upcoming?.firstOrNull?.title,
     );
-    return ProfileOverviewSummary(
+    var routinesSummary = tasks == null
+        ? OverviewText(
+            taskOwner.loading ? 'Loading routines…' : 'Routines unavailable',
+          )
+        : tasks.isEmpty
+        ? OverviewText('No routines scheduled')
+        : () {
+            final active = tasks
+                .where((task) => task.enabled && task.state != 'completed')
+                .length;
+            final failing = tasks.where((task) => task.needsAttention).length;
+            final parts = <OverviewTextPart>[
+              OverviewLiteral('$active active'),
+              if (running > 0) OverviewLiteral(' · $running running'),
+              if (failing > 0)
+                OverviewLiteral(' · $failing failing')
+              else if (upcoming != null && upcoming.isNotEmpty) ...[
+                const OverviewLiteral(' · Next '),
+                OverviewTaskTime(upcoming.first.nextRun!),
+              ],
+            ];
+            return OverviewText.parts(parts);
+          }();
+    if (tasks != null && taskOwner.error != null) {
+      routinesSummary = _stale(routinesSummary, taskOwner.checkedAt);
+    }
+    return ProfileOperationalOverviewSummary(
       modelTitle: title,
       modelMetadata: metadata,
       modelAttention: _attention(ProfileOverviewDestination.models),
       rows: rows,
+      operationalAttention: operationalAttention,
+      routinesSummary: routinesSummary,
     );
   }
 

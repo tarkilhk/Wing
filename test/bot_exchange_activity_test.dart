@@ -11,6 +11,8 @@ import 'package:wing/core/models/reading_snapshot_message.dart';
 import 'package:wing/core/presentation/tool_activity_details.dart';
 import 'package:wing/core/presentation/tool_call_presentation.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/models/app_preferences.dart';
+import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/tool_activity_details.dart';
@@ -470,6 +472,7 @@ void main() {
         addTearDown(tester.view.resetDevicePixelRatio);
         final key = GlobalKey();
         var rows = _rows();
+        var detailStyle = ActivityDetailStyle.curated;
         late StateSetter update;
         await tester.pumpMarkdownWidget(
           MaterialApp(
@@ -482,7 +485,9 @@ void main() {
               builder: (context, setState) {
                 update = setState;
                 final timeline = _timeline(rows);
-                return MediaQuery(
+                return ActivityDisplayScope(
+                  options: ActivityDisplayOptions(detailStyle: detailStyle),
+                  child: MediaQuery(
                   data: MediaQuery.of(
                     context,
                   ).copyWith(textScaler: TextScaler.linear(scale)),
@@ -520,6 +525,7 @@ void main() {
                       ),
                     ),
                   ),
+                ),
                 );
               },
             ),
@@ -579,8 +585,11 @@ void main() {
             image.dispose();
           });
         }
-        // Raw evidence remains selectable and exact, rather than replacing the
-        // original queued output with the later notification.
+        // Raw evidence remains selectable and exact in Technical mode, rather
+        // than replacing the original queued output with the later notification.
+        expect(find.text('Raw details'), findsNothing);
+        update(() => detailStyle = ActivityDetailStyle.technical);
+        await tester.pumpAndSettle();
         await tester.ensureVisible(find.text('Raw details'));
         await tester.tap(find.text('Raw details'));
         await tester.pumpAndSettle();
@@ -598,6 +607,7 @@ void main() {
         );
         expect(tester.takeException(), isNull);
         await tester.tap(find.text('Raw details'));
+        update(() => detailStyle = ActivityDetailStyle.curated);
         await tester.pumpAndSettle();
         for (final sample in [
           ('short', _settled('Done.'), 0, 'Exchange complete'),

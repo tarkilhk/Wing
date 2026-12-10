@@ -1,5 +1,6 @@
 import 'selection_viewport.dart';
 import 'studio_loading.dart';
+import 'activity_display_scope.dart';
 import 'activity/activity_detail_actions.dart';
 import '../models/chat_output.dart';
 import 'dart:async';
@@ -185,6 +186,7 @@ class ToolActivityDetailsView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = WingTokens.of(context);
+    final options = ActivityDisplayScope.of(context);
     final details = call.activityDetails;
     final skill = details.skill;
     final statusIcon = switch (call.outcome) {
@@ -266,7 +268,29 @@ class ToolActivityDetailsView extends StatelessWidget {
         for (var i = 0; i < blocks.length; i++)
           if (!(resource != null && identical(blocks[i], fileContent)) &&
               !identical(blocks[i], skill?.content)) ...[
-            ActivityDetailSection(
+            if (!options.inlineDiffs &&
+                blocks[i].format == ToolDetailFormat.diff &&
+                blocks[i].text.isNotEmpty)
+              _FoldedDiffSection(
+                key: ValueKey((i, blocks[i].label)),
+                block: blocks[i],
+                leading: Icon(
+                  _sectionIcon(
+                    call.name,
+                    blocks[i],
+                    details.request.contains(blocks[i]),
+                  ),
+                  size: 16,
+                  color: colors.muted,
+                ),
+                loadImage: loadImage,
+                documentPath: details.resourceTarget,
+                onOpenRemoteFile: onOpenResource,
+                copyable: blocks[i].resourceTarget == null,
+                facts: !showResource && i == 0 ? details.headerFacts : const [],
+              )
+            else
+              ActivityDetailSection(
               key: ValueKey((i, blocks[i].label)),
               block: blocks[i],
               leading: Icon(
@@ -860,6 +884,140 @@ class _Message extends StatelessWidget {
         context,
       ).typography.label.copyWith(color: WingTokens.of(context).muted),
     ),
+  );
+}
+
+class _FoldedDiffSection extends StatelessWidget {
+  const _FoldedDiffSection({
+    super.key,
+    required this.block,
+    required this.leading,
+    this.loadImage,
+    this.documentPath,
+    this.onOpenRemoteFile,
+    this.copyable = true,
+    this.facts = const [],
+  });
+
+  final ToolDetailBlock block;
+  final Widget leading;
+  final Future<Uint8List> Function(String)? loadImage;
+  final String? documentPath;
+  final Future<void> Function(ChatOutput)? onOpenRemoteFile;
+  final bool copyable;
+  final List<String> facts;
+
+  void _openFullView(BuildContext context) {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => _ActivityTextViewer(
+          block: block,
+          loadImage: loadImage,
+          documentPath: documentPath,
+          onOpenRemoteFile: onOpenRemoteFile,
+          copyable: copyable,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, constraints) {
+      final colors = WingTokens.of(context);
+      final enlarged = MediaQuery.textScalerOf(context).scale(12) > 18;
+      final actions = <Widget>[
+        ActivityDetailAction(
+          label: 'Open ${block.label}',
+          icon: Icons.visibility_outlined,
+          onPressed: () => _openFullView(context),
+        ),
+        if (copyable && block.copyable && block.text.isNotEmpty)
+          ToolDetailCopyButton(
+            label: 'Copy ${block.label}',
+            text: block.copyText,
+          ),
+      ];
+      final allFacts = [...block.facts, ...facts];
+      final header = Padding(
+        padding: _toolVerticalInsets,
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            leading,
+            const SizedBox(width: WingSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: WingSpacing.sm,
+                    runSpacing: WingSpacing.xs,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        block.label,
+                        style: colors.typography.label.copyWith(
+                          color: colors.onSurface,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      for (final fact in allFacts)
+                        Text(
+                          fact,
+                          style: colors.typography.label.copyWith(
+                            color: colors.muted,
+                          ),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    'Inline diff folded · Open full view or Git review',
+                    maxLines: enlarged ? 2 : 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: colors.typography.label.copyWith(
+                      color: colors.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+      final stackActions =
+          enlarged || constraints.maxWidth - actions.length * 32 - 32 < 100;
+      return Container(
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: colors.border)),
+        ),
+        padding: _toolHorizontalInsets,
+        child: stackActions
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.only(right: WingSpacing.sm),
+                    child: header,
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: actions,
+                    ),
+                  ),
+                ],
+              )
+            : Row(
+                children: [
+                  Expanded(child: header),
+                  ...actions,
+                ],
+              ),
+      );
+    },
   );
 }
 

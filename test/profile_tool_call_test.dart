@@ -15,11 +15,13 @@ import 'package:image/image.dart' as img;
 
 import 'chat_inline_image_test.dart' show settleImages;
 import 'helpers/pump_markdown_widget.dart';
+import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/gateway_activity.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/presentation/tool_call_presentation.dart';
 import 'package:wing/core/presentation/tool_activity_details.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/widgets/chat_inline_image.dart';
 import 'package:wing/core/widgets/chat_image_preview.dart';
 import 'package:wing/core/widgets/profile_tool_call.dart';
@@ -1226,6 +1228,10 @@ void main() {
               () => tester.binding.defaultBinaryMessenger
                   .setMockMethodCallHandler(SystemChannels.platform, null),
             );
+            final displayOptions = ValueNotifier(
+              ActivityDisplayOptions.defaults,
+            );
+            addTearDown(displayOptions.dispose);
             await tester.pumpWidget(
               MaterialApp(
                 theme: wingTheme(brightness),
@@ -1242,7 +1248,15 @@ void main() {
                       key: const ValueKey('skill-results-capture'),
                       child: ColoredBox(
                         color: wingTheme(brightness).scaffoldBackgroundColor,
-                        child: ProfileToolCall(call: call),
+                        child: ValueListenableBuilder<ActivityDisplayOptions>(
+                          valueListenable: displayOptions,
+                          builder: (context, options, child) =>
+                              ActivityDisplayScope(
+                                options: options,
+                                child: child!,
+                              ),
+                          child: ProfileToolCall(call: call),
+                        ),
                       ),
                     ),
                   ),
@@ -1298,6 +1312,10 @@ void main() {
                 image.dispose();
               });
             }
+            displayOptions.value = const ActivityDisplayOptions(
+              detailStyle: ActivityDetailStyle.technical,
+            );
+            await tester.pumpAndSettle();
             await tester.ensureVisible(find.text('Raw details'));
             await tester.tap(find.text('Raw details'));
             await tester.pumpAndSettle();
@@ -1442,6 +1460,7 @@ void main() {
     (tester) async {
       var saved = false;
       var complete = false;
+      var displayOptions = ActivityDisplayOptions.defaults;
       late StateSetter update;
       await tester.pumpWidget(
         MaterialApp(
@@ -1454,7 +1473,9 @@ void main() {
               update = setState;
               return Scaffold(
                 body: SingleChildScrollView(
-                  child: ProfileActivitySection(
+                  child: ActivityDisplayScope(
+                    options: displayOptions,
+                    child: ProfileActivitySection(
                     label: 'Activity',
                     initiallyExpanded: true,
                     detailsBuilder: (_) => ProfileActivityTabs(
@@ -1503,6 +1524,7 @@ void main() {
                         ),
                       ],
                     ),
+                    ),
                   ),
                 ),
               );
@@ -1511,6 +1533,12 @@ void main() {
         ),
       );
       await tester.tap(find.text('Reading file'));
+      await tester.pumpAndSettle();
+      update(
+        () => displayOptions = const ActivityDisplayOptions(
+          detailStyle: ActivityDetailStyle.technical,
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text('Raw details'), findsOneWidget);
       update(() => complete = true);
@@ -1626,6 +1654,8 @@ void main() {
             () => tester.binding.defaultBinaryMessenger
                 .setMockMethodCallHandler(SystemChannels.platform, null),
           );
+          final displayOptions = ValueNotifier(ActivityDisplayOptions.defaults);
+          addTearDown(displayOptions.dispose);
           await tester.pumpWidget(
             MaterialApp(
               theme: wingTheme(brightness),
@@ -1638,12 +1668,17 @@ void main() {
               home: Scaffold(
                 body: SingleChildScrollView(
                   padding: const EdgeInsets.all(16),
-                  child: ProfileToolCall(
-                    call: call,
-                    loadImage: (target) async {
-                      images.add(target);
-                      return img.encodePng(img.Image(width: 12, height: 12));
-                    },
+                  child: ValueListenableBuilder<ActivityDisplayOptions>(
+                    valueListenable: displayOptions,
+                    builder: (context, options, child) =>
+                        ActivityDisplayScope(options: options, child: child!),
+                    child: ProfileToolCall(
+                      call: call,
+                      loadImage: (target) async {
+                        images.add(target);
+                        return img.encodePng(img.Image(width: 12, height: 12));
+                      },
+                    ),
                   ),
                 ),
               ),
@@ -1677,6 +1712,10 @@ void main() {
               findsOneWidget,
             );
           }
+          displayOptions.value = const ActivityDisplayOptions(
+            detailStyle: ActivityDetailStyle.technical,
+          );
+          await tester.pumpAndSettle();
           await tester.ensureVisible(find.text('Raw details'));
           await tester.tap(find.text('Raw details'));
           await tester.pumpAndSettle();

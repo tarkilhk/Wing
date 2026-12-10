@@ -46,7 +46,54 @@ class _AdminScheduledTaskEditorPageState
   late final minutes = TextEditingController(text: state.schedule.minutes);
   late final timezone = TextEditingController(text: state.timezone);
   late final grace = TextEditingController(text: state.graceMinutes);
+  final _advancedController = ExpansibleController();
   bool allowPop = false;
+
+  bool get _hasAdvancedPolicyValues =>
+      state.timezone.trim().isNotEmpty ||
+      state.catchUp != TaskCatchUp.inherit ||
+      state.graceMinutes.trim().isNotEmpty;
+
+  bool get _hasAdvancedPolicyProblem =>
+      state.conflicts.any(
+        (field) =>
+            const {'timezone', 'grace_minutes', 'catch_up'}.contains(field),
+      ) ||
+      (state.error?.toLowerCase().contains('late-run') == true) ||
+      (state.error?.toLowerCase().contains('timezone') == true);
+
+  bool get _shouldAutoExpandAdvanced =>
+      editing || _hasAdvancedPolicyValues || _hasAdvancedPolicyProblem;
+
+  String _advancedSummary() {
+    final parts = <String>[
+      if (state.timezone.trim().isNotEmpty) state.timezone.trim(),
+      if (state.catchUp == TaskCatchUp.runOnce) 'Run one catch-up',
+      if (state.catchUp == TaskCatchUp.skip) 'Skip missed runs',
+      if (state.graceMinutes.trim().isNotEmpty)
+        '${state.graceMinutes.trim()} min late window',
+    ];
+    return parts.isEmpty
+        ? 'Timezone, missed runs, late-run window'
+        : parts.join(' · ');
+  }
+
+  void _syncAdvancedExpansion() {
+    if (!mounted) return;
+    if ((_hasAdvancedPolicyValues || _hasAdvancedPolicyProblem) &&
+        !_advancedController.isExpanded) {
+      _advancedController.expand();
+    }
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    if (_shouldAutoExpandAdvanced) {
+      _advancedController.expand();
+    }
+    session.addListener(_syncAdvancedExpansion);
+  }
   ScheduledTasksController get controller => widget.controller;
   bool get editing => state.editing;
   String get id => session.id;
@@ -91,7 +138,9 @@ class _AdminScheduledTaskEditorPageState
 
   @override
   void dispose() {
+    session.removeListener(_syncAdvancedExpansion);
     session.dispose();
+    _advancedController.dispose();
     scroll.dispose();
     name.dispose();
     prompt.dispose();
@@ -399,60 +448,6 @@ class _AdminScheduledTaskEditorPageState
                           ),
                         ),
                       ),
-                    const SizedBox(height: 16),
-                    viewportSelection(
-                      TextFormField(
-                        controller: timezone,
-                        enabled: !saving,
-                        onChanged: session.setTimezone,
-                        decoration: const InputDecoration(
-                          labelText: 'Schedule timezone',
-                          hintText: 'Asia/Singapore',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Timezone: IANA name, or empty for the Hermes profile timezone. One-time phone dates remain exact instants.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 16),
-                    StudioSelect<TaskCatchUp>(
-                      label: 'Missed runs',
-                      value: state.catchUp,
-                      options: const [
-                        (value: TaskCatchUp.inherit, label: 'Hermes default'),
-                        (value: TaskCatchUp.runOnce, label: 'Run one catch-up'),
-                        (value: TaskCatchUp.skip, label: 'Skip missed runs'),
-                      ],
-                      onChanged: saving
-                          ? null
-                          : (value) {
-                              if (value != null) session.setCatchUp(value);
-                            },
-                    ),
-                    const SizedBox(height: 16),
-                    viewportSelection(
-                      TextFormField(
-                        controller: grace,
-                        enabled: !saving,
-                        onChanged: session.setGrace,
-                        keyboardType: TextInputType.number,
-                        decoration: const InputDecoration(
-                          labelText: 'Late window (min)',
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Cron window: 0–1440 minutes, or empty for the computed window. Run one catch-up also permits work beyond this window.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'External schedulers control their own delivery and retry timing.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
                     if (kind != TaskScheduleKind.custom)
                       Padding(
                         padding: const EdgeInsets.only(top: 16),
@@ -465,6 +460,98 @@ class _AdminScheduledTaskEditorPageState
                         ),
                       ),
                   ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.only(bottom: 24),
+                child: TaskSurface(
+                  child: Theme(
+                    data: Theme.of(
+                      context,
+                    ).copyWith(dividerColor: Colors.transparent),
+                    child: ExpansionTile(
+                      key: const ValueKey('task-editor-advanced'),
+                      controller: _advancedController,
+                      initiallyExpanded: _shouldAutoExpandAdvanced,
+                      maintainState: true,
+                      tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+                      childrenPadding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+                      title: Text(
+                        'Advanced',
+                        style: Theme.of(context).textTheme.titleMedium
+                            ?.copyWith(fontWeight: FontWeight.w600),
+                      ),
+                      subtitle: Text(
+                        _advancedSummary(),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                      children: [
+                        viewportSelection(
+                          TextFormField(
+                            controller: timezone,
+                            enabled: !saving,
+                            onChanged: session.setTimezone,
+                            decoration: const InputDecoration(
+                              labelText: 'Schedule timezone',
+                              hintText: 'Asia/Singapore',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 12),
+                        Text(
+                          'Timezone: IANA name, or empty for the Hermes profile timezone. One-time phone dates remain exact instants.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 16),
+                        StudioSelect<TaskCatchUp>(
+                          label: 'Missed runs',
+                          value: state.catchUp,
+                          options: const [
+                            (
+                              value: TaskCatchUp.inherit,
+                              label: 'Hermes default',
+                            ),
+                            (
+                              value: TaskCatchUp.runOnce,
+                              label: 'Run one catch-up',
+                            ),
+                            (
+                              value: TaskCatchUp.skip,
+                              label: 'Skip missed runs',
+                            ),
+                          ],
+                          onChanged: saving
+                              ? null
+                              : (value) {
+                                  if (value != null) session.setCatchUp(value);
+                                },
+                        ),
+                        const SizedBox(height: 16),
+                        viewportSelection(
+                          TextFormField(
+                            controller: grace,
+                            enabled: !saving,
+                            onChanged: session.setGrace,
+                            keyboardType: TextInputType.number,
+                            decoration: const InputDecoration(
+                              labelText: 'Late window (min)',
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'Cron window: 0–1440 minutes, or empty for the computed window. Run one catch-up also permits work beyond this window.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                        const SizedBox(height: 8),
+                        Text(
+                          'External schedulers control their own delivery and retry timing.',
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                      ],
+                    ),
+                  ),
                 ),
               ),
             ],

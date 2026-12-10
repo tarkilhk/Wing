@@ -6,12 +6,14 @@ Feature ID: `outputs-and-viewers`.
 
 ## Sub-features
 
-- `outputs-and-viewers.discover` — Find images, files and links belonging to the chat, including sent attachments and generated results. Explicit Markdown links, `MEDIA:` references and producer receipts count. Literal code paths and code examples are excluded from implicit discovery.
+- `outputs-and-viewers.discover` — Find images, files and links belonging to the chat (via **Chat items**) or across recent chats on the connected instance (via the drawer's **Library** destination), including sent attachments and generated results. Explicit Markdown links, `MEDIA:` references and producer receipts count. Literal code paths and code examples are excluded from implicit discovery. Cross-chat Library indexes cached messages immediately and scans up to 24 recent chats per refresh, reporting exact indexed-vs-known coverage honestly without implying older chats were scanned.
 - `outputs-and-viewers.source` — Open the exact saved message that supplied an item. Repeated references use the newest loaded occurrence.
 - `outputs-and-viewers.preview` — Open readable original content. Pinch images to enlarge them across the full viewer area, including the space around the fitted image; pan while zoomed. Single images and attachment galleries share this behavior.
 - `outputs-and-viewers.export` — Copy, save or share the intended result. File downloads have no fixed size cap in Wing.
 
 ## How to get to it (user POV)
+
+Choose **Library** in the navigation drawer (or from a profile's **Bot overview**) to browse images, files and links across recent chats on the connected server. Filter by type (**All**, **Images**, **Files**, **Links**), by agent profile, or search by filename, path, chat title or agent. Tap any item to open its action sheet with icon-only **Preview**, **Go to source message**, **Share** (for remote files), and **Copy** controls. Pull to refresh or tap the header refresh icon to scan up to 24 recent chats with visible header Wing progress; partial chat read failures retain indexed items and offer Retry.
 
 Choose **Chat items** in the conversation menu to browse **Images**, **Files** and
 **Links**. Use the eye icon to open an item, tap its name for the full path or
@@ -43,7 +45,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart
+  flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart test/workspace_library_test.dart
   flutter test --no-pub test/remote_files_client_test.dart test/remote_file_saver_test.dart test/deliverable_attachment_test.dart test/chat_inline_image_test.dart test/workspace_file_read_disposal_test.dart
   flutter test --no-pub test/chat_image_preview_test.dart test/user_message_attachment_test.dart
   flutter test --no-pub test/android_file_delivery_service_test.dart test/media_preview_service_test.dart

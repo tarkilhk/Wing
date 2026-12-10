@@ -16,6 +16,7 @@ class WorkspaceActivityContent extends StatefulWidget {
     required this.onOpen,
     required this.onOpenGroup,
     required this.visible,
+    this.onOpenRoutines,
   });
   final WorkspaceRecentsSession recents;
   ProfileWorkspaceController get controller => recents.controller;
@@ -23,6 +24,7 @@ class WorkspaceActivityContent extends StatefulWidget {
   final bool visible;
   final void Function(ProfileRecentChat, List<WorkspaceRecentItem>) onOpen;
   final Future<void> Function(BotGroup) onOpenGroup;
+  final VoidCallback? onOpenRoutines;
   @override
   State<WorkspaceActivityContent> createState() =>
       _WorkspaceActivityContentState();
@@ -32,6 +34,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   late WorkspaceRecentsSession _session;
   bool _opening = false;
   bool _refreshing = false;
+  bool _inboxOnly = false;
   void _attach() {
     _session = widget.recents;
     _session.addListener(_changed);
@@ -118,7 +121,10 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final items = _session.items();
+    final allItems = _session.items();
+    final inboxItems = _session.inboxItems();
+    final items = _inboxOnly ? inboxItems : allItems;
+    final inboxUnread = _session.inboxUnreadCount;
     final now = DateTime.now();
     final colors = controller.appPreferences.profileColorsFor(
       controller.connectionIdentity,
@@ -135,6 +141,40 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
             physics: const AlwaysScrollableScrollPhysics(),
             padding: const EdgeInsets.all(16),
             children: [
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Wrap(
+                  spacing: WingSpacing.sm,
+                  runSpacing: WingSpacing.sm,
+                  children: [
+                    StudioButtonPress(
+                      child: ChoiceChip(
+                        key: const ValueKey('recents-tab-all'),
+                        showCheckmark: false,
+                        label: const Text('All recent'),
+                        selected: !_inboxOnly,
+                        onSelected: (_) {
+                          if (_inboxOnly) setState(() => _inboxOnly = false);
+                        },
+                      ),
+                    ),
+                    StudioButtonPress(
+                      child: ChoiceChip(
+                        key: const ValueKey('recents-tab-inbox'),
+                        showCheckmark: false,
+                        avatar: const Icon(Icons.inbox_outlined, size: 18),
+                        label: Text(
+                          inboxUnread > 0 ? 'Inbox ($inboxUnread)' : 'Inbox',
+                        ),
+                        selected: _inboxOnly,
+                        onSelected: (_) {
+                          if (!_inboxOnly) setState(() => _inboxOnly = true);
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
               if (_session.catalog.error case final error?)
                 Padding(
                   padding: const EdgeInsets.only(bottom: 8),
@@ -164,9 +204,27 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                   padding: const EdgeInsets.symmetric(vertical: 48),
                   child: Column(
                     children: [
-                      const Icon(Icons.history, size: 40),
+                      Icon(
+                        _inboxOnly ? Icons.inbox_outlined : Icons.history,
+                        size: 40,
+                      ),
                       const SizedBox(height: 16),
-                      const Text('No recent chats'),
+                      Text(
+                        _inboxOnly
+                            ? 'No routine results yet'
+                            : 'No recent chats',
+                      ),
+                      if (_inboxOnly && widget.onOpenRoutines != null) ...[
+                        const SizedBox(height: 12),
+                        StudioButtonPress(
+                          child: IconButton.outlined(
+                            key: const ValueKey('inbox-open-routines'),
+                            tooltip: 'Open routines',
+                            onPressed: widget.onOpenRoutines,
+                            icon: const Icon(Icons.schedule_outlined),
+                          ),
+                        ),
+                      ],
                     ],
                   ),
                 ),

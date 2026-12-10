@@ -7,6 +7,7 @@ import '../models/chat_output.dart';
 import '../models/chat_runtime.dart';
 import '../models/transcript_timeline.dart';
 import '../theme/wing_theme.dart';
+import 'activity_display_scope.dart';
 import 'profile_execution_activity.dart';
 import 'profile_activity_tabs.dart';
 import 'profile_tool_activity.dart';
@@ -237,12 +238,28 @@ class _ProfileLiveExecutionState extends State<ProfileLiveExecution>
     _rowKeys.removeWhere((identity, _) => !_order.contains(identity));
     if (rows.isEmpty) return const SizedBox.shrink();
     final tokens = WingTokens.of(context);
-    final heading = _expanded && widget.running
+    final options = ActivityDisplayScope.of(context);
+    final minimalCollapsed = options.minimal && !_expanded;
+    final quietThinking =
+        !minimalCollapsed &&
+        !_expanded &&
+        widget.running &&
+        latestReasoning != null &&
+        options.collapseLiveThinking;
+    final heading = minimalCollapsed
+        ? totalTools > 0
+              ? 'Activity · $totalTools ${totalTools == 1 ? 'tool' : 'tools'}'
+              : widget.running
+              ? 'Working'
+              : 'Activity'
+        : _expanded && widget.running
         ? 'Reasoning'
         : _expanded || !widget.running
         ? 'Activity'
         : latestReasoning == null
         ? 'Working'
+        : options.collapseLiveThinking
+        ? 'Thinking'
         : reasoningHeading(latestReasoning);
     return ConversationGestureBoundary(
       blocked: true,
@@ -271,13 +288,14 @@ class _ProfileLiveExecutionState extends State<ProfileLiveExecution>
                             children: [
                               Text(
                                 heading,
-                                maxLines: 2,
+                                maxLines: minimalCollapsed ? 1 : 2,
                                 overflow: TextOverflow.ellipsis,
                                 style: tokens.typography.body.copyWith(
                                   fontSize: 14,
+                                  color: quietThinking ? tokens.muted : null,
                                 ),
                               ),
-                              if (totalTools > 0) ...[
+                              if (totalTools > 0 && !minimalCollapsed) ...[
                                 const SizedBox(height: 4),
                                 Text(
                                   '$totalTools ${totalTools == 1 ? 'tool' : 'tools'}',
@@ -355,3 +373,4 @@ class _ProfileLiveExecutionState extends State<ProfileLiveExecution>
     );
   }
 }
+

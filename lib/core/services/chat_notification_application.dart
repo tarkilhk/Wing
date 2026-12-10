@@ -233,6 +233,7 @@ final class ChatNotificationApplication {
         () => controller.openNotification(
           key,
           isCurrent: () => _current(generation),
+          inboxReading: focus?.kind == 'inbox',
         ),
         attempt: generation,
       );

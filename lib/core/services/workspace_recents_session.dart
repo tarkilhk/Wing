@@ -138,6 +138,15 @@ class WorkspaceRecentsSession extends ChangeNotifier
 
   List<WorkspaceRecentItem> items() => _items;
 
+  /// All observed Hermes Inbox deliveries, derived from the same controller owner.
+  List<WorkspaceRecentItem> inboxItems() => [
+    for (final chat in controller.inboxChats())
+      WorkspaceRecentItem.chat(chat, null),
+  ];
+
+  int get inboxUnreadCount =>
+      controller.inboxChats().where((chat) => chat.unread).length;
+
   /// Prepare the shared catalog once after workspace startup, without admitting
   /// hidden-route polling or speculative image/transcript preparation.
   void warmUp() {
@@ -207,6 +216,7 @@ class WorkspaceRecentsSession extends ChangeNotifier
           item.chat?.key,
           item.chat?.title,
           item.chat?.source,
+          item.chat?.parentSessionId,
           item.chat?.inbox,
           item.lastMessage,
           item.messagePreview,

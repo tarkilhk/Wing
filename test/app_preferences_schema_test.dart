@@ -100,7 +100,7 @@ void main() {
     expect(read.values, AppPreferencesSchema.read({}).values);
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
-      hasLength(14),
+      hasLength(19),
     );
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
@@ -123,7 +123,12 @@ void main() {
       'web_link_destination': 'wing',
       'completion_notifications': true,
       'attention_notifications': true,
+      'inbox_notifications': true,
       'notification_message_previews': true,
+      'activity.detail_style': 'curated',
+      'activity.inline_diffs': true,
+      'activity.collapse_live_thinking': false,
+      'activity.step_timestamps': false,
       'voice.live_subscription_voice': 'cove',
       'voice.input': 'local',
       'voice.output': 'local',

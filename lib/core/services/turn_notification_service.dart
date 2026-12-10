@@ -116,7 +116,8 @@ class TurnNotification {
       alert: alert,
       showPreview: showPreview,
       icon: switch (content.category) {
-        ChatNotificationCategory.update => 'ic_stat_wing',
+        ChatNotificationCategory.update ||
+        ChatNotificationCategory.inbox => 'ic_stat_wing',
         ChatNotificationCategory.inputNeeded => 'ic_stat_wing_input',
         ChatNotificationCategory.stopped => 'ic_stat_wing_stopped',
       },

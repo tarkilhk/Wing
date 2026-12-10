@@ -563,6 +563,8 @@ void main() {
           for (final name in [
             'chats',
             'activity',
+            'library',
+            'routines',
             'bots',
             'connections',
             'settings',
@@ -666,6 +668,8 @@ void main() {
 
   for (final destination in [
     AppDestination.activity,
+    AppDestination.library,
+    AppDestination.routines,
     AppDestination.settings,
     AppDestination.administration,
     AppDestination.health,
@@ -1353,6 +1357,8 @@ void main() {
     for (final destination in [
       AppDestination.chats,
       AppDestination.activity,
+      AppDestination.library,
+      AppDestination.routines,
       AppDestination.administration,
       AppDestination.health,
       AppDestination.analytics,

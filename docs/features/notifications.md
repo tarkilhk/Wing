@@ -6,6 +6,7 @@ Feature ID: `notifications`.
 
 ## Sub-features
 
+- `notifications.inbox` — Receive a native Android notification when a new unread Hermes Inbox delivery arrives on a connected profile while **App settings → Notifications → Routine Inbox** is enabled; tapping opens that Inbox run directly and reading it settles the notice.
 - `notifications.route` — Open the exact notification owner. Reply alerts show the beginning of the answer, including answers longer than the screen, after formatted content settles.
 - `notifications.act` — Answer a supported request without duplication, retaining its exact request and turn identity. Review uses the same exact subject and request details as normal, bot and group chats, while keeping the selected approval scope explicit. Folder/site grants open in Wing, show the sandbox lifetime, and reject a decision if the captured target or request changes during recovery. Direct Deny remains available without a reason; open the conversation to include an optional denial reason.
 - `notifications.settle` — Seeing a saved answer clears its reply notice even
@@ -62,7 +63,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   Hidden/background readers,
   failed history and model-only rows cannot acknowledge an unseen answer.
 
-  `flutter test --no-pub test/chat_notification_coordinator_test.dart test/app_notification_routing_test.dart test/chat_notification_preference_refresh_race_test.dart test/plugin_turn_notification_sink_test.dart`
+  `flutter test --no-pub test/chat_notification_coordinator_test.dart test/app_notification_routing_test.dart test/chat_notification_preference_refresh_race_test.dart test/plugin_turn_notification_sink_test.dart test/inbox_tabs_and_notifications_test.dart`
   holds or fails local journal and Android operations. A read recorded before
   cancellation survives reconstruction, and retrying an older read leaves a
   newer alert and any pending approval available. Cold startup processes later

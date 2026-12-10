@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../presentation/tool_call_presentation.dart';
 import '../theme/wing_theme.dart';
 import '../utils/tool_activity_clock.dart';
+import 'activity_display_scope.dart';
 
 /// Only this small label ticks. Execution facts and the transcript never tick.
 class ActivityTime extends StatefulWidget {
@@ -160,6 +161,7 @@ class _ActivityTimeState extends State<ActivityTime>
         ),
       );
     }
+    final options = ActivityDisplayScope.of(context);
     final finalTime = widget.durationSeconds;
     final start = widget.startedAt;
     final backendStart = widget._intervalStart == null
@@ -178,14 +180,24 @@ class _ActivityTimeState extends State<ActivityTime>
                             backendStart
                       : (widget.clock() - start!).inMilliseconds / 1000)
                   .clamp(0.0, double.infinity);
+    final wallStart = widget._intervalStart != null
+        ? widget._intervalStart!.toLocal()
+        : widget.backendStartedAt != null && widget.backendStartedAt!.isFinite
+        ? DateTime.fromMicrosecondsSinceEpoch(
+            (widget.backendStartedAt! * 1000000).round(),
+            isUtc: true,
+          ).toLocal()
+        : null;
+    final timestampPrefix = options.stepTimestamps && wallStart != null
+        ? '${wallStart.hour.toString().padLeft(2, '0')}:'
+              '${wallStart.minute.toString().padLeft(2, '0')} · '
+        : '';
+    final durationLabel =
+        '${!widget._interval && finalTime == null ? '≈ ' : ''}'
+        '${formatToolDuration(elapsed)}';
     final text = unavailable
         ? '—'
-        : '${widget._interval
-                  ? '· '
-                  : finalTime == null
-                  ? '≈ '
-                  : ''}'
-              '${formatToolDuration(elapsed)}';
+        : '${widget._interval ? '· ' : ''}$timestampPrefix$durationLabel';
     return Tooltip(
       message: widget._interval
           ? 'Time from the preceding user message or reasoning block. '
@@ -200,7 +212,7 @@ class _ActivityTimeState extends State<ActivityTime>
       child: Semantics(
         label: widget._interval
             ? 'Activity ${finalTime == null ? 'elapsed time' : 'duration'} '
-                  '${formatToolDuration(elapsed)}'
+                  '$timestampPrefix${formatToolDuration(elapsed)}'
             : unavailable
             ? '${widget.subject} duration unavailable'
             : finalTime == null

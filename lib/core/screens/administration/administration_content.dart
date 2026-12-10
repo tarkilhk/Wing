@@ -53,6 +53,9 @@ class HermesAdministrationContent extends StatefulWidget {
   final AdministrationRepository? repository;
   final Future<void> Function(ProfileSessionKey) onOpenSession;
   final ValueChanged<ScheduledTaskInvestigationRequest>? onInvestigate;
+  final ValueChanged<String>? onOpenBotChat;
+  final ValueChanged<String>? onOpenRoutines;
+  final ValueChanged<String>? onOpenLibrary;
   final bool healthOnly;
   const HermesAdministrationContent({
     super.key,
@@ -62,6 +65,9 @@ class HermesAdministrationContent extends StatefulWidget {
     this.repository,
     required this.onOpenSession,
     this.onInvestigate,
+    this.onOpenBotChat,
+    this.onOpenRoutines,
+    this.onOpenLibrary,
     this.healthOnly = false,
   });
   @override
@@ -828,6 +834,15 @@ class _HermesAdministrationContentState
                         for (final d in _destinations(profile))
                           ?d.overviewDestination: d.open,
                       },
+                      onOpenBotChat: widget.onOpenBotChat == null
+                          ? null
+                          : () => widget.onOpenBotChat!(profile.name),
+                      onOpenRoutines: widget.onOpenRoutines == null
+                          ? null
+                          : () => widget.onOpenRoutines!(profile.name),
+                      onOpenLibrary: widget.onOpenLibrary == null
+                          ? null
+                          : () => widget.onOpenLibrary!(profile.name),
                     ),
             ),
           ],

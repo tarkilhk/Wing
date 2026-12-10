@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../presentation/tool_call_presentation.dart';
 import '../presentation/tool_activity_details.dart';
 import '../theme/wing_theme.dart';
+import 'activity_display_scope.dart';
 import 'activity_time.dart';
 import 'activity/activity_detail_actions.dart';
 import 'compact_activity_row.dart';
@@ -83,6 +84,7 @@ class ProfileToolCall extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = WingTokens.of(context);
+    final options = ActivityDisplayScope.of(context);
     final storage = PageStorage.maybeOf(context);
     final identity = call.disclosureId ?? call.callId;
     final storageId = ('tool-call', identity);
@@ -98,7 +100,9 @@ class ProfileToolCall extends StatelessWidget {
     return CompactActivityRow(
       icon: Icon(iconFor(call.name), color: colors.muted, size: 16),
       title: Text(
-        call.title,
+        options.useTechnicalLabels && call.requestId == null
+            ? call.name
+            : call.title,
         maxLines: 1,
         overflow: TextOverflow.ellipsis,
         style: const TextStyle(
@@ -151,59 +155,67 @@ class ProfileToolCall extends StatelessWidget {
               _DeferredToolOutput(
                 key: ValueKey((identity, call.result)),
                 load: loadFullOutput,
-                buildDetails: _details,
+                buildDetails: (full) =>
+                    _details(full, showRawDetails: options.showRawDetails),
               ),
             ]
-          : _details(call),
+          : _details(call, showRawDetails: options.showRawDetails),
     );
   }
 
-  List<Widget> _details(ToolCallPresentation call) => [
+  List<Widget> _details(
+    ToolCallPresentation call, {
+    required bool showRawDetails,
+  }) => [
     ToolActivityDetailsView(
       call: call,
       loadImage: loadImage,
       onOpenResource: onOpenResource,
       onShareResource: onShareResource,
     ),
-    ProfileTranscriptDisclosure(
-      label: 'Raw details',
-      icon: Icons.data_object,
-      maintainState: false,
-      children: [
-        ActivityDetailsCard(
-          children: [
-            _RawToolValue(
-              label: call.requestId == null ? 'Tool' : 'Request type',
-              value: call.name,
-            ),
-            for (final label in call.labels.skip(1))
-              _RawToolValue(label: label.text, value: label.preview),
-            if (call.callId case final id?)
-              _RawToolValue(label: 'Call ID', value: id),
-            if (call.requestId case final id?)
-              _RawToolValue(label: 'Request ID', value: id),
-            if (call.context case final context?)
-              _RawToolValue(label: 'Context', value: context),
-            if (call.summary case final summary?)
-              _RawToolValue(label: 'Summary', value: summary),
-            if (call.durationSeconds case final seconds?)
+    if (showRawDetails)
+      ProfileTranscriptDisclosure(
+        label: 'Raw details',
+        icon: Icons.data_object,
+        maintainState: false,
+        children: [
+          ActivityDetailsCard(
+            children: [
               _RawToolValue(
-                label: 'Duration (seconds)',
-                value: seconds.toString(),
+                label: call.requestId == null ? 'Tool' : 'Request type',
+                value: call.name,
               ),
-            if (call.arguments case final args?)
-              _RawToolValue(
-                label: call.requestId == null ? 'Inputs' : 'Request metadata',
-                value: args,
-              ),
-            if (call.result case final result?)
-              _RawToolValue(label: 'Output', value: result),
-            for (final receipt in call.exchangeReceipts)
-              _RawToolValue(label: 'Delivery notification', value: receipt.raw),
-          ],
-        ),
-      ],
-    ),
+              for (final label in call.labels.skip(1))
+                _RawToolValue(label: label.text, value: label.preview),
+              if (call.callId case final id?)
+                _RawToolValue(label: 'Call ID', value: id),
+              if (call.requestId case final id?)
+                _RawToolValue(label: 'Request ID', value: id),
+              if (call.context case final context?)
+                _RawToolValue(label: 'Context', value: context),
+              if (call.summary case final summary?)
+                _RawToolValue(label: 'Summary', value: summary),
+              if (call.durationSeconds case final seconds?)
+                _RawToolValue(
+                  label: 'Duration (seconds)',
+                  value: seconds.toString(),
+                ),
+              if (call.arguments case final args?)
+                _RawToolValue(
+                  label: call.requestId == null ? 'Inputs' : 'Request metadata',
+                  value: args,
+                ),
+              if (call.result case final result?)
+                _RawToolValue(label: 'Output', value: result),
+              for (final receipt in call.exchangeReceipts)
+                _RawToolValue(
+                  label: 'Delivery notification',
+                  value: receipt.raw,
+                ),
+            ],
+          ),
+        ],
+      ),
   ];
 }
 

@@ -9,13 +9,15 @@ Feature ID: `scheduled-tasks`.
 - `scheduled-tasks.create` — Create or edit a typed schedule, its timezone,
   missed-run policy, late-run window and delivery, including Hermes Inbox,
   discovered groups and inherited/on/off output wrapping.
-- `scheduled-tasks.inspect` — Read task details and recent runs.
+- `scheduled-tasks.inspect` — Read all routines across every profile on the connected instance from the drawer's **Routines** view (grouped by **Needs attention**, **Running**, **Scheduled**, **Paused**, **Finished**, with agent filter chips and search), or inspect one profile's task details and recent runs.
 - `scheduled-tasks.control` — Pause future runs, resume, run now, or stop the
   current execution without changing its schedule.
 
 ## How to get to it (user POV)
 
-Open Hermes administration → Profile → Scheduled tasks, or use the selected bot settings. Choose New task, use a server template if available, set instructions/time/delivery and create. Open a task or its Actions menu to inspect, pause or resume it.
+Choose **Routines** in the navigation drawer to scan scheduled tasks across all agents on the connected server in one grouped list (**Needs attention**, **Running**, **Scheduled**, **Paused**, **Finished**), filter by agent chip or search, tap any routine to open its profile-bound detail page, or tap the **New routine** icon to create one (choosing the target agent when viewing All agents). You can also open a single profile's tasks from **Hermes administration → Profile → Scheduled tasks**, **Bot overview**, or the in-chat **Chat overview** sheet.
+
+In the routine editor, **Schedule timezone**, **Missed runs**, and **Late-run window** are grouped under a collapsible **Advanced** section (collapsed by default for new routines, and automatically expanded when editing existing tasks, non-default policies, or validation/conflict errors).
 
 See the [scheduled-task guide](../SCHEDULED_TASKS.md) for timing and delivery semantics.
 
@@ -57,7 +59,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/scheduled_tasks_edit_session_test.dart test/scheduled_tasks_screens_test.dart test/scheduled_tasks_blueprint_contract_test.dart
+  flutter test --no-pub test/scheduled_tasks_edit_session_test.dart test/scheduled_tasks_screens_test.dart test/scheduled_tasks_blueprint_contract_test.dart test/connection_scheduled_tasks_test.dart
   flutter test --no-pub test/scheduled_tasks_repository_test.dart test/scheduled_tasks_controller_test.dart test/scheduled_tasks_schedule_projection_test.dart
   ```
 

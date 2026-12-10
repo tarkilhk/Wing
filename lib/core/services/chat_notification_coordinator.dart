@@ -96,7 +96,12 @@ class _ChatNotice {
   };
 }
 
-typedef _NotificationPolicy = ({bool completed, bool attention, bool previews});
+typedef _NotificationPolicy = ({
+  bool completed,
+  bool attention,
+  bool inbox,
+  bool previews,
+});
 
 /// One durable state per scoped chat. Rendering and writes are serialized so a
 /// delayed permission check or stale read callback cannot replace a newer state.
@@ -147,6 +152,7 @@ class ChatNotificationCoordinator {
     if ([
       AppPreferenceField.completedNotifications,
       AppPreferenceField.attentionNotifications,
+      AppPreferenceField.inboxNotifications,
       AppPreferenceField.notificationPreviews,
     ].every(state.isFieldCurrent)) {
       _lastPreferencePolicy = _currentPreferencePolicy;
@@ -574,6 +580,7 @@ class ChatNotificationCoordinator {
     return (
       completed: state.completedNotificationsAllowed,
       attention: state.attentionNotificationsAllowed,
+      inbox: state.inboxNotificationsAllowed,
       previews: state.notificationPreviewsAllowed,
     );
   }
@@ -594,9 +601,14 @@ class ChatNotificationCoordinator {
   });
 
   bool _categoryAllowed(ChatNotificationContent content) =>
-      content.needsAttention
-      ? appPreferences.current.attentionNotificationsAllowed
-      : appPreferences.current.completedNotificationsAllowed;
+      switch (content.category) {
+        ChatNotificationCategory.inbox =>
+          appPreferences.current.inboxNotificationsAllowed,
+        _ =>
+          content.needsAttention
+              ? appPreferences.current.attentionNotificationsAllowed
+              : appPreferences.current.completedNotificationsAllowed,
+      };
 
   Future<void> _withdraw(String chat, _ChatNotice state) async {
     if (state.posted != null) {

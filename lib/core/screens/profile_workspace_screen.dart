@@ -89,6 +89,12 @@ import '../widgets/profile_queued_messages.dart';
 import '../models/composer_work.dart';
 import '../models/answer_versions.dart';
 import '../models/chat_output.dart';
+import '../models/chat_output_extraction.dart';
+import '../models/library_item.dart';
+import '../services/workspace_library_session.dart';
+import '../widgets/chat_overview_sheet.dart';
+import 'administration/connection_scheduled_tasks_page.dart';
+import 'workspace_library_screen.dart';
 import '../widgets/answer_actions.dart';
 import '../widgets/gateway_approval_panel.dart';
 import '../widgets/gateway_sensitive_prompt_panel.dart';
@@ -191,6 +197,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   ProfileWorkspaceController get controller => widget.controller;
   BotsSession? _botsOwner;
   WorkspaceRecentsSession? _recentsOwner;
+  WorkspaceLibrarySession? _librarySession;
+  String? _libraryInitialProfile;
+  String? _routinesInitialProfile;
+  int _routinesRevision = 0;
   BotsViewState _botsView = const BotsViewState();
   final _senderAppearances =
       <(ProfileSessionKey, String), Future<BotRecord?>>{};
@@ -1165,6 +1175,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   @override
   void dispose() {
+    _disposeLibrarySession();
     _releaseDeliveries();
     _disposeRecentVisit();
     _recentsOwner?.dispose();
@@ -1773,6 +1784,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               },
             ),
       actions: [
+        StudioButtonPress(
+          child: IconButton(
+            key: const ValueKey('chat-overview-button'),
+            tooltip: 'Chat overview',
+            icon: const Icon(Icons.view_sidebar_outlined),
+            onPressed: () => _openChatOverview(context, chat, bot),
+          ),
+        ),
         StudioButtonPress(
           child: PopupMenuButton<String>(
             tooltip: 'Chat actions',
@@ -4309,6 +4328,127 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     Navigator.of(context).popUntil((route) => route == workspaceRoute);
   }
 
+  void _disposeLibrarySession() {
+    _librarySession?.dispose();
+    _librarySession = null;
+  }
+
+  WorkspaceLibrarySession _ensureLibrarySession() =>
+      _librarySession ??= controller.openLibrarySession(
+        initialProfile: _libraryInitialProfile,
+        onOpenSourceMessage: _openLibrarySourceMessage,
+      );
+
+  Future<void> _openLibrarySourceMessage(LibraryItem item) async {
+    final key = ProfileSessionKey(
+      WorkspaceScope(
+        connectionId: controller.connection.id,
+        connectionIdentity: controller.connectionIdentity,
+        profileName: item.profileName,
+      ),
+      item.sessionId,
+    );
+    final opened = await controller.openSession(
+      key,
+      propagateHistoryFailure: true,
+    );
+    if (!mounted) return;
+    _selectDestination(AppDestination.chats);
+    final sourceRowId = item.output.sourceRowId;
+    if (opened != null && sourceRowId != null) {
+      unawaited(controller.revealSavedRow(opened, sourceRowId));
+    }
+  }
+
+  void _openRoutines({String? profileName}) {
+    _routinesInitialProfile = profileName;
+    _routinesRevision++;
+    _selectDestination(AppDestination.routines);
+  }
+
+  void _openLibrary({String? profileName}) {
+    _disposeLibrarySession();
+    _libraryInitialProfile = profileName;
+    _selectDestination(AppDestination.library);
+  }
+
+  void _openChatOverview(
+    BuildContext context,
+    ProfileChat chat,
+    BotRecord? bot,
+  ) {
+    final profileName = chat.key.workspace.profileName;
+    final profileMeta = controller.discovery?.named(profileName);
+    final agentName = bot?.title ?? profileMeta?.label ?? profileName;
+    final isDefault = profileMeta?.isDefault ?? (profileName == 'default');
+    final needs = <ChatOverviewNeed>[
+      for (final approval in chat.runtime.approvals)
+        ChatOverviewNeed(
+          title: approval.request.command.trim().isNotEmpty
+              ? 'Approve command'
+              : 'Approval needed',
+          detail: approval.request.command.trim().isNotEmpty
+              ? approval.request.command.trim()
+              : approval.request.description,
+          kind: 'approval',
+        ),
+      if (chat.runtime.pendingQuestion case final question?)
+        ChatOverviewNeed(
+          title: 'Question waiting',
+          detail: question.question,
+          kind: 'question',
+        ),
+      if (chat.runtime.secureInput case final secret?)
+        ChatOverviewNeed(
+          title: secret.title.trim().isNotEmpty
+              ? secret.title.trim()
+              : 'Private input needed',
+          detail: secret.description,
+          kind: 'secret',
+        ),
+    ];
+    final itemsCount = chat.reading.messages.isEmpty
+        ? null
+        : extractChatOutputs(chat.reading.messages).length;
+    final snapshot = ChatOverviewSnapshot(
+      agentName: agentName,
+      profileName: profileName,
+      isDefaultProfile: isDefault,
+      connectionLabel: controller.connection.label,
+      modelLabel: chat.model,
+      contextSummary: chat.context == null
+          ? null
+          : '${chat.context!.percent.round()}% context',
+      needs: needs,
+      chatItemsCount: itemsCount,
+    );
+    unawaited(
+      showChatOverviewSheet(
+        context,
+        snapshot: snapshot,
+        acquireTasks: () => controller.acquireScheduledTasks(profileName),
+        onReviewNeed: () {
+          if (_readingFocus(chat) != null) {
+            controller.backToLatest(chat);
+          }
+        },
+        onOpenChatItems: () => unawaited(_run(() => _openChatItems(chat))),
+        onOpenRoutines: () => _openRoutines(profileName: profileName),
+        onOpenBotOverview: () {
+          unawaited(
+            _run(() async {
+              if (controller.current?.scope.profileName != profileName) {
+                await controller.switchProfile(profileName);
+              }
+              if (mounted) _selectDestination(AppDestination.administration);
+            }),
+          );
+        },
+        onOpenScreen: () => unawaited(_run(() => _openScreen(chat))),
+      ),
+    );
+  }
+
   void _selectDestination(AppDestination destination) {
     _conversationNavigation++;
     _pendingChatTitle = null;
@@ -4328,6 +4468,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         Navigator.of(context).maybePop();
       }
       return;
+    }
+    if (destination != AppDestination.library) {
+      _disposeLibrarySession();
+      _libraryInitialProfile = null;
+    }
+    if (destination != AppDestination.routines) {
+      _routinesInitialProfile = null;
     }
     setState(() => _destination = destination);
     if (destination == AppDestination.bots) {
@@ -4371,7 +4518,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       drawer: _drawer(),
       appBar:
           _destination == AppDestination.administration ||
-              _destination == AppDestination.bots
+              _destination == AppDestination.bots ||
+              _destination == AppDestination.library ||
+              _destination == AppDestination.routines
           ? null
           : WingAppBar(
               context: context,
@@ -4424,17 +4573,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         busy:
             controller.switching &&
             _destination != AppDestination.bots &&
+            _destination != AppDestination.library &&
+            _destination != AppDestination.routines &&
             _destination != AppDestination.settings &&
             _destination != AppDestination.administration,
         label: 'Updating conversation',
         child: Column(
           children: [
             if (_destination != AppDestination.bots &&
+                _destination != AppDestination.library &&
+                _destination != AppDestination.routines &&
                 _destination != AppDestination.settings &&
                 _destination != AppDestination.administration)
               WorkspaceConnectionStatus(status: controller.connectionStatus),
             if (controller.error != null &&
                 _destination != AppDestination.bots &&
+                _destination != AppDestination.library &&
+                _destination != AppDestination.routines &&
                 _destination != AppDestination.settings &&
                 _destination != AppDestination.administration)
               ListTile(
@@ -4493,6 +4648,39 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   onOpen: (item, displayed) => unawaited(
                     _run(() => _openRecentConversation(item, displayed)),
                   ),
+                  onOpenRoutines: _openRoutines,
+                ),
+                AppDestination.library => WorkspaceLibraryScreen(
+                  key: ValueKey((
+                    controller.connectionIdentity,
+                    _libraryInitialProfile,
+                  )),
+                  session: _ensureLibrarySession(),
+                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                  connectionLabel: controller.connection.label,
+                  connectionStatus: controller.connectionStatus,
+                ),
+                AppDestination.routines => ConnectionScheduledTasksPage(
+                  key: ValueKey((
+                    controller.connectionIdentity,
+                    _routinesInitialProfile,
+                    _routinesRevision,
+                  )),
+                  createSession: () => controller.openRoutinesSession(
+                    initialProfile: _routinesInitialProfile,
+                  ),
+                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                  connectionLabel: controller.connection.label,
+                  connectionStatus: controller.connectionStatus,
+                  onInvestigate: (request) =>
+                      unawaited(openTaskInvestigation(request)),
+                  onOpenSession: (key) async {
+                    await controller.openSession(
+                      key,
+                      propagateHistoryFailure: true,
+                    );
+                    if (mounted) _selectDestination(AppDestination.chats);
+                  },
                 ),
                 AppDestination.health => HermesHealthContent(
                   onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
@@ -4516,6 +4704,27 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   controller: controller,
                   onInvestigate: (request) =>
                       unawaited(openTaskInvestigation(request)),
+                  onOpenBotChat: (profileName) => unawaited(
+                    _run(() async {
+                      final scope = WorkspaceScope(
+                        connectionId: controller.connection.id,
+                        connectionIdentity: controller.connectionIdentity,
+                        profileName: profileName,
+                      );
+                      await _openConversationDestination(
+                        (current) => _bots.openProfile(scope, canUse: current),
+                        title: 'Bot Chat',
+                        label: 'Opening bot chat',
+                        owner: scope,
+                        resumeStoredChat: true,
+                        origin: AppDestination.administration,
+                      );
+                    }),
+                  ),
+                  onOpenRoutines: (profileName) =>
+                      _openRoutines(profileName: profileName),
+                  onOpenLibrary: (profileName) =>
+                      _openLibrary(profileName: profileName),
                   onOpenSession: (key) async {
                     await controller.openSession(
                       key,

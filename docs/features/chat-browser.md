@@ -36,14 +36,14 @@ Feature ID: `chat-browser`.
   Opening it reuses the shared catalog or joins preparation already underway;
   an early visit retains loading feedback until the initial read settles.
   Hidden Recents does not poll, and warm-up does not repeat on every app resume.
-- `chat-browser.inbox` — Find filed scheduled results in Recents. The Hermes
+- `chat-browser.inbox` — Find filed scheduled results in Recents under the **All recent** or **Inbox** filter pills (with unread badge count and a dedicated empty state linking to **Routines**). The Hermes
   Inbox label identifies the run, its age reflects delivery time, and unread
   results stay visible beyond 24 hours. Open the original run with its saved
   history. A finished run accepts replies in that same conversation; Hermes
   changes its execution policy on the first reply. A run still executing stays
   read-only until a fresh Inbox observation confirms completion. When its saved
   answer comes into view, Hermes confirms the shared read state used by the app
-  and Webapp.
+  and Webapp. New unread Inbox deliveries while connected can also post a native Android notification when **App settings → Notifications → Routine Inbox** is enabled.
 - `chat-browser.open` — Enter the captured row immediately.
 - `chat-browser.organize` — Change a chat or project and retain browser state. The current-project card in Move to project has an icon-only cross to remove a chat from its project. Confirmation moves it to the captured profile's default folder, keeping messages and drafts. New projects start in the captured profile's default folder and propose a kebab-case subfolder as the name changes; typing or choosing a location keeps that override.
 

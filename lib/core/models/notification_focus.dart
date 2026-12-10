@@ -20,6 +20,7 @@ class NotificationFocus {
         id.isEmpty ||
         !{
           'answer',
+          'inbox',
           'side',
           'background',
           'approval',

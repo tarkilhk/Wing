@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import '../../models/hermes_profile.dart';
 import '../../models/profile_overview_summary.dart';
 import '../../services/profile_overview_session.dart';
+import '../../widgets/studio_error.dart';
 import 'admin_widgets.dart';
 import 'scheduled_task_widgets.dart';
 
@@ -19,6 +20,9 @@ class AdminProfileOverview extends StatefulWidget {
     required this.search,
     this.searchResults,
     required this.destinations,
+    this.onOpenBotChat,
+    this.onOpenRoutines,
+    this.onOpenLibrary,
   });
   final HermesProfile? metadata;
   final ProfileOverviewSession session;
@@ -27,6 +31,9 @@ class AdminProfileOverview extends StatefulWidget {
   final Widget? searchResults;
   final Map<ProfileOverviewDestination, FutureOr<void> Function()?>
   destinations;
+  final VoidCallback? onOpenBotChat;
+  final VoidCallback? onOpenRoutines;
+  final VoidCallback? onOpenLibrary;
 
   @override
   State<AdminProfileOverview> createState() => _AdminProfileOverviewState();
@@ -77,6 +84,140 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
     return openEditor == null
         ? Future.value()
         : session.review(destination, openEditor);
+  }
+
+  Widget _operationalBanner(
+    BuildContext context,
+    List<ProfileOperationalAttention> items,
+  ) {
+    final tokens = WingTokens.of(context);
+    final hasError = items.any((item) => item.isError);
+    final frameSeverity = hasError
+        ? StudioErrorSeverity.error
+        : StudioErrorSeverity.noResult;
+    return StudioErrorFrame(
+      key: const ValueKey('operational-attention-banner'),
+      severity: frameSeverity,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          for (var index = 0; index < items.length; index++) ...[
+            if (index > 0)
+              Divider(
+                height: 1,
+                color: frameSeverity.color(tokens).withValues(alpha: .22),
+              ),
+            Builder(
+              builder: (context) {
+                final item = items[index];
+                final severity = item.isError
+                    ? StudioErrorSeverity.error
+                    : StudioErrorSeverity.noResult;
+                final tint = severity.color(tokens);
+                final canOpen = widget.destinations[item.destination] != null;
+                return StudioButtonPress(
+                  child: InkWell(
+                    key: ValueKey(
+                      'operational-attention-${item.destination.name}',
+                    ),
+                    onTap: canOpen
+                        ? () => _openDestination(item.destination)
+                        : null,
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(minHeight: 48),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.md,
+                          vertical: WingSpacing.sm,
+                        ),
+                        child: Row(
+                          children: [
+                            ExcludeSemantics(
+                              child: DecoratedBox(
+                                decoration: BoxDecoration(
+                                  shape: BoxShape.circle,
+                                  color: tint.withValues(alpha: .14),
+                                ),
+                                child: SizedBox.square(
+                                  dimension: 32,
+                                  child: Icon(
+                                    severity.glyph,
+                                    size: 18,
+                                    color: tint,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: WingSpacing.md),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Text(
+                                    item.title,
+                                    style: tokens.typography.section.copyWith(
+                                      fontSize: 14,
+                                      color: tokens.onSurface,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    item.subtitle,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tokens.typography.label.copyWith(
+                                      color: tokens.muted,
+                                      fontWeight: FontWeight.w400,
+                                      letterSpacing: 0,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            if (canOpen) ...[
+                              const SizedBox(width: WingSpacing.sm),
+                              Icon(
+                                Icons.chevron_right,
+                                size: 20,
+                                color: tokens.muted,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _quickRouteRow({
+    required Key key,
+    required IconData icon,
+    required String title,
+    required String subtitle,
+    required VoidCallback onTap,
+  }) {
+    final theme = Theme.of(context);
+    return StudioButtonPress(
+      child: ListTile(
+        key: key,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+        minTileHeight: 56,
+        minVerticalPadding: 8,
+        leading: Icon(icon, size: 20),
+        title: Text(title, style: theme.textTheme.titleSmall),
+        subtitle: Text(subtitle, style: theme.textTheme.bodySmall),
+        trailing: const Icon(Icons.chevron_right, size: 20),
+        onTap: onTap,
+      ),
+    );
   }
 
   Widget _modelBrief(BuildContext context, ProfileOverviewSummary summary) {
@@ -198,7 +339,42 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
               results
             else ...[
               const SizedBox(height: 20),
+              if (summary.operationalAttention.isNotEmpty) ...[
+                _operationalBanner(context, summary.operationalAttention),
+                const SizedBox(height: 16),
+              ],
               _modelBrief(context, summary),
+              if (widget.onOpenBotChat != null ||
+                  widget.onOpenRoutines != null ||
+                  widget.onOpenLibrary != null) ...[
+                _heading('Active & upcoming'),
+                _group([
+                  if (widget.onOpenBotChat case final openBotChat?)
+                    _quickRouteRow(
+                      key: const ValueKey('overview-open-bot-chat'),
+                      icon: Icons.chat_bubble_outline,
+                      title: 'Open Bot Chat',
+                      subtitle: 'Continue this bot’s main conversation',
+                      onTap: openBotChat,
+                    ),
+                  if (widget.onOpenRoutines case final openRoutines?)
+                    _quickRouteRow(
+                      key: const ValueKey('overview-open-routines'),
+                      icon: Icons.event_repeat_outlined,
+                      title: 'Routines',
+                      subtitle: _text(summary.routinesSummary),
+                      onTap: openRoutines,
+                    ),
+                  if (widget.onOpenLibrary case final openLibrary?)
+                    _quickRouteRow(
+                      key: const ValueKey('overview-open-library'),
+                      icon: Icons.folder_copy_outlined,
+                      title: 'Recent outputs',
+                      subtitle: 'Files and deliverables from this profile',
+                      onTap: openLibrary,
+                    ),
+                ]),
+              ],
               _heading('Agent setup'),
               _group([
                 _row(summary.rows[ProfileOverviewDestination.identity]!),

@@ -12,7 +12,7 @@ Feature ID: `administration`.
 
 ## How to get to it (user POV)
 
-Choose Hermes administration from the drawer or open Bot settings for a chosen bot. Select the intended profile and open an editor or diagnostic destination; return and retry a failed read.
+Choose Hermes administration from the drawer or open Bot settings for a chosen bot. The profile overview leads with an operational attention banner (when diagnostics or scheduled tasks need attention) and an **Active & upcoming** quick-jump group (**Bot chat**, **Routines**, **Library**) alongside configuration editors. Inside an active conversation, tap the header **Chat overview** icon (`view_sidebar_outlined`) to inspect the current chat's pending requests (**Needs you**), quick actions (**Chat items**, **View screen**, **Routines**), and inline pause/resume controls for the agent's scheduled routines. Select the intended profile and open an editor or diagnostic destination; return and retry a failed read.
 
 Read failures with an available retry place a single icon-only recovery action inside the notice. Fallback-model reloads show the header Wing until settlement and block repeat reads. The administration fallback suite holds the request through repeated failure and success.
 
@@ -23,7 +23,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/administration_health_test.dart test/server_connection_label_test.dart test/administration_transport_test.dart test/administration_navigation_test.dart test/administration_recovery_test.dart
+  flutter test --no-pub test/administration_health_test.dart test/server_connection_label_test.dart test/administration_transport_test.dart test/administration_navigation_test.dart test/administration_recovery_test.dart test/chat_overview_sheet_test.dart
   ```
 
 - **Android `administration`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
