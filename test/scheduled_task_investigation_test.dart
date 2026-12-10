@@ -289,6 +289,8 @@ void main() {
         160,
         scrollable: find.byType(Scrollable).first,
       );
+      await tester.ensureVisible(find.text('Scheduled tasks'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Scheduled tasks'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Morning briefing'));

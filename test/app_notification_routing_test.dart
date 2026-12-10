@@ -1538,7 +1538,10 @@ void main() {
     await _pumpNavigation(tester);
     await tester.tap(find.byTooltip('Open navigation menu').hitTestable().last);
     await _pumpNavigation(tester);
-    await tester.tap(find.byKey(const ValueKey('nav-administration')));
+    final adminNav = find.byKey(const ValueKey('nav-administration'));
+    await tester.ensureVisible(adminNav);
+    await _pumpNavigation(tester);
+    await tester.tap(adminNav);
     await _pumpNavigation(tester);
     expect(find.byType(HermesAdministrationContent), findsOneWidget);
 

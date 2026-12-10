@@ -6,7 +6,6 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/chat_notification_content.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/notification_focus.dart';
-import 'package:wing/core/models/notification_target.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/screens/workspace_overview_content.dart';
 import 'package:wing/core/services/app_preferences.dart';

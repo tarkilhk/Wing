@@ -1245,7 +1245,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   final _recentInbox = <ProfileSessionKey, ProfileInboxItem>{};
   final _inboxReadVersions = <ProfileSessionKey, int>{};
   final _inboxNotifiedBaseline = <WorkspaceScope, Set<String>>{};
-  final _inboxNotificationTimers = <WorkspaceScope, Timer>{};
+  final _inboxNotificationChecks = <WorkspaceScope, Future<void>>{};
+  final _inboxNotificationRecheck = <WorkspaceScope>{};
   int _inboxReadVersion = 0;
   final _recentSessionRows = <ProfileSessionKey, Map<String, dynamic>>{};
   final _recentMessageTimes = <ProfileSessionKey, double>{};
@@ -10900,15 +10901,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
   void _scheduleInboxNotificationCheck(ProfileWorkspaceData resource) {
     if (_closed || onAttention == null) return;
     final scope = resource.scope;
-    _inboxNotificationTimers[scope]?.cancel();
-    _inboxNotificationTimers[scope] = Timer(
-      const Duration(milliseconds: 1500),
-      () {
-        _inboxNotificationTimers.remove(scope);
-        if (_closed || onAttention == null) return;
-        unawaited(_checkProfileInboxNotifications(resource));
-      },
-    );
+    if (_inboxNotificationChecks.containsKey(scope)) {
+      _inboxNotificationRecheck.add(scope);
+      return;
+    }
+    late final Future<void> run;
+    run =
+        (() async {
+          do {
+            _inboxNotificationRecheck.remove(scope);
+            await _checkProfileInboxNotifications(resource);
+          } while (_inboxNotificationRecheck.contains(scope) &&
+              !_closed &&
+              onAttention != null);
+        })().whenComplete(() {
+          if (identical(_inboxNotificationChecks[scope], run)) {
+            _inboxNotificationChecks.remove(scope);
+          }
+          _inboxNotificationRecheck.remove(scope);
+        });
+    _inboxNotificationChecks[scope] = run;
+    unawaited(run);
   }
 
   Future<void> _checkProfileInboxNotifications(
@@ -12117,10 +12130,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     appPreferences.state.removeListener(_visibilityChanged);
     _profileSelection.removeListener(_selectionChanged);
     _closed = true;
-    for (final timer in _inboxNotificationTimers.values) {
-      timer.cancel();
-    }
-    _inboxNotificationTimers.clear();
+    _inboxNotificationChecks.clear();
+    _inboxNotificationRecheck.clear();
     _processWatchTimer?.cancel();
     _processWatchTarget = null;
     _processWatchRead = null;

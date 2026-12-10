@@ -65,14 +65,23 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
 
   bool get _working => _workingLabel != null;
 
+  void _scheduleAutoRefresh() {
+    if (!widget.autoRefresh || widget.session.observation.refreshing) return;
+    final session = widget.session;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || !identical(widget.session, session)) return;
+      if (!session.observation.refreshing) {
+        unawaited(session.refresh());
+      }
+    });
+  }
+
   @override
   void initState() {
     super.initState();
     _selectedProfile = widget.session.initialProfile;
     widget.session.addListener(_sessionChanged);
-    if (widget.autoRefresh && !widget.session.observation.refreshing) {
-      unawaited(widget.session.refresh());
-    }
+    _scheduleAutoRefresh();
   }
 
   @override
@@ -82,9 +91,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
       oldWidget.session.removeListener(_sessionChanged);
       widget.session.addListener(_sessionChanged);
       _selectedProfile = widget.session.initialProfile;
-      if (widget.autoRefresh && !widget.session.observation.refreshing) {
-        unawaited(widget.session.refresh());
-      }
+      _scheduleAutoRefresh();
     }
   }
 
@@ -709,26 +716,28 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    TextField(
-                      key: const ValueKey('library-search-field'),
-                      controller: _searchController,
-                      onChanged: (value) => setState(() => _query = value),
-                      textInputAction: TextInputAction.search,
-                      decoration: InputDecoration(
-                        hintText: 'Search files, images, links',
-                        prefixIcon: const Icon(Icons.search, size: 20),
-                        suffixIcon: _query.isEmpty
-                            ? null
-                            : StudioButtonPress(
-                                child: IconButton(
-                                  tooltip: 'Clear search',
-                                  icon: const Icon(Icons.close, size: 18),
-                                  onPressed: () {
-                                    _searchController.clear();
-                                    setState(() => _query = '');
-                                  },
+                    viewportSelection(
+                      TextField(
+                        key: const ValueKey('library-search-field'),
+                        controller: _searchController,
+                        onChanged: (value) => setState(() => _query = value),
+                        textInputAction: TextInputAction.search,
+                        decoration: InputDecoration(
+                          hintText: 'Search files, images, links',
+                          prefixIcon: const Icon(Icons.search, size: 20),
+                          suffixIcon: _query.isEmpty
+                              ? null
+                              : StudioButtonPress(
+                                  child: IconButton(
+                                    tooltip: 'Clear search',
+                                    icon: const Icon(Icons.close, size: 18),
+                                    onPressed: () {
+                                      _searchController.clear();
+                                      setState(() => _query = '');
+                                    },
+                                  ),
                                 ),
-                              ),
+                        ),
                       ),
                     ),
                     const SizedBox(height: WingSpacing.sm),
