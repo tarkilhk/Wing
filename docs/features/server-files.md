@@ -1,18 +1,20 @@
 # Browse and manage server files
 
-Browse within the captured profile, create or choose a folder, upload or change a file, and recover from a failed operation.
+Browse directories within the captured connection and profile, open and download files, create folders, upload files from Android, delete files or folders, edit UTF-8 text files in place with changed-file conflict checks, and recover from failed operations.
 
 Feature ID: `server-files`.
 
 ## Sub-features
 
-- `server-files.browse` — List files and folders in the intended scope.
-- `server-files.select` — Choose a file or project folder.
-- `server-files.mutate` — Create or change an item and recover from failure.
+- `server-files.browse` — List folders and files via stock `GET /api/files` (with default folder discovery via `GET /api/fs/default-cwd`), track changed `(size, mtime)` fingerprints across refreshes, and preview or download files via `GET /api/fs/read-text` and `GET /api/fs/download`.
+- `server-files.select` — Choose a project folder in `ProjectFolderPickerDialog` or pick a server file/folder for composer `@` references.
+- `server-files.mutate` — Create folders (`POST /api/files/mkdir`), upload device files (`POST /api/files/upload`), delete files or folders recursively (`DELETE /api/files`), edit UTF-8 text files (`POST /api/fs/write-text`) with pre-write stat conflict checks, and recover from failed operations.
 
 ## How to get to it (user POV)
 
-Open the server folder browser from a composer @ reference or a project folder picker. Browse upward, create or select a folder, or choose a file for the current operation.
+- Open **Files** from a project's action menu (`Project actions` → **Files**) to browse that project's folder without requiring an active chat session.
+- Open **Files** from the chat overview sheet to browse, preview, upload, delete, or edit files in the chat's working directory.
+- Open the server folder picker while creating or editing a project, or use a composer `@` reference to attach a server file or folder.
 
 ## Driving it with Wing harnesses
 
@@ -21,10 +23,10 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/server_files_repository_test.dart test/server_files_browser_test.dart
+  flutter test --no-pub test/server_files_repository_test.dart test/server_files_browser_test.dart test/server_files_workspace_test.dart test/project_folder_picker_test.dart
   ```
 
-- **Android `file-transfer`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
+- **Android `file-transfer`:** the owned-emulator driver exercises chat attachment and file download/save transfer scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
 
   ```sh
   python3 scripts/test_nightly_native.py file-transfer --output build/feature-verification/server-files
@@ -32,4 +34,6 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 ## Gotchas
 
-Server filesystem operations belong to the captured connection/profile. Android file-transfer coverage does not by itself establish every server-folder entry point.
+- Server filesystem operations belong to the captured connection and profile. Project-level file viewing omits `session_id`; chat-scoped operations pass the saved `session_id`.
+- Stock Hermes exposes no remote rename or move endpoint; Wing does not simulate rename/move via copy and delete.
+- Android `file-transfer` verifies chat file transfer flows and does not by itself exercise the full `Files` workspace (directory listing, folder creation, device uploads, recursive deletion, in-place text edits, or changed-file stat checks).

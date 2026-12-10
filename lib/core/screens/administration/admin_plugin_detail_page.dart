@@ -1,0 +1,978 @@
+import 'dart:convert';
+
+import 'package:flutter/material.dart';
+
+import '../../models/profile_plugins.dart';
+import '../../services/profile_plugins_session.dart';
+import '../../theme/wing_theme.dart';
+import '../../widgets/compact_switch.dart';
+import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_form_actions.dart';
+import '../../widgets/studio_loading.dart';
+import 'admin_widgets.dart';
+
+/// Detail, schema-backed settings, activation receipt, and individual
+/// update/remove workflows for one installed agent plugin.
+class AdminPluginDetailPage extends StatefulWidget {
+  const AdminPluginDetailPage({
+    super.key,
+    required this.session,
+    required this.pluginKey,
+    this.onOpenWingCompanion,
+  });
+
+  final ProfilePluginsSession session;
+  final String pluginKey;
+  final VoidCallback? onOpenWingCompanion;
+
+  @override
+  State<AdminPluginDetailPage> createState() => _AdminPluginDetailPageState();
+}
+
+class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
+  final Map<String, TextEditingController> _controllers = {};
+  final Map<String, Object?> _draftValues = {};
+  final Map<String, String> _fieldErrors = {};
+  String _schemaSignature = '';
+  bool _dirty = false;
+
+  ProfilePlugin? get _plugin => widget.session.state.pluginByKey(widget.pluginKey);
+
+  @override
+  void initState() {
+    super.initState();
+    _syncDraftFromPlugin(_plugin, force: true);
+    widget.session.addListener(_onSessionChanged);
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_onSessionChanged);
+    for (final controller in _controllers.values) {
+      controller.dispose();
+    }
+    super.dispose();
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) return;
+    final plugin = _plugin;
+    if (plugin != null && !_dirty) {
+      _syncDraftFromPlugin(plugin, force: false);
+    }
+  }
+
+  String _computeSignature(ProfilePlugin plugin) => jsonEncode([
+    for (final field in plugin.settingsSchema)
+      if (!field.isSecret) [field.key, field.type.wireName, field.value, field.defaultValue],
+  ]);
+
+  String _textForField(PluginSettingField field, Object? value) {
+    if (value == null) return '';
+    if (field.type == PluginSettingFieldType.json) {
+      return value is String ? value : const JsonEncoder.withIndent('  ').convert(value);
+    }
+    return '$value';
+  }
+
+  void _syncDraftFromPlugin(ProfilePlugin? plugin, {required bool force}) {
+    if (plugin == null) return;
+    final sig = _computeSignature(plugin);
+    if (!force && sig == _schemaSignature) return;
+    _schemaSignature = sig;
+    _dirty = false;
+    _fieldErrors.clear();
+    _draftValues.clear();
+
+    final keepKeys = <String>{};
+    for (final field in plugin.settingsSchema) {
+      if (field.isSecret) continue;
+      final initial = field.value ?? field.defaultValue;
+      _draftValues[field.key] = initial;
+      if (field.type == PluginSettingFieldType.string ||
+          field.type == PluginSettingFieldType.number ||
+          field.type == PluginSettingFieldType.json) {
+        keepKeys.add(field.key);
+        final text = _textForField(field, initial);
+        final existing = _controllers[field.key];
+        if (existing == null) {
+          _controllers[field.key] = TextEditingController(text: text);
+        } else if (existing.text != text) {
+          existing.text = text;
+        }
+      }
+    }
+    final obsolete = _controllers.keys
+        .where((key) => !keepKeys.contains(key))
+        .toList();
+    for (final key in obsolete) {
+      _controllers.remove(key)?.dispose();
+    }
+  }
+
+  bool _recomputeDirty(ProfilePlugin plugin) {
+    for (final field in plugin.settingsSchema) {
+      if (field.isSecret) continue;
+      final baseline = field.value ?? field.defaultValue;
+      switch (field.type) {
+        case PluginSettingFieldType.string:
+        case PluginSettingFieldType.number:
+        case PluginSettingFieldType.json:
+          final currentText = _controllers[field.key]?.text ?? '';
+          if (currentText != _textForField(field, baseline)) return true;
+        case PluginSettingFieldType.boolean:
+          final currentBool = _draftValues[field.key] == true;
+          if (currentBool != (baseline == true)) return true;
+        case PluginSettingFieldType.enumValue:
+          if (_draftValues[field.key] != baseline) return true;
+        case PluginSettingFieldType.secret:
+          break;
+      }
+    }
+    return false;
+  }
+
+  void _discardDraft(ProfilePlugin plugin) {
+    setState(() {
+      _syncDraftFromPlugin(plugin, force: true);
+    });
+  }
+
+  Future<void> _saveSettings(ProfilePlugin plugin) async {
+    final errors = <String, String>{};
+    final payload = <String, Object?>{};
+
+    for (final field in plugin.settingsSchema) {
+      if (field.isSecret) continue;
+      switch (field.type) {
+        case PluginSettingFieldType.string:
+          final text = _controllers[field.key]?.text ?? '';
+          if (field.required && text.trim().isEmpty) {
+            errors[field.key] = 'Required field.';
+          } else {
+            payload[field.key] = text;
+          }
+        case PluginSettingFieldType.number:
+          final raw = (_controllers[field.key]?.text ?? '').trim();
+          if (raw.isEmpty) {
+            if (field.required) {
+              errors[field.key] = 'Required number.';
+            } else {
+              payload[field.key] = null;
+            }
+          } else {
+            final parsedInt = int.tryParse(raw);
+            final parsedNum = parsedInt ?? double.tryParse(raw);
+            if (parsedNum == null || (parsedNum is double && !parsedNum.isFinite)) {
+              errors[field.key] = 'Enter a valid number.';
+            } else {
+              payload[field.key] = parsedNum;
+            }
+          }
+        case PluginSettingFieldType.boolean:
+          payload[field.key] = _draftValues[field.key] == true;
+        case PluginSettingFieldType.enumValue:
+          final selected = _draftValues[field.key];
+          if (field.required && (selected == null || '$selected'.isEmpty)) {
+            errors[field.key] = 'Select a value.';
+          } else {
+            payload[field.key] = selected;
+          }
+        case PluginSettingFieldType.json:
+          final raw = (_controllers[field.key]?.text ?? '').trim();
+          if (raw.isEmpty) {
+            if (field.required) {
+              errors[field.key] = 'Required JSON value.';
+            } else {
+              payload[field.key] = null;
+            }
+          } else {
+            try {
+              payload[field.key] = jsonDecode(raw);
+            } on FormatException {
+              errors[field.key] = 'Enter valid JSON.';
+            }
+          }
+        case PluginSettingFieldType.secret:
+          break;
+      }
+    }
+
+    if (errors.isNotEmpty) {
+      setState(() {
+        _fieldErrors
+          ..clear()
+          ..addAll(errors);
+      });
+      return;
+    }
+
+    setState(() => _fieldErrors.clear());
+    final saved = await widget.session.saveSettings(plugin, payload);
+    if (!mounted) return;
+    if (saved) {
+      setState(() {
+        _syncDraftFromPlugin(_plugin, force: true);
+      });
+      ScaffoldMessenger.of(context).clearSnackBars();
+      adminMessage(context, 'Plugin settings saved.');
+    }
+  }
+
+  Future<void> _togglePlugin(ProfilePlugin plugin, bool enabled) async {
+    await widget.session.toggle(plugin, enabled);
+    if (!mounted) return;
+    final state = widget.session.state;
+    if (state.error == null && state.acknowledgement?.restartRequired == true) {
+      adminMessage(
+        context,
+        'Plugin change saved. Restart Hermes to apply it to running handlers.',
+      );
+    }
+  }
+
+  Future<void> _updatePlugin(
+    ProfilePlugin plugin, {
+    bool acceptCapabilities = false,
+    bool force = false,
+  }) async {
+    final outcome = await widget.session.updatePlugin(
+      plugin,
+      acceptCapabilities: acceptCapabilities,
+      force: force,
+    );
+    if (!mounted || outcome == null) return;
+
+    switch (outcome.kind) {
+      case PluginSingleUpdateKind.updated:
+        ScaffoldMessenger.of(context).clearSnackBars();
+        adminMessage(context, 'Updated ${outcome.name}.');
+      case PluginSingleUpdateKind.unchanged:
+        ScaffoldMessenger.of(context).clearSnackBars();
+        adminMessage(context, '${outcome.name} is already up to date.');
+      case PluginSingleUpdateKind.consentRequired:
+        final approved = await _showCapabilityConsentDialog(outcome);
+        if (mounted && approved) {
+          final fresh = _plugin ?? plugin;
+          await _updatePlugin(fresh, acceptCapabilities: true);
+        }
+      case PluginSingleUpdateKind.scanBlocked:
+        final forceApproved = await _showScanBlockedDialog(outcome);
+        if (mounted && forceApproved) {
+          final fresh = _plugin ?? plugin;
+          await _updatePlugin(fresh, force: true);
+        }
+    }
+  }
+
+  Future<bool> _showCapabilityConsentDialog(
+    PluginSingleUpdateOutcome outcome,
+  ) async {
+    final lines = outcome.deltaLines.isNotEmpty
+        ? outcome.deltaLines
+        : [
+            for (final entry in outcome.delta.entries)
+              '${entry.key}: ${entry.value.join(', ')}',
+          ];
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => StudioDialog(
+            title: const Text('Review new capabilities'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  'Updating ${outcome.name} widens its declared capabilities. Nothing has changed yet.',
+                ),
+                if (outcome.sha != null) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  Text(
+                    'Target commit: ${outcome.sha}',
+                    style: WingTokens.of(context).typography.mono,
+                  ),
+                ],
+                if (lines.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  for (final line in lines)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+                      child: Text('• $line'),
+                    ),
+                ],
+              ],
+            ),
+            actions: [
+              StudioFormActions(
+                onCancel: () => Navigator.pop(context, false),
+                onConfirm: () => Navigator.pop(context, true),
+                cancelLabel: 'Cancel update',
+                confirmLabel: 'Accept capabilities and update',
+                confirmIcon: Icons.check,
+              ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<bool> _showScanBlockedDialog(
+    PluginSingleUpdateOutcome outcome,
+  ) async {
+    final verdict = outcome.scanVerdict ?? 'blocked';
+    return await showDialog<bool>(
+          context: context,
+          builder: (context) => StudioDialog(
+            title: Text(
+              outcome.canForceScan
+                  ? 'Security scan caution'
+                  : 'Security scan blocked update',
+            ),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Text(
+                  outcome.canForceScan
+                      ? 'The security scan returned "$verdict" for ${outcome.name}. Nothing was changed. Review the findings before deciding whether to apply this update.'
+                      : 'The security scan returned "$verdict" for ${outcome.name} and blocked this update. It cannot be forced.',
+                ),
+                if (outcome.scanFindings.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  for (final finding in outcome.scanFindings)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            '${finding.severity.toUpperCase()} · ${finding.category} (${finding.file}:${finding.line})',
+                            style: Theme.of(context).textTheme.labelMedium,
+                          ),
+                          if (finding.description.isNotEmpty)
+                            Text(finding.description),
+                        ],
+                      ),
+                    ),
+                ],
+              ],
+            ),
+            actions: [
+              if (outcome.canForceScan)
+                StudioFormActions(
+                  onCancel: () => Navigator.pop(context, false),
+                  onConfirm: () => Navigator.pop(context, true),
+                  cancelLabel: 'Keep current version',
+                  confirmLabel: 'Apply update anyway',
+                  confirmIcon: Icons.warning_amber_outlined,
+                  destructive: true,
+                )
+              else
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Close',
+                    onPressed: () => Navigator.pop(context, false),
+                    icon: const Icon(Icons.close),
+                  ),
+                ),
+            ],
+          ),
+        ) ??
+        false;
+  }
+
+  Future<void> _removePlugin(ProfilePlugin plugin) async {
+    final confirmed = await adminConfirm(
+      context,
+      'Remove ${plugin.name}?',
+      'Uninstall this user plugin from ${widget.session.profileName}. Bundled plugins cannot be removed.',
+      action: 'Remove plugin',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
+    final outcome = await widget.session.removePlugin(plugin);
+    if (!mounted || outcome == null) return;
+    ScaffoldMessenger.of(context).clearSnackBars();
+    adminMessage(
+      context,
+      outcome.clearedMemoryProvider
+          ? 'Removed ${outcome.name}. Active memory provider was cleared because this plugin provided it.'
+          : 'Removed ${outcome.name}.',
+    );
+    Navigator.pop(context);
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.session,
+    builder: (context, _) {
+      final state = widget.session.state;
+      final plugin = state.pluginByKey(widget.pluginKey);
+      final activation = state.activationFor(widget.pluginKey);
+      final editableFields =
+          plugin?.settingsSchema.where((f) => !f.isSecret).toList() ?? const [];
+
+      return AdminPage(
+        title: plugin?.name ?? widget.pluginKey,
+        scope: widget.session.scopeLabel,
+        actions: [
+          if (plugin != null && plugin.isUserInstall) ...[
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Update plugin',
+                onPressed: state.canToggle ? () => _updatePlugin(plugin) : null,
+                icon: const Icon(Icons.system_update_alt),
+              ),
+            ),
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Remove plugin',
+                onPressed: state.canToggle ? () => _removePlugin(plugin) : null,
+                icon: const Icon(Icons.delete_outline),
+              ),
+            ),
+          ],
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Refresh plugin',
+              onPressed: state.canRefresh ? widget.session.refresh : null,
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ],
+        child: StudioPageLoading(
+          active: state.busy,
+          label: switch (state.phase) {
+            ProfilePluginsPhase.updating => 'Updating plugin',
+            ProfilePluginsPhase.saving => 'Saving plugin changes',
+            ProfilePluginsPhase.removing => 'Removing plugin',
+            _ => 'Refreshing plugin',
+          },
+          child: plugin == null
+              ? ListView(
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  children: [
+                    if (state.error != null) AdminNotice.error(state.error!),
+                    const AdminNotice(
+                      'This plugin is no longer installed in this profile.',
+                    ),
+                  ],
+                )
+              : ListView(
+                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  children: [
+                    if (state.error != null) AdminNotice.error(state.error!),
+                    if (activation != null) ...[
+                      _ActivationReceiptBanner(receipt: activation),
+                      const SizedBox(height: WingSpacing.md),
+                    ],
+                    if (plugin.isWingCompanion &&
+                        widget.onOpenWingCompanion != null) ...[
+                      AdminGroup(
+                        children: [
+                          AdminRow(
+                            title: 'Wing Companion',
+                            subtitle:
+                                'Manage Wing plugin releases and interactive cards across all profiles',
+                            icon: Icons.auto_awesome_outlined,
+                            onTap: widget.onOpenWingCompanion,
+                          ),
+                        ],
+                      ),
+                      const SizedBox(height: WingSpacing.md),
+                    ],
+                    AdminGroup(
+                      children: [
+                        CompactSwitchListTile(
+                          title: const Text('Enabled'),
+                          subtitle: Text(
+                            'Status: ${plugin.status.label}',
+                          ),
+                          value: plugin.enabled,
+                          onChanged: state.canToggle
+                              ? (value) => _togglePlugin(plugin, value)
+                              : null,
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: WingSpacing.md),
+                    _ProvenanceSection(plugin: plugin),
+                    if (plugin.servers.isNotEmpty) ...[
+                      const SizedBox(height: WingSpacing.lg),
+                      Text(
+                        'MCP servers',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: WingSpacing.sm),
+                      AdminGroup(
+                        children: [
+                          for (final server in plugin.servers)
+                            ListTile(
+                              title: Text(server.name),
+                              subtitle: Text(
+                                [
+                                  server.stateLabel,
+                                  if (server.sentence.isNotEmpty)
+                                    server.sentence,
+                                ].join('\n'),
+                              ),
+                              leading: Icon(
+                                server.connected
+                                    ? Icons.check_circle_outline
+                                    : Icons.info_outline,
+                                color: server.connected
+                                    ? WingTokens.of(context).success
+                                    : WingTokens.of(context).muted,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (plugin.tools.isNotEmpty) ...[
+                      const SizedBox(height: WingSpacing.lg),
+                      Text(
+                        'Registered tools (${plugin.tools.length})',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: WingSpacing.sm),
+                      Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: WingSpacing.xs,
+                        children: [
+                          for (final tool in plugin.tools)
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: WingSpacing.sm,
+                                vertical: WingSpacing.xs,
+                              ),
+                              decoration: BoxDecoration(
+                                color: Theme.of(
+                                  context,
+                                ).colorScheme.surfaceContainerHighest,
+                                borderRadius: WingRadius.control,
+                              ),
+                              child: Text(
+                                tool,
+                                style: WingTokens.of(context).typography.mono,
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                    if (plugin.settingsSchema.isNotEmpty) ...[
+                      const SizedBox(height: WingSpacing.lg),
+                      Text(
+                        'Settings',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: WingSpacing.sm),
+                      Card(
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.all(WingSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < plugin.settingsSchema.length; i++) ...[
+                                if (i > 0)
+                                  const SizedBox(height: WingSpacing.md),
+                                _buildSettingField(
+                                  context,
+                                  plugin,
+                                  plugin.settingsSchema[i],
+                                  enabled: state.canToggle,
+                                ),
+                              ],
+                              if (editableFields.isNotEmpty) ...[
+                                const SizedBox(height: WingSpacing.lg),
+                                StudioFormActions(
+                                  onCancel: _dirty && !state.busy
+                                      ? () => _discardDraft(plugin)
+                                      : null,
+                                  onConfirm: _dirty && state.canToggle
+                                      ? () => _saveSettings(plugin)
+                                      : null,
+                                  cancelLabel: 'Discard changes',
+                                  confirmLabel: 'Save settings',
+                                  busy: state.phase == ProfilePluginsPhase.saving,
+                                  progressLabel: 'Saving plugin settings',
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+        ),
+      );
+    },
+  );
+
+  Widget _buildSettingField(
+    BuildContext context,
+    ProfilePlugin plugin,
+    PluginSettingField field, {
+    required bool enabled,
+  }) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final error = _fieldErrors[field.key];
+
+    switch (field.type) {
+      case PluginSettingFieldType.secret:
+        final isSet = field.hasValue == true;
+        final statusColor = isSet ? tokens.success : tokens.muted;
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Wrap(
+              spacing: WingSpacing.sm,
+              runSpacing: WingSpacing.xs,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  field.label,
+                  style: theme.textTheme.bodyLarge,
+                ),
+                Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.sm,
+                    vertical: 2,
+                  ),
+                  decoration: BoxDecoration(
+                    color: statusColor.withValues(alpha: 0.14),
+                    borderRadius: WingRadius.control,
+                    border: Border.all(
+                      color: statusColor.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: Text(
+                    isSet ? 'Set in .env' : 'Not set',
+                    style: theme.textTheme.labelSmall?.copyWith(
+                      color: statusColor,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            if (field.env != null && field.env!.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text(
+                'Environment variable: ${field.env}',
+                style: tokens.typography.mono.copyWith(color: tokens.muted),
+              ),
+            ],
+            if (field.description.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text(field.description, style: theme.textTheme.bodySmall),
+            ],
+          ],
+        );
+
+      case PluginSettingFieldType.boolean:
+        return CompactSwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: Text(field.label),
+          subtitle: field.description.isNotEmpty
+              ? Text(field.description)
+              : null,
+          value: _draftValues[field.key] == true,
+          onChanged: enabled
+              ? (value) {
+                  setState(() {
+                    _draftValues[field.key] = value;
+                    _dirty = _recomputeDirty(plugin);
+                  });
+                }
+              : null,
+        );
+
+      case PluginSettingFieldType.enumValue:
+        final current = _draftValues[field.key];
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              field.required ? '${field.label} *' : field.label,
+              style: theme.textTheme.bodyLarge,
+            ),
+            if (field.description.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text(field.description, style: theme.textTheme.bodySmall),
+            ],
+            const SizedBox(height: WingSpacing.sm),
+            Wrap(
+              spacing: WingSpacing.sm,
+              runSpacing: WingSpacing.xs,
+              children: [
+                for (final choice in field.choices)
+                  StudioButtonPress(
+                    child: ChoiceChip(
+                      showCheckmark: false,
+                      label: Text(choice),
+                      selected: current == choice,
+                      onSelected: enabled
+                          ? (_) {
+                              setState(() {
+                                _draftValues[field.key] = choice;
+                                _fieldErrors.remove(field.key);
+                                _dirty = _recomputeDirty(plugin);
+                              });
+                            }
+                          : null,
+                    ),
+                  ),
+              ],
+            ),
+            if (error != null) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text(
+                error,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: theme.colorScheme.error,
+                ),
+              ),
+            ],
+          ],
+        );
+
+      case PluginSettingFieldType.string:
+      case PluginSettingFieldType.number:
+      case PluginSettingFieldType.json:
+        final controller = _controllers.putIfAbsent(
+          field.key,
+          () => TextEditingController(
+            text: _textForField(field, _draftValues[field.key]),
+          ),
+        );
+        final isJson = field.type == PluginSettingFieldType.json;
+        final isNumber = field.type == PluginSettingFieldType.number;
+        return viewportSelection(
+          TextField(
+            key: ValueKey('plugin-setting-${field.key}'),
+            controller: controller,
+            enabled: enabled,
+            maxLines: isJson ? 4 : 1,
+            style: isJson ? tokens.typography.mono : null,
+            keyboardType: isNumber
+                ? const TextInputType.numberWithOptions(
+                    decimal: true,
+                    signed: true,
+                  )
+                : TextInputType.text,
+            decoration: InputDecoration(
+              labelText: field.required ? '${field.label} *' : field.label,
+              helperText: field.description.isNotEmpty
+                  ? field.description
+                  : null,
+              helperMaxLines: 4,
+              errorText: error,
+            ),
+            onChanged: (_) {
+              setState(() {
+                _fieldErrors.remove(field.key);
+                _dirty = _recomputeDirty(plugin);
+              });
+            },
+          ),
+        );
+    }
+  }
+}
+
+class _ProvenanceSection extends StatelessWidget {
+  const _ProvenanceSection({required this.plugin});
+
+  final ProfilePlugin plugin;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (plugin.description.isNotEmpty) ...[
+              Text(plugin.description),
+              const SizedBox(height: WingSpacing.md),
+            ],
+            _MetaRow(label: 'Source', value: plugin.source),
+            if (plugin.version.isNotEmpty)
+              _MetaRow(label: 'Version', value: plugin.version),
+            if (plugin.catalogName case final name? when name.isNotEmpty)
+              _MetaRow(label: 'Catalog', value: name),
+            if (plugin.catalogTier case final tier? when tier.isNotEmpty)
+              _MetaRow(label: 'Tier', value: tier),
+            if (plugin.installedSha case final sha? when sha.isNotEmpty)
+              _MetaRow(label: 'Installed SHA', value: sha, mono: true),
+            if (plugin.pinnedSha case final pin? when pin.isNotEmpty)
+              _MetaRow(label: 'Pinned SHA', value: pin, mono: true),
+            if (plugin.updateAvailable == true)
+              _MetaRow(
+                label: 'Update available',
+                value:
+                    plugin.catalogVersion ??
+                    plugin.updateTarget ??
+                    plugin.catalogSha ??
+                    'Newer version available',
+              ),
+            if (plugin.hasDesktopHalf)
+              Padding(
+                padding: const EdgeInsets.only(top: WingSpacing.xs),
+                child: Text(
+                  'Desktop UI half is available for desktop hosts only (not installed on Android).',
+                  style: theme.textTheme.bodySmall,
+                ),
+              ),
+            if (plugin.installDir.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              Text('Install path', style: theme.textTheme.labelMedium),
+              const SizedBox(height: 2),
+              viewportSelection(
+                SelectableText(
+                  plugin.installDir,
+                  style: tokens.typography.mono.copyWith(color: tokens.muted),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _MetaRow extends StatelessWidget {
+  const _MetaRow({
+    required this.label,
+    required this.value,
+    this.mono = false,
+  });
+
+  final String label;
+  final String value;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+      child: Wrap(
+        spacing: WingSpacing.sm,
+        runSpacing: 2,
+        children: [
+          Text(label, style: theme.textTheme.labelMedium),
+          Text(
+            value,
+            style: mono ? tokens.typography.mono : theme.textTheme.bodySmall,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ActivationReceiptBanner extends StatelessWidget {
+  const _ActivationReceiptBanner({required this.receipt});
+
+  final PluginActivationReceipt receipt;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final borderColor = receipt.needsRestart ? tokens.warning : tokens.success;
+
+    final liveLines = <String>[
+      if (receipt.gatewayReloaded) 'Gateway reloaded live handlers.',
+      for (final entry in receipt.activatedNow.entries)
+        '${entry.key.replaceAll('_', ' ')}: ${entry.value.join(', ')}',
+      for (final server in receipt.liveMcpServers)
+        server.connected
+            ? 'MCP ${server.name}: connected (${server.tools.length} ${server.tools.length == 1 ? 'tool' : 'tools'})'
+            : 'MCP ${server.name}: ${server.error ?? 'not connected'}',
+      for (final skill in receipt.liveSkills)
+        'Skill: ${skill.name}',
+    ];
+
+    final deferredLines = <String>[
+      for (final entry in receipt.deferred.entries)
+        '${entry.key.replaceAll('_', ' ')}: ${entry.value.join(', ')}',
+    ];
+
+    final restartLines = <String>[
+      if (receipt.missingDependencies.isNotEmpty)
+        'Missing Python dependencies: ${receipt.missingDependencies.join(', ')}',
+      if (receipt.missingIn.isNotEmpty)
+        'Restart required in: ${receipt.missingIn.join(', ')}',
+      if (receipt.restartRequired && receipt.missingIn.isEmpty)
+        'Restart Hermes to finish applying this plugin.',
+      if (receipt.loadError != null) 'Load error: ${receipt.loadError}',
+    ];
+
+    return Card(
+      key: const ValueKey('plugin-activation-receipt'),
+      margin: EdgeInsets.zero,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.card,
+        side: BorderSide(color: borderColor.withValues(alpha: 0.5)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (liveLines.isNotEmpty) ...[
+              Text(
+                'Live now',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: tokens.success,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+              for (final line in liveLines)
+                Text('• $line', style: theme.textTheme.bodySmall),
+            ],
+            if (deferredLines.isNotEmpty) ...[
+              if (liveLines.isNotEmpty) const SizedBox(height: WingSpacing.sm),
+              Text(
+                'Next session',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+              for (final line in deferredLines)
+                Text('• $line', style: theme.textTheme.bodySmall),
+            ],
+            if (restartLines.isNotEmpty) ...[
+              if (liveLines.isNotEmpty || deferredLines.isNotEmpty)
+                const SizedBox(height: WingSpacing.sm),
+              Text(
+                'Needs restart',
+                style: theme.textTheme.titleSmall?.copyWith(
+                  color: tokens.warning,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+              for (final line in restartLines)
+                Text('• $line', style: theme.textTheme.bodySmall),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

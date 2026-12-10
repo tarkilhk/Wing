@@ -12,6 +12,7 @@ enum BrowserAction {
   archive,
   delete,
   newChat,
+  browseFiles,
   editProject,
   editDraft,
 }

@@ -47,6 +47,7 @@ class ProfileWorkspaceBrowser extends StatefulWidget {
     required this.deletionRecovery,
     required this.newProject,
     required this.onOpenBotChat,
+    this.onBrowseProjectFiles,
     this.drawer,
     this.searchFocusNode,
   });
@@ -58,6 +59,7 @@ class ProfileWorkspaceBrowser extends StatefulWidget {
   final Widget deletionRecovery;
   final Future<void> Function(ChatBrowserData) newProject;
   final ValueChanged<String> onOpenBotChat;
+  final ProjectFilesOpener? onBrowseProjectFiles;
   final Widget? drawer;
   final FocusNode? searchFocusNode;
   @override
@@ -715,7 +717,13 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     final actions = await _data.projectActionsFor(group.scope!, group.project!);
     if (actions == null) return;
     try {
-      if (anchor.mounted) await showProjectActions(anchor, actions);
+      if (anchor.mounted) {
+        await showProjectActions(
+          anchor,
+          actions,
+          onBrowseProjectFiles: widget.onBrowseProjectFiles,
+        );
+      }
     } finally {
       actions.dispose();
     }

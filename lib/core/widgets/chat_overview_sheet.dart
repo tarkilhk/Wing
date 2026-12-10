@@ -54,6 +54,8 @@ Future<void> showChatOverviewSheet(
   ScheduledTasksController? Function()? acquireTasks,
   VoidCallback? onReviewNeed,
   VoidCallback? onOpenChatItems,
+  VoidCallback? onOpenFiles,
+  String? filesSubtitle,
   VoidCallback? onOpenRoutines,
   VoidCallback? onOpenBotOverview,
   VoidCallback? onOpenScreen,
@@ -68,6 +70,8 @@ Future<void> showChatOverviewSheet(
     acquireTasks: acquireTasks,
     onReviewNeed: onReviewNeed,
     onOpenChatItems: onOpenChatItems,
+    onOpenFiles: onOpenFiles,
+    filesSubtitle: filesSubtitle,
     onOpenRoutines: onOpenRoutines,
     onOpenBotOverview: onOpenBotOverview,
     onOpenScreen: onOpenScreen,
@@ -84,6 +88,8 @@ class ChatOverviewSheet extends StatefulWidget {
     this.acquireTasks,
     this.onReviewNeed,
     this.onOpenChatItems,
+    this.onOpenFiles,
+    this.filesSubtitle,
     this.onOpenRoutines,
     this.onOpenBotOverview,
     this.onOpenScreen,
@@ -93,6 +99,8 @@ class ChatOverviewSheet extends StatefulWidget {
   final ScheduledTasksController? Function()? acquireTasks;
   final VoidCallback? onReviewNeed;
   final VoidCallback? onOpenChatItems;
+  final VoidCallback? onOpenFiles;
+  final String? filesSubtitle;
   final VoidCallback? onOpenRoutines;
   final VoidCallback? onOpenBotOverview;
   final VoidCallback? onOpenScreen;
@@ -494,6 +502,25 @@ class _ChatOverviewSheetState extends State<ChatOverviewSheet> {
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
             onTap: () => _popAndRun(widget.onOpenChatItems),
+          ),
+        ),
+      if (widget.onOpenFiles != null)
+        StudioButtonPress(
+          child: ListTile(
+            key: const ValueKey('chat-overview-files'),
+            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+            minTileHeight: 52,
+            minVerticalPadding: 6,
+            leading: const Icon(Icons.folder_open_outlined, size: 20),
+            title: Text('Files', style: theme.textTheme.titleSmall),
+            subtitle: Text(
+              widget.filesSubtitle?.trim().isNotEmpty == true
+                  ? widget.filesSubtitle!.trim()
+                  : 'Browse, preview and edit server files',
+              style: theme.textTheme.bodySmall,
+            ),
+            trailing: const Icon(Icons.chevron_right, size: 20),
+            onTap: () => _popAndRun(widget.onOpenFiles),
           ),
         ),
       if (widget.onOpenScreen != null)

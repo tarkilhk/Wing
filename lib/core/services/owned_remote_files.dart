@@ -7,43 +7,70 @@ import 'remote_files_client.dart';
 import 'remote_file_saver.dart';
 import 'web_preview.dart';
 
-/// Binds requests and their transport lifetime to the chat that exposed them.
+/// Binds requests and their transport lifetime to the chat or profile that exposed them.
 final class OwnedRemoteFiles {
   OwnedRemoteFiles({
     required this._source,
     required this.profileName,
-    required this.storedSessionId,
+    this.storedSessionId,
     required this._release,
   });
 
   final RemoteFilesDataSource _source;
   final void Function() _release;
   final String profileName;
-  final String storedSessionId;
+  final String? storedSessionId;
   bool _active = true;
 
   void _requireActive() {
     if (!_active) throw StateError('This file owner is closed.');
   }
 
+  String? get _effectiveSessionId {
+    final value = storedSessionId?.trim();
+    return (value == null || value.isEmpty) ? null : value;
+  }
+
   Future<RemoteTextPreview> readText(String path) async {
     _requireActive();
-    final preview = await _source.readText(
-      path,
-      profileName: profileName,
-      storedSessionId: storedSessionId,
-    );
+    final sessionId = _effectiveSessionId;
+    final preview = sessionId == null
+        ? switch (_source) {
+            final ProfileRemoteFilesDataSource scoped => await scoped.readText(
+              path,
+              profileName: profileName,
+            ),
+            _ => throw StateError(
+              'This file source requires a saved chat identity.',
+            ),
+          }
+        : await _source.readText(
+            path,
+            profileName: profileName,
+            storedSessionId: sessionId,
+          );
     _requireActive();
     return preview;
   }
 
   Future<RemoteFileDownload> download(String path) async {
     _requireActive();
-    final file = await _source.download(
-      path,
-      profileName: profileName,
-      storedSessionId: storedSessionId,
-    );
+    final sessionId = _effectiveSessionId;
+    final file = sessionId == null
+        ? switch (_source) {
+            final ProfileRemoteFilesDataSource scoped => await scoped.download(
+              path,
+              profileName: profileName,
+            ),
+            _ => throw StateError(
+              'This file source requires a saved chat identity.',
+            ),
+          }
+        : await _source.download(
+            path,
+            profileName: profileName,
+            storedSessionId: sessionId,
+          );
     _requireActive();
     return file;
   }

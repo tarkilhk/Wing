@@ -16,7 +16,11 @@ import '../widgets/workspace_action_menu.dart';
 
 import '../models/chat_list_view.dart';
 import '../models/browser_actions.dart';
+import '../models/hermes_profile.dart' show WorkspaceScope;
 import '../services/chat_browser_data.dart';
+
+typedef ProjectFilesOpener =
+    FutureOr<void> Function(WorkspaceScope scope, BrowserProject project);
 
 const _projectColors = <String>[
   'hsl(0 68% 58%)',
@@ -35,19 +39,27 @@ const _projectColors = <String>[
 
 Future<void> showProjectActions(
   BuildContext context,
-  BrowserActionSession session,
-) async {
+  BrowserActionSession session, {
+  ProjectFilesOpener? onBrowseProjectFiles,
+}) async {
+  final visibleChoices = [
+    for (final choice in session.choices)
+      if (choice.action != BrowserAction.browseFiles ||
+          onBrowseProjectFiles != null)
+        choice,
+  ];
   final choice = await showWorkspaceActionMenu(
     context,
     session.title,
     session.scope.profileName,
     [
-      for (final choice in session.choices)
+      for (final choice in visibleChoices)
         (
           choice.action == BrowserAction.newChat ? 'new' : choice.action.name,
           choice.label,
           switch (choice.action) {
             BrowserAction.newChat => WingIcons.newChat,
+            BrowserAction.browseFiles => Icons.folder_open_outlined,
             BrowserAction.editProject => Icons.edit_outlined,
             _ => Icons.delete_outline,
           },
@@ -65,6 +77,13 @@ Future<void> showProjectActions(
     return;
   }
   final action = BrowserAction.values.byName(choice);
+  if (action == BrowserAction.browseFiles) {
+    final project = session.project;
+    if (project != null && onBrowseProjectFiles != null) {
+      await onBrowseProjectFiles(session.scope, project);
+    }
+    return;
+  }
   if (action == BrowserAction.editProject) {
     await showDialog<void>(
       context: context,

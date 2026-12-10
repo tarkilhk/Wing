@@ -150,4 +150,67 @@ void main() {
       expect(await creation, isFalse);
     },
   );
+
+  test(
+    'tracks changedPaths by (size, mtime) across same-directory refreshes and clears on navigation',
+    () async {
+      var version = 1;
+      final browser = ServerFilesBrowser(
+        files: ServerFilesRepository(
+          read: (_, query) async {
+            final path = query['path'] ?? '/srv';
+            if (path == '/srv/sub') {
+              return {'path': '/srv/sub', 'parent': '/srv', 'entries': const []};
+            }
+            return {
+              'path': '/srv',
+              'parent': '/',
+              'entries': [
+                {'name': 'sub', 'path': '/srv/sub', 'is_directory': true},
+                {
+                  'name': 'report.md',
+                  'path': '/srv/report.md',
+                  'is_directory': false,
+                  'size': version == 1 ? 10 : 24,
+                  'mtime': version == 1 ? 100.0 : 200.0,
+                  'mime_type': 'text/markdown',
+                },
+                {
+                  'name': 'stable.txt',
+                  'path': '/srv/stable.txt',
+                  'is_directory': false,
+                  'size': 5,
+                  'mtime': 50.0,
+                  'mime_type': 'text/plain',
+                },
+              ],
+            };
+          },
+          write: null,
+        ),
+        isCurrent: () => true,
+      );
+      addTearDown(browser.dispose);
+
+      await browser.open('/srv');
+      expect(browser.folders.map((e) => e.name), ['sub']);
+      expect(browser.files.map((e) => e.name), ['report.md', 'stable.txt']);
+      expect(browser.entries.length, 3);
+      expect(browser.changedPaths, isEmpty);
+
+      version = 2;
+      await browser.refresh();
+      expect(browser.changedPaths, {'/srv/report.md'});
+
+      browser.clearChangedPath('/srv/report.md');
+      expect(browser.changedPaths, isEmpty);
+
+      version = 1;
+      await browser.refresh();
+      expect(browser.changedPaths, {'/srv/report.md'});
+
+      await browser.open('/srv/sub');
+      expect(browser.changedPaths, isEmpty);
+    },
+  );
 }

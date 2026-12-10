@@ -339,6 +339,46 @@ void main() {
     );
 
     testWidgets(
+      'renders optional Files quick action with custom subtitle and pops on tap',
+      (tester) async {
+        var filesCalls = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: ElevatedButton(
+                    onPressed: () => showChatOverviewSheet(
+                      context,
+                      snapshot: sampleSnapshot(),
+                      onOpenFiles: () => filesCalls++,
+                      filesSubtitle: '/srv/project',
+                    ),
+                    child: const Text('Open files overview'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open files overview'));
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('chat-overview-files')), findsOneWidget);
+        expect(find.text('Files'), findsOneWidget);
+        expect(find.text('/srv/project'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('chat-overview-files')));
+        await tester.pumpAndSettle();
+        expect(filesCalls, 1);
+        expect(find.byType(ChatOverviewSheet), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'lists up to 4 routines, shows held pending toggle feedback, recovers from server refusal and releases lease on close',
       (tester) async {
         final fixture = ScheduledTasksFixture(serverId: 'Overview routines');

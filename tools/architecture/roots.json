@@ -5092,6 +5092,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/app_connections.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/app_preferences.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -5257,6 +5262,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/conversation_styles.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/dashboard_oauth_grant.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -5393,6 +5403,11 @@
     },
     {
       "path": "lib/core/models/media_reference.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/models/memory_layers.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -5792,6 +5807,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/screens/administration/admin_app_connections_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/administration/admin_connector_routes.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -5872,12 +5892,27 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/administration/admin_memory_provider_config_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/administration/admin_navigation.dart",
       "area": "lib",
       "provenance": "tracked"
     },
     {
       "path": "lib/core/screens/administration/admin_operations_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/administration/admin_personalities_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/administration/admin_plugin_detail_page.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -6147,6 +6182,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/server_files_screen.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/shared_draft_review.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -6218,6 +6258,11 @@
     },
     {
       "path": "lib/core/services/android_voice.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/services/app_connections_session.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -6737,6 +6782,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/services/memory_layers_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/microphone_permission.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -6850,6 +6900,11 @@
       "path": "lib/core/services/profile_overview_session.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/profile_personalities_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/services/profile_plugins_session.dart",
@@ -7015,6 +7070,11 @@
       "path": "lib/core/services/server_files_repository.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/server_files_workspace_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/services/settings_edit_session.dart",
@@ -7737,12 +7797,22 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/widgets/remote_file_preview_launcher.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/widgets/resource_filename.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/retained_markdown_paragraph.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/saved_prompt_edit_sheet.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -8207,6 +8277,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/admin_plugins_detail_and_market_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/admin_provider_status_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -8380,6 +8455,11 @@
       "path": "test/answer_versions_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/app_connections_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/app_notification_routing_test.dart",
@@ -9132,6 +9212,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "test/conversation_styles_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/conversation_work_budget_test.dart",
       "area": "test",
       "provenance": "tracked"
@@ -9645,6 +9730,11 @@
       "path": "test/media_preview_service_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/memory_layers_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/memory_view_protocol_guard_test.dart",
@@ -10622,6 +10712,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/saved_prompt_edit_sheet_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/saved_prompt_journal_admission_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -10743,6 +10838,11 @@
     },
     {
       "path": "test/server_files_repository_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/server_files_workspace_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
     },
@@ -11300,6 +11400,11 @@
       "path": "test/voice_workspace_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/wave3_composer_queue_discoverability_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/web_preview_test.dart",

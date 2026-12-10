@@ -1,15 +1,21 @@
 import 'package:flutter/foundation.dart';
+
 import '../models/profile_plugins.dart';
 import 'administration_repository.dart';
+import 'mcp_error.dart';
 import 'workspace_connection_failure.dart';
+import 'ws_client.dart';
 
-/// One captured profile's inventory and toggle workflow; no polling or journal.
+/// One captured profile's plugin inventory, settings, maintenance, and market
+/// session; no background polling or journal.
 class ProfilePluginsSession extends ChangeNotifier {
   ProfilePluginsSession(this._profile) {
     _profile.server.retain();
   }
   final ProfileAdministration _profile;
   String get scopeLabel => _profile.label;
+  String get profileName => _profile.name;
+
   ProfilePluginsState _state = ProfilePluginsState(
     hasObservation: false,
     rows: const [],
@@ -21,10 +27,15 @@ class ProfilePluginsSession extends ChangeNotifier {
     maintenance: null,
   );
   ProfilePluginsState get state => _state;
+
   bool _disposed = false;
   int _generation = 0, _notificationDepth = 0;
+  int _catalogGeneration = 0;
+  int _autoUpdateGeneration = 0;
+
   bool get canRecover => !_disposed && !_state.busy && _state.retryable;
   bool _active(int generation) => !_disposed && generation == _generation;
+
   void _publish(ProfilePluginsState state) {
     if (_disposed) {
       return;
@@ -41,12 +52,87 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
   }
 
-  String _readError(Object error) => error is FormatException
-      ? 'The server returned an invalid response.'
-      : administrationError(error);
+  ProfilePluginsState _copyState({
+    bool? hasObservation,
+    Iterable<ProfilePlugin>? rows,
+    ProfilePluginsPhase? phase,
+    bool? verified,
+    String? error,
+    bool clearError = false,
+    bool? retryable,
+    ProfilePluginAcknowledgement? acknowledgement,
+    PluginMaintenanceResult? maintenance,
+    PluginAutoUpdateState? autoUpdate,
+    Iterable<PluginCatalogEntry>? catalog,
+    bool? catalogLoaded,
+    bool? catalogLoading,
+    String? catalogError,
+    bool clearCatalogError = false,
+    Map<String, PluginActivationReceipt>? activations,
+  }) => ProfilePluginsState(
+    hasObservation: hasObservation ?? _state.hasObservation,
+    rows: rows ?? _state.rows,
+    phase: phase ?? _state.phase,
+    verified: verified ?? _state.verified,
+    error: clearError ? null : (error ?? _state.error),
+    retryable: retryable ?? _state.retryable,
+    acknowledgement: acknowledgement ?? _state.acknowledgement,
+    maintenance: maintenance ?? _state.maintenance,
+    autoUpdate: autoUpdate ?? _state.autoUpdate,
+    catalog: catalog ?? _state.catalog,
+    catalogLoaded: catalogLoaded ?? _state.catalogLoaded,
+    catalogLoading: catalogLoading ?? _state.catalogLoading,
+    catalogError: clearCatalogError
+        ? null
+        : (catalogError ?? _state.catalogError),
+    activations: activations ?? _state.activations,
+  );
+
+  String _readError(Object error) {
+    if (error is FormatException) {
+      return 'The server returned an invalid response.';
+    }
+    if (error is JsonRpcError) {
+      return mcpErrorMessage(
+        error.message,
+        summary: 'Hermes refused the plugin request.',
+      );
+    }
+    return administrationError(error);
+  }
+
   Future<List<ProfilePlugin>> _read() async => ProfilePlugin.inventory(
     await _profile.rpc('plugins.manage', const {'action': 'list'}),
   );
+
+  Future<Map<String, dynamic>> _callPluginsRpc(
+    Map<String, dynamic> params, {
+    required bool mutation,
+    required bool Function() isActive,
+    VoidCallback? onDispatched,
+  }) async {
+    if (mutation) {
+      await _profile.requireProfile();
+      if (!isActive()) {
+        throw StateError('Plugins session retired');
+      }
+    }
+    await _profile.gateway.connect();
+    if (!isActive()) {
+      throw StateError('Plugins session retired');
+    }
+    onDispatched?.call();
+    return _profile.gateway.call('plugins.manage', params);
+  }
+
+  Map<String, PluginActivationReceipt> _withActivation(
+    String key,
+    PluginActivationReceipt? receipt,
+  ) {
+    if (receipt == null) return _state.activations;
+    return {..._state.activations, key: receipt};
+  }
+
   Future<void> refresh() async {
     if (_disposed || _state.busy) {
       return;
@@ -56,15 +142,13 @@ class ProfilePluginsSession extends ChangeNotifier {
     final previous = _state;
     try {
       _publish(
-        ProfilePluginsState(
+        _copyState(
           rows: previous.rows,
           hasObservation: previous.hasObservation,
           phase: ProfilePluginsPhase.loading,
           verified: false,
-          error: null,
+          clearError: true,
           retryable: false,
-          acknowledgement: previous.acknowledgement,
-          maintenance: previous.maintenance,
         ),
       );
       if (!_active(generation)) {
@@ -75,15 +159,13 @@ class ProfilePluginsSession extends ChangeNotifier {
         return;
       }
       _publish(
-        ProfilePluginsState(
+        _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
           verified: true,
           hasObservation: true,
-          error: null,
+          clearError: true,
           retryable: false,
-          acknowledgement: previous.acknowledgement,
-          maintenance: previous.maintenance,
         ),
       );
     } catch (error) {
@@ -91,17 +173,85 @@ class ProfilePluginsSession extends ChangeNotifier {
         return;
       }
       _publish(
-        ProfilePluginsState(
+        _copyState(
           rows: previous.rows,
           phase: ProfilePluginsPhase.idle,
           hasObservation: previous.hasObservation,
           verified: false,
           error: _readError(error),
           retryable: isTemporaryWorkspaceFailure(error),
-          acknowledgement: previous.acknowledgement,
-          maintenance: previous.maintenance,
         ),
       );
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Reads profile-level `plugins.auto_apply`. Tolerates older servers that
+  /// do not expose the `auto_update` action without disrupting inventory.
+  Future<void> loadAutoUpdate() async {
+    if (_disposed) return;
+    final generation = ++_autoUpdateGeneration;
+    _profile.server.retain();
+    try {
+      final response = await _callPluginsRpc(
+        const {'action': 'auto_update'},
+        mutation: false,
+        isActive: () => !_disposed && generation == _autoUpdateGeneration,
+      );
+      if (_disposed || generation != _autoUpdateGeneration) return;
+      final parsed = PluginAutoUpdateState.decode(response);
+      _publish(_copyState(autoUpdate: parsed));
+    } catch (_) {
+      // Optional on older Hermes servers; leave autoUpdate null silently.
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  Future<bool> setAutoUpdate(bool enable) async {
+    if (_disposed || _state.busy) return false;
+    final generation = ++_generation;
+    var dispatched = false;
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.saving,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      if (!_active(generation)) return false;
+      final response = await _callPluginsRpc(
+        {'action': 'auto_update', 'enable': enable},
+        mutation: true,
+        isActive: () => _active(generation),
+        onDispatched: () => dispatched = true,
+      );
+      if (!_active(generation)) return false;
+      final updated = PluginAutoUpdateState.decode(response);
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.idle,
+          autoUpdate: updated,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      return true;
+    } catch (error) {
+      if (!_active(generation)) return false;
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.idle,
+          error: dispatched && error is! JsonRpcError && error is! AdministrationFailure
+              ? 'Auto-update setting could not be confirmed. Refresh before trying again.'
+              : _readError(error),
+          retryable: false,
+        ),
+      );
+      return false;
     } finally {
       _profile.server.release();
     }
@@ -121,15 +271,13 @@ class ProfilePluginsSession extends ChangeNotifier {
     _profile.server.retain();
     try {
       _publish(
-        ProfilePluginsState(
+        _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.saving,
           hasObservation: previous.hasObservation,
           verified: false,
-          error: null,
+          clearError: true,
           retryable: false,
-          acknowledgement: previous.acknowledgement,
-          maintenance: previous.maintenance,
         ),
       );
       if (!_active(generation)) {
@@ -183,15 +331,15 @@ class ProfilePluginsSession extends ChangeNotifier {
         }
       }
       _publish(
-        ProfilePluginsState(
+        _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
           verified: true,
           hasObservation: true,
-          error: null,
+          clearError: true,
           retryable: false,
           acknowledgement: acknowledgement ?? previous.acknowledgement,
-          maintenance: previous.maintenance,
+          activations: _withActivation(opening.key, acknowledgement?.activation),
         ),
       );
     } catch (error) {
@@ -206,7 +354,7 @@ class ProfilePluginsSession extends ChangeNotifier {
           ? 'Plugin change could not be confirmed. Refresh before trying again.'
           : _readError(error);
       _publish(
-        ProfilePluginsState(
+        _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
           verified: false,
@@ -214,12 +362,490 @@ class ProfilePluginsSession extends ChangeNotifier {
           error: message,
           retryable: false,
           acknowledgement: acknowledgement ?? previous.acknowledgement,
-          maintenance: previous.maintenance,
+          activations: _withActivation(opening.key, acknowledgement?.activation),
         ),
       );
     } finally {
       _profile.server.release();
     }
+  }
+
+  /// Writes non-secret `config_schema` values for [plugin]. Secret schema keys
+  /// are always stripped and never transmitted over `plugins.manage settings`.
+  Future<bool> saveSettings(
+    ProfilePlugin plugin,
+    Map<String, Object?> values,
+  ) async {
+    if (_disposed || !_state.canToggle) return false;
+    final secretKeys = {
+      for (final field in plugin.settingsSchema)
+        if (field.isSecret) field.key,
+    };
+    final nonSecretValues = <String, dynamic>{
+      for (final entry in values.entries)
+        if (!secretKeys.contains(entry.key)) entry.key: entry.value,
+    };
+    final generation = ++_generation;
+    var rows = _state.rows;
+    var dispatched = false;
+    var acknowledged = false;
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.saving,
+          verified: false,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      if (!_active(generation)) return false;
+      final response = await _callPluginsRpc(
+        {
+          'action': 'settings',
+          'key': plugin.key,
+          'values': nonSecretValues,
+        },
+        mutation: true,
+        isActive: () => _active(generation),
+        onDispatched: () => dispatched = true,
+      );
+      if (!_active(generation)) return false;
+      if (response['ok'] != true) {
+        throw AdministrationFailure.rejected(response);
+      }
+      acknowledged = true;
+      rows = await _read();
+      if (!_active(generation)) return false;
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: true,
+          hasObservation: true,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      return true;
+    } catch (error) {
+      if (!_active(generation)) return false;
+      final definite =
+          error is JsonRpcError || error is AdministrationFailure;
+      final message = acknowledged
+          ? 'Settings saved. Current plugin inventory is unavailable; refresh to check.'
+          : definite
+          ? _readError(error)
+          : dispatched
+          ? 'Plugin settings could not be confirmed. Refresh before trying again.'
+          : _readError(error);
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: !dispatched && definite,
+          error: message,
+          retryable: false,
+        ),
+      );
+      return false;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Updates a single user-installed plugin. Returns a structured outcome so
+  /// the caller can present capability-delta consent or caution scan review.
+  Future<PluginSingleUpdateOutcome?> updatePlugin(
+    ProfilePlugin plugin, {
+    bool acceptCapabilities = false,
+    bool force = false,
+  }) async {
+    if (_disposed || !_state.canToggle) return null;
+    final generation = ++_generation;
+    var rows = _state.rows;
+    var dispatched = false;
+    PluginSingleUpdateOutcome? outcome;
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.updating,
+          verified: false,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      if (!_active(generation)) return null;
+      final response = await _callPluginsRpc(
+        {
+          'action': 'update',
+          'name': plugin.name,
+          if (acceptCapabilities) 'accept_capabilities': true,
+          if (force) 'force': true,
+        },
+        mutation: true,
+        isActive: () => _active(generation),
+        onDispatched: () => dispatched = true,
+      );
+      if (!_active(generation)) return null;
+      outcome = PluginSingleUpdateOutcome.decode(response, plugin.name);
+      if (outcome.kind == PluginSingleUpdateKind.consentRequired ||
+          outcome.kind == PluginSingleUpdateKind.scanBlocked) {
+        // Nothing changed on disk; restore verified state so user can review & retry.
+        _publish(
+          _copyState(
+            rows: rows,
+            phase: ProfilePluginsPhase.idle,
+            verified: true,
+            clearError: true,
+            retryable: false,
+          ),
+        );
+        return outcome;
+      }
+      final nextActivations = _withActivation(plugin.key, outcome.activation);
+      rows = await _read();
+      if (!_active(generation)) return outcome;
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: true,
+          hasObservation: true,
+          clearError: true,
+          retryable: false,
+          activations: nextActivations,
+        ),
+      );
+      return outcome;
+    } catch (error) {
+      if (!_active(generation)) return outcome;
+      final definite =
+          error is JsonRpcError || error is AdministrationFailure;
+      final message = outcome != null
+          ? 'Plugin updated. Current inventory is unavailable; refresh to check it.'
+          : definite
+          ? _readError(error)
+          : dispatched
+          ? 'Plugin update could not be confirmed. Refresh before trying again.'
+          : _readError(error);
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: false,
+          error: message,
+          retryable: false,
+          activations: _withActivation(plugin.key, outcome?.activation),
+        ),
+      );
+      return outcome;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Removes a user-installed plugin and surfaces `cleared_memory_provider`.
+  Future<PluginRemoveOutcome?> removePlugin(ProfilePlugin plugin) async {
+    if (_disposed || !_state.canToggle || !plugin.isUserInstall) return null;
+    final generation = ++_generation;
+    var rows = _state.rows;
+    var dispatched = false;
+    PluginRemoveOutcome? outcome;
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.removing,
+          verified: false,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      if (!_active(generation)) return null;
+      final response = await _callPluginsRpc(
+        {'action': 'remove', 'name': plugin.name},
+        mutation: true,
+        isActive: () => _active(generation),
+        onDispatched: () => dispatched = true,
+      );
+      if (!_active(generation)) return null;
+      outcome = PluginRemoveOutcome.decode(response, plugin.name);
+      rows = await _read();
+      if (!_active(generation)) return outcome;
+      final nextActivations = {..._state.activations}..remove(plugin.key);
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: true,
+          hasObservation: true,
+          clearError: true,
+          retryable: false,
+          activations: nextActivations,
+        ),
+      );
+      return outcome;
+    } catch (error) {
+      if (!_active(generation)) return outcome;
+      final definite =
+          error is JsonRpcError || error is AdministrationFailure;
+      final message = outcome != null
+          ? 'Plugin removed. Current inventory is unavailable; refresh to check it.'
+          : definite
+          ? _readError(error)
+          : dispatched
+          ? 'Plugin removal could not be confirmed. Refresh before trying again.'
+          : _readError(error);
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: false,
+          error: message,
+          retryable: false,
+        ),
+      );
+      return outcome;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Read-only pre-install inspection of a catalog entry or Git URL.
+  Future<PluginInspectResult?> inspectSource({
+    String? catalogName,
+    String? repo,
+  }) async {
+    if (_disposed || _state.busy) return null;
+    final trimmedCatalog = catalogName?.trim();
+    final trimmedRepo = repo?.trim();
+    if ((trimmedCatalog == null || trimmedCatalog.isEmpty) &&
+        (trimmedRepo == null || trimmedRepo.isEmpty)) {
+      return null;
+    }
+    final generation = ++_generation;
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.inspecting,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      if (!_active(generation)) return null;
+      final response = await _callPluginsRpc(
+        {
+          'action': 'inspect',
+          if (trimmedCatalog != null && trimmedCatalog.isNotEmpty)
+            'catalog_name': trimmedCatalog,
+          if (trimmedRepo != null && trimmedRepo.isNotEmpty)
+            'repo': trimmedRepo,
+        },
+        mutation: false,
+        isActive: () => _active(generation),
+      );
+      if (!_active(generation)) return null;
+      final result = PluginInspectResult.decode(response);
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.idle,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      return result;
+    } catch (error) {
+      if (!_active(generation)) return null;
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.idle,
+          error: _readError(error),
+          retryable: false,
+        ),
+      );
+      return null;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Installs the agent half of a plugin from the catalog or a Git repo URL.
+  /// Desktop JS halves are never installed on Android.
+  Future<PluginInstallOutcome?> installPlugin({
+    String? catalogName,
+    String? repo,
+    String? inspectedSha,
+    String? ref,
+    bool enable = true,
+    bool force = false,
+  }) async {
+    if (_disposed || _state.busy) return null;
+    final trimmedCatalog = catalogName?.trim();
+    final trimmedRepo = repo?.trim();
+    if ((trimmedCatalog == null || trimmedCatalog.isEmpty) &&
+        (trimmedRepo == null || trimmedRepo.isEmpty)) {
+      return null;
+    }
+    final generation = ++_generation;
+    var rows = _state.rows;
+    var dispatched = false;
+    PluginInstallOutcome? outcome;
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.installing,
+          verified: false,
+          clearError: true,
+          retryable: false,
+        ),
+      );
+      if (!_active(generation)) return null;
+      final response = await _callPluginsRpc(
+        {
+          'action': 'install',
+          if (trimmedCatalog != null && trimmedCatalog.isNotEmpty)
+            'catalog_name': trimmedCatalog,
+          if (trimmedRepo != null && trimmedRepo.isNotEmpty)
+            'repo': trimmedRepo,
+          if (inspectedSha != null && inspectedSha.isNotEmpty)
+            'inspected_sha': inspectedSha,
+          if (ref != null && ref.isNotEmpty) 'ref': ref,
+          'enable': enable,
+          if (force) 'force': true,
+        },
+        mutation: true,
+        isActive: () => _active(generation),
+        onDispatched: () => dispatched = true,
+      );
+      if (!_active(generation)) return null;
+      outcome = PluginInstallOutcome.decode(response);
+      rows = await _read();
+      if (!_active(generation)) return outcome;
+      final installedRow = rows
+          .where(
+            (r) =>
+                r.name == outcome!.pluginName ||
+                r.key == outcome.pluginName ||
+                (trimmedCatalog != null && r.catalogName == trimmedCatalog),
+          )
+          .firstOrNull;
+      final activationKey = installedRow?.key ?? outcome.pluginName;
+      final updatedCatalog = trimmedCatalog == null
+          ? _state.catalog
+          : _state.catalog
+                .map(
+                  (entry) => entry.name == trimmedCatalog
+                      ? PluginCatalogEntry(
+                          name: entry.name,
+                          repo: entry.repo,
+                          sha: entry.sha,
+                          description: entry.description,
+                          tier: entry.tier,
+                          subdir: entry.subdir,
+                          platforms: entry.platforms,
+                          title: entry.title,
+                          version: entry.version,
+                          category: entry.category,
+                          maintainer: entry.maintainer,
+                          installed: true,
+                          installedSha: inspectedSha ?? entry.sha,
+                          updateAvailable: false,
+                          knownIssues: entry.knownIssues,
+                          requiresEnv: entry.requiresEnv,
+                        )
+                      : entry,
+                )
+                .toList();
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: true,
+          hasObservation: true,
+          clearError: true,
+          retryable: false,
+          catalog: updatedCatalog,
+          activations: _withActivation(activationKey, outcome.activation),
+        ),
+      );
+      return outcome;
+    } catch (error) {
+      if (!_active(generation)) return outcome;
+      final definite =
+          error is JsonRpcError || error is AdministrationFailure;
+      final message = outcome != null
+          ? 'Plugin installed. Current inventory is unavailable; refresh to check it.'
+          : definite
+          ? _readError(error)
+          : dispatched
+          ? 'Plugin install could not be confirmed. Refresh before trying again.'
+          : _readError(error);
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: false,
+          error: message,
+          retryable: false,
+        ),
+      );
+      return outcome;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Loads the curated Market catalog via `GET /api/dashboard/plugins/catalog`.
+  /// Cached in session memory unless [forceRefresh] is true.
+  Future<void> loadCatalog({bool forceRefresh = false}) async {
+    if (_disposed) return;
+    if (_state.catalogLoading) return;
+    if (_state.catalogLoaded && !forceRefresh) return;
+    final generation = ++_catalogGeneration;
+    _profile.server.retain();
+    _publish(
+      _copyState(
+        catalogLoading: true,
+        clearCatalogError: true,
+      ),
+    );
+    try {
+      final response = await _profile.read('dashboard/plugins/catalog');
+      if (_disposed || generation != _catalogGeneration) return;
+      final entries = PluginCatalogEntry.decodeCatalog(response);
+      _publish(
+        _copyState(
+          catalog: entries,
+          catalogLoaded: true,
+          catalogLoading: false,
+          clearCatalogError: true,
+        ),
+      );
+    } catch (error) {
+      if (_disposed || generation != _catalogGeneration) return;
+      _publish(
+        _copyState(
+          catalogLoading: false,
+          catalogError: _readError(error),
+        ),
+      );
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Fast local search across cached Market catalog entries.
+  List<PluginCatalogEntry> searchCatalog(String query) {
+    final normalized = query.trim().toLowerCase();
+    if (normalized.isEmpty) return _state.catalog;
+    return [
+      for (final entry in _state.catalog)
+        if (entry.matches(normalized)) entry,
+    ];
   }
 
   Future<void> updateInstalled() async {
@@ -231,15 +857,13 @@ class ProfilePluginsSession extends ChangeNotifier {
     PluginMaintenanceResult? result;
     _profile.server.retain();
     _publish(
-      ProfilePluginsState(
+      _copyState(
         hasObservation: previous.hasObservation,
         rows: rows,
         phase: ProfilePluginsPhase.updating,
         verified: false,
-        error: null,
+        clearError: true,
         retryable: false,
-        acknowledgement: previous.acknowledgement,
-        maintenance: previous.maintenance,
       ),
     );
     try {
@@ -255,14 +879,13 @@ class ProfilePluginsSession extends ChangeNotifier {
       // Publish the received mixed outcome while retaining pending feedback
       // through readback. A later read failure must not erase this receipt.
       _publish(
-        ProfilePluginsState(
+        _copyState(
           hasObservation: previous.hasObservation,
           rows: rows,
           phase: ProfilePluginsPhase.updating,
           verified: false,
-          error: null,
+          clearError: true,
           retryable: false,
-          acknowledgement: previous.acknowledgement,
           maintenance: result,
         ),
       );
@@ -270,21 +893,20 @@ class ProfilePluginsSession extends ChangeNotifier {
       rows = await _read();
       if (!_active(generation)) return;
       _publish(
-        ProfilePluginsState(
+        _copyState(
           hasObservation: true,
           rows: rows,
           phase: ProfilePluginsPhase.idle,
           verified: true,
-          error: null,
+          clearError: true,
           retryable: false,
-          acknowledgement: previous.acknowledgement,
           maintenance: result,
         ),
       );
     } catch (error) {
       if (!_active(generation)) return;
       _publish(
-        ProfilePluginsState(
+        _copyState(
           hasObservation: previous.hasObservation,
           rows: rows,
           phase: ProfilePluginsPhase.idle,
@@ -295,7 +917,6 @@ class ProfilePluginsSession extends ChangeNotifier {
               ? 'Plugin updates could not be confirmed. Refresh before trying again.'
               : _readError(error),
           retryable: false,
-          acknowledgement: previous.acknowledgement,
           maintenance: result ?? previous.maintenance,
         ),
       );
@@ -311,6 +932,8 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
     _disposed = true;
     _generation++;
+    _catalogGeneration++;
+    _autoUpdateGeneration++;
     _profile.server.release();
     if (_notificationDepth == 0) {
       super.dispose();

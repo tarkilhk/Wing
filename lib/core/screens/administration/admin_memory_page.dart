@@ -1,13 +1,17 @@
-import '../../widgets/selection_viewport.dart';
-import 'package:wing/core/widgets/studio_form_actions.dart';
-import 'package:wing/core/theme/wing_theme.dart';
-import 'package:wing/core/widgets/studio_loading.dart';
-import '../../models/settings_edit.dart';
-import '../../models/retained_memory.dart';
-import '../../services/retained_memory_session.dart';
-import '../../widgets/read_recovery.dart';
 import 'package:flutter/material.dart';
+
+import '../../models/memory_layers.dart';
+import '../../models/retained_memory.dart';
+import '../../models/settings_edit.dart';
 import '../../services/administration_repository.dart';
+import '../../services/memory_layers_session.dart';
+import '../../services/retained_memory_session.dart';
+import '../../theme/wing_theme.dart';
+import '../../widgets/read_recovery.dart';
+import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_form_actions.dart';
+import '../../widgets/studio_loading.dart';
+import 'admin_memory_provider_config_page.dart';
 import 'admin_settings_page.dart';
 import 'admin_widgets.dart';
 
@@ -20,16 +24,59 @@ class AdminMemoryPage extends StatefulWidget {
 
 class _AdminMemoryPageState extends State<AdminMemoryPage> {
   late final session = RetainedMemoryCatalogSession(widget.profile);
+  late final layersSession = MemoryLayersSession(widget.profile);
+
   @override
   void initState() {
     super.initState();
     session.refresh();
+    layersSession.refresh();
   }
 
   @override
   void dispose() {
     session.dispose();
+    layersSession.dispose();
     super.dispose();
+  }
+
+  Future<void> _openProviderConfig(
+    String providerName, {
+    String? label,
+    MemoryProviderConfig? initialConfig,
+  }) async {
+    await adminPushProfile(
+      context,
+      session.profile,
+      (context, profile) => AdminMemoryProviderConfigPage(
+        profile: profile,
+        providerName: providerName,
+        providerLabel: label,
+        initialConfig: initialConfig,
+        layersSession: profile.name == layersSession.profile.name
+            ? layersSession
+            : null,
+      ),
+    );
+  }
+
+  Future<void> _openProviderSwitcher() async {
+    layersSession.clearActionError();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetContext) => _MemoryProviderSwitcherSheet(
+        layersSession: layersSession,
+        onConfigureProvider: (provider) async {
+          Navigator.pop(sheetContext);
+          await _openProviderConfig(
+            provider.name,
+            label: provider.displayName,
+            initialConfig: layersSession.state.configFor(provider.name),
+          );
+        },
+      ),
+    );
   }
 
   @override
@@ -53,121 +100,655 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
         ),
       ),
     ],
-    child: _MemoryReadBody<RetainedMemoryGraph>(
-      listenable: session,
-      facts: () => session.reading,
-      refresh: session.refresh,
-      builder: (data) {
-        final rows = data.cards;
+    child: ListenableBuilder(
+      listenable: Listenable.merge([session, layersSession]),
+      builder: (context, _) {
+        final reading = session.reading;
+        final layers = layersSession.state;
+        final data = reading.value;
+        final rows = data?.cards ?? const <RetainedMemoryCard>[];
         final visible = session.cards;
-        return ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            viewportSelection(
-              TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Search memories',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: session.searchFor,
-              ),
-            ),
-            const SizedBox(height: 12),
-            Text('Read only', style: Theme.of(context).textTheme.bodySmall),
-            const SizedBox(height: 8),
-            if (rows.isEmpty)
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
+
+        return ReadRecovery(
+          shouldRetry: () =>
+              session.reading.canRecover || layersSession.state.canRecover,
+          retry: () async {
+            await Future.wait([
+              if (session.reading.canRecover) session.refresh(),
+              if (layersSession.state.canRecover) layersSession.refresh(),
+            ]);
+          },
+          child: StudioPageLoading(
+            active: layers.switching || layers.savingConfig,
+            label: 'Updating memory provider',
+            child: StudioLoadingRegion(
+              available: reading.value != null || layers.snapshot != null,
+              busy: reading.loading || layers.loading,
+              label: 'Loading memory',
+              child: ListView(
+                padding: const EdgeInsets.all(16),
                 children: [
-                  Text(
-                    'Nothing remembered yet',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const AdminNotice('No retained memories in this profile.'),
-                  StudioButtonPress(
-                    child: TextButton(
-                      onPressed: () => adminPushProfile(
-                        context,
-                        session.profile,
-                        (context, profile) => AdminSettingsPage(
-                          profile: profile,
-                          title: 'Memory settings',
-                          fields: memoryFields,
-                        ),
-                      ),
-                      child: const Text('Memory settings'),
+                  MemoryLayersCard(
+                    state: layers,
+                    onRefresh: layersSession.refresh,
+                    onSwitchProvider: _openProviderSwitcher,
+                    onOpenProviderConfig: (providerName) => _openProviderConfig(
+                      providerName,
+                      label: layers.snapshot
+                          ?.providerNamed(providerName)
+                          ?.displayName,
+                      initialConfig: layers.activeConfig,
                     ),
                   ),
-                ],
-              ),
-            if (rows.isNotEmpty && visible.isEmpty)
-              const AdminNotice('No matching memories.'),
-            for (final entry in visible)
-              StudioButtonPress(
-                child: ListTile(
-                  title: Text(entry.title),
-                  subtitle: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        entry.preview,
-                        maxLines: 3,
-                        overflow: TextOverflow.ellipsis,
-                      ),
-                      Text(
-                        'Source: ${entry.source.name}',
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                    ],
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => adminPushProfile(
-                    context,
-                    session.profile,
-                    (context, profile) => AdminMemoryDetail(
-                      profile: profile,
-                      identity: entry.identity,
+                  const SizedBox(height: 12),
+                  if (reading.error case final error?)
+                    AdminNotice.error(
+                      '${reading.checkedAt == null ? '' : 'Last checked ${TimeOfDay.fromDateTime(reading.checkedAt!).format(context)}. '}$error',
+                      retry: reading.loading ? null : session.refresh,
                     ),
-                  ),
-                ),
-              ),
-            const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              children: [
-                StudioButtonPress(
-                  child: TextButton.icon(
-                    onPressed: session.refresh,
-                    icon: const Icon(Icons.refresh, size: 18),
-                    label: const Text('Refresh memories'),
-                  ),
-                ),
-                StudioButtonPress(
-                  child: TextButton(
-                    onPressed: () => showDialog<void>(
-                      context: context,
-                      builder: (context) => StudioDialog(
-                        title: const Text('Why read only?'),
-                        content: const Text(
-                          'You can read and copy these memories. Editing and deleting are unavailable in this Wing view. Retention and character budgets are available in Memory settings.',
+                  if (data != null) ...[
+                    viewportSelection(
+                      TextField(
+                        decoration: const InputDecoration(
+                          labelText: 'Search memories',
+                          prefixIcon: Icon(Icons.search),
                         ),
-                        actions: [
+                        onChanged: session.searchFor,
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      'Read only',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                    const SizedBox(height: 8),
+                    if (rows.isEmpty)
+                      Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Nothing remembered yet',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const AdminNotice(
+                            'No retained memories in this profile.',
+                          ),
                           StudioButtonPress(
-                            child: IconButton(
-                              tooltip: 'Close',
-                              onPressed: () => Navigator.pop(context),
-                              icon: const Icon(Icons.close),
+                            child: TextButton(
+                              onPressed: () => adminPushProfile(
+                                context,
+                                session.profile,
+                                (context, profile) => AdminSettingsPage(
+                                  profile: profile,
+                                  title: 'Memory settings',
+                                  fields: memoryFields,
+                                ),
+                              ),
+                              child: const Text('Memory settings'),
                             ),
                           ),
                         ],
                       ),
+                    if (rows.isNotEmpty && visible.isEmpty)
+                      const AdminNotice('No matching memories.'),
+                    for (final entry in visible)
+                      StudioButtonPress(
+                        child: ListTile(
+                          title: Text(entry.title),
+                          subtitle: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                entry.preview,
+                                maxLines: 3,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              Text(
+                                'Source: ${entry.source.name}',
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                          trailing: const Icon(Icons.chevron_right),
+                          onTap: () => adminPushProfile(
+                            context,
+                            session.profile,
+                            (context, profile) => AdminMemoryDetail(
+                              profile: profile,
+                              identity: entry.identity,
+                            ),
+                          ),
+                        ),
+                      ),
+                    const SizedBox(height: 16),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        StudioButtonPress(
+                          child: TextButton.icon(
+                            onPressed: session.refresh,
+                            icon: const Icon(Icons.refresh, size: 18),
+                            label: const Text('Refresh memories'),
+                          ),
+                        ),
+                        StudioButtonPress(
+                          child: TextButton(
+                            onPressed: () => showDialog<void>(
+                              context: context,
+                              builder: (context) => StudioDialog(
+                                title: const Text('Why read only?'),
+                                content: const Text(
+                                  'You can read and copy these memories. Editing and deleting are unavailable in this Wing view. Retention and character budgets are available in Memory settings.',
+                                ),
+                                actions: [
+                                  StudioButtonPress(
+                                    child: IconButton(
+                                      tooltip: 'Close',
+                                      onPressed: () => Navigator.pop(context),
+                                      icon: const Icon(Icons.close),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                            child: const Text('Why read only?'),
+                          ),
+                        ),
+                      ],
                     ),
-                    child: const Text('Why read only?'),
-                  ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    ),
+  );
+}
+
+class MemoryLayersCard extends StatelessWidget {
+  const MemoryLayersCard({
+    super.key,
+    required this.state,
+    required this.onRefresh,
+    required this.onSwitchProvider,
+    required this.onOpenProviderConfig,
+  });
+
+  final MemoryLayersState state;
+  final VoidCallback onRefresh;
+  final VoidCallback onSwitchProvider;
+  final ValueChanged<String> onOpenProviderConfig;
+
+  @override
+  Widget build(BuildContext context) {
+    final snapshot = state.snapshot;
+    if (snapshot == null) {
+      if (state.loading) {
+        return const SizedBox.shrink();
+      }
+      if (state.error != null) {
+        return AdminGroup(
+          children: [
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 12),
+              minTileHeight: 56,
+              leading: const Icon(Icons.layers_outlined, size: 22),
+              title: const Text(
+                'Memory layers',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: Text(
+                state.error!,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
+              trailing: StudioButtonPress(
+                child: IconButton(
+                  tooltip: 'Retry memory layers',
+                  icon: const Icon(Icons.refresh),
+                  onPressed: onRefresh,
                 ),
-              ],
+              ),
             ),
           ],
+        );
+      }
+      return const SizedBox.shrink();
+    }
+
+    final scheme = Theme.of(context).colorScheme;
+    final builtinParts = <String>[
+      _builtinLayerLabel(
+        'MEMORY.md',
+        enabled: snapshot.memoryEnabled,
+        bytes: snapshot.builtinMemoryBytes,
+      ),
+      _builtinLayerLabel(
+        'USER.md',
+        enabled: snapshot.userProfileEnabled,
+        bytes: snapshot.builtinUserBytes,
+      ),
+    ];
+
+    final activeName = snapshot.effectiveExternalProvider;
+    final hasExternal = snapshot.hasExternalProvider;
+    final verification = snapshot.verification;
+    final activeConfig = state.activeConfig;
+    final facts = activeConfig?.summaryFacts() ?? const <MemoryProviderFact>[];
+
+    return AdminGroup(
+      children: [
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 4,
+          ),
+          leading: const Icon(Icons.description_outlined, size: 22),
+          title: const Text(
+            'Built-in layer',
+            style: TextStyle(fontWeight: FontWeight.w600),
+          ),
+          subtitle: Text(
+            builtinParts.join(' · '),
+            style: Theme.of(context).textTheme.bodySmall,
+          ),
+        ),
+        ListTile(
+          contentPadding: const EdgeInsets.symmetric(
+            horizontal: 12,
+            vertical: 4,
+          ),
+          leading: const Icon(Icons.hub_outlined, size: 22),
+          title: Row(
+            children: [
+              Flexible(
+                child: Text(
+                  hasExternal
+                      ? memoryProviderDisplayName(activeName)
+                      : 'External provider',
+                  style: const TextStyle(fontWeight: FontWeight.w600),
+                  overflow: TextOverflow.ellipsis,
+                ),
+              ),
+              const SizedBox(width: 8),
+              _VerificationBadge(verification: verification),
+            ],
+          ),
+          subtitle: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (snapshot.activeProviderSummary?.description.isNotEmpty ==
+                  true)
+                Text(
+                  snapshot.activeProviderSummary!.description,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.bodySmall,
+                )
+              else if (!hasExternal)
+                Text(
+                  'Using built-in profile memory files only.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              if (state.error != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 4),
+                  child: Text(
+                    state.error!,
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: scheme.error,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+          trailing: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (state.error != null)
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Retry memory layers',
+                    icon: const Icon(Icons.refresh),
+                    onPressed: state.busy ? null : onRefresh,
+                  ),
+                ),
+              if (snapshot.memoryStatusVerified)
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Switch memory provider',
+                    icon: const Icon(Icons.swap_horiz),
+                    onPressed: state.busy ? null : onSwitchProvider,
+                  ),
+                ),
+            ],
+          ),
+        ),
+        if (hasExternal && snapshot.memoryStatusVerified)
+          StudioButtonPress(
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 12,
+                vertical: 6,
+              ),
+              leading: const Icon(Icons.settings_outlined, size: 22),
+              title: const Text(
+                'Provider configuration',
+                style: TextStyle(fontWeight: FontWeight.w600),
+              ),
+              subtitle: state.loadingConfig && activeConfig == null
+                  ? Text(
+                      'Loading provider settings…',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    )
+                  : facts.isNotEmpty
+                  ? Padding(
+                      padding: const EdgeInsets.only(top: 4),
+                      child: Wrap(
+                        spacing: 10,
+                        runSpacing: 4,
+                        children: [
+                          for (final fact in facts)
+                            Text(
+                              '${fact.label}: ${fact.value}',
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
+                      ),
+                    )
+                  : Text(
+                      state.configError ??
+                          'Open schema settings for ${memoryProviderDisplayName(activeName)}.',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+              trailing: const Icon(Icons.chevron_right, size: 20),
+              onTap: () => onOpenProviderConfig(activeName),
+            ),
+          ),
+      ],
+    );
+  }
+
+  static String _builtinLayerLabel(
+    String fileName, {
+    required bool? enabled,
+    required int? bytes,
+  }) {
+    final stateText = enabled == null ? null : (enabled ? 'On' : 'Off');
+    final sizeText = bytes == null ? null : formatMemoryBytes(bytes);
+    final details = [?stateText, ?sizeText];
+    return details.isEmpty ? fileName : '$fileName (${details.join(', ')})';
+  }
+}
+
+class _VerificationBadge extends StatelessWidget {
+  const _VerificationBadge({required this.verification});
+
+  final MemoryProviderVerification verification;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (bg, fg) = switch (verification) {
+      MemoryProviderVerification.confirmedReady => (
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+      ),
+      MemoryProviderVerification.builtinOnly => (
+        scheme.surfaceContainerHighest,
+        scheme.onSurfaceVariant,
+      ),
+      MemoryProviderVerification.needsConfig ||
+      MemoryProviderVerification.configuredUnverified ||
+      MemoryProviderVerification.unverified => (
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+      ),
+      MemoryProviderVerification.unavailable ||
+      MemoryProviderVerification.missing => (
+        scheme.errorContainer,
+        scheme.onErrorContainer,
+      ),
+    };
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: bg, borderRadius: WingRadius.control),
+      child: Text(
+        verification.label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg),
+      ),
+    );
+  }
+}
+
+class _ProviderStatusBadge extends StatelessWidget {
+  const _ProviderStatusBadge({required this.status});
+
+  final MemoryProviderStatus status;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final (bg, fg) = switch (status) {
+      MemoryProviderStatus.ready => (
+        scheme.primaryContainer,
+        scheme.onPrimaryContainer,
+      ),
+      MemoryProviderStatus.needsConfig => (
+        scheme.tertiaryContainer,
+        scheme.onTertiaryContainer,
+      ),
+      MemoryProviderStatus.unavailable || MemoryProviderStatus.missing => (
+        scheme.errorContainer,
+        scheme.onErrorContainer,
+      ),
+      MemoryProviderStatus.unknown => (
+        scheme.surfaceContainerHighest,
+        scheme.onSurfaceVariant,
+      ),
+    };
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      decoration: BoxDecoration(color: bg, borderRadius: WingRadius.control),
+      child: Text(
+        status.label,
+        style: Theme.of(context).textTheme.labelSmall?.copyWith(color: fg),
+      ),
+    );
+  }
+}
+
+class _MemoryProviderSwitcherSheet extends StatelessWidget {
+  const _MemoryProviderSwitcherSheet({
+    required this.layersSession,
+    required this.onConfigureProvider,
+  });
+
+  final MemoryLayersSession layersSession;
+  final Future<void> Function(MemoryProviderSummary provider) onConfigureProvider;
+
+  @override
+  Widget build(BuildContext context) => StudioLoadingFrame(
+    child: ListenableBuilder(
+      listenable: layersSession,
+      builder: (context, _) {
+        final state = layersSession.state;
+        final snapshot = state.snapshot;
+        final active = snapshot?.effectiveExternalProvider ?? '';
+        final providers = snapshot?.providers ?? const <MemoryProviderSummary>[];
+
+        return StudioPageLoading(
+          active: state.switching,
+          label: 'Switching memory provider',
+          child: SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: MediaQuery.sizeOf(context).height * .75,
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 8, 4),
+                    child: WingModalHeader(
+                      title: const Text('Memory provider'),
+                      onClose: state.switching
+                          ? null
+                          : () => Navigator.pop(context),
+                      closeLabel: 'Close',
+                    ),
+                  ),
+                  if (state.actionError != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: AdminNotice.error(state.actionError!),
+                    ),
+                  Flexible(
+                    child: ListView(
+                      shrinkWrap: true,
+                      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                      children: [
+                        AdminGroup(
+                          children: [
+                            StudioButtonPress(
+                              child: ListTile(
+                                leading: Icon(
+                                  active.isEmpty
+                                      ? Icons.radio_button_checked
+                                      : Icons.radio_button_unchecked,
+                                  color: active.isEmpty
+                                      ? Theme.of(context).colorScheme.primary
+                                      : null,
+                                ),
+                                title: const Text(
+                                  'Built-in only',
+                                  style: TextStyle(fontWeight: FontWeight.w600),
+                                ),
+                                subtitle: const Text(
+                                  'Use MEMORY.md and USER.md without an external plugin.',
+                                ),
+                                enabled: !state.switching,
+                                onTap: () async {
+                                  if (active.isEmpty) {
+                                    Navigator.pop(context);
+                                    return;
+                                  }
+                                  final ok = await layersSession.switchProvider(
+                                    '',
+                                  );
+                                  if (ok && context.mounted) {
+                                    Navigator.pop(context);
+                                  }
+                                },
+                              ),
+                            ),
+                            for (final provider in providers)
+                              StudioButtonPress(
+                                child: ListTile(
+                                  leading: Icon(
+                                    active == provider.name
+                                        ? Icons.radio_button_checked
+                                        : Icons.radio_button_unchecked,
+                                    color: active == provider.name
+                                        ? Theme.of(context).colorScheme.primary
+                                        : null,
+                                  ),
+                                  title: Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          provider.displayName,
+                                          style: const TextStyle(
+                                            fontWeight: FontWeight.w600,
+                                          ),
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                      _ProviderStatusBadge(
+                                        status: provider.status,
+                                      ),
+                                    ],
+                                  ),
+                                  subtitle: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      if (provider.description.isNotEmpty)
+                                        Text(
+                                          provider.description,
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                      if (provider.status ==
+                                          MemoryProviderStatus.needsConfig)
+                                        Text(
+                                          'Configure before activating.',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                      if (provider.status ==
+                                              MemoryProviderStatus
+                                                  .unavailable &&
+                                          !provider.setup.dependenciesInstalled)
+                                        Text(
+                                          'Dependencies not installed on server.',
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
+                                    ],
+                                  ),
+                                  trailing:
+                                      provider.status ==
+                                          MemoryProviderStatus.missing
+                                      ? null
+                                      : StudioButtonPress(
+                                          child: IconButton(
+                                            tooltip:
+                                                'Configure ${provider.displayName}',
+                                            icon: const Icon(Icons.tune),
+                                            onPressed: state.switching
+                                                ? null
+                                                : () => onConfigureProvider(
+                                                    provider,
+                                                  ),
+                                          ),
+                                        ),
+                                  enabled: !state.switching,
+                                  onTap: () async {
+                                    if (provider.status ==
+                                        MemoryProviderStatus.needsConfig) {
+                                      await onConfigureProvider(provider);
+                                      return;
+                                    }
+                                    if (active == provider.name) {
+                                      Navigator.pop(context);
+                                      return;
+                                    }
+                                    final ok = await layersSession
+                                        .switchProvider(provider.name);
+                                    if (ok && context.mounted) {
+                                      Navigator.pop(context);
+                                    }
+                                  },
+                                ),
+                              ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
         );
       },
     ),

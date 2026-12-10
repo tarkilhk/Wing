@@ -89,10 +89,12 @@ class StudioFormHeader extends StatelessWidget {
 class StudioFormSheet extends StatelessWidget {
   const StudioFormSheet({
     super.key,
+    this.header,
     required this.children,
     required this.actions,
   });
 
+  final Widget? header;
   final List<Widget> children;
   final Widget actions;
 
@@ -110,12 +112,23 @@ class StudioFormSheet extends StatelessWidget {
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Flexible(
-                child: SingleChildScrollView(
+              if (header != null)
+                Padding(
                   padding: const EdgeInsets.fromLTRB(
                     WingSpacing.md,
                     WingSpacing.md,
+                    WingSpacing.md,
+                    WingSpacing.xs,
+                  ),
+                  child: header,
+                ),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: EdgeInsets.fromLTRB(
+                    WingSpacing.md,
+                    header == null ? WingSpacing.md : WingSpacing.xs,
                     WingSpacing.md,
                     WingSpacing.sm,
                   ),

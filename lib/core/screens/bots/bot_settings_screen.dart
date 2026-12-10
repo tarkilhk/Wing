@@ -22,6 +22,9 @@ import '../administration/admin_defaults_page.dart';
 import '../administration/admin_hosted_connector_accounts_page.dart';
 import '../administration/admin_connector_routes.dart';
 import '../administration/admin_identity_page.dart';
+import '../administration/admin_personalities_page.dart';
+import '../administration/admin_app_connections_page.dart';
+import '../../services/app_connections_session.dart';
 import '../administration/admin_plugins_page.dart';
 import '../administration/admin_provider_credentials.dart';
 import '../administration/admin_providers_page.dart';
@@ -168,10 +171,36 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
                   ),
                 ),
                 (
+                  'Conversation styles',
+                  'Built-in and custom profile styles',
+                  Icons.auto_awesome_outlined,
+                  () => AdminPersonalitiesPage(profile: profile),
+                ),
+                (
                   'Model & defaults',
                   'Main model and helper models',
                   Icons.tune_outlined,
                   () => AdminDefaultsPage(profile: profile),
+                ),
+                (
+                  'Connections',
+                  'Apps, providers and MCP in one view',
+                  Icons.hub_outlined,
+                  () => AdminAppConnectionsPage(
+                    createSession: () => AppConnectionsSession(profile),
+                    onOpenProvider: (context, _) =>
+                        _push(context, AdminProvidersPage(profile: profile)),
+                    onOpenHostedApp: (context, _) => _push(
+                      context,
+                      AdminHostedConnectorAccountsPage(profile: profile),
+                    ),
+                    onOpenMcpServer: (context, _, _) =>
+                        _push(context, profileConnectorsPage(profile)),
+                    onOpenAllProviders: (context) =>
+                        _push(context, AdminProvidersPage(profile: profile)),
+                    onOpenAllMcp: (context) =>
+                        _push(context, profileConnectorsPage(profile)),
+                  ),
                 ),
                 (
                   'Accounts & credentials',

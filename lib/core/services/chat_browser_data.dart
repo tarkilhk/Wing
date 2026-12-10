@@ -1726,6 +1726,11 @@ final class BrowserActionSession extends ChangeNotifier {
                 'New chat',
                 true,
               ),
+              BrowserActionChoice(
+                BrowserAction.browseFiles,
+                'Files',
+                project!.directory.trim().isNotEmpty,
+              ),
               const BrowserActionChoice(
                 BrowserAction.editProject,
                 'Edit project',

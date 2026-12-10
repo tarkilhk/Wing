@@ -8,8 +8,301 @@ enum ProfilePluginStatus {
   final String label;
 }
 
+/// Supported schema field types for plugin manifest `config_schema` entries.
+enum PluginSettingFieldType {
+  string('string'),
+  number('number'),
+  boolean('boolean'),
+  enumValue('enum'),
+  secret('secret'),
+  json('json');
+
+  const PluginSettingFieldType(this.wireName);
+  final String wireName;
+
+  static PluginSettingFieldType? fromWire(Object? value) {
+    if (value is! String) return null;
+    for (final candidate in values) {
+      if (candidate.wireName == value) return candidate;
+    }
+    return null;
+  }
+}
+
+/// One `config_schema` key of a plugin manifest. Secret fields never carry values.
+final class PluginSettingField {
+  PluginSettingField({
+    required this.key,
+    required this.type,
+    required this.label,
+    required this.description,
+    required this.required,
+    this.value,
+    this.defaultValue,
+    Iterable<String> choices = const [],
+    this.env,
+    this.hasValue,
+  }) : choices = List.unmodifiable(choices);
+
+  final String key;
+  final PluginSettingFieldType type;
+  final String label;
+  final String description;
+  final bool required;
+  final Object? value;
+  final Object? defaultValue;
+  final List<String> choices;
+  final String? env;
+  final bool? hasValue;
+
+  bool get isSecret => type == PluginSettingFieldType.secret;
+
+  static PluginSettingField decode(Object? raw) {
+    if (raw is! Map ||
+        raw['key'] is! String ||
+        (raw['key'] as String).isEmpty) {
+      throw const FormatException('Invalid plugin setting field');
+    }
+    final type = PluginSettingFieldType.fromWire(raw['type']);
+    if (type == null) {
+      throw const FormatException('Invalid plugin setting field type');
+    }
+    final label = raw['label'] is String && (raw['label'] as String).isNotEmpty
+        ? raw['label'] as String
+        : raw['key'] as String;
+    final description = raw['description'] is String
+        ? raw['description'] as String
+        : '';
+    final required = raw['required'] == true;
+    final rawChoices = raw['choices'];
+    final choices = rawChoices is List
+        ? rawChoices.whereType<String>().toList()
+        : const <String>[];
+    return PluginSettingField(
+      key: raw['key'] as String,
+      type: type,
+      label: label,
+      description: description,
+      required: required,
+      // Secret fields never retain a value in the client model.
+      value: type == PluginSettingFieldType.secret ? null : raw['value'],
+      defaultValue: type == PluginSettingFieldType.secret
+          ? null
+          : raw['default'],
+      choices: choices,
+      env: raw['env'] is String ? raw['env'] as String : null,
+      hasValue: raw['has_value'] is bool ? raw['has_value'] as bool : null,
+    );
+  }
+}
+
+/// One MCP server declared and surfaced by an installed plugin.
+final class PluginServerRow {
+  const PluginServerRow({
+    required this.name,
+    required this.state,
+    required this.sentence,
+  });
+
+  final String name;
+  final String state;
+  final String sentence;
+
+  bool get connected => state == 'connected';
+
+  String get stateLabel => switch (state) {
+    'connected' => 'Connected',
+    'app_not_running' => 'App not running',
+    'hermes_not_connected' => 'Hermes not connected',
+    'endpoint_unavailable' => 'Endpoint unavailable',
+    'no_interactive_session' => 'No interactive session',
+    'version_too_old' => 'Version too old',
+    'missing_app' => 'Missing app',
+    'unsupported_gpu' => 'Unsupported GPU',
+    _ => state.replaceAll('_', ' '),
+  };
+
+  static PluginServerRow decode(Object? raw) {
+    if (raw is! Map ||
+        raw['name'] is! String ||
+        (raw['name'] as String).isEmpty) {
+      throw const FormatException('Invalid plugin server row');
+    }
+    return PluginServerRow(
+      name: raw['name'] as String,
+      state: raw['state'] is String ? raw['state'] as String : 'unknown',
+      sentence: raw['sentence'] is String ? raw['sentence'] as String : '',
+    );
+  }
+}
+
+/// One MCP server connected immediately at plugin activation.
+final class PluginLiveServer {
+  PluginLiveServer({
+    required this.name,
+    required this.connected,
+    Iterable<String> tools = const [],
+    this.error,
+  }) : tools = List.unmodifiable(tools);
+
+  final String name;
+  final bool connected;
+  final List<String> tools;
+  final String? error;
+
+  static PluginLiveServer decode(Object? raw) {
+    if (raw is! Map || raw['name'] is! String) {
+      throw const FormatException('Invalid live server entry');
+    }
+    final rawTools = raw['tools'];
+    return PluginLiveServer(
+      name: raw['name'] as String,
+      connected: raw['connected'] == true,
+      tools: rawTools is List ? rawTools.whereType<String>() : const [],
+      error: raw['error'] is String && (raw['error'] as String).isNotEmpty
+          ? raw['error'] as String
+          : null,
+    );
+  }
+}
+
+/// One skill immediately available after plugin activation.
+final class PluginLiveSkill {
+  const PluginLiveSkill({required this.name, this.description = ''});
+
+  final String name;
+  final String description;
+
+  static PluginLiveSkill decode(Object? raw) {
+    if (raw is! Map || raw['name'] is! String) {
+      throw const FormatException('Invalid live skill entry');
+    }
+    return PluginLiveSkill(
+      name: raw['name'] as String,
+      description: raw['description'] is String
+          ? raw['description'] as String
+          : '',
+    );
+  }
+}
+
+/// Honest split of what a plugin mutation activated live vs next session vs restart.
+final class PluginActivationReceipt {
+  PluginActivationReceipt({
+    Map<String, List<String>> activatedNow = const {},
+    Iterable<PluginLiveServer> liveMcpServers = const [],
+    Iterable<PluginLiveSkill> liveSkills = const [],
+    Map<String, List<String>> deferred = const {},
+    Iterable<String> missingDependencies = const [],
+    Iterable<String> missingIn = const [],
+    this.loadError,
+    required this.restartRequired,
+    required this.gatewayReloaded,
+  }) : activatedNow = Map.unmodifiable({
+         for (final entry in activatedNow.entries)
+           entry.key: List<String>.unmodifiable(entry.value),
+       }),
+       liveMcpServers = List.unmodifiable(liveMcpServers),
+       liveSkills = List.unmodifiable(liveSkills),
+       deferred = Map.unmodifiable({
+         for (final entry in deferred.entries)
+           entry.key: List<String>.unmodifiable(entry.value),
+       }),
+       missingDependencies = List.unmodifiable(missingDependencies),
+       missingIn = List.unmodifiable(missingIn);
+
+  final Map<String, List<String>> activatedNow;
+  final List<PluginLiveServer> liveMcpServers;
+  final List<PluginLiveSkill> liveSkills;
+  final Map<String, List<String>> deferred;
+  final List<String> missingDependencies;
+  final List<String> missingIn;
+  final String? loadError;
+  final bool restartRequired;
+  final bool gatewayReloaded;
+
+  bool get hasLiveNow =>
+      gatewayReloaded ||
+      activatedNow.values.any((list) => list.isNotEmpty) ||
+      liveMcpServers.isNotEmpty ||
+      liveSkills.isNotEmpty;
+
+  bool get hasDeferred => deferred.values.any((list) => list.isNotEmpty);
+
+  bool get needsRestart =>
+      restartRequired ||
+      missingDependencies.isNotEmpty ||
+      missingIn.isNotEmpty ||
+      (loadError != null && loadError!.isNotEmpty);
+
+  static Map<String, List<String>> _decodeStringMap(Object? raw) {
+    if (raw is! Map) return const {};
+    final out = <String, List<String>>{};
+    for (final entry in raw.entries) {
+      if (entry.key is! String) continue;
+      final value = entry.value;
+      if (value is List) {
+        final items = value.whereType<String>().toList();
+        if (items.isNotEmpty) out[entry.key as String] = items;
+      }
+    }
+    return out;
+  }
+
+  static PluginActivationReceipt? tryDecodeFromResponse(
+    Map<String, dynamic> response,
+  ) {
+    final hasRestart = response['restart_required'] is bool;
+    final hasReloaded = response['gateway_reloaded'] is bool;
+    final rawActivation = response['activation'];
+    if (!hasRestart && !hasReloaded && rawActivation is! Map) {
+      return null;
+    }
+    final activation = rawActivation is Map ? rawActivation : const {};
+    final liveNow = activation['live_now'];
+    final mcpServers = <PluginLiveServer>[];
+    final skills = <PluginLiveSkill>[];
+    if (liveNow is Map) {
+      if (liveNow['mcp_servers'] is List) {
+        for (final row in liveNow['mcp_servers'] as List) {
+          if (row is Map && row['name'] is String) {
+            mcpServers.add(PluginLiveServer.decode(row));
+          }
+        }
+      }
+      if (liveNow['skills'] is List) {
+        for (final row in liveNow['skills'] as List) {
+          if (row is Map && row['name'] is String) {
+            skills.add(PluginLiveSkill.decode(row));
+          }
+        }
+      }
+    }
+    final rawDeps = activation['missing_dependencies'];
+    final rawMissingIn = activation['missing_in'];
+    final rawLoadError = activation['load_error'];
+    return PluginActivationReceipt(
+      activatedNow: _decodeStringMap(activation['activated_now']),
+      liveMcpServers: mcpServers,
+      liveSkills: skills,
+      deferred: _decodeStringMap(activation['deferred']),
+      missingDependencies: rawDeps is List
+          ? rawDeps.whereType<String>()
+          : const [],
+      missingIn: rawMissingIn is List
+          ? rawMissingIn.whereType<String>()
+          : const [],
+      loadError: rawLoadError is String && rawLoadError.isNotEmpty
+          ? rawLoadError
+          : null,
+      restartRequired: response['restart_required'] == true,
+      gatewayReloaded: response['gateway_reloaded'] == true,
+    );
+  }
+}
+
 final class ProfilePlugin {
-  const ProfilePlugin({
+  ProfilePlugin({
     required this.key,
     required this.name,
     required this.source,
@@ -22,7 +315,18 @@ final class ProfilePlugin {
     required this.updateAvailable,
     required this.updateTarget,
     required this.pinnedSha,
-  });
+    this.portable = false,
+    this.installDir = '',
+    this.hasDesktopHalf = false,
+    this.catalogName,
+    this.catalogTier,
+    Iterable<PluginServerRow> servers = const [],
+    Iterable<PluginSettingField> settingsSchema = const [],
+    Iterable<String> tools = const [],
+  }) : servers = List.unmodifiable(servers),
+       settingsSchema = List.unmodifiable(settingsSchema),
+       tools = List.unmodifiable(tools);
+
   final String key, name, source, description, version;
   final String? installedSha,
       catalogVersion,
@@ -31,9 +335,24 @@ final class ProfilePlugin {
       pinnedSha;
   final bool? updateAvailable;
   final ProfilePluginStatus status;
+  final bool portable;
+  final String installDir;
+  final bool hasDesktopHalf;
+  final String? catalogName;
+  final String? catalogTier;
+  final List<PluginServerRow> servers;
+  final List<PluginSettingField> settingsSchema;
+  final List<String> tools;
+
   bool get enabled => status == ProfilePluginStatus.enabled;
+  bool get isUserInstall => source == 'user';
+  bool get hasSettings => settingsSchema.isNotEmpty;
+  bool get isWingCompanion =>
+      key == 'wing' || name == 'wing' || catalogName == 'wing-companion';
+
   bool sameIdentity(ProfilePlugin other) =>
       key == other.key && name == other.name && source == other.source;
+
   static ProfilePlugin decode(Object? value) {
     if (value is! Map ||
         value['key'] is! String ||
@@ -53,6 +372,29 @@ final class ProfilePlugin {
     if (status == null) {
       throw const FormatException('Invalid plugin status');
     }
+    final servers = <PluginServerRow>[];
+    if (value['servers'] is List) {
+      for (final row in value['servers'] as List) {
+        if (row is Map && row['name'] is String && (row['name'] as String).isNotEmpty) {
+          servers.add(PluginServerRow.decode(row));
+        }
+      }
+    }
+    final settingsSchema = <PluginSettingField>[];
+    if (value['settings_schema'] is List) {
+      for (final field in value['settings_schema'] as List) {
+        if (field is Map &&
+            field['key'] is String &&
+            (field['key'] as String).isNotEmpty &&
+            PluginSettingFieldType.fromWire(field['type']) != null) {
+          settingsSchema.add(PluginSettingField.decode(field));
+        }
+      }
+    }
+    final tools = value['tools'] is List
+        ? (value['tools'] as List).whereType<String>().toList()
+        : const <String>[];
+
     return ProfilePlugin(
       key: value['key'] as String,
       name: value['name'] as String,
@@ -66,6 +408,18 @@ final class ProfilePlugin {
       updateAvailable: value['update_available'] as bool?,
       updateTarget: _optionalString(value, 'update_target'),
       pinnedSha: _optionalString(value, 'pinned_sha'),
+      portable: value['portable'] is bool ? value['portable'] as bool : false,
+      installDir: value['install_dir'] is String
+          ? value['install_dir'] as String
+          : '',
+      hasDesktopHalf: value['has_desktop_half'] is bool
+          ? value['has_desktop_half'] as bool
+          : false,
+      catalogName: _optionalString(value, 'catalog_name'),
+      catalogTier: _optionalString(value, 'catalog_tier'),
+      servers: servers,
+      settingsSchema: settingsSchema,
+      tools: tools,
     );
   }
 
@@ -87,9 +441,12 @@ final class ProfilePluginAcknowledgement {
     required this.key,
     required this.enabled,
     required this.restartRequired,
+    this.activation,
   });
   final String key;
   final bool enabled, restartRequired;
+  final PluginActivationReceipt? activation;
+
   static ProfilePluginAcknowledgement decode(
     Map<String, dynamic> response,
     String key,
@@ -106,6 +463,424 @@ final class ProfilePluginAcknowledgement {
       key: key,
       enabled: enabled,
       restartRequired: response['restart_required'] as bool,
+      activation: PluginActivationReceipt.tryDecodeFromResponse(response),
+    );
+  }
+}
+
+/// One security-scan finding returned when a plugin update is scan-blocked.
+final class PluginScanFinding {
+  const PluginScanFinding({
+    required this.patternId,
+    required this.severity,
+    required this.category,
+    required this.file,
+    required this.line,
+    required this.description,
+  });
+
+  final String patternId;
+  final String severity;
+  final String category;
+  final String file;
+  final int line;
+  final String description;
+
+  static PluginScanFinding decode(Object? raw) {
+    if (raw is! Map) {
+      throw const FormatException('Invalid plugin scan finding');
+    }
+    return PluginScanFinding(
+      patternId: raw['pattern_id'] is String ? raw['pattern_id'] as String : '',
+      severity: raw['severity'] is String ? raw['severity'] as String : '',
+      category: raw['category'] is String ? raw['category'] as String : '',
+      file: raw['file'] is String ? raw['file'] as String : '',
+      line: raw['line'] is int ? raw['line'] as int : 0,
+      description: raw['description'] is String
+          ? raw['description'] as String
+          : '',
+    );
+  }
+}
+
+enum PluginSingleUpdateKind {
+  updated,
+  unchanged,
+  consentRequired,
+  scanBlocked,
+}
+
+/// Outcome of updating a single user-installed plugin.
+final class PluginSingleUpdateOutcome {
+  PluginSingleUpdateOutcome({
+    required this.kind,
+    required this.name,
+    this.sha,
+    this.error,
+    Map<String, List<String>> delta = const {},
+    Iterable<String> deltaLines = const [],
+    this.scanVerdict,
+    Iterable<PluginScanFinding> scanFindings = const [],
+    Iterable<String> warnings = const [],
+    this.activation,
+  }) : delta = Map.unmodifiable({
+         for (final entry in delta.entries)
+           entry.key: List<String>.unmodifiable(entry.value),
+       }),
+       deltaLines = List.unmodifiable(deltaLines),
+       scanFindings = List.unmodifiable(scanFindings),
+       warnings = List.unmodifiable(warnings);
+
+  final PluginSingleUpdateKind kind;
+  final String name;
+  final String? sha;
+  final String? error;
+  final Map<String, List<String>> delta;
+  final List<String> deltaLines;
+  final String? scanVerdict;
+  final List<PluginScanFinding> scanFindings;
+  final List<String> warnings;
+  final PluginActivationReceipt? activation;
+
+  bool get canForceScan =>
+      kind == PluginSingleUpdateKind.scanBlocked && scanVerdict == 'caution';
+
+  static PluginSingleUpdateOutcome decode(
+    Map<String, dynamic> response,
+    String fallbackName,
+  ) {
+    final name = response['name'] is String && (response['name'] as String).isNotEmpty
+        ? response['name'] as String
+        : fallbackName;
+    final sha = response['sha'] is String ? response['sha'] as String : null;
+    final error = response['error'] is String
+        ? response['error'] as String
+        : null;
+
+    if (response['consent_required'] == true) {
+      final rawDelta = response['delta'];
+      final delta = <String, List<String>>{};
+      if (rawDelta is Map) {
+        for (final entry in rawDelta.entries) {
+          if (entry.key is String && entry.value is List) {
+            delta[entry.key as String] = (entry.value as List)
+                .whereType<String>()
+                .toList();
+          }
+        }
+      }
+      final rawLines = response['delta_lines'];
+      final deltaLines = rawLines is List
+          ? rawLines.whereType<String>().toList()
+          : const <String>[];
+      return PluginSingleUpdateOutcome(
+        kind: PluginSingleUpdateKind.consentRequired,
+        name: name,
+        sha: sha,
+        error: error,
+        delta: delta,
+        deltaLines: deltaLines,
+      );
+    }
+
+    if (response['scan_blocked'] == true) {
+      final rawFindings = response['scan_findings'];
+      final findings = rawFindings is List
+          ? rawFindings.whereType<Map>().map(PluginScanFinding.decode).toList()
+          : const <PluginScanFinding>[];
+      return PluginSingleUpdateOutcome(
+        kind: PluginSingleUpdateKind.scanBlocked,
+        name: name,
+        sha: sha,
+        error: error,
+        scanVerdict: response['scan_verdict'] is String
+            ? response['scan_verdict'] as String
+            : null,
+        scanFindings: findings,
+      );
+    }
+
+    if (response['ok'] != true) {
+      throw const FormatException('Plugin update was not acknowledged');
+    }
+
+    final unchanged = response['unchanged'] == true;
+    final rawWarnings = response['warnings'];
+    return PluginSingleUpdateOutcome(
+      kind: unchanged
+          ? PluginSingleUpdateKind.unchanged
+          : PluginSingleUpdateKind.updated,
+      name: name,
+      sha: sha,
+      warnings: rawWarnings is List
+          ? rawWarnings.whereType<String>()
+          : const [],
+      activation: PluginActivationReceipt.tryDecodeFromResponse(response),
+    );
+  }
+}
+
+/// Outcome of removing a user-installed plugin.
+final class PluginRemoveOutcome {
+  const PluginRemoveOutcome({
+    required this.name,
+    required this.clearedMemoryProvider,
+  });
+
+  final String name;
+  final bool clearedMemoryProvider;
+
+  static PluginRemoveOutcome decode(
+    Map<String, dynamic> response,
+    String fallbackName,
+  ) {
+    if (response['ok'] != true) {
+      throw const FormatException('Plugin removal was not acknowledged');
+    }
+    final name = response['name'] is String && (response['name'] as String).isNotEmpty
+        ? response['name'] as String
+        : fallbackName;
+    return PluginRemoveOutcome(
+      name: name,
+      clearedMemoryProvider: response['cleared_memory_provider'] == true,
+    );
+  }
+}
+
+/// One curated Market catalog entry from `GET /api/dashboard/plugins/catalog`.
+final class PluginCatalogEntry {
+  PluginCatalogEntry({
+    required this.name,
+    required this.repo,
+    required this.sha,
+    required this.description,
+    required this.tier,
+    this.subdir = '',
+    Iterable<String> platforms = const [],
+    this.title = '',
+    this.version = '',
+    this.category = '',
+    this.maintainer = '',
+    this.installed = false,
+    this.installedSha,
+    this.updateAvailable = false,
+    Iterable<String> knownIssues = const [],
+    Iterable<String> requiresEnv = const [],
+  }) : platforms = List.unmodifiable(platforms),
+       knownIssues = List.unmodifiable(knownIssues),
+       requiresEnv = List.unmodifiable(requiresEnv),
+       _searchIndex = [
+         name,
+         title,
+         description,
+         tier,
+         category,
+         maintainer,
+       ].join(' ').toLowerCase();
+
+  final String name;
+  final String repo;
+  final String sha;
+  final String description;
+  final String tier;
+  final String subdir;
+  final List<String> platforms;
+  final String title;
+  final String version;
+  final String category;
+  final String maintainer;
+  final bool installed;
+  final String? installedSha;
+  final bool updateAvailable;
+  final List<String> knownIssues;
+  final List<String> requiresEnv;
+  final String _searchIndex;
+
+  String get displayTitle => title.isNotEmpty ? title : name;
+  String get shortSha => sha.length > 7 ? sha.substring(0, 7) : sha;
+
+  bool matches(String normalizedQuery) =>
+      normalizedQuery.isEmpty || _searchIndex.contains(normalizedQuery);
+
+  static PluginCatalogEntry decode(Object? raw) {
+    if (raw is! Map ||
+        raw['name'] is! String ||
+        (raw['name'] as String).isEmpty) {
+      throw const FormatException('Invalid plugin catalog entry');
+    }
+    final capabilities = raw['capabilities'];
+    final requiresEnv = capabilities is Map && capabilities['requires_env'] is List
+        ? (capabilities['requires_env'] as List).whereType<String>()
+        : const <String>[];
+    return PluginCatalogEntry(
+      name: raw['name'] as String,
+      repo: raw['repo'] is String ? raw['repo'] as String : '',
+      sha: raw['sha'] is String ? raw['sha'] as String : '',
+      description: raw['description'] is String
+          ? raw['description'] as String
+          : '',
+      tier: raw['tier'] is String && (raw['tier'] as String).isNotEmpty
+          ? raw['tier'] as String
+          : 'community',
+      subdir: raw['subdir'] is String ? raw['subdir'] as String : '',
+      platforms: raw['platforms'] is List
+          ? (raw['platforms'] as List).whereType<String>()
+          : const [],
+      title: raw['title'] is String ? raw['title'] as String : '',
+      version: raw['version'] is String ? raw['version'] as String : '',
+      category: raw['category'] is String ? raw['category'] as String : '',
+      maintainer: raw['maintainer'] is String ? raw['maintainer'] as String : '',
+      installed: raw['installed'] == true,
+      installedSha: raw['installed_sha'] is String
+          ? raw['installed_sha'] as String
+          : null,
+      updateAvailable: raw['update_available'] == true,
+      knownIssues: raw['known_issues'] is List
+          ? (raw['known_issues'] as List).whereType<String>()
+          : const [],
+      requiresEnv: requiresEnv,
+    );
+  }
+
+  static List<PluginCatalogEntry> decodeCatalog(Map<String, dynamic> response) {
+    final raw = response['entries'];
+    if (raw is! List) {
+      throw const FormatException('Invalid plugin catalog');
+    }
+    final entries = <PluginCatalogEntry>[];
+    for (final row in raw) {
+      if (row is Map && row['name'] is String && (row['name'] as String).isNotEmpty) {
+        entries.add(decode(row));
+      }
+    }
+    return List.unmodifiable(entries);
+  }
+}
+
+/// Result of pre-install `plugins.manage` `inspect` (read-only).
+final class PluginInspectResult {
+  PluginInspectResult({
+    required this.ok,
+    required this.agent,
+    required this.desktop,
+    this.agentName,
+    this.desktopName,
+    this.sha,
+    Iterable<String> warnings = const [],
+    this.insecure = false,
+    this.error,
+  }) : warnings = List.unmodifiable(warnings);
+
+  final bool ok;
+  final bool agent;
+  final bool desktop;
+  final String? agentName;
+  final String? desktopName;
+  final String? sha;
+  final List<String> warnings;
+  final bool insecure;
+  final String? error;
+
+  String get shortSha =>
+      sha == null ? '' : (sha!.length > 10 ? sha!.substring(0, 10) : sha!);
+
+  static PluginInspectResult decode(Map<String, dynamic> response) {
+    if (response['ok'] is! bool) {
+      throw const FormatException('Invalid plugin inspect result');
+    }
+    return PluginInspectResult(
+      ok: response['ok'] as bool,
+      agent: response['agent'] == true,
+      desktop: response['desktop'] == true,
+      agentName: response['agent_name'] is String
+          ? response['agent_name'] as String
+          : null,
+      desktopName: response['desktop_name'] is String
+          ? response['desktop_name'] as String
+          : null,
+      sha: response['sha'] is String ? response['sha'] as String : null,
+      warnings: response['warnings'] is List
+          ? (response['warnings'] as List).whereType<String>()
+          : const [],
+      insecure: response['insecure'] == true,
+      error: response['error'] is String ? response['error'] as String : null,
+    );
+  }
+}
+
+/// Result of `plugins.manage` `install`.
+final class PluginInstallOutcome {
+  PluginInstallOutcome({
+    required this.pluginName,
+    required this.enabled,
+    this.activation,
+    Iterable<String> missingEnv = const [],
+    Iterable<String> knownIssues = const [],
+    Iterable<String> warnings = const [],
+    Iterable<String> pythonDependencies = const [],
+  }) : missingEnv = List.unmodifiable(missingEnv),
+       knownIssues = List.unmodifiable(knownIssues),
+       warnings = List.unmodifiable(warnings),
+       pythonDependencies = List.unmodifiable(pythonDependencies);
+
+  final String pluginName;
+  final bool enabled;
+  final PluginActivationReceipt? activation;
+  final List<String> missingEnv;
+  final List<String> knownIssues;
+  final List<String> warnings;
+  final List<String> pythonDependencies;
+
+  static PluginInstallOutcome decode(Map<String, dynamic> response) {
+    if (response['ok'] != true) {
+      throw const FormatException('Plugin install was not acknowledged');
+    }
+    final name = response['plugin_name'] is String &&
+            (response['plugin_name'] as String).isNotEmpty
+        ? response['plugin_name'] as String
+        : response['name'] is String && (response['name'] as String).isNotEmpty
+        ? response['name'] as String
+        : throw const FormatException('Missing installed plugin name');
+    return PluginInstallOutcome(
+      pluginName: name,
+      enabled: response['enabled'] != false,
+      activation: PluginActivationReceipt.tryDecodeFromResponse(response),
+      missingEnv: response['missing_env'] is List
+          ? (response['missing_env'] as List).whereType<String>()
+          : const [],
+      knownIssues: response['known_issues'] is List
+          ? (response['known_issues'] as List).whereType<String>()
+          : const [],
+      warnings: response['warnings'] is List
+          ? (response['warnings'] as List).whereType<String>()
+          : const [],
+      pythonDependencies: response['python_dependencies'] is List
+          ? (response['python_dependencies'] as List).whereType<String>()
+          : const [],
+    );
+  }
+}
+
+/// Profile-level `plugins.auto_apply` configuration.
+final class PluginAutoUpdateState {
+  const PluginAutoUpdateState({
+    required this.autoApply,
+    this.checkHours,
+  });
+
+  final bool autoApply;
+  final double? checkHours;
+
+  static PluginAutoUpdateState decode(Map<String, dynamic> response) {
+    if (response['auto_apply'] is! bool) {
+      throw const FormatException('Invalid auto-update state');
+    }
+    final rawHours = response['check_hours'];
+    return PluginAutoUpdateState(
+      autoApply: response['auto_apply'] as bool,
+      checkHours: rawHours is num && rawHours.isFinite
+          ? rawHours.toDouble()
+          : null,
     );
   }
 }
@@ -200,7 +975,15 @@ final class PluginMaintenanceResult {
   }
 }
 
-enum ProfilePluginsPhase { idle, loading, saving, updating }
+enum ProfilePluginsPhase {
+  idle,
+  loading,
+  saving,
+  updating,
+  inspecting,
+  installing,
+  removing,
+}
 
 final class ProfilePluginsState {
   ProfilePluginsState({
@@ -212,7 +995,16 @@ final class ProfilePluginsState {
     required this.retryable,
     required this.acknowledgement,
     required this.maintenance,
-  }) : rows = List.unmodifiable(rows);
+    this.autoUpdate,
+    Iterable<PluginCatalogEntry> catalog = const [],
+    this.catalogLoaded = false,
+    this.catalogLoading = false,
+    this.catalogError,
+    Map<String, PluginActivationReceipt> activations = const {},
+  }) : rows = List.unmodifiable(rows),
+       catalog = List.unmodifiable(catalog),
+       activations = Map.unmodifiable(activations);
+
   final List<ProfilePlugin> rows;
   final ProfilePluginsPhase phase;
   final bool verified, retryable;
@@ -220,8 +1012,20 @@ final class ProfilePluginsState {
   final String? error;
   final ProfilePluginAcknowledgement? acknowledgement;
   final PluginMaintenanceResult? maintenance;
+  final PluginAutoUpdateState? autoUpdate;
+  final List<PluginCatalogEntry> catalog;
+  final bool catalogLoaded;
+  final bool catalogLoading;
+  final String? catalogError;
+  final Map<String, PluginActivationReceipt> activations;
+
   bool get busy => phase != ProfilePluginsPhase.idle;
   bool get canToggle => verified && !busy;
   bool get canRefresh => !busy;
   bool get canUpdate => verified && !busy && rows.isNotEmpty;
+
+  ProfilePlugin? pluginByKey(String key) =>
+      rows.where((row) => row.key == key).firstOrNull;
+
+  PluginActivationReceipt? activationFor(String key) => activations[key];
 }

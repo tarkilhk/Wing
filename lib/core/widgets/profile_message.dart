@@ -1,4 +1,5 @@
-import 'studio_error.dart' show dismissTransientError, showTransientError;
+import 'studio_error.dart'
+    show StudioErrorSeverity, dismissTransientError, showTransientError;
 import 'selection_viewport.dart';
 import 'dart:async';
 import 'bot_mention_scope.dart';
@@ -83,8 +84,10 @@ class ProfileMessage extends StatelessWidget {
   final Widget? actions;
   final bool showEditAction;
   final VoidCallback? onEdit;
+  final String? editDisabledReason;
   final bool showRestoreAction;
   final VoidCallback? onRestore;
+  final String? restoreDisabledReason;
   const ProfileMessage({
     super.key,
     required this.message,
@@ -105,8 +108,10 @@ class ProfileMessage extends StatelessWidget {
     this.actions,
     this.showEditAction = false,
     this.onEdit,
+    this.editDisabledReason,
     this.showRestoreAction = false,
     this.onRestore,
+    this.restoreDisabledReason,
   });
 
   static Widget copyAction(BuildContext context, TranscriptMessage message) =>
@@ -448,6 +453,53 @@ class ProfileMessage extends StatelessWidget {
     );
   }
 
+  Widget _savedPromptActionButton(
+    BuildContext context, {
+    required Key key,
+    required String tooltip,
+    required IconData icon,
+    required Object errorKey,
+    required ButtonStyle style,
+    required VoidCallback? onPressed,
+    required String? disabledReason,
+  }) {
+    final muted = !streaming && disabledReason != null;
+    final effectiveStyle = muted
+        ? style.copyWith(
+            foregroundColor: WidgetStatePropertyAll(
+              WingTokens.of(context).muted,
+            ),
+          )
+        : style;
+    return Builder(
+      builder: (anchor) => Semantics(
+        hint: !streaming ? disabledReason : null,
+        child: StudioButtonPress(
+          child: IconButton(
+            key: key,
+            tooltip: tooltip,
+            style: effectiveStyle,
+            onPressed: streaming
+                ? null
+                : disabledReason != null
+                ? () {
+                    dismissTransientError(anchor, errorKey: errorKey);
+                    showTransientError(
+                      anchor,
+                      disabledReason,
+                      errorKey: errorKey,
+                      icon: icon,
+                      severity: StudioErrorSeverity.noResult,
+                    );
+                  }
+                : onPressed,
+            icon: Icon(icon, size: 18),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _footer(
     BuildContext context,
     ({Widget widget, double width})? timestamp,
@@ -474,24 +526,26 @@ class ProfileMessage extends StatelessWidget {
           ),
         ),
       if (user && showEditAction)
-        StudioButtonPress(
-          child: IconButton(
-            key: ValueKey('edit-message-${message.id}'),
-            tooltip: 'Edit message',
-            style: compactActionStyle,
-            onPressed: streaming ? null : onEdit,
-            icon: const Icon(Icons.edit_outlined, size: 18),
-          ),
+        _savedPromptActionButton(
+          context,
+          key: ValueKey('edit-message-${message.id}'),
+          tooltip: 'Edit message',
+          icon: Icons.edit_outlined,
+          errorKey: ('edit-message-unavailable', message.id),
+          style: compactActionStyle,
+          onPressed: onEdit,
+          disabledReason: editDisabledReason,
         ),
       if (user && showRestoreAction)
-        StudioButtonPress(
-          child: IconButton(
-            key: ValueKey('restore-message-${message.id}'),
-            tooltip: 'Restore checkpoint',
-            style: compactActionStyle,
-            onPressed: streaming ? null : onRestore,
-            icon: const Icon(Icons.undo, size: 18),
-          ),
+        _savedPromptActionButton(
+          context,
+          key: ValueKey('restore-message-${message.id}'),
+          tooltip: 'Restore checkpoint',
+          icon: Icons.undo,
+          errorKey: ('restore-message-unavailable', message.id),
+          style: compactActionStyle,
+          onPressed: onRestore,
+          disabledReason: restoreDisabledReason,
         ),
       if (!user && !botBubble && actions != null) actions!,
       if (!user && actions == null && onReadAloud != null)

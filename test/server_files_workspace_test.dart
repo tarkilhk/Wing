@@ -1,0 +1,689 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:wing/core/models/server_reference.dart';
+import 'package:wing/core/screens/server_files_screen.dart';
+import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/owned_remote_files.dart';
+import 'package:wing/core/services/remote_files_client.dart';
+import 'package:wing/core/services/server_files_repository.dart';
+import 'package:wing/core/services/server_files_workspace_session.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/remote_file_preview_launcher.dart';
+
+class _FakeServerFilesHost {
+  final directories = <String, List<Map<String, dynamic>>>{
+    '/srv/project': [
+      {'name': 'docs', 'path': '/srv/project/docs', 'is_directory': true},
+      {
+        'name': 'README.md',
+        'path': '/srv/project/README.md',
+        'is_directory': false,
+        'size': 15,
+        'mtime': 100.0,
+        'mime_type': 'text/markdown',
+      },
+      {
+        'name': 'main.dart',
+        'path': '/srv/project/main.dart',
+        'is_directory': false,
+        'size': 14,
+        'mtime': 101.0,
+        'mime_type': 'text/x-dart',
+      },
+    ],
+    '/srv/project/docs': [
+      {
+        'name': 'guide.md',
+        'path': '/srv/project/docs/guide.md',
+        'is_directory': false,
+        'size': 10,
+        'mtime': 102.0,
+        'mime_type': 'text/markdown',
+      },
+    ],
+    '/srv': [
+      {'name': 'project', 'path': '/srv/project', 'is_directory': true},
+    ],
+  };
+
+  final fileContents = <String, String>{
+    '/srv/project/README.md': '# Hello Project',
+    '/srv/project/main.dart': 'void main() {}',
+    '/srv/project/docs/guide.md': '# Guide',
+  };
+
+  final requests = <(String, Object?)>[];
+  Completer<void>? deleteGate;
+  Completer<void>? readTextGate;
+  Completer<void>? writeTextGate;
+
+  ServerFilesRepository createRepository({bool allowDelete = true}) =>
+      ServerFilesRepository(
+        read: (endpoint, query) async {
+          requests.add((endpoint, query));
+          if (endpoint == 'files') {
+            final path = query['path'] ?? '/srv/project';
+            final rows = directories[path];
+            if (rows == null) {
+              throw const DashboardHttpException(
+                404,
+                'files',
+                responseDetail: 'Path not found',
+              );
+            }
+            final parent = path == '/srv'
+                ? null
+                : ServerReferencePath.pathContext.dirname(path);
+            return {
+              'path': path,
+              'parent': parent,
+              'locked_root': '/srv',
+              'can_change_path': true,
+              'entries': [for (final row in rows) Map<String, dynamic>.from(row)],
+            };
+          }
+          throw StateError('Unexpected read $endpoint');
+        },
+        write: (endpoint, body, canDispatch) async {
+          if (!canDispatch()) {
+            throw DashboardRequestNotSentException(StateError('Retired'));
+          }
+          requests.add((endpoint, body));
+          if (endpoint == 'files/mkdir') {
+            final path = body['path'] as String;
+            final parent = ServerReferencePath.pathContext.dirname(path);
+            final name = ServerReferencePath.pathContext.basename(path);
+            directories[path] ??= [];
+            directories[parent]?.add({
+              'name': name,
+              'path': path,
+              'is_directory': true,
+            });
+            return {
+              'ok': true,
+              'path': path,
+              'entry': {'name': name, 'path': path, 'is_directory': true},
+            };
+          }
+          if (endpoint == 'files/upload') {
+            final path = body['path'] as String;
+            final parent = ServerReferencePath.pathContext.dirname(path);
+            final name = ServerReferencePath.pathContext.basename(path);
+            final uri = UriData.parse(body['data_url'] as String);
+            final bytes = uri.contentAsBytes();
+            final entry = {
+              'name': name,
+              'path': path,
+              'is_directory': false,
+              'size': bytes.length,
+              'mtime': 500.0,
+              'mime_type': uri.mimeType,
+            };
+            directories[parent]?.removeWhere((row) => row['path'] == path);
+            directories[parent]?.add(entry);
+            fileContents[path] = utf8.decode(bytes, allowMalformed: true);
+            return {'ok': true, 'path': path, 'entry': entry};
+          }
+          throw StateError('Unexpected write $endpoint');
+        },
+        deleteEntry: allowDelete
+            ? (endpoint, body, canDispatch) async {
+                if (deleteGate != null) await deleteGate!.future;
+                if (!canDispatch()) {
+                  throw DashboardRequestNotSentException(StateError('Retired'));
+                }
+                requests.add(('DELETE:$endpoint', body));
+                final path = body['path'] as String;
+                final parent = ServerReferencePath.pathContext.dirname(path);
+                directories[parent]?.removeWhere((row) => row['path'] == path);
+                directories.remove(path);
+                fileContents.remove(path);
+                return {'ok': true, 'path': path};
+              }
+            : null,
+        writeTextEntry: (endpoint, body, canDispatch) async {
+          if (writeTextGate != null) await writeTextGate!.future;
+          if (!canDispatch()) {
+            throw DashboardRequestNotSentException(StateError('Retired'));
+          }
+          requests.add((endpoint, body));
+          final path = body['path'] as String;
+          final content = body['content'] as String;
+          fileContents[path] = content;
+          final parent = ServerReferencePath.pathContext.dirname(path);
+          final encoded = utf8.encode(content);
+          final list = directories[parent];
+          if (list != null) {
+            for (final row in list) {
+              if (row['path'] == path) {
+                row['size'] = encoded.length;
+                row['mtime'] = ((row['mtime'] as num?)?.toDouble() ?? 100.0) + 1;
+              }
+            }
+          }
+          return {'ok': true, 'path': path, 'byteSize': encoded.length};
+        },
+      );
+
+  ProfileRemoteFilesDataSource createRemoteFilesSource() =>
+      _FakeProfileRemoteFilesDataSource(this);
+
+  void mutateFileExternally(String path, String newContent, double newMtime) {
+    fileContents[path] = newContent;
+    final parent = ServerReferencePath.pathContext.dirname(path);
+    for (final row in directories[parent] ?? const <Map<String, dynamic>>[]) {
+      if (row['path'] == path) {
+        row['size'] = utf8.encode(newContent).length;
+        row['mtime'] = newMtime;
+      }
+    }
+  }
+
+  void removeFileExternally(String path) {
+    fileContents.remove(path);
+    final parent = ServerReferencePath.pathContext.dirname(path);
+    directories[parent]?.removeWhere((row) => row['path'] == path);
+  }
+}
+
+class _FakeProfileRemoteFilesDataSource
+    implements ProfileRemoteFilesDataSource {
+  _FakeProfileRemoteFilesDataSource(this.host);
+
+  final _FakeServerFilesHost host;
+  final readTextCalls = <(String, String, String?)>[];
+
+  @override
+  Future<RemoteTextPreview> readText(
+    String path, {
+    required String profileName,
+    String? storedSessionId,
+  }) async {
+    readTextCalls.add((path, profileName, storedSessionId));
+    if (host.readTextGate != null) await host.readTextGate!.future;
+    final content = host.fileContents[path];
+    if (content == null) {
+      throw const DashboardHttpException(
+        404,
+        'fs/read-text',
+        responseDetail: 'File not found',
+      );
+    }
+    final isMd = path.endsWith('.md');
+    return RemoteTextPreview(
+      path: path,
+      text: content,
+      language: isMd ? 'markdown' : 'dart',
+      mimeType: isMd ? 'text/markdown' : 'text/x-dart',
+      binary: false,
+      truncated: false,
+    );
+  }
+
+  @override
+  Future<RemoteFileDownload> download(
+    String path, {
+    required String profileName,
+    String? storedSessionId,
+  }) async {
+    final content = host.fileContents[path];
+    if (content == null) {
+      throw const DashboardHttpException(
+        404,
+        'fs/download',
+        responseDetail: 'File not found',
+      );
+    }
+    return RemoteFileDownload(
+      filename: ServerReferencePath.pathContext.basename(path),
+      bytes: utf8.encode(content),
+    );
+  }
+}
+
+void main() {
+  test(
+    'RemoteFilesClient and OwnedRemoteFiles omit session_id when storedSessionId is null',
+    () async {
+      final requests = <http.Request>[];
+      final dashboard = DashboardClient(
+        host: 'hermes.local',
+        port: 9120,
+        proxied: true,
+        httpClient: MockClient((request) async {
+          requests.add(request);
+          if (request.url.path.endsWith('/read-text')) {
+            return http.Response(
+              jsonEncode({
+                'path': request.url.queryParameters['path'],
+                'text': 'project readme',
+                'language': 'markdown',
+                'mimeType': 'text/markdown',
+                'binary': false,
+                'truncated': false,
+              }),
+              200,
+            );
+          }
+          return http.Response.bytes(
+            utf8.encode('project readme'),
+            200,
+            headers: {'content-disposition': 'attachment; filename=README.md'},
+          );
+        }),
+      );
+      addTearDown(dashboard.close);
+      final client = RemoteFilesClient(dashboard: dashboard);
+      final owned = OwnedRemoteFiles(
+        source: client,
+        profileName: 'work',
+        storedSessionId: null,
+        release: () {},
+      );
+      addTearDown(owned.dispose);
+
+      final text = await owned.readText('/srv/project/README.md');
+      final download = await owned.download('/srv/project/README.md');
+
+      expect(text.text, 'project readme');
+      expect(download.filename, 'README.md');
+      expect(requests[0].url.queryParameters, {
+        'path': '/srv/project/README.md',
+        'profile': 'work',
+      });
+      expect(requests[0].url.queryParameters.containsKey('session_id'), isFalse);
+      expect(requests[1].url.queryParameters, {
+        'path': '/srv/project/README.md',
+        'profile': 'work',
+      });
+      expect(requests[1].url.queryParameters.containsKey('session_id'), isFalse);
+    },
+  );
+
+  test(
+    'ServerFilesWorkspaceSession enforces stat conflict check before write-text and disposes OwnedRemoteFiles',
+    () async {
+      final host = _FakeServerFilesHost();
+      var released = 0;
+      final session = ServerFilesWorkspaceSession(
+        repository: host.createRepository(),
+        remoteFiles: OwnedRemoteFiles(
+          source: host.createRemoteFilesSource(),
+          profileName: 'work',
+          storedSessionId: null,
+          release: () => released++,
+        ),
+        isCurrent: () => true,
+        rootPath: '/srv/project',
+      );
+
+      final doc = await session.readTextForEdit('/srv/project/README.md');
+      expect(doc.preview.text, '# Hello Project');
+      expect(doc.baseline, const RemoteFileFingerprint(size: 15, mtime: 100.0));
+
+      // Mutate file externally -> saveTextEdit must refuse overwrite.
+      host.mutateFileExternally('/srv/project/README.md', '# Server Edit', 250.0);
+      await expectLater(
+        session.saveTextEdit(
+          '/srv/project/README.md',
+          '# Local Edit',
+          doc.baseline,
+        ),
+        throwsA(isA<RemoteFileConflictException>()),
+      );
+      expect(host.fileContents['/srv/project/README.md'], '# Server Edit');
+
+      // Re-read fresh baseline and save -> succeeds.
+      final fresh = await session.readTextForEdit('/srv/project/README.md');
+      final updated = await session.saveTextEdit(
+        '/srv/project/README.md',
+        '# Merged Edit',
+        fresh.baseline,
+      );
+      expect(host.fileContents['/srv/project/README.md'], '# Merged Edit');
+      expect(updated?.size, utf8.encode('# Merged Edit').length);
+
+      session.dispose();
+      expect(released, 1);
+      await expectLater(
+        session.statFile('/srv/project/README.md'),
+        throwsStateError,
+      );
+    },
+  );
+
+  testWidgets(
+    'ServerFilesScreen browses, uploads, creates folder, deletes recursively, and marks updated files on resume/refresh',
+    (tester) async {
+      final host = _FakeServerFilesHost();
+      late ServerFilesWorkspaceSession session;
+      var pickerCalls = 0;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ServerFilesScreen(
+            initialPath: '/srv/project',
+            createSession: () {
+              session = ServerFilesWorkspaceSession(
+                repository: host.createRepository(),
+                remoteFiles: OwnedRemoteFiles(
+                  source: host.createRemoteFilesSource(),
+                  profileName: 'work',
+                  storedSessionId: null,
+                  release: () {},
+                ),
+                isCurrent: () => true,
+                rootPath: '/srv/project',
+                rootLabel: 'Project root',
+                filePicker: () async {
+                  pickerCalls++;
+                  return PickedUploadFile(
+                    name: 'upload.txt',
+                    bytes: Uint8List.fromList(utf8.encode('from phone')),
+                    mimeType: 'text/plain',
+                  );
+                },
+              );
+              return session;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Displays current path, folders, and files.
+      expect(
+        find.byKey(const ValueKey('server-files-current-path')),
+        findsOneWidget,
+      );
+      expect(find.text('/srv/project'), findsOneWidget);
+      expect(find.text('docs'), findsOneWidget);
+      expect(find.text('README.md'), findsOneWidget);
+      expect(find.text('main.dart'), findsOneWidget);
+
+      // Verify 48dp touch targets on icon-only controls.
+      for (final key in [
+        'server-files-up',
+        'server-files-root',
+        'server-files-upload',
+        'server-files-new-folder',
+        'server-files-refresh',
+      ]) {
+        final size = tester.getSize(find.byKey(ValueKey(key)));
+        expect(size.width, greaterThanOrEqualTo(48));
+        expect(size.height, greaterThanOrEqualTo(48));
+      }
+
+      // External update + foreground resume triggers quiet refresh and Updated badge.
+      host.mutateFileExternally(
+        '/srv/project/README.md',
+        '# Updated remotely',
+        300.0,
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('server-file-updated-/srv/project/README.md')),
+        findsOneWidget,
+      );
+      expect(find.text('Updated'), findsOneWidget);
+
+      // Upload from phone.
+      await tester.tap(find.byKey(const ValueKey('server-files-upload')));
+      await tester.pumpAndSettle();
+      expect(pickerCalls, 1);
+      expect(find.text('upload.txt'), findsOneWidget);
+
+      // Navigate into subfolder and back to project root.
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-entry-/srv/project/docs')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project/docs'), findsOneWidget);
+      expect(find.text('guide.md'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('server-files-root')));
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project'), findsOneWidget);
+
+      // Create new folder via dialog.
+      await tester.tap(find.byKey(const ValueKey('server-files-new-folder')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('server-files-new-folder-input')),
+        'assets',
+      );
+      await tester.pump();
+      await tester.tap(
+        find.byKey(const ValueKey('server-files-new-folder-confirm')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project/assets'), findsOneWidget);
+      expect(find.text('This folder is empty.'), findsOneWidget);
+
+      // Go up to /srv/project and delete docs directory recursively.
+      await tester.tap(find.byKey(const ValueKey('server-files-up')));
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project'), findsOneWidget);
+
+      host.deleteGate = Completer<void>();
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-delete-/srv/project/docs')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Delete folder?'), findsOneWidget);
+      expect(
+        find.textContaining('all files and subfolders inside it'),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('server-files-delete-confirm')),
+      );
+      await tester.pump();
+      // Dialog stays open with progress indicator while delete is held.
+      expect(find.text('Delete folder?'), findsOneWidget);
+      host.deleteGate!.complete();
+      host.deleteGate = null;
+      await tester.pumpAndSettle();
+      expect(find.text('Delete folder?'), findsNothing);
+      expect(find.text('docs'), findsNothing);
+      expect(
+        host.requests.any(
+          (req) =>
+              req.$1 == 'DELETE:files' &&
+              (req.$2 as Map)['path'] == '/srv/project/docs' &&
+              (req.$2 as Map)['recursive'] == true,
+        ),
+        isTrue,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'RemoteFileViewerScreen detects server change and deletion, reloads on tap, and protects quick edits against conflicts',
+    (tester) async {
+      final host = _FakeServerFilesHost();
+      final session = ServerFilesWorkspaceSession(
+        repository: host.createRepository(),
+        remoteFiles: OwnedRemoteFiles(
+          source: host.createRemoteFilesSource(),
+          profileName: 'work',
+          storedSessionId: null,
+          release: () {},
+        ),
+        isCurrent: () => true,
+        rootPath: '/srv/project',
+      );
+      addTearDown(session.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: RemoteFileViewerScreen(
+            session: session,
+            path: '/srv/project/README.md',
+            title: 'README.md',
+            initialFingerprint: const RemoteFileFingerprint(
+              size: 15,
+              mtime: 100.0,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Markdown renders formatted by default, and toggles to raw source.
+      expect(find.text('Hello Project'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('remote-file-toggle-markdown')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('# Hello Project'), findsOneWidget);
+
+      // Server updates the file -> manual refresh shows changed-file banner.
+      host.mutateFileExternally(
+        '/srv/project/README.md',
+        '# Server V2',
+        400.0,
+      );
+      await tester.tap(find.byKey(const ValueKey('remote-file-refresh')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('remote-file-changed-banner')),
+        findsOneWidget,
+      );
+      expect(find.text('File changed on server'), findsOneWidget);
+
+      // Tap icon-only Reload button to load the new content.
+      await tester.tap(
+        find.byKey(const ValueKey('remote-file-reload-changed')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('remote-file-changed-banner')),
+        findsNothing,
+      );
+      expect(find.text('# Server V2'), findsOneWidget);
+
+      // Open quick editor, modify text, simulate concurrent server change -> conflict error keeps draft.
+      await tester.tap(find.byKey(const ValueKey('remote-file-edit')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('remote-file-editor-field')),
+        findsOneWidget,
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('remote-file-editor-field')),
+        '# My Local Draft',
+      );
+      host.mutateFileExternally(
+        '/srv/project/README.md',
+        '# Concurrent Server Edit',
+        500.0,
+      );
+      await tester.tap(find.byKey(const ValueKey('remote-file-editor-save')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('remote-file-editor-error')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('changed on the server'), findsOneWidget);
+      expect(find.text('# My Local Draft'), findsOneWidget);
+      expect(
+        host.fileContents['/srv/project/README.md'],
+        '# Concurrent Server Edit',
+      );
+
+      // Cancel editor, reload fresh version, then edit and save cleanly.
+      await tester.tap(find.byKey(const ValueKey('remote-file-editor-cancel')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('remote-file-refresh')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('remote-file-reload-changed')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('# Concurrent Server Edit'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('remote-file-edit')));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('remote-file-editor-field')),
+        '# Clean Save',
+      );
+      await tester.tap(find.byKey(const ValueKey('remote-file-editor-save')));
+      await tester.pumpAndSettle();
+      expect(find.text('# Clean Save'), findsOneWidget);
+      expect(host.fileContents['/srv/project/README.md'], '# Clean Save');
+
+      // Delete file on server -> foreground resume shows missing banner while keeping content visible.
+      host.removeFileExternally('/srv/project/README.md');
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('remote-file-missing-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('This file was moved or deleted on the server'),
+        findsOneWidget,
+      );
+      expect(find.text('# Clean Save'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    for (final (scale, width) in [(1.0, 390.0), (2.0, 320.0)]) {
+      testWidgets(
+        'ServerFilesScreen renders cleanly in ${brightness.name} at ${scale}x (${width.toInt()}dp)',
+        (tester) async {
+          tester.view.physicalSize = Size(width, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final host = _FakeServerFilesHost();
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: ServerFilesScreen(
+                initialPath: '/srv/project',
+                createSession: () => ServerFilesWorkspaceSession(
+                  repository: host.createRepository(),
+                  remoteFiles: OwnedRemoteFiles(
+                    source: host.createRemoteFilesSource(),
+                    profileName: 'work',
+                    storedSessionId: null,
+                    release: () {},
+                  ),
+                  isCurrent: () => true,
+                  rootPath: '/srv/project',
+                  filePicker: () async => null,
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('Files'), findsOneWidget);
+          expect(find.text('README.md'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+}

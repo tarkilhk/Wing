@@ -84,6 +84,9 @@ class _PluginsFixture {
         await updating?.future;
         return outcome;
       }
+      if (params['action'] == 'auto_update') {
+        return {'auto_apply': false, 'check_hours': 24};
+      }
       expect(params, {
         'profile': 'work',
         'action': 'toggle',
@@ -222,10 +225,14 @@ void main() {
       await tester.tap(find.text('Open plugins'));
       await tester.pumpAndSettle();
       expect(find.text('Review'), findsOneWidget);
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isFalse);
-      await tester.tap(find.byType(Switch));
+      final pluginSwitch = find.descendant(
+        of: find.byKey(const ValueKey('plugin-row-tools/review')),
+        matching: find.byType(Switch),
+      );
+      expect(tester.widget<Switch>(pluginSwitch).value, isFalse);
+      await tester.tap(pluginSwitch);
       await tester.pumpAndSettle();
-      expect(tester.widget<Switch>(find.byType(Switch)).value, isTrue);
+      expect(tester.widget<Switch>(pluginSwitch).value, isTrue);
       await tester.tap(find.byTooltip('Refresh plugins'));
       await tester.pumpAndSettle();
       expect(

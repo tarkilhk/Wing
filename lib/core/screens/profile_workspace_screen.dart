@@ -46,6 +46,7 @@ import '../models/chat_intelligence.dart';
 import '../models/chat_runtime.dart';
 import '../services/profile_supervision_session.dart';
 import '../widgets/deleted_chat_recovery_notice.dart';
+import '../models/chat_list_view.dart';
 import '../services/chat_browser_data.dart';
 import '../services/completion_diagnostics.dart';
 import '../models/transcript_timeline.dart';
@@ -80,6 +81,8 @@ import '../services/image_clipboard.dart';
 import '../widgets/image_paste_menu.dart';
 import '../models/composer_action.dart';
 import '../widgets/composer_action_button.dart';
+import '../widgets/saved_prompt_edit_sheet.dart';
+import 'server_files_screen.dart';
 import '../widgets/composer_attachment_tile.dart';
 import '../presentation/attachment_preview_image.dart';
 import '../services/transcript_resource_session.dart';
@@ -1406,6 +1409,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             ),
             newProject: _projectDialog,
             onOpenBotChat: _openProfileBotChat,
+            onBrowseProjectFiles: (scope, project) =>
+                _openProjectFiles(scope, project),
             drawer: _drawer(),
             searchFocusNode: _chatSearchFocus,
           );
@@ -1821,6 +1826,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 );
               } else if (action == 'items') {
                 unawaited(_run(() => _openChatItems(chat)));
+              } else if (action == 'files') {
+                unawaited(_openChatFiles(chat));
               } else if (action == 'git') {
                 final review = controller.openGitReview(chat);
                 final scope = chat.title;
@@ -1846,6 +1853,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               const StudioPopupMenuItem(
                 value: 'items',
                 child: Text('Chat items'),
+              ),
+              const StudioPopupMenuItem(
+                value: 'files',
+                child: Text('Files'),
               ),
               const StudioPopupMenuItem(
                 value: 'find',
@@ -2081,6 +2092,56 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         context,
       ).showSnackBar(const SnackBar(content: Text('Conversation saved')));
     }
+  }
+
+  Future<void> _openChatFiles(ProfileChat chat) async {
+    final initialPath = controller.chatFilesInitialDirectory(chat);
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ServerFilesScreen(
+          createSession: () => controller.openChatFilesWorkspace(chat),
+          initialPath: initialPath,
+          connectionLabel: controller.connection.label,
+          connectionStatus: controller.connectionStatus,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openProjectFiles(
+    WorkspaceScope scope,
+    BrowserProject project,
+  ) async {
+    final dir = project.directory.trim();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => ServerFilesScreen(
+          createSession: () => controller.openProjectFilesWorkspace(
+            scope,
+            initialDirectory: dir.isEmpty ? null : dir,
+            projectName: project.name,
+          ),
+          initialPath: dir.isEmpty ? null : dir,
+          title: project.name.trim().isEmpty ? 'Files' : '${project.name} files',
+          connectionLabel: controller.connection.label,
+          connectionStatus: controller.connectionStatus,
+        ),
+      ),
+    );
+  }
+
+  String? _savedPromptBlockedReason(ProfileChat chat, {required bool restore}) {
+    final action = restore ? 'restore a checkpoint' : 'edit a saved prompt';
+    if (controller.connectionStatus.access !=
+            ConnectionAvailability.available ||
+        controller.connectionStatus.phase ==
+            ServerConnectionPhase.reconnecting) {
+      return 'Reconnect to $action.';
+    }
+    if (chat.runtime.blocksTurnAdmission) {
+      return 'Wait for the current turn to finish to $action.';
+    }
+    return 'Cannot $action right now.';
   }
 
   ChatReadingFocus? _readingFocus(ProfileChat chat) {
@@ -2381,8 +2442,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       onRestore: savedPrompt && controller.canRestoreSavedPrompt(chat, message)
           ? () => _restoreSavedMessage(chat, message)
           : null,
+      restoreDisabledReason:
+          savedPrompt && !controller.canRestoreSavedPrompt(chat, message)
+          ? _savedPromptBlockedReason(chat, restore: true)
+          : null,
       onEdit: savedPrompt && controller.canEditSavedPrompt(chat, message)
           ? () => _editSavedMessage(chat, message)
+          : null,
+      editDisabledReason:
+          savedPrompt && !controller.canEditSavedPrompt(chat, message)
+          ? _savedPromptBlockedReason(chat, restore: false)
           : null,
       actions: savedAnswer
           ? _answerActions(
@@ -2574,126 +2643,20 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     ProfileChat chat,
     Map<String, dynamic> message,
   ) async {
-    var input = answerMessageDisplayText(message);
-    final originalText = input.trim();
-    var submitting = false;
-    String? inlineError;
-    await showDialog<void>(
-      context: context,
-      builder: (dialogContext) => StatefulBuilder(
-        builder: (context, setDialogState) => ListenableBuilder(
-          listenable: controller,
-          builder: (context, _) {
-            final laterTurns = _laterUserTurns(chat, message);
-            final theme = Theme.of(context);
-            final tokens = WingTokens.of(context);
-            final canSubmit =
-                !submitting &&
-                controller.canEditSavedPrompt(chat, message) &&
-                input.trim().isNotEmpty &&
-                input.trim() != originalText;
-            return PopScope(
-              canPop: !submitting,
-              child: StudioDialog(
-                key: const ValueKey('saved-message-edit-dialog'),
-                title: Semantics(
-                  header: true,
-                  child: Text(
-                    'Edit message',
-                    style: theme.textTheme.titleMedium,
-                  ),
-                ),
-                content: SizedBox(
-                  width: 480,
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Text(
-                        'Resending replaces this message. ${_revisionImpact(laterTurns)}',
-                        style: theme.textTheme.bodySmall?.copyWith(
-                          color: tokens.muted,
-                        ),
-                      ),
-                      const SizedBox(height: WingSpacing.md),
-                      Semantics(
-                        label: 'Message text',
-                        child: viewportSelection(
-                          TextFormField(
-                            key: const ValueKey('saved-message-edit-input'),
-                            initialValue: input,
-                            enabled: !submitting,
-                            autofocus: true,
-                            minLines: 3,
-                            maxLines: 8,
-                            keyboardType: TextInputType.multiline,
-                            textInputAction: TextInputAction.newline,
-                            style: theme.textTheme.bodyLarge,
-                            decoration: InputDecoration(
-                              fillColor: tokens.surface,
-                            ),
-                            onChanged: (value) => setDialogState(() {
-                              input = value;
-                              inlineError = null;
-                            }),
-                          ),
-                        ),
-                      ),
-                      if (inlineError != null) ...[
-                        const SizedBox(height: WingSpacing.md),
-                        StudioError(
-                          inlineError!,
-                          key: const ValueKey('edit-message-error'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-                actions: [
-                  StudioFormActions(
-                    onCancel: submitting
-                        ? null
-                        : () => Navigator.pop(dialogContext),
-                    onConfirm: canSubmit
-                        ? () async {
-                            setDialogState(() {
-                              submitting = true;
-                              inlineError = null;
-                            });
-                            var accepted = false;
-                            try {
-                              accepted = await controller.editSavedPrompt(
-                                chat,
-                                message,
-                                input,
-                                expectedLaterTurns: laterTurns,
-                              );
-                            } catch (_) {}
-                            if (!dialogContext.mounted) return;
-                            if (accepted) {
-                              Navigator.pop(dialogContext);
-                              return;
-                            }
-                            setDialogState(() {
-                              submitting = false;
-                              inlineError =
-                                  chat.runtime.error ??
-                                  'Hermes did not accept the edited message.';
-                            });
-                          }
-                        : null,
-                    confirmLabel: 'Replace message and resend',
-                    confirmIcon: Icons.send_outlined,
-                    destructive: true,
-                    busy: submitting,
-                    progressLabel: 'Replacing message',
-                  ),
-                ],
-              ),
-            );
-          },
-        ),
-      ),
+    await showSavedPromptEditSheet(
+      context,
+      initialText: answerMessageDisplayText(message),
+      laterTurns: () => _laterUserTurns(chat, message),
+      canEdit: () => controller.canEditSavedPrompt(chat, message),
+      listenable: controller,
+      errorMessage: () => chat.runtime.error,
+      onSubmit: (text, {required expectedLaterTurns}) =>
+          controller.editSavedPrompt(
+            chat,
+            message,
+            text,
+            expectedLaterTurns: expectedLaterTurns,
+          ),
     );
   }
 
@@ -3511,6 +3474,20 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 onDelete: !chat.composer.actions().canEditQueue
                     ? null
                     : (prompt) => _deleteQueuedPrompt(chat, prompt),
+                onResumePaused: chat.composer.actions().canResumeQueue
+                    ? () => _runQueueControl(
+                        chat,
+                        () => controller.resumeQueue(chat),
+                      )
+                    : null,
+                resumingPaused:
+                    chat.composer.observation.queueControl ==
+                    ComposerQueueControl.resume,
+                onEditItem: (prompt) => _beginQueuedEdit(chat, prompt),
+                supportsEditFor: (prompt) =>
+                    chat.composer.queueActions(prompt.id).supportsEdit,
+                editUnavailableReason: (prompt) =>
+                    chat.composer.queueActions(prompt.id).editUnavailableReason,
               ),
               ConversationComposer(
                 dock: _showLiveWorkDock(chat) ? _composerWorkDock(chat) : null,
@@ -3874,12 +3851,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         ? ComposerAction.stop
         : primary == null
         ? null
+        : actions.prefersRunningAction
+        ? primary
         : ComposerAction.send;
+    final secondary =
+        actions.prefersRunningAction && !actions.prefersStopAction
+        ? secondaryRunningComposerAction(primary)
+        : null;
     final unavailable = _composerActionLabels(chat);
     final inputs = (
       chat,
       primary,
       resting,
+      secondary,
       unavailable[ComposerAction.send],
       unavailable[ComposerAction.steer],
       unavailable[ComposerAction.stop],
@@ -3887,12 +3871,29 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
     if (_actionButtonInputs == inputs) return _actionButton!;
     _actionButtonInputs = inputs;
-    return _actionButton = ComposerActionButton(
+    final primaryButton = ComposerActionButton(
       key: ValueKey(chat.key),
       primary: primary,
       resting: resting,
       unavailable: unavailable,
       onSelected: (action) => _performComposerAction(chat, action),
+    );
+    if (secondary == null) {
+      return _actionButton = primaryButton;
+    }
+    return _actionButton = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ComposerSecondaryRunningActionButton(
+          action: secondary,
+          unavailableReason: unavailable[secondary],
+          onSelected: unavailable[secondary] == null
+              ? () => _performComposerAction(chat, secondary)
+              : null,
+        ),
+        const SizedBox(width: WingSpacing.xs),
+        primaryButton,
+      ],
     );
   }
 
@@ -4480,6 +4481,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           }
         },
         onOpenChatItems: () => unawaited(_run(() => _openChatItems(chat))),
+        onOpenFiles: () => unawaited(_openChatFiles(chat)),
+        filesSubtitle: controller.chatFilesInitialDirectory(chat),
         onOpenRoutines: () => _openRoutines(profileName: profileName),
         onOpenBotOverview: () {
           unawaited(

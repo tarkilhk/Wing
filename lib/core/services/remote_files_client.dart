@@ -56,7 +56,23 @@ abstract class RemoteFilesDataSource {
   });
 }
 
-class RemoteFilesClient implements RemoteFilesDataSource {
+/// Extends [RemoteFilesDataSource] for profile-level file access without a chat session.
+abstract class ProfileRemoteFilesDataSource implements RemoteFilesDataSource {
+  @override
+  Future<RemoteTextPreview> readText(
+    String path, {
+    required String profileName,
+    String? storedSessionId,
+  });
+  @override
+  Future<RemoteFileDownload> download(
+    String path, {
+    required String profileName,
+    String? storedSessionId,
+  });
+}
+
+class RemoteFilesClient implements ProfileRemoteFilesDataSource {
   final DashboardClient dashboard;
 
   RemoteFilesClient({required this.dashboard});
@@ -85,7 +101,7 @@ class RemoteFilesClient implements RemoteFilesDataSource {
   Future<RemoteTextPreview> readText(
     String path, {
     required String profileName,
-    required String storedSessionId,
+    String? storedSessionId,
   }) async {
     final owner = _owner(profileName, storedSessionId);
     final data = await dashboard.apiGet(
@@ -99,7 +115,7 @@ class RemoteFilesClient implements RemoteFilesDataSource {
   Future<RemoteFileDownload> download(
     String path, {
     required String profileName,
-    required String storedSessionId,
+    String? storedSessionId,
   }) async {
     final owner = _owner(profileName, storedSessionId);
     final response = await dashboard.apiGetBytes(
@@ -121,10 +137,16 @@ class RemoteFilesClient implements RemoteFilesDataSource {
     );
   }
 
-  Map<String, String> _owner(String profileName, String storedSessionId) {
+  Map<String, String> _owner(String profileName, String? storedSessionId) {
     final profile = profileName.trim();
+    if (profile.isEmpty) {
+      throw ArgumentError('A profile and saved chat identity are required');
+    }
+    if (storedSessionId == null) {
+      return {'profile': profile};
+    }
     final session = storedSessionId.trim();
-    if (profile.isEmpty || session.isEmpty) {
+    if (session.isEmpty) {
       throw ArgumentError('A profile and saved chat identity are required');
     }
     return {'profile': profile, 'session_id': session};

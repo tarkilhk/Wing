@@ -1,0 +1,568 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/memory_layers.dart';
+import 'package:wing/core/screens/administration/admin_memory_page.dart';
+import 'package:wing/core/screens/administration/admin_memory_provider_config_page.dart';
+import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/memory_layers_session.dart';
+
+import 'support/administration_fixture.dart';
+
+Map<String, dynamic> _hindsightMemoryStatus({
+  String active = 'hindsight',
+  String hindsightStatus = 'ready',
+}) => {
+  'active': active,
+  'providers': [
+    {
+      'name': 'hindsight',
+      'description': 'External semantic memory via Hindsight.',
+      'available': hindsightStatus == 'ready',
+      'configured': hindsightStatus != 'needs_config',
+      'status': hindsightStatus,
+      'setup': {
+        'pip_dependencies': ['hindsight-client'],
+        'python_dependencies_declared': true,
+        'external_dependencies': const [],
+        'required_env': const [],
+        'dependencies_installed': hindsightStatus != 'unavailable',
+      },
+    },
+    {
+      'name': 'retaindb',
+      'description': 'RetainDB cloud memory store.',
+      'available': false,
+      'configured': false,
+      'status': 'needs_config',
+      'setup': {
+        'pip_dependencies': const [],
+        'python_dependencies_declared': false,
+        'external_dependencies': const [],
+        'required_env': ['RETAINDB_API_KEY'],
+        'dependencies_installed': true,
+      },
+    },
+  ],
+  'builtin_files': {'memory': 2187, 'user': 1377},
+};
+
+Map<String, dynamic> _hindsightProviderConfig({
+  String mode = 'local_external',
+  String localApiUrl = 'http://127.0.0.1:8888',
+  String cloudApiUrl = 'https://api.hindsight.vectorize.io',
+  String bankId = 'hermes-main',
+  bool apiKeySet = true,
+  bool includeAdvanced = true,
+}) => {
+  'name': 'hindsight',
+  'label': 'Hindsight',
+  'fields': [
+    {
+      'key': 'mode',
+      'label': 'Mode',
+      'kind': 'select',
+      'description': 'Deployment topology for Hindsight.',
+      'placeholder': '',
+      'required': true,
+      'value': mode,
+      'is_set': true,
+      'options': [
+        {'value': 'local_external', 'label': 'Local external', 'description': ''},
+        {'value': 'cloud', 'label': 'Cloud', 'description': ''},
+        {'value': 'local_embedded', 'label': 'Local embedded', 'description': ''},
+      ],
+      'url': '',
+      'when': null,
+    },
+    {
+      'key': 'api_url',
+      'label': 'Local API URL',
+      'kind': 'text',
+      'description': 'Local Hindsight endpoint.',
+      'placeholder': 'http://127.0.0.1:8888',
+      'required': true,
+      'value': localApiUrl,
+      'is_set': true,
+      'options': const [],
+      'url': '',
+      'when': {'mode': 'local_external'},
+    },
+    {
+      'key': 'api_url',
+      'label': 'Cloud API URL',
+      'kind': 'text',
+      'description': 'Hindsight Cloud endpoint.',
+      'placeholder': 'https://api.hindsight.vectorize.io',
+      'required': true,
+      'value': cloudApiUrl,
+      'is_set': true,
+      'options': const [],
+      'url': '',
+      'when': {'mode': 'cloud'},
+    },
+    {
+      'key': 'api_key',
+      'label': 'API key',
+      'kind': 'secret',
+      'description': 'Hindsight Cloud bearer key.',
+      'placeholder': 'hsk_...',
+      'required': true,
+      'value': '',
+      'is_set': apiKeySet,
+      'options': const [],
+      'url': '',
+      'when': {'mode': 'cloud'},
+    },
+    {
+      'key': 'bank_id',
+      'label': 'Bank ID',
+      'kind': 'text',
+      'description': 'Memory bank identifier.',
+      'placeholder': 'default',
+      'required': false,
+      'value': bankId,
+      'is_set': true,
+      'options': const [],
+      'url': '',
+      'when': null,
+    },
+    {
+      'key': 'memory_mode',
+      'label': 'Memory mode',
+      'kind': 'select',
+      'description': 'How facts are retrieved.',
+      'placeholder': '',
+      'required': false,
+      'value': 'hybrid',
+      'is_set': true,
+      'options': [
+        {'value': 'hybrid', 'label': 'Hybrid', 'description': ''},
+        {'value': 'reflect', 'label': 'Reflect', 'description': ''},
+      ],
+      'url': '',
+      'when': null,
+    },
+    {
+      'key': 'recall_budget',
+      'label': 'Recall budget',
+      'kind': 'select',
+      'description': 'Search depth budget.',
+      'placeholder': '',
+      'required': false,
+      'value': 'mid',
+      'is_set': true,
+      'options': [
+        {'value': 'low', 'label': 'Low', 'description': ''},
+        {'value': 'mid', 'label': 'Mid', 'description': ''},
+        {'value': 'high', 'label': 'High', 'description': ''},
+      ],
+      'url': '',
+      'when': null,
+    },
+    {
+      'key': 'auto_recall',
+      'label': 'Auto recall',
+      'kind': 'boolean',
+      'description': 'Inject relevant memories before each turn.',
+      'placeholder': '',
+      'required': false,
+      'value': true,
+      'is_set': true,
+      'options': const [],
+      'url': '',
+      'when': null,
+    },
+    {
+      'key': 'auto_retain',
+      'label': 'Auto retain',
+      'kind': 'boolean',
+      'description': 'Save conversation facts automatically.',
+      'placeholder': '',
+      'required': false,
+      'value': true,
+      'is_set': true,
+      'options': const [],
+      'url': '',
+      'when': null,
+    },
+    {
+      'key': 'retain_every_n_turns',
+      'label': 'Retain every N turns',
+      'kind': 'integer',
+      'description': 'Turns between retain batches.',
+      'placeholder': '1',
+      'required': false,
+      'value': '2',
+      'is_set': true,
+      'options': const [],
+      'url': '',
+      'when': null,
+      'minimum': 1,
+      'maximum': 50,
+    },
+    if (includeAdvanced) ...[
+      {
+        'key': 'dedup_threshold',
+        'label': 'Dedup threshold',
+        'kind': 'number',
+        'description': 'Similarity threshold for deduplication.',
+        'placeholder': '0.85',
+        'required': false,
+        'value': '0.85',
+        'is_set': true,
+        'options': const [],
+        'url': '',
+        'when': null,
+        'minimum': 0,
+        'maximum': 1,
+      },
+      {
+        'key': 'custom_tag',
+        'label': 'Custom tag',
+        'kind': 'text',
+        'description': 'Optional tag attached to retained items.',
+        'placeholder': '',
+        'required': false,
+        'value': '',
+        'is_set': false,
+        'options': const [],
+        'url': '',
+        'when': null,
+      },
+    ],
+  ],
+  'setup': {
+    'pip_dependencies': ['hindsight-client'],
+    'python_dependencies_declared': true,
+    'external_dependencies': const [],
+    'required_env': const [],
+    'dependencies_installed': true,
+  },
+};
+
+void main() {
+  group('MemoryLayers models', () {
+    test('external provider sentinels treat core names as built-in only', () {
+      for (final core in [null, '', '  ', 'default', 'DEFAULT', 'builtin', 'built-in', 'none']) {
+        expect(isExternalMemoryProvider(core), isFalse);
+        expect(normalizeExternalMemoryProvider(core), '');
+      }
+      expect(isExternalMemoryProvider('hindsight'), isTrue);
+      expect(normalizeExternalMemoryProvider(' hindsight '), 'hindsight');
+    });
+
+    test('distinguishes confirmed ready, needs setup, unavailable, missing, and configured unverified', () {
+      final ready = MemoryLayersSnapshot.fromResponses(
+        memoryStatus: _hindsightMemoryStatus(active: 'hindsight', hindsightStatus: 'ready'),
+        config: {
+          'memory': {
+            'memory_enabled': true,
+            'user_profile_enabled': false,
+            'provider': 'hindsight',
+          },
+        },
+      );
+      expect(ready.verification, MemoryProviderVerification.confirmedReady);
+      expect(ready.builtinMemoryBytes, 2187);
+      expect(ready.builtinUserBytes, 1377);
+      expect(ready.memoryEnabled, isTrue);
+      expect(ready.userProfileEnabled, isFalse);
+
+      final needsConfig = MemoryLayersSnapshot.fromResponses(
+        memoryStatus: _hindsightMemoryStatus(
+          active: 'hindsight',
+          hindsightStatus: 'needs_config',
+        ),
+      );
+      expect(needsConfig.verification, MemoryProviderVerification.needsConfig);
+
+      final unverified = MemoryLayersSnapshot.fromResponses(
+        config: {
+          'memory': {'memory_enabled': true, 'provider': 'hindsight'},
+        },
+      );
+      expect(
+        unverified.verification,
+        MemoryProviderVerification.configuredUnverified,
+      );
+      expect(unverified.effectiveExternalProvider, 'hindsight');
+
+      final builtin = MemoryLayersSnapshot.fromResponses(
+        memoryStatus: _hindsightMemoryStatus(active: ''),
+      );
+      expect(builtin.verification, MemoryProviderVerification.builtinOnly);
+    });
+
+    test('filters duplicate keys by active when branch and computes summary facts', () {
+      final config = MemoryProviderConfig.fromJson(_hindsightProviderConfig());
+      final initial = config.initialValues();
+      expect(initial['mode'], 'local_external');
+      expect(initial['api_url'], 'http://127.0.0.1:8888');
+
+      final localVisible = config.visibleFields(initial);
+      final localUrlFields = localVisible.where((f) => f.key == 'api_url').toList();
+      expect(localUrlFields, hasLength(1));
+      expect(localUrlFields.single.label, 'Local API URL');
+      expect(localVisible.any((f) => f.key == 'api_key'), isFalse);
+
+      final cloudValues = {...initial, 'mode': 'cloud'};
+      final cloudVisible = config.visibleFields(cloudValues);
+      final cloudUrlFields = cloudVisible.where((f) => f.key == 'api_url').toList();
+      expect(cloudUrlFields, hasLength(1));
+      expect(cloudUrlFields.single.label, 'Cloud API URL');
+      expect(cloudVisible.any((f) => f.key == 'api_key'), isTrue);
+
+      final facts = config.summaryFacts();
+      expect(
+        facts.map((f) => f.key).toList(),
+        containsAll(['mode', 'api_url', 'bank_id', 'memory_mode', 'recall_budget', 'auto_recall', 'auto_retain', 'retain_every_n_turns']),
+      );
+    });
+  });
+
+  group('MemoryLayersSession', () {
+    test('loads status, config, and active provider schema; switches and saves without blank secrets', () async {
+      final f = AdministrationFixture();
+      var activeProvider = 'hindsight';
+      var bankId = 'hermes-main';
+      Map<String, dynamic>? lastProviderSaveBody;
+      Map<String, dynamic>? lastSwitchBody;
+
+      f.override = (method, path, query, body) async {
+        expect(query['profile'], 'personal');
+        if (method == 'GET' && path == 'memory') {
+          return _hindsightMemoryStatus(active: activeProvider);
+        }
+        if (method == 'GET' && path == 'config') {
+          return {
+            'memory': {
+              'memory_enabled': true,
+              'user_profile_enabled': true,
+              'provider': activeProvider,
+            },
+          };
+        }
+        if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+          return _hindsightProviderConfig(bankId: bankId);
+        }
+        if (method == 'PUT' && path == 'memory/provider') {
+          lastSwitchBody = body;
+          activeProvider = body?['provider'] as String? ?? '';
+          return {'ok': true, 'active': activeProvider};
+        }
+        if (method == 'PUT' && path == 'memory/providers/hindsight/config') {
+          lastProviderSaveBody = body;
+          final values = body?['values'] as Map?;
+          if (values?['bank_id'] is String) {
+            bankId = values!['bank_id'] as String;
+          }
+          activeProvider = 'hindsight';
+          return {'ok': true, 'active': 'hindsight'};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      final session = MemoryLayersSession(f.server.profile('personal'));
+      addTearDown(session.dispose);
+
+      await session.refresh();
+      expect(session.state.snapshot?.verification, MemoryProviderVerification.confirmedReady);
+      expect(session.state.activeConfig?.name, 'hindsight');
+      expect(session.state.activeConfig?.initialValues()['bank_id'], 'hermes-main');
+
+      final saved = await session.saveProviderConfig(
+        'hindsight',
+        {'bank_id': 'work-bank', 'api_key': '   '},
+      );
+      expect(saved, isTrue);
+      expect(lastProviderSaveBody, {
+        'values': {'bank_id': 'work-bank'},
+      });
+      expect(session.state.activeConfig?.initialValues()['bank_id'], 'work-bank');
+
+      final switched = await session.switchProvider('');
+      expect(switched, isTrue);
+      expect(lastSwitchBody, {'provider': ''});
+      expect(session.state.snapshot?.verification, MemoryProviderVerification.builtinOnly);
+    });
+
+    test('surfaces server 400 detail on unready provider activation and respects disposal', () async {
+      final f = AdministrationFixture();
+      final held = Completer<Map<String, dynamic>>();
+      f.override = (method, path, query, body) async {
+        if (method == 'PUT' && path == 'memory/provider') {
+          throw const DashboardHttpException(
+            400,
+            'memory/provider',
+            responseDetail:
+                "Memory provider 'retaindb' is not ready (needs config). Configure it in the dashboard first.",
+          );
+        }
+        if (method == 'GET' && path == 'memory') return held.future;
+        return {'memory': {'memory_enabled': true}};
+      };
+
+      final session = MemoryLayersSession(f.server.profile('personal'));
+      final switched = await session.switchProvider('retaindb');
+      expect(switched, isFalse);
+      expect(session.state.actionError, contains('not ready (needs config)'));
+
+      final pending = session.refresh();
+      session.dispose();
+      held.complete(_hindsightMemoryStatus());
+      await pending;
+      expect(session.state.snapshot, isNull);
+    });
+  });
+
+  group('AdminMemoryPage & AdminMemoryProviderConfigPage widgets', () {
+    testWidgets('shows MemoryLayersCard with summary facts even when retained memories are empty and switches provider', (tester) async {
+      final f = AdministrationFixture();
+      var active = 'hindsight';
+      f.override = (method, path, query, body) async {
+        if (method == 'GET' && path == 'learning/graph') {
+          return {'memory': const [], 'nodes': const []};
+        }
+        if (method == 'GET' && path == 'memory') {
+          return _hindsightMemoryStatus(active: active);
+        }
+        if (method == 'GET' && path == 'config') {
+          return {
+            'memory': {
+              'memory_enabled': true,
+              'user_profile_enabled': true,
+              'provider': active,
+            },
+          };
+        }
+        if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+          return _hindsightProviderConfig();
+        }
+        if (method == 'PUT' && path == 'memory/provider') {
+          active = body?['provider'] as String? ?? '';
+          return {'ok': true, 'active': active};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AdminMemoryPage(profile: f.server.profile('personal')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Built-in layer'), findsOneWidget);
+      expect(find.textContaining('MEMORY.md (On, 2.1 KB)'), findsOneWidget);
+      expect(find.text('Hindsight'), findsOneWidget);
+      expect(find.text('Confirmed ready'), findsOneWidget);
+      expect(find.text('Provider configuration'), findsOneWidget);
+      expect(find.textContaining('Bank ID: hermes-main'), findsOneWidget);
+      expect(find.text('Nothing remembered yet'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Switch memory provider'));
+      await tester.pumpAndSettle();
+      expect(find.text('Built-in only'), findsOneWidget);
+      expect(find.text('Retaindb'), findsOneWidget);
+
+      await tester.tap(find.text('Built-in only'));
+      await tester.pumpAndSettle();
+
+      expect(active, '');
+      expect(find.text('Built-in only'), findsOneWidget);
+      expect(find.text('Provider configuration'), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('schema editor swaps duplicate keys on mode switch, hides advanced fields, and submits values map', (tester) async {
+      final f = AdministrationFixture();
+      Map<String, dynamic>? savedBody;
+      var savedMode = 'local_external';
+      var savedCloudUrl = 'https://api.hindsight.vectorize.io';
+
+      f.override = (method, path, query, body) async {
+        if (method == 'GET' && path == 'memory') {
+          return _hindsightMemoryStatus(active: 'hindsight');
+        }
+        if (method == 'GET' && path == 'config') {
+          return {'memory': {'memory_enabled': true, 'provider': 'hindsight'}};
+        }
+        if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+          return _hindsightProviderConfig(
+            mode: savedMode,
+            cloudApiUrl: savedCloudUrl,
+          );
+        }
+        if (method == 'PUT' && path == 'memory/providers/hindsight/config') {
+          savedBody = body;
+          final values = body?['values'] as Map?;
+          if (values?['mode'] is String) savedMode = values!['mode'] as String;
+          if (values?['api_url'] is String) {
+            savedCloudUrl = values!['api_url'] as String;
+          }
+          return {'ok': true, 'active': 'hindsight'};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: AdminMemoryProviderConfigPage(
+            profile: f.server.profile('personal'),
+            providerName: 'hindsight',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Local API URL *'), findsOneWidget);
+      expect(find.text('Cloud API URL *'), findsNothing);
+      expect(find.text('API key *'), findsNothing);
+
+      // Switch Mode from Local external -> Cloud.
+      await tester.tap(find.byKey(const ValueKey('provider-select:mode#0')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Cloud').last);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Local API URL *'), findsNothing);
+      expect(find.text('Cloud API URL *'), findsOneWidget);
+      expect(find.text('API key *'), findsOneWidget);
+      expect(find.text('Set on server'), findsOneWidget);
+
+      // Update Cloud API URL while leaving secret blank.
+      await tester.enterText(
+        find.byKey(const ValueKey('provider-field:api_url#2')),
+        'https://cloud.example.test',
+      );
+      await tester.pump();
+
+      // Scroll down to verify collapsible Advanced fields section.
+      final listScrollable = find
+          .descendant(
+            of: find.byType(ListView),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      await tester.scrollUntilVisible(
+        find.text('Advanced fields (2)'),
+        200,
+        scrollable: listScrollable,
+      );
+      expect(find.text('Advanced fields (2)'), findsOneWidget);
+      expect(find.text('Dedup threshold'), findsNothing);
+
+      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pumpAndSettle();
+
+      expect(savedBody, isNotNull);
+      final submittedValues = savedBody!['values'] as Map<String, dynamic>;
+      expect(submittedValues['mode'], 'cloud');
+      expect(submittedValues['api_url'], 'https://cloud.example.test');
+      expect(submittedValues.containsKey('api_key'), isFalse);
+      expect(tester.takeException(), isNull);
+    });
+  });
+}

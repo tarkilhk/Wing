@@ -36,6 +36,11 @@
       "feature": "conversation",
       "library": "lib/core/models/answer_versions.dart"
     },
+    "lib/core/models/app_connections.dart": {
+      "role": "domain",
+      "feature": "administration-connectors",
+      "library": "lib/core/models/app_connections.dart"
+    },
     "lib/core/models/app_preferences.dart": {
       "role": "domain",
       "feature": "app-preferences-backup",
@@ -201,6 +206,11 @@
       "feature": "conversation",
       "library": "lib/core/models/conversation_export.dart"
     },
+    "lib/core/models/conversation_styles.dart": {
+      "role": "domain",
+      "feature": "administration",
+      "library": "lib/core/models/conversation_styles.dart"
+    },
     "lib/core/models/dashboard_oauth_grant.dart": {
       "role": "domain",
       "feature": "connection-authentication",
@@ -340,6 +350,11 @@
       "role": "domain",
       "feature": "outputs-and-viewers",
       "library": "lib/core/models/media_reference.dart"
+    },
+    "lib/core/models/memory_layers.dart": {
+      "role": "domain",
+      "feature": "administration-memory",
+      "library": "lib/core/models/memory_layers.dart"
     },
     "lib/core/models/model_catalog.dart": {
       "role": "domain",
@@ -736,6 +751,11 @@
       "feature": "chat-activity",
       "library": "lib/core/presentation/tool_call_presentation.dart"
     },
+    "lib/core/screens/administration/admin_app_connections_page.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_app_connections_page.dart"
+    },
     "lib/core/screens/administration/admin_connector_routes.dart": {
       "role": "composition",
       "feature": "administration-connectors",
@@ -816,6 +836,11 @@
       "feature": "administration-memory",
       "library": "lib/core/screens/administration/admin_memory_page.dart"
     },
+    "lib/core/screens/administration/admin_memory_provider_config_page.dart": {
+      "role": "view",
+      "feature": "administration-memory",
+      "library": "lib/core/screens/administration/admin_memory_provider_config_page.dart"
+    },
     "lib/core/screens/administration/admin_navigation.dart": {
       "role": "view",
       "feature": "administration",
@@ -825,6 +850,16 @@
       "role": "view",
       "feature": "administration-health",
       "library": "lib/core/screens/administration/admin_operations_page.dart"
+    },
+    "lib/core/screens/administration/admin_personalities_page.dart": {
+      "role": "view",
+      "feature": "administration",
+      "library": "lib/core/screens/administration/admin_personalities_page.dart"
+    },
+    "lib/core/screens/administration/admin_plugin_detail_page.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_plugin_detail_page.dart"
     },
     "lib/core/screens/administration/admin_plugins_page.dart": {
       "role": "view",
@@ -1091,6 +1126,11 @@
       "feature": "conversation",
       "library": "lib/core/screens/profile_workspace_screen.dart"
     },
+    "lib/core/screens/server_files_screen.dart": {
+      "role": "view",
+      "feature": "server-files",
+      "library": "lib/core/screens/server_files_screen.dart"
+    },
     "lib/core/screens/shared_draft_review.dart": {
       "role": "view",
       "feature": "attachments-and-sharing",
@@ -1165,6 +1205,11 @@
       "role": "platform",
       "feature": "voice",
       "library": "lib/core/services/android_voice.dart"
+    },
+    "lib/core/services/app_connections_session.dart": {
+      "role": "application",
+      "feature": "administration-connectors",
+      "library": "lib/core/services/app_connections_session.dart"
     },
     "lib/core/services/app_preferences.dart": {
       "role": "application",
@@ -1676,6 +1721,11 @@
       "feature": "outputs-and-viewers",
       "library": "lib/core/services/media_preview_service.dart"
     },
+    "lib/core/services/memory_layers_session.dart": {
+      "role": "application",
+      "feature": "administration-memory",
+      "library": "lib/core/services/memory_layers_session.dart"
+    },
     "lib/core/services/microphone_permission.dart": {
       "role": "application",
       "feature": "voice",
@@ -1790,6 +1840,11 @@
       "role": "application",
       "feature": "administration",
       "library": "lib/core/services/profile_overview_session.dart"
+    },
+    "lib/core/services/profile_personalities_session.dart": {
+      "role": "application",
+      "feature": "administration",
+      "library": "lib/core/services/profile_personalities_session.dart"
     },
     "lib/core/services/profile_plugins_session.dart": {
       "role": "application",
@@ -1955,6 +2010,11 @@
       "role": "data",
       "feature": "server-files",
       "library": "lib/core/services/server_files_repository.dart"
+    },
+    "lib/core/services/server_files_workspace_session.dart": {
+      "role": "application",
+      "feature": "server-files",
+      "library": "lib/core/services/server_files_workspace_session.dart"
     },
     "lib/core/services/settings_edit_session.dart": {
       "role": "application",
@@ -2676,6 +2736,11 @@
       "feature": "app-shell",
       "library": "lib/core/widgets/recent_identity_card.dart"
     },
+    "lib/core/widgets/remote_file_preview_launcher.dart": {
+      "role": "view",
+      "feature": "server-files",
+      "library": "lib/core/widgets/remote_file_preview_launcher.dart"
+    },
     "lib/core/widgets/resource_filename.dart": {
       "role": "view",
       "feature": "outputs-and-viewers",
@@ -2685,6 +2750,11 @@
       "role": "view",
       "feature": "markdown",
       "library": "lib/core/widgets/retained_markdown_paragraph.dart"
+    },
+    "lib/core/widgets/saved_prompt_edit_sheet.dart": {
+      "role": "view",
+      "feature": "conversation",
+      "library": "lib/core/widgets/saved_prompt_edit_sheet.dart"
     },
     "lib/core/widgets/scroll_capture_viewport.dart": {
       "role": "view",

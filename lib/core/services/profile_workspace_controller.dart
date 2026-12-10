@@ -3,6 +3,7 @@ import '../models/conversation_export.dart';
 import '../models/library_item.dart';
 import 'connection_scheduled_tasks_session.dart';
 import 'conversation_export_session.dart';
+import 'server_files_workspace_session.dart';
 import 'scheduled_tasks_controller.dart';
 import 'workspace_library_session.dart';
 import '../models/interactive_answer.dart';
@@ -3608,6 +3609,70 @@ class ProfileWorkspaceController extends ChangeNotifier {
           projectLabel: chatProjectLabel(chat),
         ),
       );
+
+  String? chatFilesInitialDirectory(ProfileChat chat) {
+    final cwd = chat._cwd?.trim();
+    if (cwd != null && cwd.isNotEmpty) {
+      return cwd;
+    }
+    final projectDir = chatProject(chat)?.directory.trim();
+    if (projectDir != null && projectDir.isNotEmpty) {
+      return projectDir;
+    }
+    return null;
+  }
+
+  ServerFilesWorkspaceSession openChatFilesWorkspace(ProfileChat chat) {
+    final resource = _owned(chat);
+    final filesClient = RemoteFilesClient(
+      dashboard: _gatewayConnection.createFileReadClient(),
+    );
+    final initialDir = chatFilesInitialDirectory(chat);
+    final projectLabel = chatProjectLabel(chat);
+    return ServerFilesWorkspaceSession(
+      repository: resource.gateway.files,
+      remoteFiles: OwnedRemoteFiles(
+        source: filesClient,
+        profileName: chat.key.workspace.profileName,
+        storedSessionId: chat.key.sessionId,
+        release: filesClient.close,
+      ),
+      isCurrent: () => !_closed && identical(_owned(chat), resource),
+      rootPath: initialDir,
+      rootLabel: projectLabel.isNotEmpty ? projectLabel : chat.title,
+      filePicker: pickServerUploadFile,
+    );
+  }
+
+  ServerFilesWorkspaceSession openProjectFilesWorkspace(
+    WorkspaceScope scope, {
+    String? initialDirectory,
+    String? projectName,
+  }) {
+    if (_closed ||
+        scope.connectionId != connection.id ||
+        scope.connectionIdentity != connectionIdentity) {
+      throw StateError('This workspace controller is closed.');
+    }
+    final resource = _resource(scope.profileName);
+    final filesClient = RemoteFilesClient(
+      dashboard: _gatewayConnection.createFileReadClient(),
+    );
+    final trimmedDir = initialDirectory?.trim();
+    return ServerFilesWorkspaceSession(
+      repository: resource.gateway.files,
+      remoteFiles: OwnedRemoteFiles(
+        source: filesClient,
+        profileName: scope.profileName,
+        storedSessionId: null,
+        release: filesClient.close,
+      ),
+      isCurrent: () => !_closed && identical(_resources[scope], resource),
+      rootPath: trimmedDir != null && trimmedDir.isNotEmpty ? trimmedDir : null,
+      rootLabel: projectName,
+      filePicker: pickServerUploadFile,
+    );
+  }
 
   ChatReadingSource _captureChatReading(
     ProfileChat chat,

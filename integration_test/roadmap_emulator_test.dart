@@ -3291,7 +3291,7 @@ void main() {
     await tapJourneyControl(tester, edit);
     await _settle(tester);
     expect(
-      find.byKey(const ValueKey('saved-message-edit-dialog')),
+      find.byKey(const ValueKey('saved-message-edit-sheet')),
       findsOneWidget,
     );
     expect(

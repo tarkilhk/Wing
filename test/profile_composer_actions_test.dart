@@ -1105,7 +1105,7 @@ void main() {
         await capture(tester, '$name-typing-transition');
         await pumpFrames(tester);
         expect(
-          find.byKey(const ValueKey('composer-button-icon-send')),
+          find.byKey(const ValueKey('composer-button-icon-steer')),
           findsOneWidget,
         );
         await capture(tester, '$name-typing');
@@ -1409,7 +1409,7 @@ void main() {
           find.byType(ComposerActionButton),
         );
         expect(button.primary, action);
-        expect(button.resting, ComposerAction.send);
+        expect(button.resting, action);
         expect(appPreferences.current.preferredRunningAction, action);
       },
     );
@@ -1481,7 +1481,9 @@ void main() {
         await pumpFrames(tester);
         await tester.tap(find.text(text));
         await pumpFrames(tester);
-        final edit = find.widgetWithIcon(IconButton, Icons.edit_outlined);
+        final edit = find
+            .widgetWithIcon(IconButton, Icons.edit_outlined)
+            .hitTestable();
         expect(tester.widget<IconButton>(edit).onPressed, isNotNull);
         pending([]);
         await pumpFrames(tester);
@@ -1540,7 +1542,7 @@ void main() {
     await pumpFrames(tester, count: 4);
     expect(find.text('Queued message'), findsOneWidget);
     expect(chat.composer.observation.editing, isNull);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     expect(chat.composer.observation.queue.single.text, 'Keep this queued');
     expect(chat.composer.observation.text, 'My draft');
@@ -1579,15 +1581,18 @@ void main() {
           await pumpFrames(tester, count: 2);
           await tester.tap(find.text('Second queued'));
           await pumpFrames(tester);
-          expect(find.byTooltip('Edit queued message'), findsOneWidget);
           expect(
-            find.widgetWithIcon(IconButton, WingIcons.steer),
+            find.byTooltip('Edit queued message').hitTestable(),
+            findsOneWidget,
+          );
+          expect(
+            find.widgetWithIcon(IconButton, WingIcons.steer).hitTestable(),
             findsOneWidget,
           );
           expect(find.byTooltip('Delete queued message'), findsOneWidget);
           expect(find.text('Steer this turn'), findsNothing);
           await capture(tester, 'queued-actions-${brightness.name}-$scale');
-          await tester.tap(find.byTooltip('Edit queued message'));
+          await tester.tap(find.byTooltip('Edit queued message').hitTestable());
           await pumpFrames(tester);
           expect(
             chat.composer.observation.editing,
@@ -1777,7 +1782,7 @@ void main() {
       await pumpFrames(tester, count: 4);
 
       fixture.resumeQueueReply = Completer<void>();
-      await tester.tap(find.byTooltip('Resume queued messages'));
+      await tester.tap(find.byTooltip('Resume queued messages').hitTestable());
       await pumpFrames(tester, count: 4);
       final resuming = find.descendant(
         of: find.byKey(const ValueKey('studio-loading-slot')),
@@ -2062,7 +2067,7 @@ void main() {
         expect(chat.composer.observation.queue.single.id, same(selected));
         expect(chat.composer.observation.text, 'Separate draft');
         await capture(tester, 'queued-image-menu-${brightness.name}-$scale');
-        await tester.tap(find.byTooltip('Edit queued message'));
+        await tester.tap(find.byTooltip('Edit queued message').hitTestable());
         await pumpFrames(tester);
         expect(chat.composer.observation.editing, same(selected));
         expect(find.byTooltip('Steer queued message'), findsNothing);
@@ -2096,7 +2101,7 @@ void main() {
     );
     await tester.longPress(find.text('Delete this'));
     await pumpFrames(tester, count: 4);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     await tester.tap(find.byTooltip('Delete queued message'));
     await pumpFrames(tester, count: 4);
@@ -2140,7 +2145,7 @@ void main() {
     final editor = find.byKey(const Key('profile-message-composer'));
     await tester.longPress(find.text('Original'));
     await pumpFrames(tester, count: 4);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     await tester.enterText(editor, 'Discarded edit');
     await tester.tap(find.byTooltip('Cancel queued message editing'));
@@ -2149,7 +2154,7 @@ void main() {
     expect(chat.composer.observation.displayedText, 'Separate draft');
     await tester.longPress(find.text('Original'));
     await pumpFrames(tester, count: 4);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     await tester.enterText(editor, '');
     await tester.pump();
@@ -2189,7 +2194,7 @@ void main() {
     );
     await tester.longPress(find.text('Original'));
     await pumpFrames(tester, count: 4);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     await tester.enterText(
       find.byKey(const Key('profile-message-composer')),
@@ -2219,7 +2224,7 @@ void main() {
     );
     await tester.longPress(find.text('Original'));
     await pumpFrames(tester, count: 4);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     await tester.enterText(
       find.byKey(const Key('profile-message-composer')),
@@ -2254,7 +2259,7 @@ void main() {
     );
     await tester.longPress(find.text('Original'));
     await pumpFrames(tester, count: 4);
-    await tester.tap(find.byTooltip('Edit queued message'));
+    await tester.tap(find.byTooltip('Edit queued message').hitTestable());
     await pumpFrames(tester, count: 4);
     tester.view.viewInsets = const FakeViewPadding(bottom: 280);
     await pumpFrames(tester, count: 4);
@@ -2436,7 +2441,7 @@ void main() {
         find.byTooltip('Edit queued message').hitTestable(),
         findsOneWidget,
       );
-      await tester.tap(find.byTooltip('Edit queued message'));
+      await tester.tap(find.byTooltip('Edit queued message').hitTestable());
       await pumpFrames(tester, count: 4);
       expect(chat.composer.observation.displayedText, 'First follow-up');
       expect(tester.takeException(), isNull);

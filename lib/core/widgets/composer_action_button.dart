@@ -8,6 +8,7 @@ import 'package:flutter/services.dart';
 import '../models/composer_action.dart';
 import '../theme/wing_icons.dart';
 import 'composer_icon_button.dart';
+import 'studio_error.dart';
 
 IconData composerActionIcon(ComposerAction action) => switch (action) {
   ComposerAction.send => Icons.arrow_upward,
@@ -15,6 +16,104 @@ IconData composerActionIcon(ComposerAction action) => switch (action) {
   ComposerAction.stop => Icons.stop,
   ComposerAction.queue => WingIcons.queue,
 };
+
+/// Returns the opposite running action for [primary], or null when not a
+/// paired running action ([ComposerAction.steer] / [ComposerAction.queue]).
+ComposerAction? secondaryRunningComposerAction(ComposerAction? primary) =>
+    switch (primary) {
+      ComposerAction.steer => ComposerAction.queue,
+      ComposerAction.queue => ComposerAction.steer,
+      _ => null,
+    };
+
+/// Accessible tooltip label for the sibling running-action button.
+String composerSecondaryActionTooltip(ComposerAction action) =>
+    switch (action) {
+      ComposerAction.queue => 'Queue message',
+      ComposerAction.steer => 'Steer current turn',
+      _ => action.label,
+    };
+
+/// Single 48dp icon-only companion button for the opposite running composer
+/// action (Queue beside Steer, or Steer beside Queue).
+class ComposerSecondaryRunningActionButton extends StatelessWidget {
+  const ComposerSecondaryRunningActionButton({
+    super.key = const ValueKey('composer-secondary-running-action'),
+    required this.action,
+    required this.onSelected,
+    this.unavailableReason,
+    this.onUnavailable,
+  });
+
+  final ComposerAction action;
+  final VoidCallback? onSelected;
+
+  /// When non-null, the button renders visibly muted and tapping explains why
+  /// via [onUnavailable] or an anchored transient notice.
+  final String? unavailableReason;
+  final ValueChanged<String>? onUnavailable;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final tokens = WingTokens.of(context);
+    final blocked = unavailableReason != null;
+    final tooltip = composerSecondaryActionTooltip(action);
+    return Builder(
+      builder: (anchor) => Semantics(
+        hint: unavailableReason,
+        child: StudioButtonPress(
+          child: IconButton(
+            tooltip: tooltip,
+            onPressed: !blocked && onSelected == null
+                ? null
+                : () {
+                    const errorKey =
+                        'composer-secondary-running-action-unavailable';
+                    dismissTransientError(anchor, errorKey: errorKey);
+                    if (unavailableReason case final reason?) {
+                      if (onUnavailable case final callback?) {
+                        callback(reason);
+                      } else {
+                        showTransientError(
+                          anchor,
+                          reason,
+                          errorKey: errorKey,
+                          icon: composerActionIcon(action),
+                          severity: StudioErrorSeverity.noResult,
+                        );
+                      }
+                    } else {
+                      onSelected?.call();
+                    }
+                  },
+            style: ButtonStyle(
+              minimumSize: const WidgetStatePropertyAll(Size(48, 48)),
+              fixedSize: const WidgetStatePropertyAll(Size(48, 48)),
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled) || blocked
+                    ? tokens.muted
+                    : colors.onSurface,
+              ),
+              side: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.focused)
+                    ? BorderSide(color: colors.primary, width: 2)
+                    : BorderSide(color: colors.outlineVariant),
+              ),
+              shape: WidgetStatePropertyAll(
+                RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+              ),
+            ),
+            icon: Icon(
+              composerActionIcon(action),
+              key: ValueKey('composer-secondary-icon-${action.name}'),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
 
 /// A held pointer chooses an action; lifting commits it, leaving cancels it.
 class ComposerActionButton extends StatefulWidget {

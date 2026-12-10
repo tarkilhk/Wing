@@ -16,9 +16,18 @@ final class ServerFilesBrowser extends ChangeNotifier {
   final bool Function() _isCurrent;
   ServerReferenceDirectory? _directory;
   ServerReferenceDirectory? get directory => _directory;
+  List<ServerReferenceEntry> get entries =>
+      List.unmodifiable(_directory?.entries ?? const []);
   List<ServerReferenceEntry> get folders => List.unmodifiable(
     _directory?.entries.where((entry) => entry.directory) ?? const [],
   );
+  List<ServerReferenceEntry> get files => List.unmodifiable(
+    _directory?.entries.where((entry) => !entry.directory) ?? const [],
+  );
+  String? _fingerprintDirectory;
+  Map<String, (int?, double?)> _fingerprints = const {};
+  final Set<String> _changedPaths = <String>{};
+  Set<String> get changedPaths => Set.unmodifiable(_changedPaths);
   bool _loading = false;
   bool _creating = false;
   bool get busy => _loading || _creating;
@@ -35,6 +44,27 @@ final class ServerFilesBrowser extends ChangeNotifier {
   bool get _active => !_disposed && _isCurrent();
   String? _retryPath;
 
+  void clearChangedPath(String path) {
+    if (_changedPaths.remove(path) && !_disposed) {
+      notifyListeners();
+    }
+  }
+
+  void recordKnownEntry(ServerReferenceEntry entry) {
+    if (entry.directory) return;
+    if (_fingerprintDirectory != null &&
+        ServerReferencePath.pathContext.dirname(entry.path) ==
+            _fingerprintDirectory) {
+      _fingerprints = {
+        ..._fingerprints,
+        entry.path: (entry.size, entry.mtime),
+      };
+      if (_changedPaths.remove(entry.path) && !_disposed) {
+        notifyListeners();
+      }
+    }
+  }
+
   Future<void> open([String? path]) => _creating ? Future.value() : _load(path);
 
   Future<void> _load(String? path) async {
@@ -48,6 +78,23 @@ final class ServerFilesBrowser extends ChangeNotifier {
     try {
       final listing = await _files.directory(path);
       if (!_active || generation != _generation) return;
+      final nextFingerprints = <String, (int?, double?)>{
+        for (final entry in listing.entries)
+          if (!entry.directory) entry.path: (entry.size, entry.mtime),
+      };
+      if (_fingerprintDirectory == listing.path) {
+        _changedPaths.removeWhere((p) => !nextFingerprints.containsKey(p));
+        for (final pair in nextFingerprints.entries) {
+          final previous = _fingerprints[pair.key];
+          if (previous != null && previous != pair.value) {
+            _changedPaths.add(pair.key);
+          }
+        }
+      } else {
+        _fingerprintDirectory = listing.path;
+        _changedPaths.clear();
+      }
+      _fingerprints = nextFingerprints;
       _directory = listing;
     } catch (_) {
       if (!_active || generation != _generation) return;

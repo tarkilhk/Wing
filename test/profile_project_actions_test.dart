@@ -756,6 +756,67 @@ void main() {
       expect(find.byIcon(ProjectIconGlyphs.of('not-an-icon')), findsOneWidget);
     },
   );
+
+  testWidgets(
+    'project menu exposes Files action when onBrowseProjectFiles is wired',
+    (tester) async {
+      WorkspaceScope? openedScope;
+      BrowserProject? openedProject;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: FilledButton(
+                  onPressed: () async {
+                    final session = await browser.projectActionsFor(
+                      controller.current!.scope,
+                      BrowserProject.fromWire(
+                        controller.current!.projects.single,
+                      ),
+                    );
+                    if (session == null) return;
+                    try {
+                      if (context.mounted) {
+                        await showProjectActions(
+                          context,
+                          session,
+                          onBrowseProjectFiles: (scope, project) {
+                            openedScope = scope;
+                            openedProject = project;
+                          },
+                        );
+                      }
+                    } finally {
+                      session.dispose();
+                    }
+                  },
+                  child: const Text('Project actions'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      await tester.tap(find.text('Project actions'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('project-action-browseFiles')),
+        findsOneWidget,
+      );
+      expect(find.text('Files'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('project-action-browseFiles')),
+      );
+      await tester.pumpAndSettle();
+      expect(openedScope, controller.current!.scope);
+      expect(openedProject?.id, 'personal-project');
+      expect(openedProject?.directory, '/mobile');
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
 
 class _ProjectFixture extends ProfileBrowserFixture {

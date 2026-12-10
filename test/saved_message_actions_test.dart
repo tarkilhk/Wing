@@ -389,7 +389,7 @@ void main() {
         await tester.tap(close);
         await tester.pumpAndSettle();
         expect(
-          find.byKey(const ValueKey('saved-message-edit-dialog')),
+          find.byKey(const ValueKey('saved-message-edit-sheet')),
           findsNothing,
         );
       });

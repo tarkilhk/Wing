@@ -208,4 +208,186 @@ void main() {
     target = '/work/replaced.md';
     await expectLater(files.bytes(entry, maxBytes: 4), throwsFormatException);
   });
+
+  test('directory parses mtime, locked_root and can_change_path', () async {
+    final files = ServerFilesRepository(
+      read: (endpoint, query) async {
+        expect(endpoint, 'files');
+        return {
+          'path': '/srv/project',
+          'parent': null,
+          'locked_root': '/srv/project',
+          'can_change_path': false,
+          'entries': [
+            {
+              'name': 'README.md',
+              'path': '/srv/project/README.md',
+              'is_directory': false,
+              'size': 128,
+              'mtime': 1730000123.5,
+              'mime_type': 'text/markdown',
+            },
+          ],
+        };
+      },
+      write: null,
+    );
+    final listing = await files.directory('/srv/project');
+    expect(listing.lockedRoot, '/srv/project');
+    expect(listing.canChangePath, isFalse);
+    expect(listing.entries.single.mtime, 1730000123.5);
+  });
+
+  test('stat lists parent directory and returns null on missing or 404', () async {
+    var missingParent = false;
+    final files = ServerFilesRepository(
+      read: (endpoint, query) async {
+        expect(endpoint, 'files');
+        expect(query, {'path': '/srv/project'});
+        if (missingParent) {
+          throw const DashboardHttpException(
+            404,
+            'files',
+            responseDetail: 'Path not found',
+          );
+        }
+        return {
+          'path': '/srv/project',
+          'parent': '/srv',
+          'entries': [
+            {
+              'name': 'notes.md',
+              'path': '/srv/project/notes.md',
+              'is_directory': false,
+              'size': 42,
+              'mtime': 100.25,
+              'mime_type': 'text/markdown',
+            },
+          ],
+        };
+      },
+      write: null,
+    );
+    final found = await files.stat('/srv/project/notes.md');
+    expect(found, isNotNull);
+    expect(found!.size, 42);
+    expect(found.mtime, 100.25);
+    expect(await files.stat('/srv/project/absent.md'), isNull);
+    missingParent = true;
+    expect(await files.stat('/srv/project/notes.md'), isNull);
+  });
+
+  test('delete sends JSON body with recursive flag and guards root/credentials', () async {
+    final deleted = <(String, Map<String, dynamic>)>[];
+    final files = ServerFilesRepository(
+      read: (_, _) async => {},
+      write: null,
+      deleteEntry: (endpoint, body, canDispatch) async {
+        expect(canDispatch(), isTrue);
+        deleted.add((endpoint, body));
+        return {'ok': true, 'path': body['path']};
+      },
+    );
+    await files.delete('/srv/project/old.txt', canDispatch: () => true);
+    await files.delete(
+      '/srv/project/dir',
+      recursive: true,
+      canDispatch: () => true,
+    );
+    expect(deleted, hasLength(2));
+    expect(deleted[0].$1, 'files');
+    expect(deleted[0].$2, {
+      'path': '/srv/project/old.txt',
+      'recursive': false,
+    });
+    expect(deleted[1].$1, 'files');
+    expect(deleted[1].$2, {'path': '/srv/project/dir', 'recursive': true});
+    await expectLater(
+      files.delete('/', canDispatch: () => true),
+      throwsFormatException,
+    );
+    await expectLater(
+      files.delete('/root/.ssh/id_rsa', canDispatch: () => true),
+      throwsFormatException,
+    );
+  });
+
+  test('uploadFile encodes base64 data_url and parses returned entry', () async {
+    late String capturedEndpoint;
+    late Map<String, dynamic> capturedBody;
+    final files = ServerFilesRepository(
+      read: (_, _) async => {},
+      write: (endpoint, body, canDispatch) async {
+        expect(canDispatch(), isTrue);
+        capturedEndpoint = endpoint;
+        capturedBody = body;
+        return {
+          'ok': true,
+          'path': '/srv/project/hello.txt',
+          'entry': {
+            'name': 'hello.txt',
+            'path': '/srv/project/hello.txt',
+            'is_directory': false,
+            'size': 5,
+            'mtime': 200.0,
+            'mime_type': 'text/plain',
+          },
+        };
+      },
+    );
+    final uploaded = await files.uploadFile(
+      directoryPath: '/srv/project',
+      fileName: 'hello.txt',
+      bytes: utf8.encode('hello'),
+      mimeType: 'text/plain',
+      canDispatch: () => true,
+    );
+    expect(capturedEndpoint, 'files/upload');
+    expect(capturedBody['path'], '/srv/project/hello.txt');
+    expect(capturedBody['overwrite'], isTrue);
+    expect(
+      capturedBody['data_url'],
+      'data:text/plain;base64,${base64Encode(utf8.encode('hello'))}',
+    );
+    expect(uploaded?.name, 'hello.txt');
+    expect(uploaded?.mtime, 200.0);
+  });
+
+  test('writeText sends fs/write-text with optional session_id', () async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    final files = ServerFilesRepository(
+      read: (_, _) async => {},
+      write: null,
+      writeTextEntry: (endpoint, body, canDispatch) async {
+        expect(canDispatch(), isTrue);
+        calls.add((endpoint, body));
+        return {'ok': true, 'path': body['path'], 'byteSize': 11};
+      },
+    );
+    final bytesWithoutSession = await files.writeText(
+      path: '/srv/project/app.dart',
+      content: 'void main()',
+      canDispatch: () => true,
+    );
+    final bytesWithSession = await files.writeText(
+      path: '/srv/project/app.dart',
+      content: 'void main()',
+      sessionId: 'chat-42',
+      canDispatch: () => true,
+    );
+    expect(bytesWithoutSession, 11);
+    expect(bytesWithSession, 11);
+    expect(calls, hasLength(2));
+    expect(calls[0].$1, 'fs/write-text');
+    expect(calls[0].$2, {
+      'path': '/srv/project/app.dart',
+      'content': 'void main()',
+    });
+    expect(calls[1].$1, 'fs/write-text');
+    expect(calls[1].$2, {
+      'path': '/srv/project/app.dart',
+      'content': 'void main()',
+      'session_id': 'chat-42',
+    });
+  });
 }

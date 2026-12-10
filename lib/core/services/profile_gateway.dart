@@ -198,6 +198,28 @@ class ProfileGateway {
         onDispatched: () {},
       );
     },
+    deleteEntry: _ownedDeleteJson == null
+        ? null
+        : (endpoint, body, canDispatch) async {
+            await requireProfile();
+            return deleteJsonOwned(
+              endpoint,
+              body,
+              canDispatch: canDispatch,
+              onDispatched: () {},
+            );
+          },
+    writeTextEntry: _ownedPost == null
+        ? null
+        : (endpoint, body, canDispatch) async {
+            await requireProfile();
+            return postOwned(
+              endpoint,
+              body,
+              canDispatch: canDispatch,
+              onDispatched: () {},
+            );
+          },
   );
   final WorkspaceScope scope;
   final ApiPricingRead? _apiPricing;
@@ -266,6 +288,7 @@ class ProfileGateway {
 
   final ScopedOwnedPost? _ownedPatch;
   final ScopedOwnedPost? _ownedDelete;
+  final ScopedOwnedPost? _ownedDeleteJson;
   final ScopedPost? _post;
   final ScopedOwnedPost? _ownedPost;
   final ScopedOwnedPost? _ownedPut;
@@ -346,6 +369,7 @@ class ProfileGateway {
     ScopedServerResponse? serverResponse,
     ScopedOwnedPost? ownedPatch,
     ScopedOwnedPost? ownedDelete,
+    ScopedOwnedPost? ownedDeleteJson,
     ScopedPost? post,
     ScopedOwnedPost? ownedPost,
     ScopedOwnedPost? ownedPut,
@@ -361,6 +385,7 @@ class ProfileGateway {
        _serverResponse = serverResponse,
        _ownedPatch = ownedPatch,
        _ownedDelete = ownedDelete,
+       _ownedDeleteJson = ownedDeleteJson,
        _post = post,
        _ownedPost = ownedPost,
        _ownedPut = ownedPut,
@@ -599,6 +624,23 @@ class ProfileGateway {
                     )
                     .toString(),
                 body: const {},
+                canDispatch: () =>
+                    !gateway._closed && dispatchAllowed && canDispatch(),
+                onDispatched: onDispatched,
+              )
+              .timeout(const Duration(seconds: 20));
+        } finally {
+          dispatchAllowed = false;
+        }
+      },
+      ownedDeleteJson: (endpoint, body, canDispatch, onDispatched) async {
+        var dispatchAllowed = true;
+        try {
+          return await dashboard
+              .apiWriteOwned(
+                'DELETE',
+                endpoint,
+                body: body,
                 canDispatch: () =>
                     !gateway._closed && dispatchAllowed && canDispatch(),
                 onDispatched: onDispatched,
@@ -1213,6 +1255,32 @@ class ProfileGateway {
     final send = _ownedPost;
     if (send == null) {
       throw StateError('Owned dashboard writes are unavailable');
+    }
+    final uri = Uri.parse(endpoint);
+    return send(
+      uri
+          .replace(
+            queryParameters: {
+              ...uri.queryParameters,
+              'profile': scope.profileName,
+            },
+          )
+          .toString(),
+      body,
+      canDispatch,
+      onDispatched,
+    );
+  }
+
+  Future<Map<String, dynamic>> deleteJsonOwned(
+    String endpoint,
+    Map<String, dynamic> body, {
+    required bool Function() canDispatch,
+    required void Function() onDispatched,
+  }) {
+    final send = _ownedDeleteJson;
+    if (send == null) {
+      throw StateError('Owned dashboard JSON deletes are unavailable');
     }
     final uri = Uri.parse(endpoint);
     return send(

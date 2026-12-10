@@ -7,23 +7,29 @@ final class ServerReferenceEntry {
     required this.directory,
     required this.size,
     required this.mime,
+    this.mtime,
   });
   final String name;
   final String path;
   final bool directory;
   final int? size;
   final String? mime;
+  final double? mtime;
 }
 
 final class ServerReferenceDirectory {
   ServerReferenceDirectory(
     this.path,
     this.parent,
-    Iterable<ServerReferenceEntry> entries,
-  ) : entries = List.unmodifiable(entries);
+    Iterable<ServerReferenceEntry> entries, {
+    this.lockedRoot,
+    this.canChangePath = true,
+  }) : entries = List.unmodifiable(entries);
   final String path;
   final String? parent;
   final List<ServerReferenceEntry> entries;
+  final String? lockedRoot;
+  final bool canChangePath;
 }
 
 /// Canonical host namespace and credential admission; no I/O.

@@ -4,6 +4,9 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import '../../widgets/wing_app_bar.dart';
 import '../../services/administration_logs_session.dart';
 import 'admin_plugins_page.dart';
+import 'admin_app_connections_page.dart';
+import 'admin_personalities_page.dart';
+import '../../services/app_connections_session.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../services/profile_skills_session.dart';
 import '../../services/profile_tool_setup_session.dart';
@@ -335,6 +338,36 @@ class _HermesAdministrationContentState
     ),
   );
 
+  Widget _appConnectionsPage(ProfileAdministration profile) =>
+      AdminAppConnectionsPage(
+        createSession: () => AppConnectionsSession(profile),
+        onOpenProvider: (context, providerId) => adminPushProfile(
+          context,
+          profile,
+          (_, profile) => AdminProvidersPage(profile: profile),
+        ),
+        onOpenHostedApp: (context, connectorSlug) => adminPushProfile(
+          context,
+          profile,
+          (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
+        ),
+        onOpenMcpServer: (context, serverName, pluginName) => adminPushProfile(
+          context,
+          profile,
+          (_, profile) => profileConnectorsPage(profile),
+        ),
+        onOpenAllProviders: (context) => adminPushProfile(
+          context,
+          profile,
+          (_, profile) => AdminProvidersPage(profile: profile),
+        ),
+        onOpenAllMcp: (context) => adminPushProfile(
+          context,
+          profile,
+          (_, profile) => profileConnectorsPage(profile),
+        ),
+      );
+
   Widget _menu(String title, String scope, List<Widget> rows) => AdminPage(
     title: title,
     scope: scope,
@@ -369,8 +402,22 @@ class _HermesAdministrationContentState
     ),
     _Destination(
       'Profile',
+      'Conversation styles',
+      'Built-in and custom profile styles',
+      Icons.auto_awesome_outlined,
+      p == null
+          ? null
+          : () => adminPushProfile(
+              context,
+              p,
+              (context, profile) => AdminPersonalitiesPage(profile: profile),
+            ),
+      overviewDestination: null,
+    ),
+    _Destination(
+      'Profile',
       'Memory',
-      'Retained memories and character budgets',
+      'Layers, provider settings and retained memories',
       Icons.bookmark_border,
       p == null
           ? null
@@ -436,7 +483,7 @@ class _HermesAdministrationContentState
     _Destination(
       'Profile',
       'Access and connectors',
-      'Provider accounts, API keys and profile connectors',
+      'Connections, provider accounts, API keys and profile connectors',
       Icons.link,
       p == null
           ? null
@@ -445,6 +492,16 @@ class _HermesAdministrationContentState
               p,
               (context, profile) =>
                   _menu('Access and connectors', profile.label, [
+                    AdminRow(
+                      title: 'Connections',
+                      subtitle: 'Apps, providers and MCP in one view',
+                      icon: Icons.hub_outlined,
+                      onTap: () => adminPushProfile(
+                        context,
+                        profile,
+                        (context, profile) => _appConnectionsPage(profile),
+                      ),
+                    ),
                     AdminRow(
                       title: 'Provider access',
                       subtitle: 'Accounts and API keys for this profile',
@@ -609,8 +666,22 @@ class _HermesAdministrationContentState
     ),
     _Destination(
       'Profile',
+      'Connections',
+      'Apps, providers and MCP in one view',
+      Icons.hub_outlined,
+      p == null
+          ? null
+          : () => adminPushProfile(
+              context,
+              p,
+              (context, profile) => _appConnectionsPage(profile),
+            ),
+      overviewDestination: ProfileOverviewDestination.access,
+    ),
+    _Destination(
+      'Profile',
       'Agent plugins',
-      'Plugin inventory and enablement',
+      'Installed plugins, settings and Market',
       Icons.extension_outlined,
       p == null
           ? null
