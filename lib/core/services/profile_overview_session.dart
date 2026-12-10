@@ -78,6 +78,7 @@ class ProfileOverviewSession extends ChangeNotifier {
     ProfileOverviewDestination.behavior: {'config'},
     ProfileOverviewDestination.skills: {'skills', 'tools', 'access'},
     ProfileOverviewDestination.skillHub: {'skills'},
+    ProfileOverviewDestination.plugins: {'tools', 'connectors'},
     ProfileOverviewDestination.access: {'access', 'connectors'},
     ProfileOverviewDestination.connectors: {'connectors'},
   };
@@ -325,6 +326,10 @@ class ProfileOverviewSession extends ChangeNotifier {
           }),
         );
       }),
+    );
+    row(
+      ProfileOverviewDestination.plugins,
+      OverviewText('Installed plugins, Market and Git URL'),
     );
     row(
       ProfileOverviewDestination.access,

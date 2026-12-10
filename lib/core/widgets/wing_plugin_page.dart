@@ -10,6 +10,105 @@ import 'studio_form_actions.dart';
 import 'studio_loading.dart';
 import 'wing_app_bar.dart';
 
+/// Route-owned host for [WingPluginPage] when opened outside [WingPluginSettingsCard].
+class WingPluginManagerPage extends StatefulWidget {
+  const WingPluginManagerPage({
+    super.key,
+    required this.createSession,
+    this.openCardsChat,
+  });
+
+  final WingPluginSession Function() createSession;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
+
+  @override
+  State<WingPluginManagerPage> createState() => _WingPluginManagerPageState();
+}
+
+class _WingPluginManagerPageState extends State<WingPluginManagerPage> {
+  late final WingPluginSession _session = widget.createSession();
+  final _profileRoutes = <MaterialPageRoute<void>>[];
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_session.refresh(explicit: false));
+  }
+
+  void _openCardsChat(WingCardsChatRequest request) {
+    final open = widget.openCardsChat;
+    if (open == null) return;
+    for (final route in _profileRoutes.reversed.toList()) {
+      if (route.isActive) route.navigator?.removeRoute(route);
+    }
+    if (mounted) Navigator.of(context).maybePop();
+    open(request);
+  }
+
+  Future<void> _openProfiles() async {
+    if (!mounted || _profileRoutes.isNotEmpty) return;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => WingPluginPage(
+        session: _session,
+        profiles: true,
+        openProfiles: () {},
+        askForCards: widget.openCardsChat == null
+            ? null
+            : (profile) => _openCardsChat((
+                owner: _session.server.profile(profile.name).scope,
+                prompt: WingCardsSetup.permissionRequest(profile.name),
+              )),
+        askForAllCards: widget.openCardsChat == null
+            ? null
+            : () {
+                final request = _session.allCardsRequest;
+                if (request != null) _openCardsChat(request);
+              },
+      ),
+    );
+    _profileRoutes.add(route);
+    try {
+      await Navigator.of(context).push(route);
+    } finally {
+      _profileRoutes.remove(route);
+    }
+  }
+
+  @override
+  void dispose() {
+    _session.dispose();
+    final routes = _profileRoutes.reversed.toList();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      for (final route in routes) {
+        final navigator = route.navigator;
+        if (route.isActive && navigator != null && navigator.mounted) {
+          navigator.removeRoute(route);
+        }
+      }
+    });
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => WingPluginPage(
+    session: _session,
+    profiles: false,
+    openProfiles: () => unawaited(_openProfiles()),
+    askForCards: widget.openCardsChat == null
+        ? null
+        : (profile) => _openCardsChat((
+            owner: _session.server.profile(profile.name).scope,
+            prompt: WingCardsSetup.permissionRequest(profile.name),
+          )),
+    askForAllCards: widget.openCardsChat == null
+        ? null
+        : () {
+            final request = _session.allCardsRequest;
+            if (request != null) _openCardsChat(request);
+          },
+  );
+}
+
 /// A manager or profile inventory borrowing the settings card's captured owner.
 class WingPluginPage extends StatefulWidget {
   const WingPluginPage({

@@ -384,6 +384,7 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
               _heading('Capabilities and automation'),
               _group([
                 _row(summary.rows[ProfileOverviewDestination.skills]!),
+                _row(summary.rows[ProfileOverviewDestination.plugins]!),
                 _row(summary.rows[ProfileOverviewDestination.access]!),
                 _row(summary.rows[ProfileOverviewDestination.scheduledTasks]!),
               ]),

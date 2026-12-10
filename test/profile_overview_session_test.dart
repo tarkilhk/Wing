@@ -247,6 +247,10 @@ void main() {
             'providers/oauth',
           },
           ProfileOverviewDestination.skillHub => {'skills'},
+          ProfileOverviewDestination.plugins => {
+            'tools/toolsets',
+            'mcp/servers',
+          },
           ProfileOverviewDestination.access => {
             'providers/oauth',
             'mcp/servers',

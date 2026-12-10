@@ -678,4 +678,75 @@ void main() {
       fixture.http.server.close();
     },
   );
+
+  testWidgets(
+    'Installed tab exposes Git URL install, actionable empty state, and Wing companion entry across themes and enlarged text',
+    (tester) async {
+      for (final dark in [false, true]) {
+        tester.view.physicalSize = const Size(320, 740);
+        tester.view.devicePixelRatio = 1;
+        tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+        addTearDown(tester.view.reset);
+        addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+        final fixture = _FullPluginsFixture();
+        fixture.installed.clear();
+        var wingCompanionOpened = false;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+            home: AdminPluginsPage(
+              createSession: () =>
+                  ProfilePluginsSession(fixture.http.server.profile('work')),
+              onOpenWingCompanion: () => wingCompanionOpened = true,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byTooltip('Install plugin from Git URL'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Browse plugin Market'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Browse plugin Market'), findsOneWidget);
+        await tester.scrollUntilVisible(
+          find.text('Install from Git URL'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('Install from Git URL'), findsOneWidget);
+
+        await tester.scrollUntilVisible(
+          find.text('Wing companion plugin'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.text('Wing companion plugin'));
+        await tester.pumpAndSettle();
+        expect(find.text('Wing companion plugin'), findsOneWidget);
+        await tester.tap(find.text('Wing companion plugin'));
+        await tester.pumpAndSettle();
+        expect(wingCompanionOpened, isTrue);
+
+        await tester.scrollUntilVisible(
+          find.text('Browse plugin Market'),
+          -200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.text('Browse plugin Market'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Browse plugin Market'));
+        await tester.pumpAndSettle();
+        expect(fixture.catalogFetches, 1);
+        expect(find.text('Obsidian Notes'), findsOneWidget);
+
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        fixture.http.server.close();
+      }
+    },
+  );
 }

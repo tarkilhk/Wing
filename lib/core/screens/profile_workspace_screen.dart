@@ -5008,6 +5008,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       _openRoutines(profileName: profileName),
                   onOpenLibrary: (profileName) =>
                       _openLibrary(profileName: profileName),
+                  openCardsChat: (scope) =>
+                      unawaited(_openCardsPermissionChat(scope)),
                   onOpenSession: (key) async {
                     await controller.openSession(
                       key,

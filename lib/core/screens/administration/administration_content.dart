@@ -52,6 +52,9 @@ import '../../services/android_voice.dart';
 import 'admin_skills_page.dart';
 import 'admin_hosted_connector_accounts_page.dart';
 import 'admin_logs_page.dart';
+import '../../models/wing_plugin.dart';
+import '../../services/wing_plugin_session.dart';
+import '../../widgets/wing_plugin_page.dart';
 import 'admin_scheduled_tasks_page.dart';
 
 class HermesAdministrationContent extends StatefulWidget {
@@ -64,6 +67,7 @@ class HermesAdministrationContent extends StatefulWidget {
   final ValueChanged<String>? onOpenBotChat;
   final ValueChanged<String>? onOpenRoutines;
   final ValueChanged<String>? onOpenLibrary;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final bool healthOnly;
   const HermesAdministrationContent({
     super.key,
@@ -76,6 +80,7 @@ class HermesAdministrationContent extends StatefulWidget {
     this.onOpenBotChat,
     this.onOpenRoutines,
     this.onOpenLibrary,
+    this.openCardsChat,
     this.healthOnly = false,
   });
   @override
@@ -472,15 +477,44 @@ class _HermesAdministrationContentState
       'Profile',
       'Skills and tools',
       'Instructions, toolsets and setup',
-      Icons.extension_outlined,
+      Icons.build_outlined,
       p == null
           ? null
           : () => _openAdminSection(
               p,
               'skills',
-              (context, profile) => profileCapabilitiesPage(context, profile),
+              (context, profile) => profileCapabilitiesPage(
+                context,
+                profile,
+                openCardsChat: widget.openCardsChat,
+              ),
             ),
       overviewDestination: ProfileOverviewDestination.skills,
+    ),
+    _Destination(
+      'Profile',
+      'Agent plugins',
+      'Installed plugins, Market and Git URL',
+      Icons.extension_outlined,
+      p == null
+          ? null
+          : () => _openAdminSection(
+              p,
+              'plugins',
+              (context, profile) => AdminPluginsPage(
+                createSession: () => ProfilePluginsSession(profile),
+                onOpenWingCompanion: () => unawaited(
+                  adminPush(
+                    context,
+                    (_) => WingPluginManagerPage(
+                      createSession: () => WingPluginSession(profile.server),
+                      openCardsChat: widget.openCardsChat,
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      overviewDestination: ProfileOverviewDestination.plugins,
     ),
     _Destination(
       'Profile',
@@ -690,22 +724,6 @@ class _HermesAdministrationContentState
               ),
             ),
       overviewDestination: ProfileOverviewDestination.access,
-    ),
-    _Destination(
-      'Profile',
-      'Agent plugins',
-      'Installed plugins, settings and Market',
-      Icons.extension_outlined,
-      p == null
-          ? null
-          : () => adminPushProfile(
-              context,
-              p,
-              (context, profile) => AdminPluginsPage(
-                createSession: () => ProfilePluginsSession(profile),
-              ),
-            ),
-      overviewDestination: null,
     ),
     _Destination(
       'Analytics',
@@ -1016,8 +1034,7 @@ class _Destination {
       }
       return switch (title) {
         'Helper models' => 'Profile › Models and reasoning › Helper models',
-        'Skill Hub' => 'Profile › Skills and tools › Discover skills',
-        'Agent plugins' => 'Profile › Skills and tools › Agent plugins',
+        'Skill Hub' => 'Profile › Skills and tools › Skill Hub',
         'MCP connectors' => 'Profile › Access and connectors › MCP connectors',
         _ => 'Profile › $title',
       };
@@ -1031,6 +1048,8 @@ class _Destination {
     final vocabulary = switch (title) {
       'Access and connectors' =>
         'providers API key credentials login sign-in account',
+      'Agent plugins' =>
+        'plugin plugins install market catalog git repository extension extensions wing companion',
       'Behavior' => 'timeout voice approvals compression limits',
       'Models and reasoning' => 'models intelligence reasoning speed',
       'Run time budget' || 'Subagent timeout' => 'timeout duration seconds',
@@ -1072,8 +1091,9 @@ class _AdminProfileArchiveHostState extends State<_AdminProfileArchiveHost> {
 /// Shared composition for the profile menu and alert recovery.
 Widget profileCapabilitiesPage(
   BuildContext context,
-  ProfileAdministration profile,
-) => ProfileCapabilitiesScreen(
+  ProfileAdministration profile, {
+  ValueChanged<WingCardsChatRequest>? openCardsChat,
+}) => ProfileCapabilitiesScreen(
   createSession: () => ProfileCapabilitiesSession(profile.gateway),
   connectionLabel: profile.server.connectionLabel,
   onConnectedApps: () => adminPushProfile(
@@ -1118,7 +1138,17 @@ Widget profileCapabilitiesPage(
   onPlugins: () => adminPushProfile(
     context,
     profile,
-    (context, profile) =>
-        AdminPluginsPage(createSession: () => ProfilePluginsSession(profile)),
+    (context, profile) => AdminPluginsPage(
+      createSession: () => ProfilePluginsSession(profile),
+      onOpenWingCompanion: () => unawaited(
+        adminPush(
+          context,
+          (_) => WingPluginManagerPage(
+            createSession: () => WingPluginSession(profile.server),
+            openCardsChat: openCardsChat,
+          ),
+        ),
+      ),
+    ),
   ),
 );

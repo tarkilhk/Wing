@@ -107,6 +107,40 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets(
+    'Agent plugins is a top-level overview row and refreshes tools and connectors on return',
+    (tester) async {
+      var openedPlugins = false;
+      await show(
+        tester,
+        destinations: {
+          ProfileOverviewDestination.plugins: () async {
+            openedPlugins = true;
+          },
+        },
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('Agent plugins')), findsOneWidget);
+      expect(
+        find.text('Installed plugins, Market and Git URL'),
+        findsOneWidget,
+      );
+      fixture.requests.clear();
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('Agent plugins')),
+        200,
+      );
+      await tester.tap(find.byKey(const ValueKey('Agent plugins')));
+      await tester.pumpAndSettle();
+      expect(openedPlugins, isTrue);
+      expect(
+        fixture.requests.map((r) => r.$2).toSet(),
+        {'tools/toolsets', 'mcp/servers'},
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
   for (final dark in [false, true]) {
     testWidgets(
       'overview remains reachable at enlarged text ${dark ? 'dark' : 'light'}',

@@ -36,8 +36,6 @@ void main() {
     await _journey(tester, 'n18', (profile) async {
       final before = await profile.rpc('plugins.manage', {'action': 'list'});
       expect(before['user_count'], 0, reason: 'Requires a blank QA profile');
-      await _tap(tester, find.text('Skills and tools'));
-      await _tap(tester, find.byTooltip('Manage capabilities'));
       await _tap(tester, find.text('Agent plugins'));
       await _until(
         tester,
@@ -257,7 +255,6 @@ void main() {
       expect(content, isA<String>());
       expect(content, contains('name: wing-qa-skill'));
       await _tap(tester, find.text('Skills and tools'));
-      await _tap(tester, find.byTooltip('Manage capabilities'));
       await _tap(tester, find.text('Skill library'));
       await _until(
         tester,

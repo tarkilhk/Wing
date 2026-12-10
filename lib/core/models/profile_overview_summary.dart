@@ -6,6 +6,7 @@ enum ProfileOverviewDestination {
   behavior('Behavior'),
   skills('Skills and tools'),
   skillHub('Skill Hub'),
+  plugins('Agent plugins'),
   access('Access and connectors'),
   connectors('MCP connectors'),
   scheduledTasks('Scheduled tasks');

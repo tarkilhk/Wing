@@ -21,15 +21,16 @@ Feature ID: `administration-skills-tools`.
 
 ## How to get to it (user POV)
 
-Open Skills and tools in profile administration. Browse installed skills or discovery, read instructions, inspect capability readiness, and open supported tool setup. A composer skill eye also opens its reader.
+Open **Skills and tools** or **Agent plugins** directly from **Hermes administration** (under **Capabilities and automation**) or from **Bot settings**. In **Skills and tools**, switch between **Capabilities** and **Installed skills**, or tap the visible **Skill Hub** and **Skill library** chips directly below the mode selector. A composer skill eye also opens its reader.
 
 Use Show capabilities to narrow the list to Enabled or Needs setup. These filters
 keep enabled and configured separate; neither asserts that a tool successfully
-executed. Manage capabilities opens the skill library, discovery, agent plugins,
-Connected apps or MCP connectors. Returning refreshes the selected inventory.
+executed. The **Manage capabilities** (`⋮`) menu provides sibling shortcuts to
+**Agent plugins**, **Connected apps** and **MCP connectors**. Returning from any
+linked screen refreshes the selected inventory.
 The tool row's icon-only setup action opens its owning editor.
 
-Use Manage capabilities → Discover skills to open Skill Hub. Its installed-Hub
+Tap **Skill Hub** in **Skills and tools** (or search **Skill Hub** in Administration) to browse and install skills. Its installed-Hub
 section shows reported update names beside icon-only Check Hub skill updates and
 Update installed Hub skills actions. Checks leave catalog browsing and search
 usable. Automatic availability checks stay quiet; an explicit check or retry
@@ -46,10 +47,14 @@ an independent availability recheck. A dispatch receipt alone is not proof that
 all updates completed. Availability checking may take up to two minutes per
 request because Hermes contacts recorded sources.
 
-For installing or updating the Wing companion across every profile, use the
+For installing or updating the Wing companion across every profile, use either
+the **Wing companion plugin** row in **Agent plugins** or the
 [Wing plugin section in App settings](app-preferences-backup.md).
 
-Agent plugins has icon-only Update installed plugins and Refresh plugins actions.
+**Agent plugins** switches between **Installed** and **Market** tabs, with
+icon-only **Install plugin from Git URL** (`+`), **Update installed plugins**
+and **Refresh plugins** actions in the top bar. An empty installed list offers
+direct **Browse plugin Market** and **Install from Git URL** actions.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
 items remain individually visible beside successful updates. Review-required

@@ -108,12 +108,16 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.text('All capabilities').last);
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Manage capabilities'));
-      await tester.pumpAndSettle();
       await tester.tap(find.text('Skill library'));
       await tester.pumpAndSettle();
       expect(reads, 2);
       expect(find.text('new-tool'), findsOneWidget);
+      expect(find.text('Skill Hub'), findsOneWidget);
+      await tester.tap(find.byTooltip('Manage capabilities'));
+      await tester.pumpAndSettle();
+      expect(find.text('Agent plugins'), findsOneWidget);
+      expect(find.text('Connected apps'), findsOneWidget);
+      expect(find.text('MCP connectors'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

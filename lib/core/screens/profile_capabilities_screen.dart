@@ -113,6 +113,11 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
     }
   }
 
+  Future<void> _openManagedRoute(Future<void> Function() open) async {
+    await open();
+    if (mounted) await _session.load(_kind);
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -139,28 +144,15 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
               tooltip: 'Manage capabilities',
               onSelected: (value) async {
                 switch (value) {
-                  case 'discover':
-                    await widget.onHub();
-                  case 'library':
-                    await widget.onLibrary();
                   case 'plugins':
-                    await widget.onPlugins();
+                    await _openManagedRoute(widget.onPlugins);
                   case 'apps':
-                    await widget.onConnectedApps();
+                    await _openManagedRoute(widget.onConnectedApps);
                   case 'mcp':
-                    await widget.onMcpConnectors();
+                    await _openManagedRoute(widget.onMcpConnectors);
                 }
-                if (mounted) await _session.load(_kind);
               },
               itemBuilder: (_) => const [
-                StudioPopupMenuItem(
-                  value: 'discover',
-                  child: Text('Discover skills'),
-                ),
-                StudioPopupMenuItem(
-                  value: 'library',
-                  child: Text('Skill library'),
-                ),
                 StudioPopupMenuItem(
                   value: 'plugins',
                   child: Text('Agent plugins'),
@@ -240,6 +232,29 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                                         _session.load(_kind);
                                       },
                               ),
+                        ),
+                        const SizedBox(height: 12),
+                        Wrap(
+                          spacing: WingSpacing.sm,
+                          runSpacing: WingSpacing.xs,
+                          children: [
+                            StudioButtonPress(
+                              child: ActionChip(
+                                key: const ValueKey('capabilities-skill-hub'),
+                                label: const Text('Skill Hub'),
+                                onPressed: () =>
+                                    _openManagedRoute(widget.onHub),
+                              ),
+                            ),
+                            StudioButtonPress(
+                              child: ActionChip(
+                                key: const ValueKey('capabilities-skill-library'),
+                                label: const Text('Skill library'),
+                                onPressed: () =>
+                                    _openManagedRoute(widget.onLibrary),
+                              ),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: 12),
                         viewportSelection(

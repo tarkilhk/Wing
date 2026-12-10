@@ -367,41 +367,72 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     ],
   );
 
+  Widget _buildTopBar(ProfilePluginsState state, List<Widget> actions) => Wrap(
+    alignment: WrapAlignment.spaceBetween,
+    crossAxisAlignment: WrapCrossAlignment.center,
+    spacing: WingSpacing.sm,
+    runSpacing: WingSpacing.xs,
+    children: [
+      _buildTabSelector(state),
+      Row(mainAxisSize: MainAxisSize.min, children: actions),
+    ],
+  );
+
   Widget _buildInstalledTab(BuildContext context, ProfilePluginsState state) {
     final autoUpdate = state.autoUpdate;
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
-        _buildTabSelector(state),
+        _buildTopBar(state, [
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Install plugin from Git URL',
+              onPressed: state.busy ? null : _promptGitUrlInstall,
+              icon: const Icon(Icons.add),
+            ),
+          ),
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Update installed plugins',
+              onPressed: state.canUpdate ? _session.updateInstalled : null,
+              icon: const Icon(Icons.system_update_alt),
+            ),
+          ),
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Refresh plugins',
+              onPressed: state.canRefresh ? _session.refresh : null,
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ]),
         const SizedBox(height: WingSpacing.sm),
         if (state.error != null) AdminNotice.error(state.error!),
-        Row(
-          mainAxisAlignment: MainAxisAlignment.end,
-          children: [
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Update installed plugins',
-                onPressed: state.canUpdate ? _session.updateInstalled : null,
-                icon: const Icon(Icons.system_update_alt),
-              ),
-            ),
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Refresh plugins',
-                onPressed: state.canRefresh ? _session.refresh : null,
-                icon: const Icon(Icons.refresh),
-              ),
-            ),
-          ],
-        ),
-        if (state.maintenance == null)
+        if (state.maintenance == null && state.rows.isNotEmpty)
           const AdminNotice(
             'Held installs stay unchanged. Updates needing review are skipped.',
           ),
         if (state.maintenance case final result?)
           _MaintenanceResults(result: result),
-        if (state.verified && state.rows.isEmpty)
-          const AdminNotice('No agent plugins reported.'),
+        if (state.verified && state.rows.isEmpty) ...[
+          const AdminNotice('No agent plugins installed in this profile yet.'),
+          AdminGroup(
+            children: [
+              AdminRow(
+                title: 'Browse plugin Market',
+                subtitle: 'Search curated plugins and install them here',
+                icon: Icons.storefront_outlined,
+                onTap: () => _selectTab(_PluginsTab.market),
+              ),
+              AdminRow(
+                title: 'Install from Git URL',
+                subtitle: 'Inspect a repository URL or owner/repo',
+                icon: Icons.add,
+                onTap: state.busy ? null : _promptGitUrlInstall,
+              ),
+            ],
+          ),
+        ],
         if (state.rows.isNotEmpty)
           AdminGroup(
             children: [
@@ -424,6 +455,20 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                 onChanged: state.busy
                     ? null
                     : (value) => _session.setAutoUpdate(value),
+              ),
+            ],
+          ),
+        ],
+        if (widget.onOpenWingCompanion case final openCompanion?) ...[
+          const SizedBox(height: WingSpacing.md),
+          AdminGroup(
+            children: [
+              AdminRow(
+                title: 'Wing companion plugin',
+                subtitle:
+                    'Install or update Wing releases and interactive cards across profiles',
+                icon: Icons.auto_awesome_outlined,
+                onTap: openCompanion,
               ),
             ],
           ),
@@ -481,27 +526,24 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Row(
-                children: [
-                  Expanded(child: _buildTabSelector(state)),
-                  StudioButtonPress(
-                    child: IconButton(
-                      tooltip: 'Install plugin from Git URL',
-                      onPressed: state.busy ? null : _promptGitUrlInstall,
-                      icon: const Icon(Icons.add),
-                    ),
+              _buildTopBar(state, [
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Install plugin from Git URL',
+                    onPressed: state.busy ? null : _promptGitUrlInstall,
+                    icon: const Icon(Icons.add),
                   ),
-                  StudioButtonPress(
-                    child: IconButton(
-                      tooltip: 'Refresh catalog',
-                      onPressed: state.catalogLoading
-                          ? null
-                          : () => _session.loadCatalog(forceRefresh: true),
-                      icon: const Icon(Icons.refresh),
-                    ),
+                ),
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Refresh catalog',
+                    onPressed: state.catalogLoading
+                        ? null
+                        : () => _session.loadCatalog(forceRefresh: true),
+                    icon: const Icon(Icons.refresh),
                   ),
-                ],
-              ),
+                ),
+              ]),
               const SizedBox(height: WingSpacing.sm),
               viewportSelection(
                 TextField(

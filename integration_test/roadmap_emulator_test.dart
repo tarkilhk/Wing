@@ -263,9 +263,7 @@ void main() {
       );
       await tapJourneyControl(tester, find.text('Skills and tools'));
       await _settle(tester);
-      await tapJourneyControl(tester, find.byTooltip('Manage capabilities'));
-      await _settle(tester);
-      await tapJourneyControl(tester, find.text('Discover skills'));
+      await tapJourneyControl(tester, find.text('Skill Hub'));
       await _pumpUntil(tester, () => admin.hubUpdateChecks > 0);
       await _settle(tester);
       expect(find.byType(AdminSkillHubPage), findsOneWidget);

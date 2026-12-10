@@ -56,7 +56,7 @@ Bot Chats have no projects; their header shows only the instance below the title
 
 The row menu offers View screen, Pin/Unpin, Hide bot/Show bot and **Bot settings**. The roster menu offers Show hidden bots. Bot pins and appearance synchronize through Hermes; group pins are saved on this device.
 
-Bot settings contains appearance, configuration editors, MCP connectors, Duplicate bot and profile management. MCP connectors opens the selected bot's connector inventory, authentication and access controls. The display name is separate from the underlying profile name. The default profile can change its display name but cannot be deleted or have its underlying identity renamed.
+Bot settings contains appearance, configuration editors, **Skills & tools**, **Agent plugins**, MCP connectors, Duplicate bot and profile management. MCP connectors opens the selected bot's connector inventory, authentication and access controls. The display name is separate from the underlying profile name. The default profile can change its display name but cannot be deleted or have its underlying identity renamed.
 
 Creating a bot uses the instance's launch credentials and model defaults, as explained before creation. Duplication excludes channel bindings to avoid taking over messaging channels. Settings always apply to the chosen instance/profile, without switching the currently selected chat.
 

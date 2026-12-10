@@ -2885,6 +2885,8 @@ void main() {
             await tester.tap(find.byTooltip('Rename').last);
           } else {
             await tester.scrollUntilVisible(find.byTooltip('Delete bot'), 240);
+            await tester.ensureVisible(find.byTooltip('Delete bot'));
+            await tester.pumpAndSettle();
             await tester.tap(find.byTooltip('Delete bot'));
             await tester.pumpAndSettle();
             expect(writes, 0);
@@ -3999,6 +4001,7 @@ void main() {
             );
             await tester.scrollUntilVisible(find.text('MCP connectors'), 200);
             await tester.pumpAndSettle();
+            expect(find.text('Agent plugins'), findsOneWidget);
             expect(find.text('MCP connectors'), findsOneWidget);
             await _capture(
               tester,

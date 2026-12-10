@@ -4,7 +4,7 @@ Open **Hermes administration**, **Hermes health** or **Hermes analytics** from W
 
 | Destination | Use it for |
 | --- | --- |
-| Hermes administration | Models, identity, skills, provider access, MCP connectors and scheduled tasks for the selected profile. |
+| Hermes administration | Models, identity, memory, behavior, skills and tools, agent plugins, access and connectors, and scheduled tasks for the selected profile. |
 | Hermes health | Host resources, server diagnostics and profile checks. |
 | Hermes analytics | Activity, token usage and estimated costs. |
 
@@ -38,9 +38,9 @@ both parts.
 
 Installed skills offers instruction reading, recorded usage and available edit, archive or uninstall actions. Use the skill reader’s action menu to lock or unlock agent edits. A lock preserves
 your existing manual editing rights and does not change the skill’s origin.
-Bundled instructions are read-only. The instruction reader supports raw/formatted views, copying, sharing and Contents. Hold or drag its grip to browse sections and release to jump. Skill discovery, the library and agent plugins have separate destinations.
+Bundled instructions are read-only. The instruction reader supports raw/formatted views, copying, sharing and Contents. Hold or drag its grip to browse sections and release to jump. **Skill Hub** and **Skill library** open directly from **Skills and tools**; **Agent plugins** is a top-level row in **Hermes administration** and **Bot settings**.
 
-In Discover skills, the installed-Hub section lists skills for which Hermes
+In **Skill Hub**, the installed-Hub section lists skills for which Hermes
 reports an update. Use the check icon to refresh availability or retry a failed
 check while continuing to browse. “No Hub skill updates reported” does not mean
 all installs are current; unreachable sources and invalid installs are omitted
@@ -49,7 +49,7 @@ the existing group update for the selected profile after confirmation. Review it
 operation result; Wing refreshes the library and checks availability again.
 Cancelling confirmation preserves the existing check and result.
 
-In Agent plugins, **Update installed plugins** checks and updates eligible installed
+In **Agent plugins**, use the **Market** tab to browse and install curated plugins, tap **`+`** to inspect and install a plugin from a Git URL, or open **Wing companion plugin** to manage Wing releases across profiles. **Update installed plugins** checks and updates eligible installed
 plugins in the selected profile. The receipt separates updated, current, failed,
 review-required and skipped items. Held or pinned installs stay under Hermes'
 policy; changes needing review remain for the operator. Refresh reads the current
