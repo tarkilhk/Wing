@@ -16,6 +16,7 @@ class TranscriptLatestButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Tooltip(
     message: label,
+    excludeFromSemantics: true,
     child: StudioButtonPress(
       child: FilledButton.tonal(
         onPressed: onPressed,
@@ -23,7 +24,7 @@ class TranscriptLatestButton extends StatelessWidget {
           minimumSize: const Size(48, 36),
           tapTargetSize: MaterialTapTargetSize.padded,
         ),
-        child: Icon(icon, size: 18),
+        child: Icon(icon, size: 18, semanticLabel: label),
       ),
     ),
   );

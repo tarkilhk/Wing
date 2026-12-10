@@ -87,11 +87,13 @@ class AdminHealthContent extends StatelessWidget {
       available: true,
       label: 'Refreshing health',
       onRefresh: onRefresh,
-      child: ListView(
+      child: SingleChildScrollView(
         key: const PageStorageKey('administration-health-findings'),
         physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-        children: [
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
           if (persistenceError case final message?) AdminNotice.error(message),
           const AdminHealthAlerts(),
           AdminHostHealth(
@@ -171,6 +173,7 @@ class AdminHealthContent extends StatelessWidget {
             ),
           ],
         ],
+        ),
       ),
     );
   }

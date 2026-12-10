@@ -201,8 +201,6 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
         ),
         AdminGroup(
           children: [
-            if (widget.operatorTools case final tools?)
-              AdminGatewayControlsRow(session: tools),
             _check(AdministrationDiagnostic.doctor, scope),
             _check(AdministrationDiagnostic.securityAudit, scope),
             AdminRow(
@@ -219,6 +217,8 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
                 );
               },
             ),
+            if (widget.operatorTools case final tools?)
+              AdminGatewayControlsRow(session: tools),
           ],
         ),
       ],

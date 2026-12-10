@@ -607,17 +607,9 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
       if (_show.contains(ChatDetail.profile)) e.profile,
       if (e.runtimeLabel != null) e.runtimeLabel!,
     ];
-    final hasSource = SessionSourceCue.isVisible(e.source);
     final hasFork = SessionForkCue.isVisible(e.parentSessionId);
-    final originCues = hasSource || hasFork
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (hasSource) SessionSourceCue(source: e.source),
-              if (hasSource && hasFork) const SizedBox(width: 4),
-              if (hasFork) SessionForkCue(parentSessionId: e.parentSessionId),
-            ],
-          )
+    final forkCue = hasFork
+        ? SessionForkCue(parentSessionId: e.parentSessionId)
         : null;
     final detailText = detail.isEmpty
         ? null
@@ -625,6 +617,17 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
             detail.join(' · '),
             style: TextStyle(fontSize: 11, color: WingTokens.of(context).muted),
           );
+    final inlineFork = forkCue != null && detailText == null;
+    final titleWithInlineFork = inlineFork
+        ? Row(
+            children: [
+              Expanded(child: title),
+              const SizedBox(width: 6),
+              forkCue,
+            ],
+          )
+        : title;
+    final subtitleFork = !inlineFork ? forkCue : null;
     return Builder(
       builder: (anchor) => Padding(
         padding: const EdgeInsets.only(left: 28, right: 8),
@@ -636,14 +639,14 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
               contentPadding: EdgeInsets.zero,
               minTileHeight: 48,
               minVerticalPadding: largeText ? 6 : 0,
-              horizontalTitleGap: 6,
-              minLeadingWidth: 18,
-              leading: ChatStatusDot(e.status),
+              horizontalTitleGap: 8,
+              minLeadingWidth: 20,
+              leading: ChatStatusDot(e.status, source: e.source),
               title: largeText || !hasMetrics
-                  ? title
+                  ? titleWithInlineFork
                   : Row(
                       children: [
-                        Expanded(child: title),
+                        Expanded(child: titleWithInlineFork),
                         const SizedBox(width: 8),
                         if (showTokens)
                           SizedBox(width: 56, child: metrics.first),
@@ -654,7 +657,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                     ),
               subtitle:
                   detailText == null &&
-                      originCues == null &&
+                      subtitleFork == null &&
                       !(largeText && hasMetrics)
                   ? null
                   : Column(
@@ -663,7 +666,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                       children: [
                         if (largeText && hasMetrics)
                           Wrap(spacing: 12, children: metrics),
-                        if (originCues != null || detailText != null)
+                        if (subtitleFork != null || detailText != null)
                           Padding(
                             padding: EdgeInsets.only(
                               top: largeText && hasMetrics ? 2 : 0,
@@ -674,14 +677,14 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                                     runSpacing: 2,
                                     crossAxisAlignment:
                                         WrapCrossAlignment.center,
-                                    children: [?originCues, ?detailText],
+                                    children: [?subtitleFork, ?detailText],
                                   )
                                 : Row(
                                     crossAxisAlignment:
                                         CrossAxisAlignment.center,
                                     children: [
-                                      ?originCues,
-                                      if (originCues != null &&
+                                      ?subtitleFork,
+                                      if (subtitleFork != null &&
                                           detailText != null)
                                         const SizedBox(width: 6),
                                       if (detailText != null)

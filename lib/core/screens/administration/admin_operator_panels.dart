@@ -367,6 +367,24 @@ class AdminCheckpointsStorageRow extends StatelessWidget {
             : null,
       );
 
+      final retryButton = session.checkpointsError != null && summary == null
+          ? _OperatorIconButton(
+              icon: Icons.refresh,
+              tooltip: 'Retry checkpoint storage',
+              busy: session.loadingCheckpoints,
+              busyLabel: 'Checking checkpoint storage',
+              onPressed: session.loadingCheckpoints
+                  ? null
+                  : () => unawaited(session.refreshCheckpoints()),
+            )
+          : null;
+
+      final actions = Wrap(
+        spacing: WingSpacing.xs,
+        runSpacing: WingSpacing.xs,
+        children: [?retryButton, pruneButton],
+      );
+
       return Padding(
         padding: const EdgeInsets.symmetric(
           horizontal: WingSpacing.md,
@@ -379,20 +397,20 @@ class AdminCheckpointsStorageRow extends StatelessWidget {
             if (large) ...[
               copy,
               const SizedBox(height: WingSpacing.xs),
-              Align(alignment: AlignmentDirectional.centerEnd, child: pruneButton),
+              Align(alignment: AlignmentDirectional.centerEnd, child: actions),
             ] else
               Row(
                 crossAxisAlignment: CrossAxisAlignment.center,
                 children: [
                   Expanded(child: copy),
                   const SizedBox(width: WingSpacing.sm),
-                  pruneButton,
+                  actions,
                 ],
               ),
-            if (session.checkpointsError case final error?) ...[
+            if (summary != null && session.checkpointsError != null) ...[
               const SizedBox(height: WingSpacing.sm),
               StudioRetryNotice(
-                message: error,
+                message: session.checkpointsError!,
                 busy: session.loadingCheckpoints,
                 onRetry: () => unawaited(session.refreshCheckpoints()),
               ),

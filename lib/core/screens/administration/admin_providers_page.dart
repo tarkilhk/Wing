@@ -166,8 +166,6 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
                 ),
             ],
           ),
-          const SizedBox(height: 16),
-          AdminCredentialPoolSection(session: _poolSession),
           const SizedBox(height: 12),
           Text('Service keys', style: Theme.of(context).textTheme.titleMedium),
           Align(
@@ -197,6 +195,8 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
                 ),
               ),
             ),
+          const SizedBox(height: 16),
+          AdminCredentialPoolSection(session: _poolSession),
         ],
       ),
     ),

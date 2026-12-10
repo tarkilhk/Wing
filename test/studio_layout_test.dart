@@ -14,6 +14,7 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/models/model_choice.dart';
 import 'support/chat_browser_interactions.dart';
 import 'package:wing/core/widgets/studio_selection_tile.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'helpers/pump_markdown_widget.dart';
@@ -539,7 +540,13 @@ void main() {
               ),
               findsNothing,
             );
-            expect(find.text('A quieter workspace'), findsOneWidget);
+            expect(
+              find.descendant(
+                of: find.byType(WingAppBar),
+                matching: find.text('A quieter workspace'),
+              ),
+              findsOneWidget,
+            );
             expect(
               find.textContaining('A little more room', findRichText: true),
               findsWidgets,

@@ -855,6 +855,7 @@ class HomeScreenState extends State<HomeScreen> {
   late final SharedDraftSession _sharedDraft;
   late final FleetSession _fleetSession;
   bool _settingUpConnection = false;
+  bool _startupAutoOpening = false;
 
   AppDestination _destination = AppDestination.connections;
   String? _shownEntryError;
@@ -1147,7 +1148,9 @@ class HomeScreenState extends State<HomeScreen> {
       hasPendingShare: _sharedDraft.state.hasPending,
     );
     if (connection != null) {
+      _startupAutoOpening = true;
       WidgetsBinding.instance.addPostFrameCallback((_) {
+        _startupAutoOpening = false;
         if (mounted) _navigateToWorkspace(connection);
       });
     }
@@ -1454,7 +1457,10 @@ class HomeScreenState extends State<HomeScreen> {
                       : FleetOverviewView(
                           connections: _connections,
                           session: _fleetSession,
-                          autoRefreshOnOpen: true,
+                          autoRefreshOnOpen:
+                              !_startupAutoOpening &&
+                              !_opening &&
+                              !_entrySession.state.opening,
                           showRefreshAction: true,
                           onOpenWorkspace:
                               _opening || _entrySession.state.opening

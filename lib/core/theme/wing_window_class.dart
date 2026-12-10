@@ -39,8 +39,21 @@ final class WingWindowLayout {
     width: width,
   );
 
+  /// Classifies a logical viewport [size], keeping short landscape phones
+  /// (`height < 560dp`, e.g. `844x390`) in single-pane [WingWindowClass.compact]
+  /// so rotating a phone never enters tablet/DeX split panes.
+  factory WingWindowLayout.fromSize(Size size) {
+    if (size.height > 0 && size.height < 560) {
+      return WingWindowLayout(
+        windowClass: WingWindowClass.compact,
+        width: size.width,
+      );
+    }
+    return WingWindowLayout.fromWidth(size.width);
+  }
+
   factory WingWindowLayout.of(BuildContext context) =>
-      WingWindowLayout.fromWidth(MediaQuery.sizeOf(context).width);
+      WingWindowLayout.fromSize(MediaQuery.sizeOf(context));
 
   final WingWindowClass windowClass;
   final double width;

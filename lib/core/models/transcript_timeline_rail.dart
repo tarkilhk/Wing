@@ -125,14 +125,14 @@ List<TimelineRailEntry> deriveLoadedTimelineEntries(
       for (final section in timeline.sections) {
         if (section.isActivity) continue;
         final entry = section.messages.last;
-        if (entry.suppressed || entry.message.role != 'user') continue;
-        final kind = entry.message.kind;
+        if (entry.suppressed || entry.timelineRole != 'user') continue;
+        final kind = entry.timelineKind;
         if (kind != TranscriptMessageKind.dialogue &&
             kind != TranscriptMessageKind.steering &&
             kind != TranscriptMessageKind.voice) {
           continue;
         }
-        final text = entry.message.text.trim();
+        final text = entry.timelinePreviewText.trim();
         if (text.isEmpty || _syntheticPromptPattern.hasMatch(text)) continue;
         final preview = formatTimelinePreview(text);
         if (preview.isEmpty) continue;
@@ -154,7 +154,7 @@ List<TimelineRailEntry> deriveLoadedTimelineEntries(
         if (section.isActivity) continue;
         final entry = section.messages.last;
         if (entry.suppressed) continue;
-        final kind = entry.message.kind;
+        final kind = entry.timelineKind;
         if (kind == TranscriptMessageKind.discussionPass ||
             kind == TranscriptMessageKind.hidden ||
             kind == TranscriptMessageKind.notice ||
@@ -162,13 +162,13 @@ List<TimelineRailEntry> deriveLoadedTimelineEntries(
             kind == TranscriptMessageKind.system) {
           continue;
         }
-        final text = entry.message.text.trim();
+        final text = entry.timelinePreviewText.trim();
         if (text.isEmpty || _syntheticPromptPattern.hasMatch(text)) continue;
         final preview = formatTimelinePreview(text);
         if (preview.isEmpty) continue;
         final sender = entry.role == 'user'
             ? 'You'
-            : entry.message.sender?.trim();
+            : entry.timelineSender?.trim();
         final rowId = entry.savedMessageId ?? (entry.id is int ? entry.id as int : null);
         result.add(
           TimelineRailEntry(
@@ -204,7 +204,7 @@ List<TimelineRailEntry> deriveLoadedTimelineEntries(
           continue;
         }
         if (anchor.suppressed) continue;
-        final text = anchor.message.text.trim();
+        final text = anchor.timelinePreviewText.trim();
         if (text.isEmpty) continue;
         final preview = formatTimelinePreview(text);
         if (preview.isEmpty) continue;
@@ -226,8 +226,8 @@ List<TimelineRailEntry> deriveLoadedTimelineEntries(
 String _childActivityPreview(TranscriptTimelineSection section) {
   final toolNames = <String>[];
   for (final group in section.groups) {
-    for (final call in group.toolResults) {
-      final name = call.name.trim();
+    for (final entry in group.messages) {
+      final name = entry.toolName?.trim() ?? '';
       if (name.isNotEmpty && !toolNames.contains(name)) {
         toolNames.add(name);
       }

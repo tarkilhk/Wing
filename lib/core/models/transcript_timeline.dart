@@ -393,6 +393,7 @@ final class TranscriptTimelineEntry {
       sourceIndex = -1,
       presentationId = ('voice', turn.id),
       _row = const {},
+      _voiceText = turn.text,
       isReview = false,
       role = turn.user ? 'user' : 'assistant',
       id = null,
@@ -416,6 +417,7 @@ final class TranscriptTimelineEntry {
       sourceIndex = -1,
       presentationId = ('request', request.id),
       _row = const {},
+      _voiceText = null,
       isReview = false,
       role = 'request',
       id = null,
@@ -443,6 +445,7 @@ final class TranscriptTimelineEntry {
     required this.messageProjection,
   }) : question = null,
        _row = row,
+       _voiceText = null,
        isReview = review,
        role = row['role']?.toString() ?? '',
        id = row['id'] is int || row['id'] is String ? row['id'] : null;
@@ -454,6 +457,7 @@ final class TranscriptTimelineEntry {
   // viewport row or an opened disclosure asks for them; no rendered tree lives
   // in this transient index. Identity/grouping must never force these getters.
   final Map<String, dynamic> _row;
+  final String? _voiceText;
   DateTime? get timestamp {
     final seconds = _savedTimestamp(_row['timestamp']);
     return seconds == null
@@ -492,6 +496,82 @@ final class TranscriptTimelineEntry {
       (isHumanAnswerPrompt(_row) ||
           transcriptUserDelivery(_row)?.kind == 'agent_message');
   final bool branchAnswer;
+
+  /// Lightweight presentation role for timeline indexing without full message
+  /// preparation on raw rows.
+  String get timelineRole {
+    if (_voiceText != null) return role;
+    if (messageProjection != null) return message.role;
+    return answerMessageDisplayRole(_row) ?? role;
+  }
+
+  /// Lightweight kind classification for timeline indexing without preparing
+  /// attachment bodies or full [TranscriptMessage] projections on raw rows.
+  TranscriptMessageKind get timelineKind {
+    if (_voiceText != null) return TranscriptMessageKind.voice;
+    if (messageProjection != null) return message.kind;
+    if (question != null) return TranscriptMessageKind.notice;
+    if (isHiddenAnswerMessage(_row)) return TranscriptMessageKind.hidden;
+    if (role == 'tool') return TranscriptMessageKind.tool;
+    final delivery = transcriptUserDelivery(_row);
+    if (delivery?.kind == 'agent_message') {
+      return TranscriptMessageKind.botMessage;
+    }
+    if (transcriptNoticeKind(_row) != null) {
+      return _row['display_kind'] == 'content_refused'
+          ? TranscriptMessageKind.refused
+          : TranscriptMessageKind.notice;
+    }
+    if (isReview || reviewMessageText(_row) != null) {
+      return TranscriptMessageKind.review;
+    }
+    final steering = steeringMessageText(_row);
+    if (steering != null && (role != 'user' || answerMessageId(_row) == null)) {
+      return TranscriptMessageKind.steering;
+    }
+    if (role == 'system') return TranscriptMessageKind.system;
+    return TranscriptMessageKind.dialogue;
+  }
+
+  /// Lightweight preview text for timeline indexing without touching attachment
+  /// URLs or full message preparation on raw rows.
+  String get timelinePreviewText {
+    if (_voiceText != null) return _voiceText;
+    if (messageProjection != null) return message.text;
+    final delivery = transcriptUserDelivery(_row);
+    if (delivery?.kind == 'agent_message') return delivery!.detail;
+    final steering = steeringMessageText(_row);
+    if (steering != null && (role != 'user' || answerMessageId(_row) == null)) {
+      return steering;
+    }
+    if (role == 'user') {
+      final raw = _row['display_content'] ?? _row['content'] ?? _row['text'];
+      if (raw is List) {
+        final parts = <String>[
+          for (final part in raw)
+            if (part is String)
+              part
+            else if (part is Map &&
+                {'text', 'input_text', 'output_text'}.contains(part['type']) &&
+                part['text'] is String)
+              part['text'] as String,
+        ];
+        final joined = parts.join('\n').trim();
+        if (joined.isNotEmpty) return joined;
+      }
+      return answerMessageDisplayText(_row);
+    }
+    return answerMessageInspectionText(_row);
+  }
+
+  /// Lightweight sender lookup for timeline indexing without full message prep.
+  String? get timelineSender {
+    if (_voiceText != null) return null;
+    if (messageProjection != null) return message.sender;
+    final delivery = transcriptUserDelivery(_row);
+    if (delivery?.kind == 'agent_message') return delivery!.sender;
+    return _row['sender']?.toString();
+  }
 }
 
 final class TranscriptTimelineGroup {

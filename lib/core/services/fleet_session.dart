@@ -287,8 +287,30 @@ class FleetSession extends ChangeNotifier {
     }
 
     if (_read == null) {
-      tempClient = _createTempClient(connection);
-      _activeClients.add(tempClient);
+      try {
+        tempClient = _createTempClient(connection);
+        _activeClients.add(tempClient);
+      } catch (error) {
+        final localChats = _safeActiveChats(connection.id);
+        final alerts = _safeAlerts(connection.id);
+        final message = _fleetErrorMessage(error);
+        if (previous != null && previous.hasObservation) {
+          return previous.copyWith(
+            connection: connection,
+            health: FleetMachineHealth.offline,
+            localActiveChats: localChats,
+            unresolvedAlerts: alerts,
+            error: message,
+          );
+        }
+        return FleetMachineSnapshot(
+          connection: connection,
+          health: FleetMachineHealth.offline,
+          localActiveChats: localChats,
+          unresolvedAlerts: alerts,
+          error: message,
+        );
+      }
     }
 
     Map<String, dynamic>? statusData;

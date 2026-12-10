@@ -128,23 +128,35 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
               child: ListView(
                 padding: const EdgeInsets.all(16),
                 children: [
-                  MemoryLayersCard(
-                    state: layers,
-                    onRefresh: layersSession.refresh,
-                    onSwitchProvider: _openProviderSwitcher,
-                    onOpenProviderConfig: (providerName) => _openProviderConfig(
-                      providerName,
-                      label: layers.snapshot
-                          ?.providerNamed(providerName)
-                          ?.displayName,
-                      initialConfig: layers.activeConfig,
+                  if (!(data == null &&
+                      reading.error != null &&
+                      layers.snapshot == null)) ...[
+                    MemoryLayersCard(
+                      state: layers,
+                      onRefresh: layersSession.refresh,
+                      onSwitchProvider: _openProviderSwitcher,
+                      onOpenProviderConfig: (providerName) =>
+                          _openProviderConfig(
+                            providerName,
+                            label: layers.snapshot
+                                ?.providerNamed(providerName)
+                                ?.displayName,
+                            initialConfig: layers.activeConfig,
+                          ),
                     ),
-                  ),
-                  const SizedBox(height: 12),
+                    const SizedBox(height: 12),
+                  ],
                   if (reading.error case final error?)
                     AdminNotice.error(
                       '${reading.checkedAt == null ? '' : 'Last checked ${TimeOfDay.fromDateTime(reading.checkedAt!).format(context)}. '}$error',
-                      retry: reading.loading ? null : session.refresh,
+                      retry: reading.loading
+                          ? null
+                          : () {
+                              session.refresh();
+                              if (layers.snapshot == null) {
+                                layersSession.refresh();
+                              }
+                            },
                     ),
                   if (data != null) ...[
                     viewportSelection(
@@ -362,18 +374,17 @@ class MemoryLayersCard extends StatelessWidget {
             vertical: 4,
           ),
           leading: const Icon(Icons.hub_outlined, size: 22),
-          title: Row(
+          title: Wrap(
+            spacing: 8,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Flexible(
-                child: Text(
-                  hasExternal
-                      ? memoryProviderDisplayName(activeName)
-                      : 'External provider',
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                  overflow: TextOverflow.ellipsis,
-                ),
+              Text(
+                hasExternal
+                    ? memoryProviderDisplayName(activeName)
+                    : 'External provider',
+                style: const TextStyle(fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: 8),
               _VerificationBadge(verification: verification),
             ],
           ),

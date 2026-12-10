@@ -157,7 +157,9 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
       _session.syncConnections(widget.connections);
       if (widget.autoRefreshOnOpen) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (mounted && widget.connections.isNotEmpty) {
+          if (mounted &&
+              widget.connections.isNotEmpty &&
+              (ModalRoute.of(context)?.isCurrent ?? true)) {
             unawaited(_session.refreshAll(widget.connections));
           }
         });

@@ -1636,6 +1636,7 @@ void main() {
       await harness.appPreferences.setTextSize(
         AppTextSizePreference.extraLarge,
       );
+      await _settle(tester);
       await tapJourneyControl(tester, composer);
       final composerFocus = tester.widget<TextField>(composer).focusNode!;
       await _pumpUntil(
@@ -3226,11 +3227,7 @@ void main() {
     );
 
     await _navigate(tester, AppDestination.health);
-    await tester.scrollUntilVisible(
-      find.byTooltip('Refresh profile status'),
-      -250,
-      scrollable: find.byType(Scrollable).last,
-    );
+    await tester.ensureVisible(find.byTooltip('Refresh profile status'));
     final checksBeforeRetry = harness.fixture.administrationRequests
         .where((request) => request.$1 == 'setup.runtime_check')
         .length;

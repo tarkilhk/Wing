@@ -1535,13 +1535,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       onToggleInspector: windowLayout.supportsInspector
           ? () => setState(() => _showWideInspector = !_showWideInspector)
           : null,
-      onEscape: () {
-        if (_showWideInspector) {
-          setState(() => _showWideInspector = false);
-        } else {
-          FocusManager.instance.primaryFocus?.unfocus();
-        }
-      },
+      onEscape: _showWideInspector
+          ? () => setState(() => _showWideInspector = false)
+          : null,
       onSelectDestinationIndex: (index) {
         if (index < 0 || index >= AppDestination.values.length) return;
         final target = AppDestination.values[index];
@@ -4561,20 +4557,18 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
   }
 
-  Widget _drawer() => Builder(
-    builder: (context) => AppDrawer(
-      selected: _destination,
-      access: controller.access,
-      connectionStatus: controller.connectionStatus,
-      badges: _destinationBadges(context),
-      onSelected: (destination) {
-        if (destination == AppDestination.chats) {
-          _leaveConversation(AppDestination.chats);
-        } else {
-          _selectDestination(destination);
-        }
-      },
-    ),
+  Widget _drawer() => AppDrawer(
+    selected: _destination,
+    access: controller.access,
+    connectionStatus: controller.connectionStatus,
+    badges: _destinationBadges(context),
+    onSelected: (destination) {
+      if (destination == AppDestination.chats) {
+        _leaveConversation(AppDestination.chats);
+      } else {
+        _selectDestination(destination);
+      }
+    },
   );
 
   void _leaveChat() {
