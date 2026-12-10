@@ -8,7 +8,9 @@ import '../../theme/wing_window_class.dart';
 import 'admin_operator_panels.dart';
 import 'admin_plugins_page.dart';
 import 'admin_app_connections_page.dart';
+import 'admin_messaging_platform_page.dart';
 import 'admin_personalities_page.dart';
+import '../../models/app_connections.dart';
 import '../../services/app_connections_session.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../services/profile_skills_session.dart';
@@ -365,35 +367,46 @@ class _HermesAdministrationContentState
     ),
   );
 
-  Widget _appConnectionsPage(ProfileAdministration profile) =>
-      AdminAppConnectionsPage(
-        createSession: () => AppConnectionsSession(profile),
-        onOpenProvider: (context, providerId) => adminPushProfile(
-          context,
-          profile,
-          (_, profile) => AdminProvidersPage(profile: profile),
-        ),
-        onOpenHostedApp: (context, connectorSlug) => adminPushProfile(
-          context,
-          profile,
-          (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
-        ),
-        onOpenMcpServer: (context, serverName, pluginName) => adminPushProfile(
-          context,
-          profile,
-          (_, profile) => profileConnectorsPage(profile),
-        ),
-        onOpenAllProviders: (context) => adminPushProfile(
-          context,
-          profile,
-          (_, profile) => AdminProvidersPage(profile: profile),
-        ),
-        onOpenAllMcp: (context) => adminPushProfile(
-          context,
-          profile,
-          (_, profile) => profileConnectorsPage(profile),
-        ),
-      );
+  Widget _appConnectionsPage(
+    ProfileAdministration profile, {
+    AppConnectionsFilter initialFilter = AppConnectionsFilter.all,
+  }) => AdminAppConnectionsPage(
+    createSession: () =>
+        AppConnectionsSession(profile, initialFilter: initialFilter),
+    createPairingSession: () => MessagingPairingSession(profile),
+    onOpenProvider: (context, providerId) => adminPushProfile(
+      context,
+      profile,
+      (_, profile) => AdminProvidersPage(profile: profile),
+    ),
+    onOpenHostedApp: (context, connectorSlug) => adminPushProfile(
+      context,
+      profile,
+      (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
+    ),
+    onOpenMcpServer: (context, serverName, pluginName) => adminPushProfile(
+      context,
+      profile,
+      (_, profile) => profileConnectorsPage(profile),
+    ),
+    onOpenMessagingPlatform: (context, session, platformId) => adminPush(
+      context,
+      (_) => AdminMessagingPlatformPage(
+        session: session,
+        platformId: platformId,
+      ),
+    ),
+    onOpenAllProviders: (context) => adminPushProfile(
+      context,
+      profile,
+      (_, profile) => AdminProvidersPage(profile: profile),
+    ),
+    onOpenAllMcp: (context) => adminPushProfile(
+      context,
+      profile,
+      (_, profile) => profileConnectorsPage(profile),
+    ),
+  );
 
   Widget _menu(String title, String scope, List<Widget> rows) => AdminPage(
     title: title,
@@ -510,70 +523,14 @@ class _HermesAdministrationContentState
     _Destination(
       'Profile',
       'Access and connectors',
-      'Connections, provider accounts, API keys and profile connectors',
-      Icons.link,
+      'Providers, apps, MCP servers and messaging channels',
+      Icons.hub_outlined,
       p == null
           ? null
           : () => _openAdminSection(
               p,
               'access',
-              (context, profile) =>
-                  _menu('Access and connectors', profile.label, [
-                    AdminRow(
-                      title: 'Connections',
-                      subtitle: 'Apps, providers and MCP in one view',
-                      icon: Icons.hub_outlined,
-                      onTap: () => adminPushProfile(
-                        context,
-                        profile,
-                        (context, profile) => _appConnectionsPage(profile),
-                      ),
-                    ),
-                    AdminRow(
-                      title: 'Provider access',
-                      subtitle: 'Accounts, key pool and API keys for this profile',
-                      icon: Icons.key_outlined,
-                      onTap: () => adminPushProfile(
-                        context,
-                        profile,
-                        (context, profile) =>
-                            AdminProvidersPage(profile: profile),
-                      ),
-                    ),
-                    AdminRow(
-                      title: 'Connected apps',
-                      subtitle: 'Named work and personal app accounts',
-                      icon: Icons.apps_outlined,
-                      onTap: () => adminPushProfile(
-                        context,
-                        profile,
-                        (_, profile) =>
-                            AdminHostedConnectorAccountsPage(profile: profile),
-                      ),
-                    ),
-                    AdminRow(
-                      title: 'MCP connectors',
-                      subtitle: 'Status, tools, authentication and access',
-                      icon: Icons.link,
-                      onTap: () => adminPushProfile(
-                        context,
-                        profile,
-                        (context, profile) => profileConnectorsPage(profile),
-                      ),
-                    ),
-                    AdminRow(
-                      title: 'Messaging pairing',
-                      subtitle: 'Approve or revoke messaging platform pairings',
-                      icon: Icons.phonelink_lock_outlined,
-                      onTap: () => adminPushProfile(
-                        context,
-                        profile,
-                        (context, profile) => AdminMessagingPairingPage(
-                          createSession: () => MessagingPairingSession(profile),
-                        ),
-                      ),
-                    ),
-                  ]),
+              (context, profile) => _appConnectionsPage(profile),
             ),
       overviewDestination: ProfileOverviewDestination.access,
     ),
@@ -719,16 +676,17 @@ class _HermesAdministrationContentState
     ),
     _Destination(
       'Profile',
-      'Messaging pairing',
-      'Approve or revoke messaging platform pairings',
-      Icons.phonelink_lock_outlined,
+      'Messaging & pairing',
+      'Telegram, Discord, chat channels and DM pairing access',
+      Icons.send_outlined,
       p == null
           ? null
           : () => _openAdminSection(
               p,
-              'pairing',
-              (context, profile) => AdminMessagingPairingPage(
-                createSession: () => MessagingPairingSession(profile),
+              'messaging',
+              (context, profile) => _appConnectionsPage(
+                profile,
+                initialFilter: AppConnectionsFilter.messaging,
               ),
             ),
       overviewDestination: ProfileOverviewDestination.access,

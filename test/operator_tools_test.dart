@@ -847,7 +847,7 @@ void main() {
       expect(find.byType(StudioDialog), findsOneWidget);
       await tester.tap(find.byTooltip('Revoke access'));
       await tester.pumpAndSettle();
-      expect(find.text('No approved users yet.'), findsOneWidget);
+      expect(find.textContaining('No paired DM users yet.'), findsOneWidget);
 
       session.dispose();
       repo.close();

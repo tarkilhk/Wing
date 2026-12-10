@@ -3,28 +3,37 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
+import '../../models/messaging_platforms.dart';
 import '../../services/app_connections_session.dart';
+import '../../services/messaging_platforms_session.dart';
+import '../../services/operator_tools_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
+import 'admin_messaging_platform_page.dart';
+import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
 
-/// App-centric view over model providers, hosted app accounts, and MCP servers.
+/// App-centric view over model providers, hosted app accounts, MCP servers,
+/// and messaging channels + DM pairing.
 /// Delegates all sign-in, OAuth, and configuration flows to existing routes.
 class AdminAppConnectionsPage extends StatefulWidget {
   const AdminAppConnectionsPage({
     super.key,
     required this.createSession,
+    this.createPairingSession,
     this.onOpenProvider,
     this.onOpenHostedApp,
     this.onOpenMcpServer,
+    this.onOpenMessagingPlatform,
     this.onOpenAllProviders,
     this.onOpenAllMcp,
     this.now = DateTime.now,
   });
 
   final AppConnectionsSession Function() createSession;
+  final MessagingPairingSession Function()? createPairingSession;
   final Future<void> Function(BuildContext context, String providerId)?
   onOpenProvider;
   final Future<void> Function(BuildContext context, String connectorSlug)?
@@ -35,6 +44,12 @@ class AdminAppConnectionsPage extends StatefulWidget {
     String? pluginName,
   )?
   onOpenMcpServer;
+  final Future<void> Function(
+    BuildContext context,
+    MessagingPlatformsSession session,
+    String platformId,
+  )?
+  onOpenMessagingPlatform;
   final Future<void> Function(BuildContext context)? onOpenAllProviders;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
   final DateTime Function() now;
@@ -46,15 +61,22 @@ class AdminAppConnectionsPage extends StatefulWidget {
 
 class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   late final AppConnectionsSession _session = widget.createSession();
+  MessagingPairingSession? _pairingSession;
   final _searchController = TextEditingController();
   Timer? _countdownTimer;
 
   @override
   void initState() {
     super.initState();
+    _pairingSession = widget.createPairingSession?.call();
     _session.addListener(_syncCountdownTimer);
     _syncCountdownTimer();
     _session.refresh();
+    if (_pairingSession != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) unawaited(_pairingSession?.refresh());
+      });
+    }
   }
 
   @override
@@ -102,8 +124,27 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     _countdownTimer = null;
     _session.removeListener(_syncCountdownTimer);
     _searchController.dispose();
+    _pairingSession?.dispose();
     _session.dispose();
     super.dispose();
+  }
+
+  Future<void> _openMessagingPlatform(String platformId) async {
+    final cb = widget.onOpenMessagingPlatform;
+    if (cb != null) {
+      await cb(context, _session.messagingPlatforms, platformId);
+    } else {
+      await adminPush(
+        context,
+        (_) => AdminMessagingPlatformPage(
+          session: _session.messagingPlatforms,
+          platformId: platformId,
+        ),
+      );
+    }
+    if (mounted) {
+      await _session.refresh();
+    }
   }
 
   Future<void> _openItem(AppConnectionItem item) async {
@@ -120,6 +161,9 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         final cb = widget.onOpenMcpServer;
         if (cb == null) return;
         await cb(context, item.targetId, item.pluginName);
+      case AppConnectionKind.messaging:
+        await _openMessagingPlatform(item.targetId);
+        return;
     }
     if (mounted) {
       await _session.refresh();
@@ -138,6 +182,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     AppConnectionKind.provider => widget.onOpenProvider != null,
     AppConnectionKind.hostedApp => widget.onOpenHostedApp != null,
     AppConnectionKind.mcpServer => widget.onOpenMcpServer != null,
+    AppConnectionKind.messaging => true,
   };
 
   @override
@@ -153,7 +198,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
           StudioButtonPress(
             child: IconButton(
               tooltip: 'Refresh connections',
-              onPressed: state.loading ? null : _session.refresh,
+              onPressed: state.loading
+                  ? null
+                  : () {
+                      unawaited(_session.refresh());
+                      if (_pairingSession case final pairing?) {
+                        unawaited(pairing.refresh());
+                      }
+                    },
               icon: const Icon(Icons.refresh),
             ),
           ),
@@ -171,7 +223,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   TextField(
                     controller: _searchController,
                     decoration: InputDecoration(
-                      labelText: 'Search apps, providers, or servers',
+                      labelText:
+                          'Search providers, apps, MCP, or messaging',
                       prefixIcon: const Icon(Icons.search),
                       suffixIcon: state.query.isEmpty
                           ? null
@@ -216,14 +269,16 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     ),
                 ],
                 const SizedBox(height: WingSpacing.md),
-                if (!state.loading &&
-                    state.hasAnyObservation &&
-                    state.items.isEmpty)
-                  const AdminNotice(
-                    'No connected apps, providers, or MCP servers found for this profile.',
-                  )
-                else if (state.items.isNotEmpty && visible.isEmpty)
-                  const AdminNotice('No connections match this filter.'),
+                if (state.filter != AppConnectionsFilter.messaging) ...[
+                  if (!state.loading &&
+                      state.hasAnyObservation &&
+                      state.items.isEmpty)
+                    const AdminNotice(
+                      'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
+                    )
+                  else if (state.items.isNotEmpty && visible.isEmpty)
+                    const AdminNotice('No connections match this filter.'),
+                ],
                 for (final item in visible) ...[
                   _AppConnectionCard(
                     item: item,
@@ -232,8 +287,23 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   ),
                   const SizedBox(height: WingSpacing.sm),
                 ],
-                if (widget.onOpenAllProviders != null ||
-                    widget.onOpenAllMcp != null) ...[
+                if (state.filter == AppConnectionsFilter.messaging) ...[
+                  _MessagingCatalogSection(
+                    query: state.query,
+                    hasActiveChannels: visible.isNotEmpty,
+                    available: _session.availableMessagingPlatforms,
+                    onSelectPlatform: _openMessagingPlatform,
+                  ),
+                  if (_pairingSession case final pairing?) ...[
+                    const SizedBox(height: WingSpacing.lg),
+                    const Divider(height: 1),
+                    const SizedBox(height: WingSpacing.md),
+                    AdminMessagingPairingSection(session: pairing),
+                  ],
+                ],
+                if (state.filter != AppConnectionsFilter.messaging &&
+                    (widget.onOpenAllProviders != null ||
+                        widget.onOpenAllMcp != null)) ...[
                   const SizedBox(height: WingSpacing.lg),
                   const Divider(height: 1),
                   const SizedBox(height: WingSpacing.md),
@@ -246,15 +316,15 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     children: [
                       if (widget.onOpenAllProviders != null)
                         AdminRow(
-                          title: 'All model providers & keys',
+                          title: 'Provider access',
                           subtitle:
-                              'Manage OAuth sign-ins and API keys for this profile',
+                              'Key pool, OAuth sign-ins and service keys for this profile',
                           icon: Icons.key_outlined,
                           onTap: () => _openRoute(widget.onOpenAllProviders),
                         ),
                       if (widget.onOpenAllMcp != null)
                         AdminRow(
-                          title: 'Advanced MCP servers',
+                          title: 'MCP connectors',
                           subtitle:
                               'Add servers, configure tool access, and reconnect MCP tools',
                           icon: Icons.hub_outlined,
@@ -283,10 +353,11 @@ class _AppConnectionCard extends StatelessWidget {
   final DateTime now;
   final VoidCallback? onTap;
 
-  IconData _kindIcon(AppConnectionKind kind) => switch (kind) {
+  IconData _kindIcon(AppConnectionItem item) => switch (item.kind) {
     AppConnectionKind.hostedApp => Icons.apps_outlined,
     AppConnectionKind.provider => Icons.auto_awesome_outlined,
     AppConnectionKind.mcpServer => Icons.extension_outlined,
+    AppConnectionKind.messaging => messagingPlatformIcon(item.targetId),
   };
 
   Color _statusColor(BuildContext context, AppConnectionStatusTone tone) {
@@ -322,7 +393,7 @@ class _AppConnectionCard extends StatelessWidget {
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
                       child: Icon(
-                        _kindIcon(item.kind),
+                        _kindIcon(item),
                         size: 20,
                         color: tokens.muted,
                       ),
@@ -483,6 +554,73 @@ class _FactRow extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+class _MessagingCatalogSection extends StatelessWidget {
+  const _MessagingCatalogSection({
+    required this.query,
+    required this.hasActiveChannels,
+    required this.available,
+    required this.onSelectPlatform,
+  });
+
+  final String query;
+  final bool hasActiveChannels;
+  final List<MessagingPlatform> available;
+  final Future<void> Function(String platformId) onSelectPlatform;
+
+  @override
+  Widget build(BuildContext context) {
+    final trimmed = query.trim().toLowerCase();
+    final filtered = trimmed.isEmpty
+        ? available
+        : available
+              .where(
+                (p) => '${p.name} ${p.id} ${p.description}'
+                    .toLowerCase()
+                    .contains(trimmed),
+              )
+              .toList();
+    if (!hasActiveChannels && filtered.isEmpty) {
+      return const AdminNotice(
+        'No messaging platforms reported for this profile.',
+      );
+    }
+    if (filtered.isEmpty) return const SizedBox.shrink();
+    return Card(
+      margin: EdgeInsets.zero,
+      child: ExpansionTile(
+        key: const ValueKey('messaging-available-platforms'),
+        initiallyExpanded: !hasActiveChannels || trimmed.isNotEmpty,
+        title: Text('Add messaging channel (${filtered.length})'),
+        subtitle: Text(
+          'Telegram, Discord, WhatsApp, Slack, Signal, Matrix and more',
+          style: Theme.of(context).textTheme.bodySmall,
+        ),
+        children: [
+          for (var i = 0; i < filtered.length; i++) ...[
+            if (i > 0) const Divider(height: 1),
+            StudioButtonPress(
+              child: ListTile(
+                key: ValueKey('messaging-available-${filtered[i].id}'),
+                leading: Icon(messagingPlatformIcon(filtered[i].id), size: 20),
+                title: Text(filtered[i].name),
+                subtitle: filtered[i].description.isEmpty
+                    ? null
+                    : Text(
+                        filtered[i].description,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                trailing: const Icon(Icons.chevron_right, size: 20),
+                onTap: () => unawaited(onSelectPlatform(filtered[i].id)),
+              ),
+            ),
+          ],
+        ],
+      ),
     );
   }
 }

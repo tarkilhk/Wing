@@ -1,4 +1,5 @@
 import 'hosted_connector_accounts.dart';
+import 'messaging_platforms.dart';
 import 'profile_connectors.dart';
 import 'provider_access.dart';
 import 'provider_inventory.dart';
@@ -7,7 +8,8 @@ import 'provider_inventory.dart';
 enum AppConnectionKind {
   hostedApp('App'),
   provider('Provider'),
-  mcpServer('MCP');
+  mcpServer('MCP'),
+  messaging('Messaging');
 
   const AppConnectionKind(this.label);
   final String label;
@@ -22,7 +24,8 @@ enum AppConnectionsFilter {
   needsAttention('Needs attention'),
   hostedApps('Apps'),
   providers('Providers'),
-  mcpServers('MCP');
+  mcpServers('MCP'),
+  messaging('Messaging');
 
   const AppConnectionsFilter(this.label);
   final String label;
@@ -295,6 +298,7 @@ final class AppConnectionItem {
       AppConnectionsFilter.hostedApps => kind == AppConnectionKind.hostedApp,
       AppConnectionsFilter.providers => kind == AppConnectionKind.provider,
       AppConnectionsFilter.mcpServers => kind == AppConnectionKind.mcpServer,
+      AppConnectionsFilter.messaging => kind == AppConnectionKind.messaging,
     };
     if (!filterMatch) return false;
     final trimmed = query.trim().toLowerCase();
@@ -322,7 +326,8 @@ final class AppConnectionItem {
   int get _kindOrder => switch (kind) {
     AppConnectionKind.hostedApp => 0,
     AppConnectionKind.provider => 1,
-    AppConnectionKind.mcpServer => 2,
+    AppConnectionKind.messaging => 2,
+    AppConnectionKind.mcpServer => 3,
   };
 
   static int compare(AppConnectionItem a, AppConnectionItem b) {
@@ -598,6 +603,59 @@ final class AppConnectionItem {
       statusTone: statusTone,
       needsAttention: connector.enabled && (runtime?.needsAttention ?? false),
       pluginName: connector.plugin,
+    );
+  }
+
+  static AppConnectionItem fromMessagingPlatform(
+    MessagingPlatform platform, {
+    required String profileName,
+  }) {
+    final home = platform.homeChannel?.displayLabel;
+    final setCount = platform.envVars.where((v) => v.isSet).length;
+    final accountSummary = home != null && home.isNotEmpty
+        ? 'Home channel · $home'
+        : setCount > 0
+        ? '$setCount ${setCount == 1 ? 'credential' : 'credentials'} configured'
+        : 'Not configured';
+    final agentAccessSummary = platform.disabledByRelay
+        ? 'Managed by relay for $profileName'
+        : platform.enabled
+        ? 'Enabled for $profileName'
+        : 'Disabled for $profileName';
+    final (String statusLabel, AppConnectionStatusTone statusTone) = () {
+      if (platform.isConnected) {
+        return ('Connected', AppConnectionStatusTone.ready);
+      }
+      if (platform.hasError) {
+        return (
+          platform.errorMessage ?? 'Connection failed',
+          AppConnectionStatusTone.error,
+        );
+      }
+      if (platform.configured && platform.enabled && !platform.gatewayRunning) {
+        return ('Gateway stopped', AppConnectionStatusTone.attention);
+      }
+      if (platform.configured && !platform.enabled) {
+        return ('Disabled', AppConnectionStatusTone.muted);
+      }
+      if (platform.configured && platform.enabled) {
+        return ('Connecting', AppConnectionStatusTone.muted);
+      }
+      return ('Not configured', AppConnectionStatusTone.muted);
+    }();
+    return AppConnectionItem(
+      id: 'messaging:${platform.id}',
+      targetId: platform.id,
+      kind: AppConnectionKind.messaging,
+      name: platform.name,
+      accountSummary: accountSummary,
+      agentAccessSummary: agentAccessSummary,
+      statusLabel: statusLabel,
+      statusTone: statusTone,
+      needsAttention:
+          platform.hasError ||
+          (platform.configured && platform.enabled && !platform.gatewayRunning),
+      description: platform.description.isEmpty ? null : platform.description,
     );
   }
 }

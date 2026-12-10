@@ -361,6 +361,11 @@
       "feature": "administration-memory",
       "library": "lib/core/models/memory_layers.dart"
     },
+    "lib/core/models/messaging_platforms.dart": {
+      "role": "domain",
+      "feature": "administration-connectors",
+      "library": "lib/core/models/messaging_platforms.dart"
+    },
     "lib/core/models/model_catalog.dart": {
       "role": "domain",
       "feature": "model-selection",
@@ -855,6 +860,11 @@
       "role": "view",
       "feature": "administration-memory",
       "library": "lib/core/screens/administration/admin_memory_provider_config_page.dart"
+    },
+    "lib/core/screens/administration/admin_messaging_platform_page.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_messaging_platform_page.dart"
     },
     "lib/core/screens/administration/admin_navigation.dart": {
       "role": "view",
@@ -1755,6 +1765,11 @@
       "role": "application",
       "feature": "administration-memory",
       "library": "lib/core/services/memory_layers_session.dart"
+    },
+    "lib/core/services/messaging_platforms_session.dart": {
+      "role": "application",
+      "feature": "administration-connectors",
+      "library": "lib/core/services/messaging_platforms_session.dart"
     },
     "lib/core/services/microphone_permission.dart": {
       "role": "application",

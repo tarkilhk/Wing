@@ -52,12 +52,22 @@ an empty allowlist. Save checks the target and its current filter. If either has
 changed, review the latest settings with your draft still in place. Use
 **Reconnect MCP tools** to apply a saved policy to existing chats.
 
-For hosted apps, open Administration → Access and connectors → Connected apps,
-or the Manage capabilities menu in Skills and tools. Choose the add-link action
-beside an app, give the account a name, then open its authorization link. Use
-Check authorization to read the result. Each account has separate rename,
-reconnect and remove actions. Profile sign-in opens the existing provider-account
-editor; merely opening Connected apps never creates an account.
+Open **Access and connectors** from Hermes administration to land directly in
+the unified **Connections** hub (`All`, `Apps`, `Providers`, `MCP`, `Messaging`).
+Hosted app accounts live under **Apps** (and **Manage capabilities** in Skills
+and tools), AI model providers under **Providers** (with **Provider access** at
+the bottom for OAuth accounts, key pools, and service keys), MCP servers under
+**MCP** (with **MCP connectors** at the bottom for adding and configuring
+servers), and live chat-platform channels (Telegram, Discord, Slack, WhatsApp,
+Signal, etc.) plus embedded **DM pairing & access** under **Messaging**.
+Tapping a messaging channel opens its configuration page with live status, home
+channel, enable toggle, one-tap connection test, and environment variables.
+
+For hosted apps, choose the add-link action beside an app, give the account a
+name, then open its authorization link. Use Check authorization to read the
+result. Each account has separate rename, reconnect and remove actions. Profile
+sign-in opens the existing provider-account editor; merely opening Connections
+never creates an account.
 
 A conversation shows Connect apps or MCP setup beside its other pending input.
 Open the sign-in icon for a named account or MCP server when the browser link is

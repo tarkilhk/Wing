@@ -418,10 +418,10 @@ void main() {
       expect(opened, contains('mcp:docs:knowledge'));
 
       // Scroll to quiet bottom links.
-      await scrollAndTap(find.text('All model providers & keys'));
+      await scrollAndTap(find.text('Provider access'));
       expect(opened, contains('all-providers'));
 
-      await scrollAndTap(find.text('Advanced MCP servers'));
+      await scrollAndTap(find.text('MCP connectors'));
       expect(opened, contains('all-mcp'));
 
       expect(tester.takeException(), isNull);

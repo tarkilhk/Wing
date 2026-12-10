@@ -5357,6 +5357,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/messaging_platforms.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/model_catalog.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -5848,6 +5853,11 @@
     },
     {
       "path": "lib/core/screens/administration/admin_memory_provider_config_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/administration/admin_messaging_platform_page.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -6753,6 +6763,11 @@
     },
     {
       "path": "lib/core/services/memory_layers_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/services/messaging_platforms_session.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -9825,6 +9840,11 @@
       "path": "test/message_timestamp_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/messaging_platforms_and_connections_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/microphone_permission_test.dart",

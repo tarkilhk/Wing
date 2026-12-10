@@ -472,42 +472,10 @@ class _AdminMessagingPairingPageState extends State<AdminMessagingPairingPage> {
     );
   }
 
-  Future<void> _confirmRevoke(PairingApprovedUser user) async {
-    final confirmed = await adminConfirm(
-      context,
-      'Revoke pairing access',
-      'Revoke ${user.displayUser} (${user.platform}) on ${_session.scopeLabel}?',
-      action: 'Revoke access',
-      actionIcon: Icons.close,
-      destructive: true,
-    );
-    if (!mounted || !confirmed) return;
-    await _session.revoke(user);
-  }
-
-  Future<void> _confirmClearPending() async {
-    final count = _session.pending.length;
-    final confirmed = await adminConfirm(
-      context,
-      'Clear pending requests',
-      'Discard all $count pending pairing ${count == 1 ? 'request' : 'requests'}?',
-      action: 'Clear pending',
-      actionIcon: Icons.clear_all,
-      destructive: true,
-    );
-    if (!mounted || !confirmed) return;
-    await _session.clearPending();
-  }
-
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
     builder: (context, _) {
-      final tokens = WingTokens.of(context);
-      final pending = _session.pending;
-      final approved = _session.approved;
-      final large = _isLargeText(context);
-
       return AdminPage(
         title: 'Messaging pairing',
         scope: _session.scopeLabel,
@@ -533,93 +501,211 @@ class _AdminMessagingPairingPageState extends State<AdminMessagingPairingPage> {
           child: ListView(
             padding: const EdgeInsets.all(WingSpacing.lg),
             children: [
-              if (_session.error case final error?) ...[
-                StudioRetryNotice(
-                  message: error,
-                  busy: _session.loading,
-                  onRetry: () => unawaited(_session.refresh()),
-                ),
-                const SizedBox(height: WingSpacing.md),
-              ],
-              if (_session.notice case final notice?) ...[
-                Text(
-                  notice,
-                  style: Theme.of(
-                    context,
-                  ).textTheme.bodySmall?.copyWith(color: tokens.muted),
-                ),
-                const SizedBox(height: WingSpacing.sm),
-              ],
-              Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      'Pending requests',
-                      style: Theme.of(context).textTheme.titleMedium,
-                    ),
-                  ),
-                  if (pending.isNotEmpty)
-                    _OperatorIconButton(
-                      key: const ValueKey('pairing-clear-pending-button'),
-                      icon: Icons.clear_all,
-                      tooltip: 'Clear pending requests',
-                      busy: _session.activeItemKey == 'clear-pending',
-                      busyLabel: 'Clearing pending requests',
-                      onPressed: _session.mutating
-                          ? null
-                          : () => unawaited(_confirmClearPending()),
-                    ),
-                ],
+              AdminMessagingPairingSection(
+                session: _session,
+                showHeaderActions: false,
               ),
-              const SizedBox(height: WingSpacing.sm),
-              if (pending.isEmpty)
-                const AdminNotice('No pending pairing requests.')
-              else
-                AdminGroup(
-                  children: [
-                    for (final request in pending)
-                      _PairingPendingTile(
-                        request: request,
-                        large: large,
-                        busy:
-                            _session.activeItemKey == 'approve:${request.id}',
-                        disabled:
-                            _session.mutating || !request.canApproveByRequestId,
-                        onApprove: () => unawaited(
-                          _session.approve(
-                            platform: request.platform,
-                            requestId: request.id,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              const SizedBox(height: WingSpacing.lg),
-              Text(
-                'Approved users',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: WingSpacing.sm),
-              if (approved.isEmpty)
-                const AdminNotice('No approved users yet.')
-              else
-                AdminGroup(
-                  children: [
-                    for (final user in approved)
-                      _PairingApprovedTile(
-                        user: user,
-                        large: large,
-                        busy:
-                            _session.activeItemKey ==
-                            'revoke:${user.platform}:${user.userId}',
-                        disabled: _session.mutating,
-                        onRevoke: () => unawaited(_confirmRevoke(user)),
-                      ),
-                  ],
-                ),
             ],
           ),
         ),
+      );
+    },
+  );
+}
+
+/// Reusable DM Pairing & Access panel embedded inside Connections -> Messaging
+/// and hosted standalone by [AdminMessagingPairingPage].
+class AdminMessagingPairingSection extends StatefulWidget {
+  const AdminMessagingPairingSection({
+    super.key,
+    required this.session,
+    this.showHeaderActions = true,
+  });
+
+  final MessagingPairingSession session;
+  final bool showHeaderActions;
+
+  @override
+  State<AdminMessagingPairingSection> createState() =>
+      _AdminMessagingPairingSectionState();
+}
+
+class _AdminMessagingPairingSectionState
+    extends State<AdminMessagingPairingSection> {
+  Future<void> _openApproveByCodeDialog() async {
+    await showDialog<void>(
+      context: context,
+      builder: (_) => _PairingApproveCodeDialog(session: widget.session),
+    );
+  }
+
+  Future<void> _confirmRevoke(PairingApprovedUser user) async {
+    final confirmed = await adminConfirm(
+      context,
+      'Revoke pairing access',
+      'Revoke ${user.displayUser} (${user.platform}) on ${widget.session.scopeLabel}?',
+      action: 'Revoke access',
+      actionIcon: Icons.close,
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
+    await widget.session.revoke(user);
+  }
+
+  Future<void> _confirmClearPending() async {
+    final count = widget.session.pending.length;
+    final confirmed = await adminConfirm(
+      context,
+      'Clear pending requests',
+      'Discard all $count pending pairing ${count == 1 ? 'request' : 'requests'}?',
+      action: 'Clear pending',
+      actionIcon: Icons.clear_all,
+      destructive: true,
+    );
+    if (!mounted || !confirmed) return;
+    await widget.session.clearPending();
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.session,
+    builder: (context, _) {
+      final tokens = WingTokens.of(context);
+      final pending = widget.session.pending;
+      final approved = widget.session.approved;
+      final large = _isLargeText(context);
+
+      return Column(
+        key: const ValueKey('messaging-pairing-section'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'DM Pairing & access',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              if (widget.showHeaderActions) ...[
+                _OperatorIconButton(
+                  key: const ValueKey('pairing-section-approve-code'),
+                  icon: Icons.key_outlined,
+                  tooltip: 'Approve by pairing code',
+                  onPressed: widget.session.mutating
+                      ? null
+                      : _openApproveByCodeDialog,
+                ),
+                _OperatorIconButton(
+                  key: const ValueKey('pairing-section-refresh'),
+                  icon: Icons.refresh,
+                  tooltip: 'Refresh pairing',
+                  busy: widget.session.loading,
+                  busyLabel: 'Refreshing pairing',
+                  onPressed: widget.session.busy
+                      ? null
+                      : () => unawaited(widget.session.refresh()),
+                ),
+              ],
+            ],
+          ),
+          const SizedBox(height: WingSpacing.xs),
+          Text(
+            'When someone new DMs your bot without being in an allowlist, Hermes sends them a one-time pairing code. Approve pending requests here, enter a code, or revoke paired users.',
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.muted),
+          ),
+          const SizedBox(height: WingSpacing.md),
+          if (widget.session.error case final error?) ...[
+            StudioRetryNotice(
+              message: error,
+              busy: widget.session.loading,
+              onRetry: () => unawaited(widget.session.refresh()),
+            ),
+            const SizedBox(height: WingSpacing.md),
+          ],
+          if (widget.session.notice case final notice?) ...[
+            Text(
+              notice,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(color: tokens.muted),
+            ),
+            const SizedBox(height: WingSpacing.sm),
+          ],
+          Row(
+            children: [
+              Expanded(
+                child: Text(
+                  'Pending requests (${pending.length})',
+                  style: Theme.of(context).textTheme.titleSmall,
+                ),
+              ),
+              if (pending.isNotEmpty)
+                _OperatorIconButton(
+                  key: const ValueKey('pairing-clear-pending-button'),
+                  icon: Icons.clear_all,
+                  tooltip: 'Clear pending requests',
+                  busy: widget.session.activeItemKey == 'clear-pending',
+                  busyLabel: 'Clearing pending requests',
+                  onPressed: widget.session.mutating
+                      ? null
+                      : () => unawaited(_confirmClearPending()),
+                ),
+            ],
+          ),
+          const SizedBox(height: WingSpacing.xs),
+          if (pending.isEmpty)
+            const AdminNotice('No pending pairing requests.')
+          else
+            AdminGroup(
+              children: [
+                for (final request in pending)
+                  _PairingPendingTile(
+                    request: request,
+                    large: large,
+                    busy:
+                        widget.session.activeItemKey ==
+                        'approve:${request.id}',
+                    disabled:
+                        widget.session.mutating ||
+                        !request.canApproveByRequestId,
+                    onApprove: () => unawaited(
+                      widget.session.approve(
+                        platform: request.platform,
+                        requestId: request.id,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          const SizedBox(height: WingSpacing.md),
+          Text(
+            'Approved DM users (${approved.length})',
+            style: Theme.of(context).textTheme.titleSmall,
+          ),
+          const SizedBox(height: WingSpacing.xs),
+          if (approved.isEmpty)
+            const AdminNotice(
+              'No paired DM users yet. Users in your platform allowlist can already message your bot.',
+            )
+          else
+            AdminGroup(
+              children: [
+                for (final user in approved)
+                  _PairingApprovedTile(
+                    user: user,
+                    large: large,
+                    busy:
+                        widget.session.activeItemKey ==
+                        'revoke:${user.platform}:${user.userId}',
+                    disabled: widget.session.mutating,
+                    onRevoke: () => unawaited(_confirmRevoke(user)),
+                  ),
+              ],
+            ),
+        ],
       );
     },
   );

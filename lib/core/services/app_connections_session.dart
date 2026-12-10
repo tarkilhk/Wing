@@ -1,20 +1,25 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/app_connections.dart';
+import '../models/messaging_platforms.dart';
 import 'administration_repository.dart';
 import 'hosted_connector_accounts_session.dart';
+import 'messaging_platforms_session.dart';
 import 'profile_connectors_session.dart';
 import 'provider_inventory_session.dart';
 
-/// Coordinates refreshing model providers, hosted app accounts, and MCP servers
-/// for one captured profile without duplicating any auth or mutation workflows.
-/// Retains each source's last observation independently if another source fails.
+/// Coordinates refreshing model providers, hosted app accounts, MCP servers,
+/// and messaging platforms for one captured profile without duplicating any
+/// auth or mutation workflows. Retains each source's last observation
+/// independently if another source fails.
 class AppConnectionsSession extends ChangeNotifier {
   AppConnectionsSession(
     this._profile, {
     ProviderInventorySession? providers,
     HostedConnectorAccountsSession? hostedApps,
     ProfileConnectorsSession? mcpConnectors,
+    MessagingPlatformsSession? messagingPlatforms,
+    AppConnectionsFilter initialFilter = AppConnectionsFilter.all,
     this.readQuotaWindows,
   }) : _providers =
            providers ??
@@ -23,11 +28,15 @@ class AppConnectionsSession extends ChangeNotifier {
              scope: ProviderInventoryScope.inventory,
            ),
        _hostedApps = hostedApps ?? HostedConnectorAccountsSession(_profile),
-       _mcpConnectors = mcpConnectors ?? ProfileConnectorsSession(_profile) {
+       _mcpConnectors = mcpConnectors ?? ProfileConnectorsSession(_profile),
+       _messagingPlatforms =
+           messagingPlatforms ?? MessagingPlatformsSession(_profile),
+       _filter = initialFilter {
     _profile.server.retain();
     _providers.addListener(_recompute);
     _hostedApps.addListener(_recompute);
     _mcpConnectors.addListener(_recompute);
+    _messagingPlatforms.addListener(_recompute);
     _state = _buildState();
   }
 
@@ -35,9 +44,14 @@ class AppConnectionsSession extends ChangeNotifier {
   final ProviderInventorySession _providers;
   final HostedConnectorAccountsSession _hostedApps;
   final ProfileConnectorsSession _mcpConnectors;
+  final MessagingPlatformsSession _messagingPlatforms;
   final Future<Map<String, AppConnectionQuotaWindow>> Function()?
   readQuotaWindows;
   Map<String, AppConnectionQuotaWindow> _quotaWindows = const {};
+
+  MessagingPlatformsSession get messagingPlatforms => _messagingPlatforms;
+  List<MessagingPlatform> get availableMessagingPlatforms =>
+      _messagingPlatforms.snapshot?.availablePlatforms ?? const [];
 
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
@@ -50,9 +64,14 @@ class AppConnectionsSession extends ChangeNotifier {
   int _generation = 0;
   int _notificationDepth = 0;
   String _query = '';
-  AppConnectionsFilter _filter = AppConnectionsFilter.all;
+  AppConnectionsFilter _filter;
 
-  bool get loading => _refreshing || _providers.loading || _hostedApps.loading || _mcpConnectors.state.busy;
+  bool get loading =>
+      _refreshing ||
+      _providers.loading ||
+      _hostedApps.loading ||
+      _mcpConnectors.state.busy ||
+      _messagingPlatforms.loading;
 
   bool get canRecover =>
       !_disposed &&
@@ -151,6 +170,19 @@ class AppConnectionsSession extends ChangeNotifier {
       );
     }
 
+    if (_messagingPlatforms.hasObservation) {
+      for (final platform
+          in _messagingPlatforms.snapshot?.activePlatforms ??
+              const <MessagingPlatform>[]) {
+        items.add(
+          AppConnectionItem.fromMessagingPlatform(
+            platform,
+            profileName: profileName,
+          ),
+        );
+      }
+    }
+
     items.sort(AppConnectionItem.compare);
 
     return AppConnectionsState(
@@ -160,7 +192,8 @@ class AppConnectionsSession extends ChangeNotifier {
       hasAnyObservation:
           providerObservation != null ||
           _hostedApps.hasObservation ||
-          mcpState.checked,
+          mcpState.checked ||
+          _messagingPlatforms.hasObservation,
       filter: _filter,
       query: _query,
     );
@@ -204,6 +237,7 @@ class AppConnectionsSession extends ChangeNotifier {
         _providers.refresh(),
         _hostedApps.refresh(),
         _mcpConnectors.refresh(),
+        _messagingPlatforms.refresh(bestEffort: true),
         _refreshQuotaWindows(generation),
       ]);
     } finally {
@@ -223,9 +257,11 @@ class AppConnectionsSession extends ChangeNotifier {
     _providers.removeListener(_recompute);
     _hostedApps.removeListener(_recompute);
     _mcpConnectors.removeListener(_recompute);
+    _messagingPlatforms.removeListener(_recompute);
     _providers.dispose();
     _hostedApps.dispose();
     _mcpConnectors.dispose();
+    _messagingPlatforms.dispose();
     _profile.server.release();
     if (_notificationDepth == 0) {
       super.dispose();
