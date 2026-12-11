@@ -1438,9 +1438,21 @@ final class ChatBrowserData extends ChangeNotifier {
           return future;
         }
 
+        final savedProjectSnapshot =
+            _projects[profile] ??
+            (resource.hasPersistedProjects ? resource.projects : null);
+        final deferProjectFetchUpfront =
+            initialAutomatic &&
+            !archivedOnly &&
+            !failedOnly &&
+            !canReuseInitialProjects &&
+            pendingInitialTree == null &&
+            savedProjectSnapshot != null;
         try {
           if (!active()) return;
-          if (pendingInitialTree == null && !canReuseInitialProjects) {
+          if (pendingInitialTree == null &&
+              !canReuseInitialProjects &&
+              !deferProjectFetchUpfront) {
             requestedProjectLimit = ProfileGateway.projectSessionScanLimit;
             projectsFuture = retryTransientRead(() {
               if (!active()) throw StateError('Browser is closed');
@@ -1540,16 +1552,14 @@ final class ChatBrowserData extends ChangeNotifier {
           // Ask for enough membership rows for the entire active list, not
           // just the desktop's preview. Archived chats are outside this tree.
           if (!active()) return;
-          final savedProjectSnapshot =
-              _projects[profile] ??
-              (resource.hasPersistedProjects ? resource.projects : null);
           final deferLiveProjects =
               initialAutomatic &&
               !archivedOnly &&
               !failedOnly &&
               !canReuseInitialProjects &&
               savedProjectSnapshot != null &&
-              ((pendingInitialTree != null && fetched.length <= 2000) ||
+              (deferProjectFetchUpfront ||
+                  (pendingInitialTree != null && fetched.length <= 2000) ||
                   (projectsFuture != null &&
                       fetched.length <= requestedProjectLimit));
           final List<Map<String, dynamic>> tree;
@@ -1559,9 +1569,27 @@ final class ChatBrowserData extends ChangeNotifier {
             tree = savedProjectSnapshot;
             final Future<List<Map<String, dynamic>>?> backgroundTree =
                 pendingInitialTree ??
-                projectsFuture!.then<List<Map<String, dynamic>>?>(
-                  (value) => value,
-                );
+                (projectsFuture ??
+                        (() async {
+                          if (yieldToRecents) {
+                            await _yieldWhileRecentsLoading(active);
+                          }
+                          if (!active()) throw StateError('Browser is closed');
+                          return retryTransientRead(() {
+                            if (!active()) {
+                              throw StateError('Browser is closed');
+                            }
+                            return _controller.browserProjects(
+                              profile,
+                              sessionLimit: math.max(
+                                ProfileGateway.projectSessionScanLimit,
+                                fetched.length,
+                              ),
+                              canRead: active,
+                            );
+                          }, isActive: active);
+                        })())
+                    .then<List<Map<String, dynamic>>?>((value) => value);
             unawaited(
               backgroundTree.then(
                 (freshTree) {

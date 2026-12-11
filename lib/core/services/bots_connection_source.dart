@@ -23,10 +23,10 @@ BotsSession savedBotsSession(
         if (!canUse()) return null;
         final controller = await registry.forConnection(connection);
         if (!canUse()) return null;
-        // Notification watcher refreshes all group rooms over RPC; run it in
-        // the background so Bots/Recents startup reads can begin immediately.
+        // Activate group notifications once in the background without
+        // re-sweeping all group rooms on every BotsSession.refresh().
         unawaited(
-          controller.activateGroupNotifications().catchError(
+          controller.ensureGroupNotificationsActivated().catchError(
             (Object _, StackTrace _) {},
           ),
         );

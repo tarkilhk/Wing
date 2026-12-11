@@ -1012,6 +1012,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       ? _groupNotifications.activate()
       : Future.value();
 
+  Future<void> ensureGroupNotificationsActivated() => _groupNotificationsEnabled
+      ? _groupNotifications.ensureActivated()
+      : Future.value();
+
   /// Views and composition issue commands; the retained watcher stays private.
   Future<void> refreshGroupNotifications() => _groupNotificationsEnabled
       ? _groupNotifications.refresh()
@@ -2063,6 +2067,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       liveRefresh = refreshActivity(discovery: profiles);
       final cutoff = DateTime.now().millisecondsSinceEpoch / 1000 - 86400;
       final capturedInboxReadVersion = _inboxReadVersion;
+      final deferredProjectProfiles = <String>[];
       final results = await Future.wait(
         profiles.profiles.map((profile) async {
           final resource = _resource(profile.name);
@@ -2073,28 +2078,26 @@ class ProfileWorkspaceController extends ChangeNotifier {
           final deferProjects =
               preferFreshProjects &&
               (resource._hasPersistedProjects || resource._projects.isNotEmpty);
-          final projectsFuture =
-              browserProjects(
-                    profile.name,
-                    sessionLimit: ProfileGateway.projectSessionScanLimit,
-                    canRead: () => !_closed && generation == _recentsGeneration,
-                    preferFresh: preferFreshProjects,
-                  )
-                  .then((projects) {
-                    if (!_closed && generation == _recentsGeneration) {
-                      resource._projects = _readonlyWorkspaceRows(projects);
-                      resource._hasPersistedProjects = true;
-                      if (deferProjects) {
-                        unawaited(_saveReadingSnapshot());
-                        _changed();
-                      }
-                    }
-                  })
-                  .catchError((Object _, StackTrace _) {
-                    // Project context is optional; keep independently readable chats.
-                  });
+          Future<void>? projectsFuture;
           if (deferProjects) {
-            projectsFuture.ignore();
+            deferredProjectProfiles.add(profile.name);
+          } else {
+            projectsFuture =
+                browserProjects(
+                      profile.name,
+                      sessionLimit: ProfileGateway.projectSessionScanLimit,
+                      canRead: () => !_closed && generation == _recentsGeneration,
+                      preferFresh: preferFreshProjects,
+                    )
+                    .then((projects) {
+                      if (!_closed && generation == _recentsGeneration) {
+                        resource._projects = _readonlyWorkspaceRows(projects);
+                        resource._hasPersistedProjects = true;
+                      }
+                    })
+                    .catchError((Object _, StackTrace _) {
+                      // Project context is optional; keep independently readable chats.
+                    });
           }
           final items = <ProfileSessionKey, ProfileRecentChat>{};
           final rows = <ProfileSessionKey, Map<String, dynamic>>{};
@@ -2186,7 +2189,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   ),
                 );
                 if (_closed || generation != _recentsGeneration) {
-                  if (!deferProjects) await projectsFuture;
+                  if (projectsFuture != null) await projectsFuture;
                   return (
                     profile: profile.name,
                     items: <ProfileRecentChat>[],
@@ -2302,7 +2305,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           } catch (_) {
             profileError = 'Recent chats unavailable for ${profile.label}.';
           }
-          if (!deferProjects) await projectsFuture;
+          if (projectsFuture != null) await projectsFuture;
           return (
             profile: profile.name,
             items: items.values.toList(),
@@ -2312,6 +2315,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           );
         }),
       );
+      if (!_closed &&
+          generation == _recentsGeneration &&
+          deferredProjectProfiles.isNotEmpty) {
+        unawaited(
+          _refreshDeferredRecentsProjects(deferredProjectProfiles, generation),
+        );
+      }
       if (_closed || generation != _recentsGeneration) return;
       final previousRows = Map.of(_recentSessionRows);
       final previousChats = _savedRecents;
@@ -2423,6 +2433,42 @@ class ProfileWorkspaceController extends ChangeNotifier {
         _recentsLoaded = true;
         _recentsLoading = false;
         _changed();
+      }
+    }
+  }
+
+  Future<void> _refreshDeferredRecentsProjects(
+    List<String> profileNames,
+    int generation,
+  ) async {
+    // Refresh persisted project trees one profile at a time after Recents has
+    // settled so heavy projects.tree scans never starve Recents or chat opens.
+    for (final profileName in profileNames) {
+      if (_closed ||
+          generation != _recentsGeneration ||
+          _notificationTarget != null) {
+        return;
+      }
+      final resource = _resource(profileName);
+      final freshAt = resource._projectTreeFreshAt;
+      if (freshAt != null &&
+          DateTime.now().difference(freshAt) < const Duration(seconds: 60)) {
+        continue;
+      }
+      try {
+        final projects = await browserProjects(
+          profileName,
+          sessionLimit: ProfileGateway.projectSessionScanLimit,
+          canRead: () => !_closed && generation == _recentsGeneration,
+          preferFresh: true,
+        );
+        if (_closed || generation != _recentsGeneration) return;
+        resource._projects = _readonlyWorkspaceRows(projects);
+        resource._hasPersistedProjects = true;
+        unawaited(_saveReadingSnapshot());
+        _changed();
+      } catch (_) {
+        // Keep persisted projects on transient background failure.
       }
     }
   }
@@ -3747,6 +3793,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
               target._projects = _readonlyWorkspaceRows(freshProjects);
               target._hasPersistedProjects = true;
               _invalidateProjectMembership(target);
+              target._projectTreeFreshAt = DateTime.now();
+              target._projectTreeFreshLimit =
+                  !target._offlineSnapshot && target._sessions.length <= 2000
+                  ? ProfileGateway.projectSessionScanLimit
+                  : 2000;
+              target._projectTreeFreshSaved = target._projects;
             }
             target._projectsError = freshError;
             _changed();
@@ -3779,6 +3831,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           target._hasPersistedProjects = true;
         }
         _invalidateProjectMembership(target);
+        if (projects != null) {
+          target._projectTreeFreshAt = DateTime.now();
+          target._projectTreeFreshLimit = target._sessions.length <= 2000
+              ? ProfileGateway.projectSessionScanLimit
+              : 2000;
+          target._projectTreeFreshSaved = target._projects;
+        }
         target._projectsError = projectError;
       }
       if (resetNavigation) {

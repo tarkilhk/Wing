@@ -1241,10 +1241,22 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
       return true;
     });
     if (!_sourceCurrent(source, generation)) return;
+    final roomsToRefresh = List<BotGroup>.of(_groups[identity] ?? []);
+    var cursor = 0;
+    Future<void> roomWorker() async {
+      while (_sourceCurrent(source, generation) &&
+          cursor < roomsToRefresh.length) {
+        await _refreshRoom(source, roomsToRefresh[cursor++], generation);
+      }
+    }
+
     await Future.wait([
       knownReads,
-      for (final room in List<BotGroup>.of(_groups[identity] ?? []))
-        _refreshRoom(source, room, generation),
+      if (roomsToRefresh.isNotEmpty)
+        ...List.generate(
+          roomsToRefresh.length < 3 ? roomsToRefresh.length : 3,
+          (_) => roomWorker(),
+        ),
     ]);
   }
 

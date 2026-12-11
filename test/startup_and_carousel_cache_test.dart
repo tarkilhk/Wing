@@ -2051,4 +2051,46 @@ void main() {
       );
     },
   );
+
+  test(
+    'GroupNotificationSession.ensureActivated does not re-sweep rooms once activated',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      var listCalls = 0;
+      final groupScope = WorkspaceScope(
+        connectionId: 'same-id',
+        connectionIdentity: 'ensure-activated-noop',
+        profileName: 'default',
+      );
+      final session = GroupNotificationSession(
+        scope: groupScope,
+        instance: 'Test',
+        preferences: prefs,
+        read: (method, params) async {
+          if (method == 'groups.list') {
+            listCalls++;
+            return {'rooms': <Object>[], 'next_offset': null};
+          }
+          return {'events': <Object>[]};
+        },
+        observations: GroupObservations(groupScope),
+        publish: (_) async {},
+        command: (_, _) async => <String, dynamic>{},
+        publishInputs: (_) async {},
+        clearRead: (_, _) async {},
+      );
+      addTearDown(session.dispose);
+
+      await session.ensureActivated();
+      expect(listCalls, 1);
+      await session.ensureActivated();
+      expect(
+        listCalls,
+        1,
+        reason:
+            'Subsequent ensureActivated calls must not repeat groups.list sweeps',
+      );
+    },
+  );
 }

@@ -148,6 +148,10 @@ class GroupNotificationSession extends ChangeNotifier {
     return refresh();
   }
 
+  /// Idempotent startup/source hook: avoids firing duplicate full group-room
+  /// sweeps whenever BotsSession reloads sources after activation.
+  Future<void> ensureActivated() => _activated ? Future.value() : activate();
+
   Future<void> beginSend(String roomId, String title, String eventId) async {
     if (_closed) return;
     _activated = true;
@@ -325,16 +329,30 @@ class GroupNotificationSession extends ChangeNotifier {
         activeRooms.add(MapEntry(entry.key, group));
       }
       if (_closed) return;
-      await Future.wait([
+      final work = <Future<void> Function()>[
         for (final entry in missingRooms)
-          _refreshRoom(entry.key, entry.value).catchError((Object _) {
+          () => _refreshRoom(entry.key, entry.value).catchError((Object _) {
             entry.value.uncertain = true;
           }),
         for (final entry in activeRooms)
-          _refreshRoom(entry.key, entry.value).catchError((Object _) {
+          () => _refreshRoom(entry.key, entry.value).catchError((Object _) {
             entry.value.uncertain = true;
           }),
-      ]);
+      ];
+      // Bound concurrent room RPCs to 2 so notification polling never starves
+      // interactive chat opens or Recents reads on the shared Hermes socket.
+      var cursor = 0;
+      Future<void> worker() async {
+        while (!_closed && cursor < work.length) {
+          await work[cursor++]();
+        }
+      }
+
+      if (work.isNotEmpty) {
+        await Future.wait(
+          List.generate(work.length < 2 ? work.length : 2, (_) => worker()),
+        );
+      }
     } catch (_) {
       for (final group in _groups.values) {
         group.uncertain = true;
