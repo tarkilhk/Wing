@@ -345,6 +345,24 @@ class ProfileGatewayConnection {
       _SharedReadOnlyRpcTransport(connection, _dashboard, _loadClientIdentity);
   final _admittedLiveSockets = <WsClient>[];
   final _pendingLiveConnects = <Future<void>>[];
+  Future<ProfileDiscovery>? _inFlightDiscovery;
+
+  Future<ProfileDiscovery> _discoverProfiles() {
+    if (_closed) {
+      return Future.error(StateError('Connection is closed'));
+    }
+    final pending = _inFlightDiscovery;
+    if (pending != null) return pending;
+    late final Future<ProfileDiscovery> future;
+    future = ProfilesRepository(_dashboard.apiGet, parallel: true)
+        .discover()
+        .whenComplete(() {
+          if (identical(_inFlightDiscovery, future)) {
+            _inFlightDiscovery = null;
+          }
+        });
+    return _inFlightDiscovery = future;
+  }
 
   Future<WsClient?> _borrowLiveSocket() async {
     if (_closed) return null;
@@ -400,6 +418,7 @@ class ProfileGatewayConnection {
       _dashboard,
       ownsDashboard: false,
       loadClientIdentity: _loadClientIdentity,
+      discoverProfiles: _discoverProfiles,
       onLiveConnectStarted: (pending) {
         if (_closed) return;
         _pendingLiveConnects.add(pending);
@@ -465,8 +484,7 @@ class ProfileGatewayConnection {
           rethrow;
         }
       },
-      discover: () =>
-          ProfilesRepository(_dashboard.apiGet, parallel: true).discover(),
+      discover: _discoverProfiles,
       connect: () async {
         if (gateway._closed) throw StateError('Gateway is closed');
         if (activeSocket != null) return;
@@ -664,8 +682,7 @@ class ProfileGatewayConnection {
           _readOnlyTransport.release();
         }
       },
-      discover: () =>
-          ProfilesRepository(_dashboard.apiGet, parallel: true).discover(),
+      discover: _discoverProfiles,
       connect: () async {
         if (gateway._closed || _closed) throw StateError('Gateway is closed');
       },
@@ -938,6 +955,7 @@ class ProfileGateway {
     DashboardClient dashboard, {
     required bool ownsDashboard,
     required WingClientIdentityLoader loadClientIdentity,
+    Future<ProfileDiscovery> Function()? discoverProfiles,
     void Function(Future<void> connecting)? onLiveConnectStarted,
     void Function(WsClient socket)? onLiveSocketAdmitted,
     void Function(WsClient socket)? onLiveSocketRetired,
@@ -1229,8 +1247,9 @@ class ProfileGateway {
         );
         return _decodeGatewayResult(method, envelope);
       },
-      discover: () =>
-          ProfilesRepository(dashboard.apiGet, parallel: true).discover(),
+      discover:
+          discoverProfiles ??
+          () => ProfilesRepository(dashboard.apiGet, parallel: true).discover(),
       connect: () =>
           connecting ??
           (connected && socket != null

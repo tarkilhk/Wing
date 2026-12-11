@@ -6,12 +6,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/bots.dart';
 import 'package:wing/core/models/chat_browser_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/recent_conversation.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bot_avatar_disk_cache.dart';
+import 'package:wing/core/services/bots_repository.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/services/connection_access.dart';
@@ -2091,6 +2093,177 @@ void main() {
         reason:
             'Subsequent ensureActivated calls must not repeat groups.list sweeps',
       );
+    },
+  );
+
+  test(
+    'BotsRepository.presence skips ownership probes for idle resident sessions',
+    () async {
+      final fixture = BotsFixture();
+      final probedKeys = <String>{};
+      final repository = BotsRepository(
+        scope: fixture.repository.scope,
+        instance: fixture.repository.instance,
+        groupObservations: fixture.repository.groupObservations,
+        read: (profile, method, params) async {
+          if (method == 'session.active_list') {
+            return {
+              'sessions': [
+                {
+                  'id': 'runtime-idle-1',
+                  'session_key': 'idle-chat-1',
+                  'status': 'idle',
+                },
+                {
+                  'id': 'runtime-idle-2',
+                  'session_key': 'idle-chat-2',
+                  'status': 'idle',
+                },
+              ],
+            };
+          }
+          return fixture.read(profile, method, params);
+        },
+        command: (_, _, _, _, _) async => <String, dynamic>{},
+        ownership: (profile, sessions) async {
+          probedKeys.addAll(sessions);
+          return const <String>{};
+        },
+      );
+      final roster = await repository.bots();
+      final observation = await repository.presence(roster);
+      expect(observation.validated, isTrue);
+      expect(
+        probedKeys,
+        isEmpty,
+        reason:
+            'Idle resident runtimes cannot change bot presence and must not trigger cross-profile ownership probes',
+      );
+      expect(
+        observation.values.values,
+        everyElement(BotPresence.idle),
+      );
+    },
+  );
+
+  test(
+    'ProfileGatewayConnection coalesces concurrent in-flight discover calls',
+    () async {
+      final previousOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previousOverrides);
+      var profileRequests = 0;
+      var activeRequests = 0;
+      final releaseProfiles = Completer<void>();
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(() => server.close(force: true));
+      final sub = server.listen((request) async {
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=coalesce; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/profiles') {
+          profileRequests++;
+          if (profileRequests == 1) await releaseProfiles.future;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            jsonEncode({
+              'profiles': [
+                {'name': 'default', 'is_default': true},
+                {'name': 'butler', 'is_default': false},
+              ],
+            }),
+          );
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/profiles/active') {
+          activeRequests++;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            jsonEncode({'current': 'default', 'active': 'default'}),
+          );
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = 404;
+        await request.response.close();
+      });
+      addTearDown(sub.cancel);
+
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'discover-coalesce',
+          label: 'Coalesce',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final connection = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      addTearDown(connection.close);
+
+      final gw1 = connection.create(
+        WorkspaceScope(
+          connectionId: 'discover-coalesce',
+          connectionIdentity: 'discover-coalesce',
+          profileName: 'default',
+        ),
+      );
+      final gw2 = connection.createSharedRpc(
+        WorkspaceScope(
+          connectionId: 'discover-coalesce',
+          connectionIdentity: 'discover-coalesce',
+          profileName: 'butler',
+        ),
+      );
+      final gw3 = connection.createReadOnly(
+        WorkspaceScope(
+          connectionId: 'discover-coalesce',
+          connectionIdentity: 'discover-coalesce',
+          profileName: 'butler',
+        ),
+      );
+      addTearDown(() {
+        gw1.close();
+        gw2.close();
+        gw3.close();
+      });
+
+      final concurrent = Future.wait([
+        gw1.discover(),
+        gw2.discover(),
+        gw3.discover(),
+      ]);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      releaseProfiles.complete();
+      final results = await concurrent;
+      expect(results.map((d) => d.profiles.length), [2, 2, 2]);
+      expect(
+        profileRequests,
+        1,
+        reason: 'Concurrent discover() calls must share one in-flight request',
+      );
+      expect(activeRequests, 1);
+
+      // A sequential discover() after completion must make a fresh request.
+      await gw1.discover();
+      expect(profileRequests, 2);
+      expect(activeRequests, 2);
     },
   );
 }

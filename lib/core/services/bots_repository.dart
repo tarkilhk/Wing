@@ -300,9 +300,16 @@ class BotsRepository {
       );
       final keys = <String>{};
       for (final row in live) {
-        keys.add(_requiredText(row['session_key']));
+        final key = _requiredText(row['session_key']);
         _requiredText(row['id']);
-        _requiredText(row['status']);
+        final status = _requiredText(row['status']);
+        // Only active runtimes (waiting/working/starting) can change bot
+        // presence; idle resident sessions do not need cross-profile probes.
+        if (status == 'waiting' ||
+            status == 'working' ||
+            status == 'starting') {
+          keys.add(key);
+        }
       }
       final owners = <String, Set<String>>{};
       if (keys.isEmpty) {
