@@ -51,7 +51,10 @@ activation receipt. Tools or instructions deferred to a new chat say so. A
 dashboard/Desktop dependency restart is identified separately. A gateway restart
 confirmation opens only when Hermes reports that gateway restart is required.
 Confirm sends one restart request; cancelling leaves **Gateway restart required**
-visible with its restart action. A live activation does not open this confirmation.
+visible with its restart action. If Hermes holds the restart in a graceful drain
+while background work finishes, the manager shows the waiting count, remaining
+drain window and active work details with icon-only actions to check restart
+status or keep waiting in the background. A live activation does not open this confirmation.
 Missing activation outcomes remain unconfirmed with Refresh recovery. The manager
 also provides a manual gateway restart icon.
 

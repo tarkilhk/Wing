@@ -1,8 +1,10 @@
 import 'package:flutter/foundation.dart';
+import '../models/gateway_restart_status.dart';
 import '../models/hermes_profile.dart';
 import '../models/profile_plugins.dart';
 import '../models/wing_plugin.dart';
 import 'administration_repository.dart';
+import 'gateway_restart_observer.dart';
 import 'mcp_error.dart';
 import 'wing_plugin_releases.dart';
 import 'ws_client.dart';
@@ -81,6 +83,12 @@ class WingPluginSession extends ChangeNotifier {
     unavailable: _error != null || _releaseError != null,
   );
   bool _restarting = false;
+  GatewayRestartObservation? _restartObservation;
+  bool _checkingRestartStatus = false;
+  int _restartCheckGeneration = 0;
+
+  GatewayRestartObservation? get restartObservation => _restartObservation;
+  bool get checkingRestartStatus => _checkingRestartStatus;
   bool get restartRequired => _profiles.any((row) => row.restartRequired);
   bool get canRestart =>
       !_disposed &&
@@ -92,7 +100,9 @@ class WingPluginSession extends ChangeNotifier {
   Future<void> restartGateway() async {
     if (!canRestart) return;
     _busy = _explicit = _restarting = true;
+    _restartCheckGeneration++;
     _error = null;
+    _restartObservation = null;
     server.retain();
     bool dispatched = false;
     try {
@@ -111,6 +121,19 @@ class WingPluginSession extends ChangeNotifier {
           receipt['pid'] is! int) {
         throw const FormatException('Restart was not acknowledged');
       }
+      final pid = receipt['pid'] as int;
+      final observation = await observeGatewayRestart(server, expectedPid: pid);
+      if (_disposed) return;
+      if (observation.isFailed) {
+        _error = observation.failureReason ?? 'Gateway restart failed.';
+        return;
+      }
+      _restartObservation = observation.isWaiting ? observation : null;
+      final rowResult = observation.isCompleted
+          ? 'Gateway restarted.'
+          : observation.isWaiting
+          ? observation.headline
+          : 'Gateway restart requested.';
       for (final row in _profiles.toList()) {
         _put(
           WingPluginProfile(
@@ -122,7 +145,7 @@ class WingPluginSession extends ChangeNotifier {
             cardsError: row.cardsError,
             activation: row.activation,
             error: row.error,
-            result: 'Gateway restart requested.',
+            result: rowResult,
           ),
         );
       }
@@ -137,6 +160,65 @@ class WingPluginSession extends ChangeNotifier {
       _notify();
       server.release();
     }
+  }
+
+  /// Re-checks `gateway-restart` progress and active work without sending
+  /// another restart request.
+  Future<void> checkRestartStatus() async {
+    if (_disposed || _checkingRestartStatus || _busy) return;
+    final generation = ++_restartCheckGeneration;
+    bool active() => !_disposed && generation == _restartCheckGeneration;
+    _checkingRestartStatus = true;
+    _error = null;
+    server.retain();
+    _notify();
+    try {
+      if (!active()) return;
+      final observation = await observeGatewayRestart(
+        server,
+        expectedPid: _restartObservation?.actionPid,
+      );
+      if (!active()) return;
+      if (observation.isFailed) {
+        _restartObservation = null;
+        _error = observation.failureReason ?? 'Gateway restart failed.';
+      } else if (observation.isWaiting) {
+        _restartObservation = observation;
+      } else {
+        _restartObservation = null;
+        if (observation.isCompleted) {
+          for (final row in _profiles.toList()) {
+            _put(
+              WingPluginProfile(
+                profile: row.profile,
+                plugin: row.plugin,
+                observed: row.observed,
+                cards: row.cards,
+                cardsGranted: row.cardsGranted,
+                cardsError: row.cardsError,
+                activation: row.activation,
+                error: row.error,
+                result: 'Gateway restarted.',
+              ),
+            );
+          }
+        }
+      }
+    } finally {
+      server.release();
+      if (active()) {
+        _checkingRestartStatus = false;
+        _notify();
+      }
+    }
+  }
+
+  /// Hides the waiting-for-work restart panel while leaving Hermes's pending
+  /// restart in place.
+  void dismissRestartObservation() {
+    if (_disposed || _restartObservation == null) return;
+    _restartObservation = null;
+    _notify();
   }
 
   String? _cardsProfile;
@@ -778,6 +860,7 @@ class WingPluginSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    ++_restartCheckGeneration;
     server.release();
     if (_notifications == 0) super.dispose();
   }

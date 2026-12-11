@@ -70,6 +70,9 @@ class Fixture {
   bool omitActivationOutcome = false;
   int restarts = 0;
   Completer<void>? restartGate;
+  Map<String, dynamic>? restartActionStatus;
+  Map<String, dynamic>? activeWorkResponse;
+  Completer<Map<String, dynamic>>? restartStatusGate;
   String? failWrite, failReadback, refuseUpdate;
   String refusal = 'Pinned installation';
   Completer<void>? readGate, writeGate, connectGate, releaseGate, readbackGate;
@@ -119,6 +122,15 @@ class Fixture {
         };
       }
       if (endpoint == 'profiles/active') return {'active': 'default'};
+      if (endpoint == 'actions/gateway-restart/status' &&
+          (restartActionStatus != null || restartStatusGate != null)) {
+        if (restartStatusGate != null) return restartStatusGate!.future;
+        return restartActionStatus!;
+      }
+      if (endpoint == 'hermes/update/active-work' &&
+          activeWorkResponse != null) {
+        return activeWorkResponse!;
+      }
       throw StateError('Unexpected read $endpoint');
     },
     settingsWrite: (_, _, _, _) async => throw StateError('Unexpected write'),
@@ -2036,4 +2048,117 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'WingPluginPage shows waiting background work after restart and refreshes to completed',
+    (tester) async {
+      final fixture = Fixture()
+        ..updateNeedsRestart = true
+        ..restartActionStatus = {
+          'name': 'gateway-restart',
+          'running': true,
+          'pid': 1234,
+          'exit_code': null,
+          'lines': [
+            '=== gateway-restart started 2026-12-11 13:58:05 ===',
+            '  ⏳ still waiting for idle — 1845s left of this wait',
+            '     waiting on 1 active work unit(s):',
+          ],
+        }
+        ..activeWorkResponse = {
+          'count': 1,
+          'active_work': [
+            {
+              'kind': 'process',
+              'profile': 'default',
+              'title': 'long-running background job',
+              'elapsed_s': 748,
+              'pid': 4141673,
+            },
+          ],
+        };
+      fixture.rows['default'] = plugin('0.2.3');
+      final session = fixture.session();
+      await session.refresh();
+      await session.requestApply(profileName: 'default');
+      await frame(tester, session);
+      await openManager(tester);
+
+      await tester.tap(find.byTooltip('Restart Hermes gateway'));
+      await flush(tester);
+      await tester.tap(find.byTooltip('Restart gateway'));
+      await flush(tester);
+
+      expect(
+        find.byKey(const ValueKey('gateway-restart-waiting-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Restart requested. Waiting for 1 background work item.'),
+        findsOneWidget,
+      );
+      expect(find.text('long-running background job'), findsOneWidget);
+      expect(find.textContaining('PID 4141673'), findsOneWidget);
+
+      fixture.restartStatusGate = Completer<Map<String, dynamic>>();
+      final checkButton = find.byKey(
+        const ValueKey('gateway-restart-check-button'),
+      );
+      await tester.ensureVisible(checkButton);
+      await flush(tester);
+      await tester.tap(checkButton);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+
+      fixture.activeWorkResponse = {'count': 0, 'active_work': const []};
+      fixture.restartStatusGate!.complete({
+        'name': 'gateway-restart',
+        'running': false,
+        'pid': 1234,
+        'exit_code': 0,
+        'lines': [
+          '=== gateway-restart started 2026-12-11 13:58:05 ===',
+          '✓ User service restarted (PID 5678)',
+        ],
+      });
+      fixture.restartStatusGate = null;
+      await flush(tester);
+
+      expect(
+        find.byKey(const ValueKey('gateway-restart-waiting-banner')),
+        findsNothing,
+      );
+      expect(session.profiles.first.result, 'Gateway restarted.');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'WingPluginSession surfaces failed gateway restart and retains restartRequired',
+    () async {
+      final fixture = Fixture()
+        ..updateNeedsRestart = true
+        ..restartActionStatus = {
+          'name': 'gateway-restart',
+          'running': false,
+          'pid': 1234,
+          'exit_code': 1,
+          'lines': [
+            '=== gateway-restart started 2026-12-11 13:58:05 ===',
+            'User D-Bus session is not available.',
+          ],
+        };
+      fixture.rows['default'] = plugin('0.2.3');
+      final session = fixture.session();
+      await session.refresh();
+      await session.requestApply(profileName: 'default');
+      expect(session.restartRequired, isTrue);
+
+      await session.restartGateway();
+      expect(session.error, 'User D-Bus session is not available.');
+      expect(session.restartRequired, isTrue);
+      expect(session.restartObservation, isNull);
+      session.dispose();
+    },
+  );
 }

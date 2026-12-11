@@ -17,8 +17,12 @@ or inspect Host, Server and Profile. Under **Host**, inspect rollback
 **Checkpoints** storage and prune checkpoints (`/api/ops/checkpoints`). Under
 **Server**, use icon-only **Gateway** Start / Restart / Stop controls (with
 busy-session interrupt confirmation on `409`), or open Doctor, Security audit or
-Logs, and use the relevant refresh or retry action. Findings can offer Ask
-Hermes.
+Logs, and use the relevant refresh or retry action. When Hermes holds a requested
+gateway restart in a graceful drain while background work finishes, Wing displays
+the waiting count, remaining drain window and active work details (type, title or
+command, profile, running time, PID, current tool and reply-needed status), with
+icon-only actions to check restart status, keep waiting in the background, or open
+a linked chat session. Findings can offer Ask Hermes.
 
 Profile-level operator tools live in **Hermes administration**:
 - **Access and connectors → Messaging pairing** (`/api/pairing/*`) to approve or
@@ -41,7 +45,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/profile_diagnostics_panel_test.dart test/administration_health_entry_test.dart test/administration_health_session_test.dart test/administration_health_test.dart test/administration_retry_test.dart test/connector_runtime_test.dart test/doctor_diagnostic_page_test.dart
+  flutter test --no-pub test/operator_tools_test.dart test/profile_diagnostics_panel_test.dart test/administration_health_entry_test.dart test/administration_health_session_test.dart test/administration_health_test.dart test/administration_retry_test.dart test/connector_runtime_test.dart test/doctor_diagnostic_page_test.dart
   ```
 
 - **Android `health-entry`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.

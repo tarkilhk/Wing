@@ -271,6 +271,11 @@
       "feature": "chat-activity",
       "library": "lib/core/models/gateway_process.dart"
     },
+    "lib/core/models/gateway_restart_status.dart": {
+      "role": "domain",
+      "feature": "administration-health",
+      "library": "lib/core/models/gateway_restart_status.dart"
+    },
     "lib/core/models/gateway_sensitive_prompt.dart": {
       "role": "domain",
       "feature": "chat-inputs",
@@ -1621,6 +1626,11 @@
       "feature": "connections",
       "library": "lib/core/services/gateway_endpoint.dart"
     },
+    "lib/core/services/gateway_restart_observer.dart": {
+      "role": "application",
+      "feature": "administration-health",
+      "library": "lib/core/services/gateway_restart_observer.dart"
+    },
     "lib/core/services/git_review_session.dart": {
       "role": "application",
       "feature": "conversation",
@@ -2560,6 +2570,11 @@
       "role": "view",
       "feature": "connections",
       "library": "lib/core/widgets/gateway_headers_editor.dart"
+    },
+    "lib/core/widgets/gateway_restart_status_panel.dart": {
+      "role": "view",
+      "feature": "administration-health",
+      "library": "lib/core/widgets/gateway_restart_status_panel.dart"
     },
     "lib/core/widgets/gateway_sensitive_prompt_panel.dart": {
       "role": "view",

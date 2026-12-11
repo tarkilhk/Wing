@@ -5267,6 +5267,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/gateway_restart_status.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/gateway_sensitive_prompt.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -6617,6 +6622,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/services/gateway_restart_observer.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/git_review_session.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -7558,6 +7568,11 @@
     },
     {
       "path": "lib/core/widgets/gateway_headers_editor.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/gateway_restart_status_panel.dart",
       "area": "lib",
       "provenance": "tracked"
     },

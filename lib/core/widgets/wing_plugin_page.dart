@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/wing_plugin.dart';
+import 'gateway_restart_status_panel.dart';
 import 'web_link_scope.dart';
 import '../services/wing_plugin_session.dart';
 import '../theme/wing_theme.dart';
@@ -360,6 +361,16 @@ class _WingPluginPageState extends State<WingPluginPage> {
           child: StudioError(error),
         ),
       if (session.restartRequired) _restartNotice(context),
+      if (session.restartObservation case final restart? when restart.isWaiting)
+        Padding(
+          padding: const EdgeInsets.only(top: 16),
+          child: GatewayRestartStatusPanel(
+            observation: restart,
+            checking: session.checkingRestartStatus,
+            onCheckStatus: () => unawaited(session.checkRestartStatus()),
+            onDismiss: session.dismissRestartObservation,
+          ),
+        ),
       const Divider(height: 40),
       Row(
         children: [
@@ -485,6 +496,16 @@ class _WingPluginPageState extends State<WingPluginPage> {
       _review(context),
     if (session.error case final error?) StudioError(error),
     if (session.restartRequired) _restartNotice(context),
+    if (session.restartObservation case final restart? when restart.isWaiting)
+      Padding(
+        padding: const EdgeInsets.only(top: 12, bottom: 12),
+        child: GatewayRestartStatusPanel(
+          observation: restart,
+          checking: session.checkingRestartStatus,
+          onCheckStatus: () => unawaited(session.checkRestartStatus()),
+          onDismiss: session.dismissRestartObservation,
+        ),
+      ),
     Text(
       'Wing plugin · ${session.server.connectionLabel}',
       style: Theme.of(context).textTheme.bodySmall,

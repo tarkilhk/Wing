@@ -218,7 +218,10 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
               },
             ),
             if (widget.operatorTools case final tools?)
-              AdminGatewayControlsRow(session: tools),
+              AdminGatewayControlsRow(
+                session: tools,
+                onOpenSession: widget.onOpenSession,
+              ),
           ],
         ),
       ],

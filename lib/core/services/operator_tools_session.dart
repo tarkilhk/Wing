@@ -4,9 +4,11 @@ import 'dart:typed_data';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart';
 
+import '../models/gateway_restart_status.dart';
 import '../models/operator_tools.dart';
 import 'administration_repository.dart';
 import 'connection_manager.dart' show DashboardHttpException;
+import 'gateway_restart_observer.dart';
 import 'remote_file_saver.dart';
 import 'remote_files_client.dart';
 
@@ -58,6 +60,8 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   GatewayAction? _activeGatewayAction;
   bool _stopNeedsInterruptConfirmation = false;
   String? _stopBusyDetail;
+  GatewayRestartObservation? _restartObservation;
+  bool _checkingRestartStatus = false;
 
   CheckpointsStorageSummary? _checkpoints;
   String? _checkpointsError;
@@ -68,9 +72,12 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   String? _notice;
   bool _disposed = false;
   int _gatewayGeneration = 0;
+  int _restartCheckGeneration = 0;
   int _checkpointsGeneration = 0;
   int _notificationDepth = 0;
 
+  String get connectionId => _server.connectionId;
+  String get connectionIdentity => _server.connectionIdentity;
   String get scopeLabel => _profileName == null
       ? _server.connectionLabel
       : '${_server.connectionLabel} / $_profileName';
@@ -84,6 +91,8 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   GatewayAction? get activeGatewayAction => _activeGatewayAction;
   bool get stopNeedsInterruptConfirmation => _stopNeedsInterruptConfirmation;
   String? get stopBusyDetail => _stopBusyDetail;
+  GatewayRestartObservation? get restartObservation => _restartObservation;
+  bool get checkingRestartStatus => _checkingRestartStatus;
 
   CheckpointsStorageSummary? get checkpoints => _checkpoints;
   String? get checkpointsError => _checkpointsError;
@@ -134,9 +143,22 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       if (!_gatewayLive(generation)) return;
       final response = await _server.read('status', _baseQuery);
       if (!_gatewayLive(generation)) return;
-      _gateway = GatewayLifecycleSnapshot.fromJson(response);
+      final snapshot = GatewayLifecycleSnapshot.fromJson(response);
+      _gateway = snapshot;
       _gatewayChecked = true;
       _gatewayError = null;
+      if (snapshot.isDraining || _restartObservation?.isWaiting == true) {
+        final observation = await observeGatewayRestart(
+          _server,
+          expectedPid: _restartObservation?.actionPid,
+          gatewayDraining: snapshot.isDraining,
+        );
+        if (!_gatewayLive(generation)) return;
+        _applyRestartObservation(
+          observation,
+          wasWaiting: _restartObservation?.isWaiting == true,
+        );
+      }
     } catch (error) {
       if (_gatewayLive(generation)) {
         _gatewayError = _operatorError(error);
@@ -212,6 +234,87 @@ class HealthOperatorToolsSession extends ChangeNotifier {
     _emit();
   }
 
+  /// Re-checks gateway status, `gateway-restart` progress, and active work
+  /// without sending another restart command.
+  Future<void> checkRestartStatus() async {
+    if (_disposed || _checkingRestartStatus || _gatewayMutating) return;
+    final generation = ++_restartCheckGeneration;
+    bool active() => !_disposed && generation == _restartCheckGeneration;
+    _checkingRestartStatus = true;
+    _gatewayError = null;
+    _server.retain();
+    _emit();
+    try {
+      if (!active()) return;
+      GatewayLifecycleSnapshot? snapshot;
+      Object? statusError;
+      try {
+        final status = await _server.read('status', _baseQuery);
+        if (!active()) return;
+        snapshot = GatewayLifecycleSnapshot.fromJson(status);
+        _gateway = snapshot;
+        _gatewayChecked = true;
+      } catch (error) {
+        statusError = error;
+      }
+      final observation = await observeGatewayRestart(
+        _server,
+        expectedPid: _restartObservation?.actionPid,
+        gatewayDraining: snapshot?.isDraining ?? _gateway?.isDraining,
+      );
+      if (!active()) return;
+      if (statusError != null &&
+          !observation.isWaiting &&
+          !observation.isFailed &&
+          !observation.isCompleted) {
+        _gatewayError = _operatorError(statusError);
+      } else {
+        _applyRestartObservation(
+          observation,
+          wasWaiting: _restartObservation?.isWaiting == true,
+        );
+      }
+    } finally {
+      _server.release();
+      if (active()) {
+        _checkingRestartStatus = false;
+        _emit();
+      }
+    }
+  }
+
+  /// Hides the waiting-for-work restart panel while leaving Hermes's pending
+  /// restart in place.
+  void dismissRestartObservation() {
+    if (_disposed || _restartObservation == null) return;
+    _restartObservation = null;
+    _notice = 'Gateway restart remains pending on Hermes.';
+    _emit();
+  }
+
+  void _applyRestartObservation(
+    GatewayRestartObservation observation, {
+    required bool wasWaiting,
+  }) {
+    if (observation.isFailed) {
+      _restartObservation = null;
+      _gatewayError = observation.failureReason ?? 'Gateway restart failed.';
+      _notice = null;
+      return;
+    }
+    if (observation.isWaiting) {
+      _restartObservation = observation;
+      _notice = null;
+      return;
+    }
+    _restartObservation = null;
+    if (observation.isCompleted) {
+      _notice = 'Gateway restarted.';
+    } else if (wasWaiting) {
+      _notice = 'Gateway restart is no longer waiting on background work.';
+    }
+  }
+
   Future<bool> _runGatewayAction({
     required GatewayAction action,
     required String endpoint,
@@ -221,11 +324,13 @@ class HealthOperatorToolsSession extends ChangeNotifier {
   }) async {
     if (_disposed || _gatewayMutating) return false;
     final generation = ++_gatewayGeneration;
+    _restartCheckGeneration++;
     bool active() => _gatewayLive(generation);
     _gatewayMutating = true;
     _activeGatewayAction = action;
     _gatewayError = null;
     _notice = null;
+    _restartObservation = null;
     if (!allowBusyPrompt) {
       _stopNeedsInterruptConfirmation = false;
       _stopBusyDetail = null;
@@ -254,13 +359,12 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       }
       if (response['ok'] == false) {
         throw AdministrationFailure(
-          _extractDetail(response) ?? 'The server rejected this gateway action.',
+          _extractDetail(response) ??
+              'The server rejected this gateway action.',
         );
       }
       _stopNeedsInterruptConfirmation = false;
       _stopBusyDetail = null;
-      _notice = successNotice;
-      succeeded = true;
       try {
         final status = await _server.read('status', _baseQuery);
         if (active()) {
@@ -270,6 +374,36 @@ class HealthOperatorToolsSession extends ChangeNotifier {
       } catch (_) {
         // The gateway command itself was acknowledged; keep its confirmation.
       }
+      if (!active()) return false;
+      if (action == GatewayAction.restart) {
+        final expectedPid = response['pid'] is int
+            ? response['pid'] as int
+            : null;
+        final observation = await observeGatewayRestart(
+          _server,
+          expectedPid: expectedPid,
+          gatewayDraining: _gateway?.isDraining,
+        );
+        if (!active()) return false;
+        if (observation.isFailed) {
+          throw AdministrationFailure(
+            observation.failureReason ?? 'Gateway restart failed.',
+          );
+        }
+        if (observation.isWaiting) {
+          _restartObservation = observation;
+          _notice = null;
+        } else if (observation.isCompleted) {
+          _restartObservation = null;
+          _notice = 'Gateway restarted.';
+        } else {
+          _restartObservation = null;
+          _notice = successNotice;
+        }
+      } else {
+        _notice = successNotice;
+      }
+      succeeded = true;
       return true;
     } catch (error) {
       if (!active()) return false;
@@ -354,6 +488,7 @@ class HealthOperatorToolsSession extends ChangeNotifier {
     if (_disposed) return;
     _disposed = true;
     ++_gatewayGeneration;
+    ++_restartCheckGeneration;
     ++_checkpointsGeneration;
     _server.release();
     if (_notificationDepth == 0) super.dispose();
@@ -898,10 +1033,7 @@ class ProfileArchiveSession extends ChangeNotifier {
                 'archive': archivePath,
                 'profile': profileName,
               });
-              final fallback = archivePath
-                  .split(RegExp(r'[\\/]'))
-                  .last
-                  .trim();
+              final fallback = archivePath.split(RegExp(r'[\\/]')).last.trim();
               final filename = _extractArchiveFilename(
                 result.contentDisposition,
                 fallback.isEmpty ? 'hermes-$profileName-backup.zip' : fallback,

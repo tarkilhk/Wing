@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/operator_tools.dart';
+import '../../models/profile_session_key.dart';
 import '../../services/operator_tools_session.dart';
 import '../../theme/wing_theme.dart';
+import '../../widgets/gateway_restart_status_panel.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
@@ -84,9 +86,14 @@ class _OperatorIconButton extends StatelessWidget {
 /// Start / Restart / Stop controls, and an inline HTTP 409 busy-stop
 /// confirmation banner offering interrupt Confirm / Cancel.
 class AdminGatewayControlsRow extends StatelessWidget {
-  const AdminGatewayControlsRow({super.key, required this.session});
+  const AdminGatewayControlsRow({
+    super.key,
+    required this.session,
+    this.onOpenSession,
+  });
 
   final HealthOperatorToolsSession session;
+  final Future<void> Function(ProfileSessionKey)? onOpenSession;
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -249,6 +256,19 @@ class AdminGatewayControlsRow extends StatelessWidget {
                     ],
                   ),
                 ),
+              ),
+            ],
+            if (session.restartObservation case final restart?
+                when restart.isWaiting) ...[
+              const SizedBox(height: WingSpacing.sm),
+              GatewayRestartStatusPanel(
+                observation: restart,
+                checking: session.checkingRestartStatus,
+                onCheckStatus: () => unawaited(session.checkRestartStatus()),
+                onDismiss: session.dismissRestartObservation,
+                connectionId: session.connectionId,
+                connectionIdentity: session.connectionIdentity,
+                onOpenSession: onOpenSession,
               ),
             ],
             if (session.gatewayError case final error?) ...[
@@ -424,11 +444,8 @@ class AdminCheckpointsStorageRow extends StatelessWidget {
 
 /// Full administration screen for DM messaging pairing under Access & connectors.
 class AdminMessagingPairingPage extends StatefulWidget {
-  const AdminMessagingPairingPage({
-    super.key,
-    this.session,
-    this.createSession,
-  }) : assert(session != null || createSession != null);
+  const AdminMessagingPairingPage({super.key, this.session, this.createSession})
+    : assert(session != null || createSession != null);
 
   final MessagingPairingSession? session;
   final MessagingPairingSession Function()? createSession;
@@ -492,7 +509,9 @@ class _AdminMessagingPairingPageState extends State<AdminMessagingPairingPage> {
             tooltip: 'Refresh pairing',
             busy: _session.loading,
             busyLabel: 'Refreshing pairing',
-            onPressed: _session.busy ? null : () => unawaited(_session.refresh()),
+            onPressed: _session.busy
+                ? null
+                : () => unawaited(_session.refresh()),
           ),
         ],
         child: StudioPageLoading(
@@ -666,8 +685,7 @@ class _AdminMessagingPairingSectionState
                     request: request,
                     large: large,
                     busy:
-                        widget.session.activeItemKey ==
-                        'approve:${request.id}',
+                        widget.session.activeItemKey == 'approve:${request.id}',
                     disabled:
                         widget.session.mutating ||
                         !request.canApproveByRequestId,
@@ -1323,7 +1341,9 @@ class _AddCredentialPoolKeyDialogState
                       labelText: 'API key',
                       suffixIcon: StudioButtonPress(
                         child: IconButton(
-                          tooltip: _obscureKey ? 'Show API key' : 'Hide API key',
+                          tooltip: _obscureKey
+                              ? 'Show API key'
+                              : 'Hide API key',
                           style: IconButton.styleFrom(
                             minimumSize: const Size.square(48),
                             fixedSize: const Size.square(48),
