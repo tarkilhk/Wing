@@ -3461,9 +3461,9 @@ void main() {
           .toList();
       expect(
         deepLimits,
-        ['1', '20', '20', '100', '100', '100'],
+        ['1', '20', '20'],
         reason:
-            'Deep tool tails must escalate page size and cap cursor paging',
+            'Deep tool tails must stay bounded at 2 cursor pages of 20 messages',
       );
       expect(
         controller.recentChats().map((c) => c.key.sessionId),
@@ -3472,6 +3472,173 @@ void main() {
       expect(
         controller.recentChats().map((c) => c.key.sessionId),
         isNot(contains('heartbeat')),
+      );
+    },
+  );
+
+  test(
+    'Recents reuses persisted message observations across cold starts for unchanged sessions and invalidates on change',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      var msgCount = 4;
+      var latestTime = now - 600;
+      var replyText = 'First verified summary';
+      final cacheFixture = ProfileBrowserFixture();
+      List<Map<String, dynamic>> customSessions() => [
+        {
+          'id': 'cached-chat',
+          'title': 'Cached chat',
+          'source': 'desktop',
+          'profile': 'personal',
+          'last_active': latestTime,
+          'message_count': msgCount,
+          'unread': false,
+        },
+        {
+          'id': 'zero-msg-chat',
+          'title': 'Empty chat',
+          'source': 'desktop',
+          'profile': 'personal',
+          'last_active': now - 300,
+          'message_count': 0,
+          'unread': false,
+        },
+      ];
+      ProfileGateway cachedGateway(WorkspaceScope scope) {
+        final delegate = cacheFixture.gateway(scope);
+        return ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: scope,
+          connect: delegate.connect,
+          discover: delegate.discover,
+          rpc: delegate.call,
+          get: (path, query) async {
+            if (path == 'sessions') {
+              final rows = scope.profileName == 'personal'
+                  ? customSessions()
+                  : <Map<String, dynamic>>[];
+              return {
+                'sessions': rows,
+                'total': rows.length,
+                'limit': int.parse(query['limit'] ?? '100'),
+                'offset': int.parse(query['offset'] ?? '0'),
+              };
+            }
+            if (path == 'sessions/cached-chat/messages') {
+              cacheFixture.reads.add((path, Map<String, String>.from(query)));
+              return {
+                'session_id': 'cached-chat',
+                'profile': 'personal',
+                'messages': [
+                  {
+                    'id': msgCount,
+                    'role': 'assistant',
+                    'content': replyText,
+                    'timestamp': latestTime,
+                  },
+                ],
+                'pagination': {
+                  'offset': 0,
+                  'limit': int.parse(query['limit'] ?? '1'),
+                  'returned': 1,
+                  'order': 'latest',
+                  'has_more': false,
+                  'next_cursor': null,
+                },
+              };
+            }
+            if (path == 'sessions/zero-msg-chat/messages') {
+              cacheFixture.reads.add((path, Map<String, String>.from(query)));
+              return {
+                'session_id': 'zero-msg-chat',
+                'profile': 'personal',
+                'messages': const <Map<String, dynamic>>[],
+                'pagination': {
+                  'offset': 0,
+                  'limit': 1,
+                  'returned': 0,
+                  'order': 'latest',
+                  'has_more': false,
+                  'next_cursor': null,
+                },
+              };
+            }
+            return delegate.read(path, query);
+          },
+        );
+      }
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      // Cold start #1: fetches /messages once for cached-chat, skips zero-msg-chat.
+      final first = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-cache-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: cachedGateway,
+      );
+      addTearDown(first.dispose);
+      await first.initialize();
+      cacheFixture.reads.clear();
+      await first.refreshRecents();
+      expect(
+        cacheFixture.reads.where((r) => r.$1 == 'sessions/cached-chat/messages'),
+        hasLength(1),
+      );
+      expect(
+        cacheFixture.reads.where(
+          (r) => r.$1 == 'sessions/zero-msg-chat/messages',
+        ),
+        isEmpty,
+        reason: 'Sessions with message_count == 0 must skip /messages reads',
+      );
+      expect(first.recentChats().single.messagePreview, 'First verified summary');
+
+      // Cold start #2 (new controller, same SharedPreferences): 0 /messages reads!
+      final second = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-cache-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: cachedGateway,
+      );
+      addTearDown(second.dispose);
+      await second.initialize();
+      cacheFixture.reads.clear();
+      await second.refreshRecents();
+      expect(
+        cacheFixture.reads.where((r) => r.$1.endsWith('/messages')),
+        isEmpty,
+        reason:
+            'Unchanged (last_active, message_count, unread, last_read_at) must hit local cache',
+      );
+      expect(
+        second.recentChats().single.messagePreview,
+        'First verified summary',
+      );
+
+      // New message arrives (message_count and last_active advance): cache invalidates.
+      msgCount = 5;
+      latestTime = now - 60;
+      replyText = 'Updated follow-up reply';
+      await second.refreshRecents();
+      expect(
+        cacheFixture.reads.where((r) => r.$1 == 'sessions/cached-chat/messages'),
+        hasLength(1),
+      );
+      expect(
+        second.recentChats().single.messagePreview,
+        'Updated follow-up reply',
       );
     },
   );

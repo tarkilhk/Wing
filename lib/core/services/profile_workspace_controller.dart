@@ -1551,6 +1551,217 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return row?['unread'] == true;
   }
 
+  static const _recentsObservationCacheLimit = 120;
+  String get _recentsObservationCacheKey =>
+      'recents_observations_v1_$connectionIdentity';
+  Map<
+    String,
+    ({
+      double lastActive,
+      int messageCount,
+      bool rowUnread,
+      double? lastRead,
+      int? localRead,
+      double? time,
+      String preview,
+      bool unread,
+    })
+  >?
+  _recentsObservationCache;
+  bool _recentsObservationCacheDirty = false;
+
+  Map<
+    String,
+    ({
+      double lastActive,
+      int messageCount,
+      bool rowUnread,
+      double? lastRead,
+      int? localRead,
+      double? time,
+      String preview,
+      bool unread,
+    })
+  >
+  _loadRecentsObservationCache() {
+    if (_recentsObservationCache case final loaded?) return loaded;
+    final loaded =
+        <
+          String,
+          ({
+            double lastActive,
+            int messageCount,
+            bool rowUnread,
+            double? lastRead,
+            int? localRead,
+            double? time,
+            String preview,
+            bool unread,
+          })
+        >{};
+    final raw = preferences.getString(_recentsObservationCacheKey);
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          for (final entry in decoded.entries) {
+            final key = entry.key;
+            final value = entry.value;
+            if (key is! String || value is! Map) continue;
+            final lastActive = value['la'];
+            final messageCount = value['mc'];
+            final rowUnread = value['ru'];
+            final lastRead = value['lr'];
+            final localRead = value['loc'];
+            final time = value['t'];
+            final preview = value['p'];
+            final unread = value['u'];
+            if (lastActive is! num ||
+                !lastActive.isFinite ||
+                messageCount is! int ||
+                messageCount <= 0 ||
+                rowUnread is! bool ||
+                preview is! String ||
+                unread is! bool) {
+              continue;
+            }
+            if (lastRead != null && (lastRead is! num || !lastRead.isFinite)) {
+              continue;
+            }
+            if (localRead != null && localRead is! int) continue;
+            if (time != null && (time is! num || !time.isFinite)) continue;
+            loaded[key] = (
+              lastActive: lastActive.toDouble(),
+              messageCount: messageCount,
+              rowUnread: rowUnread,
+              lastRead: (lastRead as num?)?.toDouble(),
+              localRead: localRead as int?,
+              time: (time as num?)?.toDouble(),
+              preview: preview,
+              unread: unread,
+            );
+          }
+        }
+      } catch (_) {
+        // Ignore corrupted local cache; fresh reads repopulate it.
+      }
+    }
+    return _recentsObservationCache = loaded;
+  }
+
+  ({double? time, String preview, bool unread})? _cachedRecentObservation(
+    ProfileWorkspaceData resource,
+    Map<String, dynamic> row,
+  ) {
+    final isActive = row['is_active'] == true;
+    final messageCount = row['message_count'];
+    if (!isActive && messageCount is int && messageCount == 0) {
+      return (time: null, preview: '', unread: false);
+    }
+    final lastActive = row['last_active'];
+    if (isActive ||
+        messageCount is! int ||
+        messageCount <= 0 ||
+        lastActive is! num ||
+        !lastActive.isFinite) {
+      return null;
+    }
+    final id = row['id'] as String;
+    final cache = _loadRecentsObservationCache();
+    final cached = cache['${resource.scope.profileName}/$id'];
+    if (cached == null) return null;
+    final rowUnread = row['unread'] == true;
+    final rawLastRead = row['last_read_at'];
+    final lastRead = rawLastRead is num && rawLastRead.isFinite
+        ? rawLastRead.toDouble()
+        : null;
+    final localRead = rowUnread && lastRead == 0
+        ? null
+        : ConversationReadingRegistry(
+            preferences,
+          ).chat(ProfileSessionKey(resource.scope, id)).position.readThrough;
+    if (cached.lastActive != lastActive.toDouble() ||
+        cached.messageCount != messageCount ||
+        cached.rowUnread != rowUnread ||
+        cached.lastRead != lastRead ||
+        cached.localRead != localRead) {
+      return null;
+    }
+    return (time: cached.time, preview: cached.preview, unread: cached.unread);
+  }
+
+  void _recordRecentObservation(
+    ProfileWorkspaceData resource,
+    Map<String, dynamic> row,
+    ({double? time, String preview, bool unread}) observation,
+  ) {
+    if (row['is_active'] == true) return;
+    final messageCount = row['message_count'];
+    final lastActive = row['last_active'];
+    if (messageCount is! int ||
+        messageCount <= 0 ||
+        lastActive is! num ||
+        !lastActive.isFinite) {
+      return;
+    }
+    final id = row['id'] as String;
+    final rowUnread = row['unread'] == true;
+    final rawLastRead = row['last_read_at'];
+    final lastRead = rawLastRead is num && rawLastRead.isFinite
+        ? rawLastRead.toDouble()
+        : null;
+    final localRead = rowUnread && lastRead == 0
+        ? null
+        : ConversationReadingRegistry(
+            preferences,
+          ).chat(ProfileSessionKey(resource.scope, id)).position.readThrough;
+    final cache = _loadRecentsObservationCache();
+    cache['${resource.scope.profileName}/$id'] = (
+      lastActive: lastActive.toDouble(),
+      messageCount: messageCount,
+      rowUnread: rowUnread,
+      lastRead: lastRead,
+      localRead: localRead,
+      time: observation.time,
+      preview: observation.preview,
+      unread: observation.unread,
+    );
+    _recentsObservationCacheDirty = true;
+  }
+
+  void _persistRecentsObservationCache() {
+    if (!_recentsObservationCacheDirty) return;
+    final cache = _recentsObservationCache;
+    if (cache == null) return;
+    _recentsObservationCacheDirty = false;
+    final entries = cache.entries.toList()
+      ..sort((a, b) => b.value.lastActive.compareTo(a.value.lastActive));
+    if (entries.length > _recentsObservationCacheLimit) {
+      entries.removeRange(_recentsObservationCacheLimit, entries.length);
+      cache
+        ..clear()
+        ..addEntries(entries);
+    }
+    final payload = <String, Object?>{
+      for (final entry in entries)
+        entry.key: {
+          'la': entry.value.lastActive,
+          'mc': entry.value.messageCount,
+          'ru': entry.value.rowUnread,
+          if (entry.value.lastRead != null) 'lr': entry.value.lastRead,
+          if (entry.value.localRead != null) 'loc': entry.value.localRead,
+          if (entry.value.time != null) 't': entry.value.time,
+          'p': entry.value.preview,
+          'u': entry.value.unread,
+        },
+    };
+    unawaited(
+      preferences
+          .setString(_recentsObservationCacheKey, jsonEncode(payload))
+          .catchError((Object _, StackTrace _) => false),
+    );
+  }
+
   /// Freshness, excerpt and answer eligibility share stock history reads.
   /// Paging stops once the excerpt and unread answer are known, without ever
   /// acknowledging a chat during a passive refresh.
@@ -1566,7 +1777,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     // Recents skips tool outputs completely; request the smallest valid server
     // preview so tool-heavy chats transfer kilobytes instead of megabytes.
     const recentsToolPreviewChars = 1;
-    const maxCursorPages = 5;
+    // Cap backward cursor paging to 2 pages of 20 messages (max 41 messages
+    // total) so long tool-calling tails never download megabytes of assistant
+    // tool_calls/reasoning payloads just to find a preview excerpt.
+    const maxCursorPages = 2;
     var page = await resource.gateway.history(
       id,
       limit: 1,
@@ -1594,12 +1808,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         cursorPages < maxCursorPages &&
         !_closed &&
         generation == _recentsGeneration) {
-      final pageLimit = cursorPages < 2 ? 20 : 100;
       cursorPages++;
       page = await resource.gateway.history(
         id,
         beforeCursor: page.nextCursor,
-        limit: pageLimit,
+        limit: 20,
         inlineImages: false,
         toolPreviewChars: recentsToolPreviewChars,
       );
@@ -1923,14 +2136,22 @@ class ProfileWorkspaceController extends ChangeNotifier {
                       generation == _recentsGeneration &&
                       cursor < candidates.length) {
                     final row = candidates[cursor++];
-                    final message = await _recentMessageObservation(
-                      resource,
-                      row['id'] as String,
-                      generation,
-                      checkUnread: row['unread'] == true,
-                      lastRead: row['last_read_at'],
-                      minTimestamp: cutoff,
-                    );
+                    final cached = _cachedRecentObservation(resource, row);
+                    final message =
+                        cached ??
+                        await _recentMessageObservation(
+                          resource,
+                          row['id'] as String,
+                          generation,
+                          checkUnread: row['unread'] == true,
+                          lastRead: row['last_read_at'],
+                          minTimestamp: cutoff,
+                        );
+                    if (cached == null &&
+                        !_closed &&
+                        generation == _recentsGeneration) {
+                      _recordRecentObservation(resource, row, message);
+                    }
                     messages.add((
                       row: row,
                       time: message.time,
@@ -2158,6 +2379,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       }
       if (!_closed && generation == _recentsGeneration) {
+        _persistRecentsObservationCache();
         _recentsLoaded = true;
         _recentsLoading = false;
         _changed();
@@ -2779,7 +3001,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             await reader.connect();
             if (!anyActive()) throw StateError('Browser is closed');
             final result = await reader.call('projects.tree', {
-              'preview_limit': 3,
+              'preview_limit': 0,
               'session_limit': sessionLimit,
             });
             if (result['projects'] is! List) {

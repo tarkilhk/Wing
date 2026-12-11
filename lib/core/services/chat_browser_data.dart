@@ -437,6 +437,7 @@ final class ChatBrowserData extends ChangeNotifier {
   }
 
   final _actions = <BrowserActionSession>{};
+  final _recentsYieldWakeups = <void Function()>[];
   int _openGeneration = 0;
   String? _opening;
   bool _running = false;
@@ -448,6 +449,36 @@ final class ChatBrowserData extends ChangeNotifier {
     if (_reportedInitialLoad || _disposed) return;
     _reportedInitialLoad = true;
     _controller.beginInitialBrowserLoad();
+  }
+
+  void _wakeRecentsYields() {
+    if (_recentsYieldWakeups.isEmpty) return;
+    final wakeups = List<void Function()>.of(_recentsYieldWakeups);
+    _recentsYieldWakeups.clear();
+    for (final wake in wakeups) {
+      wake();
+    }
+  }
+
+  Future<void> _yieldWhileRecentsLoading(bool Function() isActive) async {
+    if (!isActive() || !_controller.recentsLoading) return;
+    final done = Completer<void>();
+    void check() {
+      if (done.isCompleted) return;
+      if (!isActive() || !_controller.recentsLoading) {
+        done.complete();
+      }
+    }
+
+    _controller.addListener(check);
+    _recentsYieldWakeups.add(check);
+    try {
+      check();
+      await done.future;
+    } finally {
+      _controller.removeListener(check);
+      _recentsYieldWakeups.remove(check);
+    }
   }
 
   void _endInitialLoad() {
@@ -1264,6 +1295,7 @@ final class ChatBrowserData extends ChangeNotifier {
     bool initialAutomatic = false,
   }) async {
     final generation = ++_generation;
+    _wakeRecentsYields();
     final visibility = _controller.sessionVisibility;
     if (!failedOnly) {
       _searchGeneration++;
@@ -1311,15 +1343,40 @@ final class ChatBrowserData extends ChangeNotifier {
       _retryableProfiles.clear();
     }
     _changed();
-    var cursor = 0;
+    final hasPreferredFilter =
+        preferredProfiles.isNotEmpty &&
+        profiles.any((profile) => preferredProfiles.contains(profile.name));
+    final primaryProfiles = hasPreferredFilter
+        ? [
+            for (final profile in profiles)
+              if (preferredProfiles.contains(profile.name)) profile,
+          ]
+        : profiles;
+    final backgroundProfiles = hasPreferredFilter
+        ? [
+            for (final profile in profiles)
+              if (!preferredProfiles.contains(profile.name)) profile,
+          ]
+        : const <HermesProfile>[];
     bool valid() =>
         !_disposed &&
         _readActive &&
         generation == _generation &&
         _controller.sessionVisibility == visibility;
-    Future<void> worker() async {
-      while (valid() && cursor < profiles.length) {
-        final profile = profiles[cursor++].name;
+    Future<void> runPool(
+      List<HermesProfile> batch, {
+      required int concurrency,
+      required int pageBatchSize,
+      required bool yieldToRecents,
+    }) async {
+      var cursor = 0;
+      Future<void> worker() async {
+        while (valid() && cursor < batch.length) {
+          if (yieldToRecents) {
+            await _yieldWhileRecentsLoading(valid);
+            if (!valid()) return;
+          }
+          final profile = batch[cursor++].name;
         final resource = _controller.browserResource(profile);
         bool active() =>
             valid() &&
@@ -1411,9 +1468,12 @@ final class ChatBrowserData extends ChangeNotifier {
           var nextOffset = firstPage.nextOffset;
           var knownTotal = firstPage.total;
           while (nextOffset != null) {
+            if (yieldToRecents) {
+              await _yieldWhileRecentsLoading(active);
+            }
             if (!active()) return;
             final batchOffsets = <int>[];
-            while (nextOffset != null && batchOffsets.length < 3) {
+            while (nextOffset != null && batchOffsets.length < pageBatchSize) {
               batchOffsets.add(nextOffset);
               final candidate = nextOffset + 100;
               nextOffset = candidate < knownTotal ? candidate : null;
@@ -1564,9 +1624,32 @@ final class ChatBrowserData extends ChangeNotifier {
       }
     }
 
-    await Future.wait(
-      List.generate(math.min(6, profiles.length), (_) => worker()),
+      if (batch.isEmpty) return;
+      await Future.wait(
+        List.generate(math.min(concurrency, batch.length), (_) => worker()),
+      );
+    }
+
+    await runPool(
+      primaryProfiles,
+      concurrency: 6,
+      pageBatchSize: 3,
+      yieldToRecents: false,
     );
+    // Once the visible filtered profile(s) settle, release startup gating so
+    // Recents warm-up starts immediately instead of waiting behind hidden
+    // profiles' full historical pagination.
+    if (initialAutomatic && backgroundProfiles.isNotEmpty && valid()) {
+      _endInitialLoad();
+    }
+    if (backgroundProfiles.isNotEmpty && valid()) {
+      await runPool(
+        backgroundProfiles,
+        concurrency: 1,
+        pageBatchSize: 1,
+        yieldToRecents: true,
+      );
+    }
     if (valid()) {
       _loading = false;
       _initialReadSettled = true;
@@ -1856,6 +1939,7 @@ final class ChatBrowserData extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _wakeRecentsYields();
     _endInitialLoad();
     _preferences.removeListener(_preferencesChanged);
     _controller.browserChanges.removeListener(_controllerChanged);

@@ -1535,4 +1535,126 @@ void main() {
       );
     },
   );
+
+  test(
+    'createReadOnly waits for an in-flight live connect instead of opening a second WebSocket',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <WebSocket>[];
+      var wsTickets = 0;
+      var wsConnections = 0;
+      final subscription = server.listen((request) async {
+        if (request.uri.path == '/api/ws') {
+          wsConnections++;
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          gatewayApplicationRequests(socket).listen((raw) {
+            final rpc = jsonDecode(raw as String) as Map<String, dynamic>;
+            final method = rpc['method'] as String;
+            socket.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': rpc['id'],
+                'result': method == 'projects.tree'
+                    ? {'projects': <Object>[]}
+                    : {'sessions': <Object>[]},
+              }),
+            );
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=race; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/auth/ws-ticket') wsTickets++;
+        final Object payload = switch (request.uri.path) {
+          '/api/auth/ws-ticket' => {'ticket': 'single-race-ticket'},
+          _ => <String, Object?>{},
+        };
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(payload));
+        await request.response.close();
+      });
+
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'ws-race',
+          label: 'WS Race',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final gateways = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      final live = gateways.create(
+        WorkspaceScope(
+          connectionId: 'ws-race',
+          connectionIdentity: 'ws-race',
+          profileName: 'pace',
+        ),
+      );
+      final readOnly = gateways.createReadOnly(
+        WorkspaceScope(
+          connectionId: 'ws-race',
+          connectionIdentity: 'ws-race',
+          profileName: 'default',
+        ),
+      );
+      addTearDown(() async {
+        readOnly.close();
+        live.close();
+        gateways.close();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      // Start live connect, then immediately start a read-only connect while
+      // the live handshake is still in flight.
+      final liveConnect = live.connect();
+      final readOnlyWork = () async {
+        await readOnly.connect();
+        return readOnly.call('projects.tree', {'preview_limit': 0});
+      }();
+      await Future.wait([liveConnect, readOnlyWork]);
+      expect(
+        wsTickets,
+        1,
+        reason: 'In-flight live connect must prevent a duplicate ws-ticket',
+      );
+      expect(
+        wsConnections,
+        1,
+        reason: 'In-flight live connect must prevent a duplicate read-only WS',
+      );
+    },
+  );
 }

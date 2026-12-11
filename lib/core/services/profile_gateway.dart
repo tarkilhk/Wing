@@ -344,6 +344,22 @@ class ProfileGatewayConnection {
   late final _SharedReadOnlyRpcTransport _readOnlyTransport =
       _SharedReadOnlyRpcTransport(connection, _dashboard, _loadClientIdentity);
   final _admittedLiveSockets = <WsClient>[];
+  final _pendingLiveConnects = <Future<void>>[];
+
+  Future<WsClient?> _borrowLiveSocket() async {
+    if (_closed) return null;
+    if (_admittedLiveSockets.isNotEmpty) return _admittedLiveSockets.last;
+    if (_pendingLiveConnects.isEmpty) return null;
+    try {
+      await Future.any(
+        List<Future<void>>.of(_pendingLiveConnects),
+      ).timeout(const Duration(milliseconds: 1500));
+    } catch (_) {
+      // Fall through to check admission or open the shared read-only socket.
+    }
+    if (_closed || _admittedLiveSockets.isEmpty) return null;
+    return _admittedLiveSockets.last;
+  }
   // An explicitly distinct file origin owns its own sign-in. Never share a
   // cookie between that origin and the workspace's Dashboard origin.
   DashboardClient? _fileDashboard;
@@ -371,6 +387,11 @@ class ProfileGatewayConnection {
       _dashboard,
       ownsDashboard: false,
       loadClientIdentity: _loadClientIdentity,
+      onLiveConnectStarted: (pending) {
+        if (_closed) return;
+        _pendingLiveConnects.add(pending);
+        unawaited(pending.whenComplete(() => _pendingLiveConnects.remove(pending)));
+      },
       onLiveSocketAdmitted: (socket) {
         if (!_closed && !_admittedLiveSockets.contains(socket)) {
           _admittedLiveSockets.add(socket);
@@ -435,11 +456,13 @@ class ProfileGatewayConnection {
       connect: () async {
         if (gateway._closed) throw StateError('Gateway is closed');
         if (activeSocket != null) return;
-        if (_admittedLiveSockets.isNotEmpty) {
-          activeSocket = _admittedLiveSockets.last;
+        if (await _borrowLiveSocket() case final live?) {
+          if (gateway._closed) throw StateError('Gateway is closed');
+          activeSocket = live;
           borrowedLive = true;
           return;
         }
+        if (gateway._closed) throw StateError('Gateway is closed');
         if (!leased) {
           _readOnlyTransport.retain();
           leased = true;
@@ -583,8 +606,14 @@ class ProfileGatewayConnection {
             reason: 'connection_closed',
           );
         }
-        if (_admittedLiveSockets.isNotEmpty) {
-          final live = _admittedLiveSockets.last;
+        if (await _borrowLiveSocket() case final live?) {
+          if (gateway._closed || _closed) {
+            throw JsonRpcError(
+              method,
+              'Connection unavailable',
+              reason: 'connection_closed',
+            );
+          }
           final envelope = await live.send(
             method,
             params,
@@ -633,6 +662,7 @@ class ProfileGatewayConnection {
     if (_closed) return;
     _closed = true;
     _admittedLiveSockets.clear();
+    _pendingLiveConnects.clear();
     _readOnlyTransport.close();
     final fileDashboard = _fileDashboard;
     if (fileDashboard != null && !identical(fileDashboard, _dashboard)) {
@@ -893,6 +923,7 @@ class ProfileGateway {
     DashboardClient dashboard, {
     required bool ownsDashboard,
     required WingClientIdentityLoader loadClientIdentity,
+    void Function(Future<void> connecting)? onLiveConnectStarted,
     void Function(WsClient socket)? onLiveSocketAdmitted,
     void Function(WsClient socket)? onLiveSocketRetired,
   }) {
@@ -904,7 +935,7 @@ class ProfileGateway {
     var connected = false;
     Future<void>? connecting;
     late final ProfileGateway gateway;
-    Future<void> open() async {
+    Future<void> openAttempt() async {
       final openingGeneration = gateway._connectionGeneration;
       void requireCurrent() {
         if (gateway._closed) throw StateError('Gateway is closed');
@@ -1040,6 +1071,16 @@ class ProfileGateway {
         rethrow;
       } finally {
         if (identical(openingSocket, candidate)) openingSocket = null;
+      }
+    }
+
+    Future<void> open() async {
+      final connectAttempt = Completer<void>();
+      onLiveConnectStarted?.call(connectAttempt.future);
+      try {
+        await openAttempt();
+      } finally {
+        if (!connectAttempt.isCompleted) connectAttempt.complete();
       }
     }
 
