@@ -895,7 +895,6 @@ void main() {
               final params = rpc['params'] as Map<String, dynamic>;
               rpcReads.add((rpc['method'] as String, params));
               final result = switch (rpc['method']) {
-                'session.list' => <String, dynamic>{'sessions': []},
                 'mcp.servers.status' => <String, dynamic>{
                   'servers': [
                     {
@@ -1089,12 +1088,8 @@ void main() {
         expect(read.$2.queryParameters, {'profile': 'work'});
       }
       await tester.pumpAndSettle();
-      expect(rpcReads.map((read) => read.$1), [
-        'session.list',
-        'mcp.servers.status',
-      ]);
-      expect(rpcReads[0].$2, {'profile': 'work', 'limit': 1});
-      expect(rpcReads[1].$2, {'profile': 'work'});
+      expect(rpcReads.map((read) => read.$1), ['mcp.servers.status']);
+      expect(rpcReads[0].$2, {'profile': 'work'});
       expect(sockets, hasLength(1));
       expect(
         requests
