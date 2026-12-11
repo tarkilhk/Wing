@@ -11,6 +11,15 @@ enum BackendUpdatePhase {
   unknown,
 }
 
+enum BackendUpdateComparisonSource { hermes, github }
+
+class BackendUpdateComparison {
+  final int behind;
+  final List<BackendUpdateCommit> commits;
+
+  const BackendUpdateComparison({required this.behind, required this.commits});
+}
+
 class BackendUpdateCheck {
   final String? currentVersion;
   final String? installMethod;
@@ -21,6 +30,7 @@ class BackendUpdateCheck {
   final String? rollbackTo;
   final bool failed;
   final List<BackendUpdateCommit> commits;
+  final BackendUpdateComparisonSource comparisonSource;
 
   const BackendUpdateCheck({
     required this.currentVersion,
@@ -32,6 +42,7 @@ class BackendUpdateCheck {
     required this.rollbackTo,
     required this.failed,
     required this.commits,
+    this.comparisonSource = BackendUpdateComparisonSource.hermes,
   });
 
   factory BackendUpdateCheck.fromJson(Map<String, dynamic> value) {
@@ -60,6 +71,23 @@ class BackendUpdateCheck {
     );
   }
 
+  BackendUpdateCheck withComparison({
+    int? behind,
+    List<BackendUpdateCommit>? commits,
+    BackendUpdateComparisonSource? comparisonSource,
+  }) => BackendUpdateCheck(
+    currentVersion: currentVersion,
+    installMethod: installMethod,
+    behind: behind ?? this.behind,
+    updateAvailable: updateAvailable,
+    canApply: canApply,
+    message: message,
+    rollbackTo: rollbackTo,
+    failed: failed,
+    commits: commits == null ? this.commits : List.unmodifiable(commits),
+    comparisonSource: comparisonSource ?? this.comparisonSource,
+  );
+
   bool get canStart => !failed && canApply == true && updateAvailable == true;
 }
 
@@ -78,10 +106,11 @@ class BackendUpdateChannel {
     required this.aheadOfRelease,
     required this.rollback,
     required this.fetchedAt,
+    this.repository,
   });
 
   final String installId, installPath, home, name, currentSha;
-  final String? branch, targetSha, targetVersion, error;
+  final String? branch, targetSha, targetVersion, error, repository;
   final bool aheadOfRelease, rollback;
   final int fetchedAt;
 

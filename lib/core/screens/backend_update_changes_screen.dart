@@ -67,7 +67,12 @@ class _BackendUpdateChangesScreenState
                   style: theme.textTheme.titleMedium,
                 ),
                 const SizedBox(height: 4),
-                Text('From Hermes, newest first', style: metadata),
+                Text(
+                  check.comparisonSource == BackendUpdateComparisonSource.github
+                      ? 'From GitHub, newest first'
+                      : 'From Hermes, newest first',
+                  style: metadata,
+                ),
                 if (commits.any((c) => c.sha != null || c.author != null))
                   CompactSwitchListTile(
                     title: const Text('Commit details'),

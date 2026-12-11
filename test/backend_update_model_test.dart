@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:wing/core/models/backend_update.dart';
+import 'package:wing/core/services/backend_update_channels.dart';
 
 void main() {
   test('only a valid finished receipt establishes a terminal outcome', () {
@@ -146,4 +151,190 @@ void main() {
       }
     },
   );
+
+  test('officialHermesRepository matches only stock NousResearch/hermes-agent', () {
+    for (final origin in [
+      'https://github.com/NousResearch/hermes-agent.git',
+      'https://github.com/nousresearch/hermes-agent/',
+      'git@github.com:NousResearch/hermes-agent.git',
+      'ssh://git@github.com/NousResearch/hermes-agent',
+    ]) {
+      expect(officialHermesRepository(origin), 'NousResearch/hermes-agent');
+    }
+    for (final other in [
+      null,
+      '',
+      'https://github.com/someone/hermes-agent.git',
+      'git@github.com:NousResearch/other-repo.git',
+      'https://gitea.example.com/NousResearch/hermes-agent.git',
+      'http://github.com/NousResearch/hermes-agent.git',
+    ]) {
+      expect(officialHermesRepository(other), isNull);
+    }
+  });
+
+  test('selectGitHubComparePage avoids page 1 diffs for ranges of 40+ commits', () {
+    for (var n = 40; n <= 10000; n++) {
+      final (perPage, page) = selectGitHubComparePage(n);
+      final remainder = n % perPage;
+      final onLast = remainder == 0 ? perPage : remainder;
+      expect(page, greaterThanOrEqualTo(2), reason: 'n=$n');
+      expect(onLast, greaterThanOrEqualTo(20), reason: 'n=$n');
+      expect(perPage, inInclusiveRange(20, 100), reason: 'n=$n');
+    }
+    expect(selectGitHubComparePage(1), (40, 1));
+    expect(selectGitHubComparePage(39), (40, 1));
+    expect(selectGitHubComparePage(423), (25, 17));
+    expect(selectGitHubComparePage(10000), (20, 500));
+  });
+
+  test('readOfficialGitHubComparison paginates large ranges newest-first without credentials', () async {
+    const base = 'b071c23b08aaf0a03b78b010df03ebee072cc793';
+    const target = '750c82d8c6ea29fe0d431cd71d4baef86692eb64';
+    final requested = <Uri>[];
+    final client = MockClient((request) async {
+      requested.add(request.url);
+      expect(request.headers.containsKey('authorization'), isFalse);
+      expect(request.headers['Accept'], 'application/vnd.github+json');
+      if (request.url.queryParameters['per_page'] == '1' &&
+          request.url.queryParameters['page'] == '2') {
+        return http.Response(
+          jsonEncode({'ahead_by': 423, 'total_commits': 423, 'commits': []}),
+          200,
+        );
+      }
+      expect(request.url.queryParameters, {'per_page': '25', 'page': '17'});
+      final rows = [
+        for (var i = 1; i <= 23; i++)
+          {
+            'sha': '${i.toRadixString(16).padLeft(7, '0')}${'a' * 33}',
+            'commit': {
+              'message': 'Commit #$i\n\nBody line',
+              'author': {'name': 'Author $i'},
+              'committer': {'date': '2026-12-11T01:${(i % 60).toString().padLeft(2, '0')}:00Z'},
+            },
+          },
+      ];
+      return http.Response(jsonEncode({'ahead_by': 423, 'commits': rows}), 200);
+    });
+
+    final comparison = await readOfficialGitHubComparison(
+      'NousResearch/hermes-agent',
+      base,
+      target,
+      client: client,
+    );
+    expect(requested, hasLength(2));
+    expect(comparison, isNotNull);
+    expect(comparison!.behind, 423);
+    expect(comparison.commits, hasLength(20));
+    expect(comparison.commits.first.summary, 'Commit #23');
+    expect(comparison.commits.first.sha, '0000017');
+    expect(comparison.commits.first.author, 'Author 23');
+    expect(comparison.commits.last.summary, 'Commit #4');
+  });
+
+  test('readOfficialGitHubComparison paginates on total_commits cap while preserving ahead_by', () async {
+    const base = 'e5eb6b36fe78eb012cefd1f5f436cd458411b8b3';
+    const target = '750c82d8c6ea29fe0d431cd71d4baef86692eb64';
+    final requested = <Map<String, String>>[];
+    final client = MockClient((request) async {
+      requested.add(request.url.queryParameters);
+      if (request.url.queryParameters['per_page'] == '1') {
+        return http.Response(
+          jsonEncode({'ahead_by': 31598, 'total_commits': 10000, 'commits': []}),
+          200,
+        );
+      }
+      return http.Response(
+        jsonEncode({
+          'ahead_by': 31598,
+          'commits': [
+            {
+              'sha': '750c82d8c6ea29fe0d431cd71d4baef86692eb64',
+              'commit': {
+                'message': 'Newest commit',
+                'author': {'name': 'Ada'},
+                'committer': {'date': '2026-12-11T01:25:59Z'},
+              },
+            },
+          ],
+        }),
+        200,
+      );
+    });
+
+    final comparison = await readOfficialGitHubComparison(
+      'NousResearch/hermes-agent',
+      base,
+      target,
+      client: client,
+    );
+    expect(requested, [
+      {'per_page': '1', 'page': '2'},
+      {'per_page': '20', 'page': '500'},
+    ]);
+    expect(comparison?.behind, 31598);
+    expect(comparison?.commits.single.summary, 'Newest commit');
+    expect(comparison?.commits.single.sha, '750c82d');
+  });
+
+  test('readOfficialGitHubComparison handles small ranges, partial failures, 404s and non-official repos', () async {
+    const base = '1111111111111111111111111111111111111111';
+    const target = '2222222222222222222222222222222222222222';
+
+    var calls = 0;
+    final nonOfficialClient = MockClient((_) async {
+      calls++;
+      return http.Response('{}', 200);
+    });
+    expect(
+      await readOfficialGitHubComparison(
+        'private/hermes-agent',
+        base,
+        target,
+        client: nonOfficialClient,
+      ),
+      isNull,
+    );
+    expect(
+      await readOfficialGitHubComparison(
+        'NousResearch/hermes-agent',
+        base,
+        base,
+        client: nonOfficialClient,
+      ),
+      isNull,
+    );
+    expect(calls, 0);
+
+    // 404 for local-only commit returns null.
+    expect(
+      await readOfficialGitHubComparison(
+        'NousResearch/hermes-agent',
+        base,
+        target,
+        client: MockClient((_) async => http.Response('{"message":"Not Found"}', 404)),
+      ),
+      isNull,
+    );
+
+    // Step 2 failure retains verified count from Step 1.
+    final partial = await readOfficialGitHubComparison(
+      'NousResearch/hermes-agent',
+      base,
+      target,
+      client: MockClient((request) async {
+        if (request.url.queryParameters['per_page'] == '1') {
+          return http.Response(
+            jsonEncode({'ahead_by': 5, 'total_commits': 5, 'commits': []}),
+            200,
+          );
+        }
+        return http.Response('rate limited', 403);
+      }),
+    );
+    expect(partial?.behind, 5);
+    expect(partial?.commits, isEmpty);
+  });
 }

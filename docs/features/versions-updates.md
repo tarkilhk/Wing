@@ -8,7 +8,11 @@ Feature ID: `versions-updates`.
 
 - `versions-updates.check` — Read current and available versions. Cloud-managed
   instances show installed identity with Refresh server version; host update and
-  channel controls are omitted and cannot dispatch.
+  channel controls are omitted and cannot dispatch. When a self-hosted official
+  `NousResearch/hermes-agent` checkout reports an available update without a
+  commit count or summaries, Wing falls back to a public paginated GitHub
+  comparison between the verified installed and target commits without sending
+  backend credentials, and labels GitHub-sourced summaries accordingly.
 - `versions-updates.channel` — Use the tune icon beside the channel to choose Stable releases or Main branch. The editor opens immediately during an availability refresh, shows progress until that shared read settles, and stays reachable after failed checks with retry before saving.
 - `versions-updates.confirm` — Main can advance on the same approved branch. Changed installation, channel, branch, rollback intent or release target requires review. A refused attempt shows a timed warning beside the update actions.
 - `versions-updates.follow` — Save the outstanding update on the device before dispatch, follow its progress through interruptions and reopen, and scroll newest-first logs in a viewer capped at 16 text rows. The single rightmost sync control checks progress while an update is outstanding and availability otherwise. Another update and channel changes stay unavailable until the matching server action reports a final result.

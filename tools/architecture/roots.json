@@ -13950,6 +13950,7 @@
     "http": {
       "kind": "dependencies",
       "import_consumers": [
+        "lib/core/services/backend_update_channels.dart",
         "lib/core/services/connection_manager.dart",
         "lib/core/services/dashboard_oauth_session.dart",
         "lib/core/services/dashboard_read_transport.dart",
@@ -13958,6 +13959,7 @@
         "lib/core/services/workspace_connection_failure.dart",
         "test/administration_retry_test.dart",
         "test/administration_transport_test.dart",
+        "test/backend_update_model_test.dart",
         "test/connection_import_transaction_test.dart",
         "test/connection_manager_test.dart",
         "test/connection_setup_probe_test.dart",

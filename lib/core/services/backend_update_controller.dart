@@ -17,10 +17,7 @@ class BackendUpdateController extends ChangeNotifier {
   BackendUpdateCheck? check;
   BackendUpdateChannel? channel;
   bool channelSaving = false;
-  late final _channels = BackendUpdateChannels(
-    gateway,
-    readHealth: _readHealth,
-  );
+  late final BackendUpdateChannels _channels;
   Future<Map<String, dynamic>>? _healthRead;
   Future<void>? _availabilityRead;
 
@@ -64,7 +61,13 @@ class BackendUpdateController extends ChangeNotifier {
     this.gateway, {
     required this.store,
     this.cloudManaged = false,
+    BackendUpdateComparisonReader? compareCommits,
   }) {
+    _channels = BackendUpdateChannels(
+      gateway,
+      readHealth: _readHealth,
+      compareCommits: compareCommits,
+    );
     if (!cloudManaged) {
       store.addListener(_trackingChanged);
       if (store.loaded) {
@@ -227,8 +230,10 @@ class BackendUpdateController extends ChangeNotifier {
       check?.canApply == true &&
       channel?.canSelect == true;
 
-  Future<(BackendUpdateCheck, BackendUpdateChannel?)> _readUpdateCheck() async {
-    return _channels.check();
+  Future<(BackendUpdateCheck, BackendUpdateChannel?)> _readUpdateCheck({
+    bool enrichComparison = true,
+  }) async {
+    return _channels.check(enrichComparison: enrichComparison);
   }
 
   void _publishCheck(BackendUpdateCheck next, BackendUpdateChannel? track) {
@@ -383,7 +388,7 @@ class BackendUpdateController extends ChangeNotifier {
     var posted = false;
     BackendUpdateAttempt? attempt;
     try {
-      final (fresh, track) = await _readUpdateCheck();
+      final (fresh, track) = await _readUpdateCheck(enrichComparison: false);
       if (!_currentCheck(generation)) return false;
       if (!canDispatch()) {
         phase = BackendUpdatePhase.refused;
@@ -523,7 +528,7 @@ class BackendUpdateController extends ChangeNotifier {
     _notify();
     var saved = false;
     try {
-      final (fresh, track) = await _readUpdateCheck();
+      final (fresh, track) = await _readUpdateCheck(enrichComparison: false);
       if (!_currentCheck(generation) || !canDispatch() || _requestOutstanding) {
         return false;
       }

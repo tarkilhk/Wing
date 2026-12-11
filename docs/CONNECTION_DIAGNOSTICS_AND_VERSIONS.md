@@ -46,11 +46,17 @@ saved channel immediately. A failed save keeps your selection open for retry.
 Named preview channels and custom branches are displayed when the server reports
 them; Wing does not provide a preview-channel catalog or change custom branches.
 
-Stable follows published releases and may have no commit count or changelog.
-Main shows commits behind its branch when Hermes can count them. A build newer
-than stable is identified separately, and moving back to an older release has an
-explicit warning before updating. When Main reports an update without a commit
-count or change details, Wing explains that Hermes could not compare the
+Stable follows published releases and may have no commit count or changelog
+from Hermes. Main shows commits behind its branch when Hermes can count them.
+When Hermes reports an available update without a commit count or change details
+for an official `NousResearch/hermes-agent` checkout (for example, when a large
+upstream diff exceeds Hermes's compare read limit), Wing reads a paginated
+public GitHub comparison for the verified installed and target commits without
+sending backend credentials, and labels those summaries as from GitHub. A build
+newer than stable is identified separately, and moving back to an older release
+has an explicit warning before updating. When neither Hermes nor GitHub can
+compare the installation with upstream (such as local-only commits or
+non-official remotes), Main explains that Hermes could not compare the
 installation with upstream. If the check fails, Wing shows the server's
 explanation and leaves the update action unavailable. Unverified channel metadata
 also blocks updating. Check again before proceeding.

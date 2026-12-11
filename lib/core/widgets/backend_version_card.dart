@@ -554,7 +554,9 @@ String _checkStatus(
   if (check.updateAvailable == true) {
     final behind = check.behind;
     return behind != null && behind > 0
-        ? 'Update available · $behind commits behind${channel?.branch == null ? '' : ' ${channel!.branch}'}'
+        ? channel != null && channel.name != 'main'
+              ? 'Release update available · $behind commit${behind == 1 ? '' : 's'}'
+              : 'Update available · $behind commit${behind == 1 ? '' : 's'} behind${channel?.branch == null ? '' : ' ${channel!.branch}'}'
         : channel != null && channel.name != 'main'
         ? 'Release update available'
         : check.commits.isEmpty
