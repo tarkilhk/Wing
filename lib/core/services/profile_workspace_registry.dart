@@ -174,9 +174,7 @@ class ProfileWorkspaceRegistry extends ChangeNotifier {
     if (!canUse()) {
       throw StateError('Workspace entry is no longer active');
     }
-    final current = (await manager.loadConnectionsWithSecrets())
-        .where((connection) => connection.id == connectionId)
-        .firstOrNull;
+    final current = await manager.loadConnectionWithSecrets(connectionId);
     if (_closed) {
       throw StateError('Workspace registry is closed');
     }

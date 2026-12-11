@@ -635,6 +635,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   final ProfileChatRuntimeFactory _runtimeFactory;
   final ProfileGatewayConnection _gatewayConnection;
   final bool _ownsGatewayConnection;
+  final bool _usesRealGateway;
   Future<ProfileDiscovery>? _discoveringProfiles;
   final _browserProjectsInFlight =
       <
@@ -1125,6 +1126,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
        _gatewayConnection =
            gatewayConnection ?? ProfileGatewayConnection(access),
        _ownsGatewayConnection = gatewayConnection == null,
+       _usesRealGateway = gatewayFactory == null,
        _runtimeFactory = runtimeFactory ?? _createRuntime,
        attachments = attachmentService ?? AttachmentDraftService() {
     _factory = gatewayFactory ?? _gatewayConnection.create;
@@ -3259,6 +3261,44 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // Unresolved durable owners survive unrelated journal writes even when
       // discovery or the saved restart selection prevents opening a profile.
       _seedPendingOwners();
+      if (_usesRealGateway) {
+        // Mint the host-level WS ticket in parallel with profile discovery.
+        _gatewayConnection.prewarmGatewayCredentials();
+      }
+      ({
+        String profile,
+        bool archivedOnly,
+        int sessionGeneration,
+        Future<(int, ProfileSessionPage)> future,
+      })?
+      speculativeSessions;
+      final candidateProfile =
+          _profileSelection.value.selectedName ?? _current?.scope.profileName;
+      final visibility = sessionVisibility;
+      if (candidateProfile != null &&
+          visibility != null &&
+          _deletedDrafts.receipts.isEmpty) {
+        final candidateResource =
+            _resources[WorkspaceScope(
+              connectionId: connection.id,
+              connectionIdentity: connectionIdentity,
+              profileName: candidateProfile,
+            )];
+        if (candidateResource != null && candidateResource._offlineSnapshot) {
+          final archivedOnly = candidateResource._archivedOnly;
+          final sessionGeneration = candidateResource._sessionGeneration;
+          final future = candidateResource.gateway
+              .sessions(visibility: visibility, archivedOnly: archivedOnly)
+              .then((page) => (sessionGeneration, page));
+          future.ignore();
+          speculativeSessions = (
+            profile: candidateProfile,
+            archivedOnly: archivedOnly,
+            sessionGeneration: sessionGeneration,
+            future: future,
+          );
+        }
+      }
       // This temporary owner is used only for host-level discovery, not data.
       final profiles = await _discoverProfiles();
       if (_closed || generation != _generation) return;
@@ -3270,7 +3310,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
         availableNames: _discovery!.profiles.map((profile) => profile.name),
         preferredName: _discovery!.serverPreferred.name,
       );
-      if (!await _switchProfile(initial, preloadedDiscovery: profiles)) return;
+      if (!await _switchProfile(
+        initial,
+        preloadedDiscovery: profiles,
+        prestartedSessions: speculativeSessions,
+      )) {
+        return;
+      }
     } catch (e, stack) {
       if (_closed || generation != _generation) return;
       _initializationFailed(e, stack);
@@ -3417,14 +3463,30 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _initializationAttempt = 0;
       await initialize();
     } else {
-      await Future.wait(
-        _resources.values
-            .where(_needsLiveRecovery)
-            .map(
+      final candidates = _resources.values.where(_needsLiveRecovery).toList();
+      final current = _current;
+      if (current != null && candidates.contains(current)) {
+        await _resumeResource(current, networkChanged: networkChanged);
+        if (_closed) return;
+        final others = candidates
+            .where((resource) => resource != current && _needsLiveRecovery(resource))
+            .toList();
+        if (others.isNotEmpty) {
+          await Future.wait(
+            others.map(
               (resource) =>
                   _resumeResource(resource, networkChanged: networkChanged),
             ),
-      );
+          );
+        }
+      } else {
+        await Future.wait(
+          candidates.map(
+            (resource) =>
+                _resumeResource(resource, networkChanged: networkChanged),
+          ),
+        );
+      }
     }
   }
 
@@ -3475,6 +3537,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String name, {
     bool resetNavigation = false,
     ProfileDiscovery? preloadedDiscovery,
+    ({
+      String profile,
+      bool archivedOnly,
+      int sessionGeneration,
+      Future<(int, ProfileSessionPage)> future,
+    })?
+    prestartedSessions,
   }) async {
     final generation = ++_generation;
     final navigating = _current?.scope.profileName != name || resetNavigation;
@@ -3492,7 +3561,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (profiles.named(name) == null) {
         throw StateError('Profile $name is no longer available');
       }
-      await target.gateway.connect();
       final archivedOnly = resetNavigation ? false : target._archivedOnly;
       Future<(int, ProfileSessionPage)> readSessions() async => (
         target._sessionGeneration,
@@ -3501,7 +3569,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
           archivedOnly: archivedOnly,
         ),
       );
-      final sessionsFuture = readSessions();
+      final sessionsFuture =
+          (prestartedSessions != null &&
+              prestartedSessions.profile == name &&
+              prestartedSessions.archivedOnly == archivedOnly &&
+              prestartedSessions.sessionGeneration == target._sessionGeneration)
+          ? prestartedSessions.future
+          : readSessions();
+      sessionsFuture.ignore();
+      await target.gateway.connect();
       final projectsFuture = target.gateway
           .projects()
           .then<(List<Map<String, dynamic>>?, String?)>(

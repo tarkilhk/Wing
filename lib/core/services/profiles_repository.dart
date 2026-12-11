@@ -35,12 +35,16 @@ class ProfileDiscovery {
 class ProfilesRepository {
   final ProfileApiGet _get;
   final DashboardClient? _ownedClient;
+  final bool parallel;
 
-  ProfilesRepository(ProfileApiGet get) : _get = get, _ownedClient = null;
+  ProfilesRepository(ProfileApiGet get, {this.parallel = false})
+    : _get = get,
+      _ownedClient = null;
 
   ProfilesRepository._owned(DashboardClient client)
     : _get = client.apiGet,
-      _ownedClient = client;
+      _ownedClient = client,
+      parallel = true;
 
   factory ProfilesRepository.forConnection(ConnectionAccess access) {
     final connection = access.connection;
@@ -62,8 +66,17 @@ class ProfilesRepository {
   }
 
   Future<ProfileDiscovery> discover() async {
-    final profilesPayload = await _get('profiles');
-    final activePayload = await _get('profiles/active');
+    final Map<String, dynamic> profilesPayload;
+    final Map<String, dynamic> activePayload;
+    if (parallel) {
+      final activeFuture = _get('profiles/active');
+      activeFuture.ignore();
+      profilesPayload = await _get('profiles');
+      activePayload = await activeFuture;
+    } else {
+      profilesPayload = await _get('profiles');
+      activePayload = await _get('profiles/active');
+    }
     final rawProfiles = profilesPayload['profiles'];
     if (rawProfiles is! List || rawProfiles.isEmpty) {
       throw const FormatException(

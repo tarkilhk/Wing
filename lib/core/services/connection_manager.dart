@@ -490,6 +490,59 @@ class ConnectionManager {
         }
       });
 
+  /// Reads secure credentials for a single saved [connectionId] under the
+  /// persistence lock without decrypting unrelated saved connections.
+  Future<SavedConnection?> loadConnectionWithSecrets(String connectionId) =>
+      _withPersistenceLock(() async {
+        try {
+          if (_state.blocked || _state.snapshot == null) {
+            await _loadSnapshot();
+            return getConnections()
+                .where((connection) => connection.id == connectionId)
+                .firstOrNull;
+          }
+          final metadata = _connectionsFromMaps(_readConnectionMaps())
+              .where((connection) => connection.id == connectionId)
+              .firstOrNull;
+          if (metadata == null) return null;
+          final encoded = await _credentialStore.read(
+            _credentialKey(connectionId),
+          );
+          final hydrated = _hydrate(metadata, encoded);
+          final cookieStore = _cookieStore;
+          if (cookieStore != null &&
+              !_state.persistedCookies.containsKey(connectionId)) {
+            final rawCookie = await cookieStore
+                .read(_cookieKey(connectionId))
+                .catchError((Object _, StackTrace _) => null);
+            if (rawCookie != null && rawCookie.isNotEmpty) {
+              final parsed = _decodePersistedCookies(
+                rawCookie,
+                _authority(hydrated),
+              );
+              if (parsed != null && parsed.isNotEmpty) {
+                _state.persistedCookies[connectionId] = parsed;
+              }
+            }
+          }
+          final existing = _state.snapshot!;
+          final index = existing.indexWhere((c) => c.id == connectionId);
+          if (index >= 0) {
+            final updated = List<SavedConnection>.from(existing);
+            updated[index] = hydrated;
+            _publish(updated);
+          } else {
+            _publish([...existing, hydrated]);
+          }
+          return hydrated;
+        } catch (_) {
+          _state.blocked = true;
+          throw const CredentialStorageException(
+            'Stored connection credentials could not be read safely.',
+          );
+        }
+      });
+
   Future<void> _loadSnapshot() async {
     final connections = _connectionsFromMaps(_readConnectionMaps());
     final cookieStore = _cookieStore;
@@ -1381,9 +1434,41 @@ class DashboardClient {
     };
   }
 
+  Future<({String? token, String? ticket})>? _prewarmedGatewayCredentials;
+
+  DashboardClient get _credentialOwner => _authenticationOwner ?? this;
+
+  /// Speculatively starts fetching gateway credentials (e.g. a single-use WS
+  /// ticket) so the initial WebSocket connect overlaps with profile discovery.
+  /// Consumed once by the next [gatewayCredentials] call on this origin.
+  void prewarmGatewayCredentials() {
+    final owner = _credentialOwner;
+    if (owner._closed || owner._prewarmedGatewayCredentials != null) return;
+    final future = owner._fetchGatewayCredentials();
+    owner._prewarmedGatewayCredentials = future;
+    future.then(
+      (_) {},
+      onError: (Object _, StackTrace _) {
+        if (identical(owner._prewarmedGatewayCredentials, future)) {
+          owner._prewarmedGatewayCredentials = null;
+        }
+      },
+    );
+  }
+
   /// Select authentication by configured mode, never by retrying a rejected
   /// ticket as a different auth mechanism. Local Desktop uses its session token.
-  Future<({String? token, String? ticket})> gatewayCredentials() async {
+  Future<({String? token, String? ticket})> gatewayCredentials() {
+    final owner = _credentialOwner;
+    final prewarmed = owner._prewarmedGatewayCredentials;
+    if (prewarmed != null) {
+      owner._prewarmedGatewayCredentials = null;
+      return prewarmed;
+    }
+    return _fetchGatewayCredentials();
+  }
+
+  Future<({String? token, String? ticket})> _fetchGatewayCredentials() async {
     if (_requiresOAuth || _usesPasswordAuth || _proxied) {
       return (token: null, ticket: await mintWebSocketTicket());
     }
@@ -1801,6 +1886,7 @@ class DashboardClient {
 
   void close() {
     _closed = true;
+    _prewarmedGatewayCredentials = null;
     _reads.close();
     _http.close();
   }

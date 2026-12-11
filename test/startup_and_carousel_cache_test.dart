@@ -29,10 +29,15 @@ import 'support/wing_client_identity_fixture.dart';
 
 class _MemoryStore implements CredentialStore {
   final values = <String, String>{};
+  int reads = 0;
   @override
   Future<void> delete(String key) async => values.remove(key);
   @override
-  Future<String?> read(String key) async => values[key];
+  Future<String?> read(String key) async {
+    reads++;
+    return values[key];
+  }
+
   @override
   Future<void> write(String key, String value) async => values[key] = value;
 }
@@ -484,6 +489,332 @@ void main() {
         'proj-1',
         'proj-2',
       ]);
+    },
+  );
+
+  test(
+    'ProfilesRepository(parallel: true) fetches profiles and profiles/active concurrently',
+    () async {
+      final started = <String>[];
+      final profilesGate = Completer<void>();
+      final activeGate = Completer<void>();
+      final repo = ProfilesRepository((endpoint) async {
+        started.add(endpoint);
+        if (endpoint == 'profiles') {
+          await profilesGate.future;
+          return {
+            'profiles': [
+              {'name': 'default', 'is_default': true},
+            ],
+          };
+        }
+        await activeGate.future;
+        return {'current': 'default', 'active': 'default'};
+      }, parallel: true);
+
+      final discoveryFuture = repo.discover();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        started,
+        containsAll(['profiles', 'profiles/active']),
+        reason: 'Both endpoints must start before either completes',
+      );
+      profilesGate.complete();
+      activeGate.complete();
+      final discovery = await discoveryFuture;
+      expect(discovery.serverPreferred.name, 'default');
+    },
+  );
+
+  test(
+    'DashboardClient.prewarmGatewayCredentials shares one single-use WS ticket with forked readers',
+    () async {
+      final previousOverrides = HttpOverrides.current;
+      HttpOverrides.global = null;
+      addTearDown(() => HttpOverrides.global = previousOverrides);
+
+      var ticketRequests = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sub = server.listen((request) async {
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=tok; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/auth/ws-ticket') {
+          ticketRequests++;
+          await request.drain<void>();
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'ticket': 't-$ticketRequests'}));
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
+      addTearDown(() async {
+        await sub.cancel();
+        await server.close(force: true);
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final manager = await ConnectionManager.create(
+        prefs,
+        credentialStore: _MemoryStore(),
+      );
+      await manager.saveConnection(
+        'Ticket Server',
+        '127.0.0.1',
+        server.port,
+        '',
+        dashboardPort: server.port,
+        dashboardUsername: 'alice',
+        dashboardPassword: 'secret',
+      );
+      final gatewayConn = ProfileGatewayConnection(
+        manager.accessFor(manager.getConnections().single),
+      );
+      addTearDown(gatewayConn.close);
+
+      gatewayConn.prewarmGatewayCredentials();
+      final forked = gatewayConn.createDashboardReadClient();
+      addTearDown(forked.close);
+      final firstCreds = await forked.gatewayCredentials();
+      expect(firstCreds.ticket, 't-1');
+      expect(ticketRequests, 1);
+
+      // Single-use ticket must be consumed once; a second call mints a fresh ticket.
+      final secondCreds = await forked.gatewayCredentials();
+      expect(secondCreds.ticket, 't-2');
+      expect(ticketRequests, 2);
+    },
+  );
+
+  test(
+    'ConnectionManager.loadConnectionWithSecrets reads only the target connection from Keystore',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final credStore = _MemoryStore();
+      final manager = await ConnectionManager.create(
+        prefs,
+        credentialStore: credStore,
+      );
+      final first = await manager.saveConnection(
+        'Claw 1',
+        '127.0.0.1',
+        8642,
+        'secret-1',
+      );
+      await manager.saveConnection('Claw 2', '127.0.0.1', 8643, 'secret-2');
+      await manager.saveConnection('Claw 3', '127.0.0.1', 8644, 'secret-3');
+      final readsBefore = credStore.reads;
+
+      final loaded = await manager.loadConnectionWithSecrets(first.id);
+      expect(loaded?.apiKey, 'secret-1');
+      expect(
+        credStore.reads - readsBefore,
+        1,
+        reason:
+            'Single-connection entry must read only the target secret, not all saved connections',
+      );
+    },
+  );
+
+  test(
+    'Cold start pipelines speculative sessions alongside discovery and overlaps sessions with WS connect',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      Completer<void>? discoverGate;
+      Completer<void>? connectGate;
+      var sessionsStartedWhileDiscovering = false;
+      var sessionsStartedBeforeConnect = false;
+      var discoverDone = false;
+      var connectDone = false;
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async {
+          if (discoverGate case final gate?) await gate.future;
+          discoverDone = true;
+          return const ProfileDiscovery(
+            profiles: [HermesProfile(name: 'default', isDefault: true)],
+            currentName: 'default',
+            activeName: 'default',
+          );
+        },
+        connect: () async {
+          if (connectGate case final gate?) await gate.future;
+          connectDone = true;
+        },
+        get: (path, query) async {
+          if (path == 'sessions') {
+            if (!discoverDone) sessionsStartedWhileDiscovering = true;
+            if (!connectDone) sessionsStartedBeforeConnect = true;
+            return {
+              'sessions': [
+                {
+                  'id': 'newest',
+                  'profile': 'default',
+                  'title': 'Newest',
+                  'last_active': 100.0,
+                  'source': 'web',
+                },
+              ],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async => method == 'projects.tree'
+            ? {'projects': <Map<String, dynamic>>[]}
+            : {'sessions': <Map<String, dynamic>>[]},
+      );
+
+      // Cold start #1 seeds persisted offline snapshot for 'default'.
+      final first = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'pipeline-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      await first.initialize();
+      first.dispose();
+
+      // Cold start #2 blocks discovery and connect; verify sessions starts during discovery!
+      discoverDone = false;
+      connectDone = false;
+      sessionsStartedWhileDiscovering = false;
+      sessionsStartedBeforeConnect = false;
+      discoverGate = Completer<void>();
+      connectGate = Completer<void>();
+
+      final second = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'pipeline-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(second.dispose);
+
+      final initFuture = second.initialize();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        sessionsStartedWhileDiscovering,
+        isTrue,
+        reason: 'Persisted profile sessions must start in parallel with discovery',
+      );
+      discoverGate.complete();
+      await Future<void>.delayed(Duration.zero);
+      expect(sessionsStartedBeforeConnect, isTrue);
+      connectGate.complete();
+      await initFuture;
+      expect(second.initialized, isTrue);
+    },
+  );
+
+  test(
+    'resumeConnection recovers the active profile before background profiles',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final recoveryConnectOrder = <String>[];
+      var recordConnects = false;
+      final activeGate = Completer<void>();
+      addTearDown(() {
+        if (!activeGate.isCompleted) activeGate.complete();
+      });
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'default', isDefault: true),
+            HermesProfile(name: 'client-work'),
+          ],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+        connect: () async {
+          if (recordConnects) {
+            recoveryConnectOrder.add(scope.profileName);
+            if (scope.profileName == 'client-work') {
+              await activeGate.future;
+            }
+          }
+        },
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': <Map<String, dynamic>>[],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 0,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async => method == 'projects.tree'
+            ? {'projects': <Map<String, dynamic>>[]}
+            : {'sessions': <Map<String, dynamic>>[]},
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'resume-order-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.switchProfile('client-work');
+      expect(controller.current!.scope.profileName, 'client-work');
+
+      // Mark both profiles disconnected so both need live recovery on resume.
+      controller.connectionStatus.liveChanged('default', false);
+      controller.connectionStatus.liveChanged('client-work', false);
+      recordConnects = true;
+
+      final resumeFuture = controller.resumeConnection();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        recoveryConnectOrder,
+        ['client-work'],
+        reason: 'Active profile must recover before background profiles start',
+      );
+      activeGate.complete();
+      await resumeFuture;
+      expect(recoveryConnectOrder, ['client-work', 'default']);
     },
   );
 }

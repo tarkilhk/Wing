@@ -373,6 +373,11 @@ class ProfileGatewayConnection {
   DashboardClient? _fileDashboard;
   bool _closed = false;
 
+  void prewarmGatewayCredentials() {
+    if (_closed) return;
+    _dashboard.prewarmGatewayCredentials();
+  }
+
   DashboardClient createDashboardReadClient() {
     if (_closed) throw StateError('Connection is closed');
     return _dashboard.forkReads();
@@ -460,7 +465,8 @@ class ProfileGatewayConnection {
           rethrow;
         }
       },
-      discover: () => ProfilesRepository(_dashboard.apiGet).discover(),
+      discover: () =>
+          ProfilesRepository(_dashboard.apiGet, parallel: true).discover(),
       connect: () async {
         if (gateway._closed) throw StateError('Gateway is closed');
         if (activeSocket != null) return;
@@ -658,7 +664,8 @@ class ProfileGatewayConnection {
           _readOnlyTransport.release();
         }
       },
-      discover: () => ProfilesRepository(_dashboard.apiGet).discover(),
+      discover: () =>
+          ProfilesRepository(_dashboard.apiGet, parallel: true).discover(),
       connect: () async {
         if (gateway._closed || _closed) throw StateError('Gateway is closed');
       },
@@ -1222,7 +1229,8 @@ class ProfileGateway {
         );
         return _decodeGatewayResult(method, envelope);
       },
-      discover: () => ProfilesRepository(dashboard.apiGet).discover(),
+      discover: () =>
+          ProfilesRepository(dashboard.apiGet, parallel: true).discover(),
       connect: () =>
           connecting ??
           (connected && socket != null
