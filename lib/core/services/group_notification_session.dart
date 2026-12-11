@@ -311,28 +311,30 @@ class GroupNotificationSession extends ChangeNotifier {
         offset = next;
       }
       // Missing rooms are uncertain; they cannot release previously seen work.
-      for (final entry in _groups.entries) {
-        if (!rooms.containsKey(entry.key) && entry.value.active) {
-          try {
-            await _refreshRoom(entry.key, entry.value);
-          } catch (_) {
-            entry.value.uncertain = true;
-          }
-        }
-      }
+      final missingRooms = [
+        for (final entry in _groups.entries)
+          if (!rooms.containsKey(entry.key) && entry.value.active) entry,
+      ];
+      final activeRooms = <MapEntry<String, _WatchedGroup>>[];
       for (final entry in rooms.entries) {
-        if (_closed) return;
         final group = _groups.putIfAbsent(
           entry.key,
           () => _WatchedGroup(entry.value, _cursors[entry.key] ?? -1),
         );
         group.title = entry.value;
-        try {
-          await _refreshRoom(entry.key, group);
-        } catch (_) {
-          group.uncertain = true;
-        }
+        activeRooms.add(MapEntry(entry.key, group));
       }
+      if (_closed) return;
+      await Future.wait([
+        for (final entry in missingRooms)
+          _refreshRoom(entry.key, entry.value).catchError((Object _) {
+            entry.value.uncertain = true;
+          }),
+        for (final entry in activeRooms)
+          _refreshRoom(entry.key, entry.value).catchError((Object _) {
+            entry.value.uncertain = true;
+          }),
+      ]);
     } catch (_) {
       for (final group in _groups.values) {
         group.uncertain = true;

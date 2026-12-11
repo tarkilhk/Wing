@@ -16,6 +16,8 @@ import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/group_notification_session.dart';
+import 'package:wing/core/services/group_observations.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
@@ -1580,6 +1582,291 @@ void main() {
       );
       firstResumeGate.complete();
       await initFuture;
+    },
+  );
+
+  test(
+    'Foreground resumeConnection stays silent when unopened snapshot chats are offline',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      SharedPreferences.setMockInitialValues({
+        'workspace_reading_v1_silent-snapshot-resume': jsonEncode({
+          'selected': 'default',
+          'profiles': [
+            {
+              'name': 'default',
+              'archived': false,
+              'sessions': [
+                {
+                  'id': 'old-snap-1',
+                  'profile': 'default',
+                  'title': 'Old Snap',
+                  'source': 'web',
+                  'last_active': now - 7200,
+                },
+              ],
+              'projects': <Object>[],
+              'chats': [
+                {
+                  'id': 'old-snap-1',
+                  'title': 'Old Snap',
+                  'source': 'web',
+                  'archived': false,
+                  'messages': <Object>[],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      const profiles = [HermesProfile(name: 'default', isDefault: true)];
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: profiles,
+          activeName: 'default',
+          currentName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+              'sessions': [
+                {
+                  'id': 'old-snap-1',
+                  'profile': 'default',
+                  'title': 'Old Snap',
+                  'source': 'web',
+                  'last_active': now - 7200,
+                },
+              ],
+            };
+          }
+          return {'messages': <Object>[]};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') return {'projects': <Object>[]};
+          if (method == 'inbox.list') return {'items': <Object>[]};
+          if (method == 'session.active_list') return {'sessions': <Object>[]};
+          return {...canonicalSnapshotFields};
+        },
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'silent-snapshot-resume',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      expect(controller.current!.chats['old-snap-1']!.runtime.offline, isTrue);
+
+      var sawReconnecting = false;
+      void listener() {
+        if (controller.connectionStatus.phase ==
+            ServerConnectionPhase.reconnecting) {
+          sawReconnecting = true;
+        }
+      }
+
+      controller.connectionStatus.addListener(listener);
+      addTearDown(() => controller.connectionStatus.removeListener(listener));
+
+      await controller.resumeConnection(networkChanged: false);
+      expect(
+        sawReconnecting,
+        isFalse,
+        reason:
+            'Unopened offline snapshot chats must not trigger visible Reconnecting on healthy foreground resume',
+      );
+    },
+  );
+
+  test(
+    'refreshRecents skips sessionMetadata and message reads for listed old snapshot chats',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      final oldTime = now - 86400 * 5;
+      SharedPreferences.setMockInitialValues({
+        'workspace_reading_v1_recents-listed-old': jsonEncode({
+          'selected': 'default',
+          'profiles': [
+            {
+              'name': 'default',
+              'archived': false,
+              'sessions': [
+                {
+                  'id': 'old-listed-chat',
+                  'profile': 'default',
+                  'title': 'Old Listed Chat',
+                  'source': 'web',
+                  'last_active': oldTime,
+                },
+              ],
+              'projects': <Object>[],
+              'chats': [
+                {
+                  'id': 'old-listed-chat',
+                  'title': 'Old Listed Chat',
+                  'source': 'web',
+                  'archived': false,
+                  'messages': <Object>[],
+                },
+              ],
+            },
+          ],
+        }),
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      const profiles = [HermesProfile(name: 'default', isDefault: true)];
+      final queriedOldIds = <String>[];
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: profiles,
+          activeName: 'default',
+          currentName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+              'sessions': [
+                {
+                  'id': 'old-listed-chat',
+                  'profile': 'default',
+                  'title': 'Old Listed Chat',
+                  'source': 'web',
+                  'last_active': oldTime,
+                },
+              ],
+            };
+          }
+          if (path.startsWith('sessions/old-listed-chat')) {
+            queriedOldIds.add(path);
+          }
+          return {'messages': <Object>[]};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') return {'projects': <Object>[]};
+          if (method == 'inbox.list') return {'items': <Object>[]};
+          if (method == 'session.active_list') return {'sessions': <Object>[]};
+          return {...canonicalSnapshotFields};
+        },
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-listed-old',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      await controller.refreshRecents(preferFreshProjects: true);
+      expect(
+        queriedOldIds,
+        isEmpty,
+        reason:
+            'Old snapshot chats already listed in sessions() must not be re-fetched as unlisted Bot Chats',
+      );
+    },
+  );
+
+  test(
+    'GroupNotificationSession refreshes multiple group rooms in parallel',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final room1Gate = Completer<void>();
+      addTearDown(() {
+        if (!room1Gate.isCompleted) room1Gate.complete();
+      });
+      final startedRooms = <String>{};
+
+      final groupScope = WorkspaceScope(
+        connectionId: 'same-id',
+        connectionIdentity: 'parallel-group-notif',
+        profileName: 'default',
+      );
+      final session = GroupNotificationSession(
+        scope: groupScope,
+        instance: 'Test',
+        preferences: prefs,
+        read: (method, params) async {
+          if (method == 'groups.list') {
+            return {
+              'rooms': [
+                {'room_id': 'room-1', 'name': 'Room 1'},
+                {'room_id': 'room-2', 'name': 'Room 2'},
+              ],
+              'next_offset': null,
+            };
+          }
+          if (method == 'groups.state') {
+            final roomId = params['room_id'] as String;
+            startedRooms.add(roomId);
+            if (roomId == 'room-1') {
+              await room1Gate.future;
+            }
+            return {
+              'room': {
+                'room_id': roomId,
+                'name': roomId,
+                'status': 'idle',
+                'latest_seq': 0,
+              },
+              'pending_actions': <Object>[],
+            };
+          }
+          return {'events': <Object>[]};
+        },
+        observations: GroupObservations(groupScope),
+        publish: (_) async {},
+        command: (_, _) async => <String, dynamic>{},
+        publishInputs: (_) async {},
+        clearRead: (_, _) async {},
+      );
+      addTearDown(session.dispose);
+
+      final refreshFuture = session.refresh();
+      for (var i = 0; i < 40 && !startedRooms.contains('room-2'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(
+        startedRooms,
+        containsAll(['room-1', 'room-2']),
+        reason:
+            'GroupNotificationSession must refresh group rooms in parallel instead of serially',
+      );
+      room1Gate.complete();
+      await refreshFuture;
     },
   );
 }

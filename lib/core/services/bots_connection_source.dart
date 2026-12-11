@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'bots_repository.dart';
 import '../models/operational_error.dart';
 import 'bots_session.dart';
@@ -15,17 +17,20 @@ BotsSession savedBotsSession(
   onIdentityChanged: registry.observeMonitoringBotIdentity,
   (canUse) async {
     final connections = await manager.loadConnectionsWithSecrets();
-    final sources = <BotsRepository>[];
-    for (final connection in connections) {
-      if (!canUse()) return const [];
-      final controller = await registry.forSavedConnection(
-        manager,
-        connection.id,
-        canUse: canUse,
-      );
-      if (!canUse()) return const [];
-      sources.add(
-        BotsRepository.forServer(
+    if (!canUse() || connections.isEmpty) return const [];
+    final resolved = await Future.wait(
+      connections.map((connection) async {
+        if (!canUse()) return null;
+        final controller = await registry.forConnection(connection);
+        if (!canUse()) return null;
+        // Notification watcher refreshes all group rooms over RPC; run it in
+        // the background so Bots/Recents startup reads can begin immediately.
+        unawaited(
+          controller.activateGroupNotifications().catchError(
+            (Object _, StackTrace _) {},
+          ),
+        );
+        return BotsRepository.forServer(
           controller.healthSession().server,
           groupObservations: controller.groupObservations,
           isCurrent: () {
@@ -36,11 +41,11 @@ BotsSession savedBotsSession(
               return false;
             }
           },
-        ),
-      );
-      await controller.activateGroupNotifications();
-    }
-    return sources;
+        );
+      }),
+    );
+    if (!canUse()) return const [];
+    return [for (final source in resolved) ?source];
   },
   onGroupRead: (group, sequence) async {
     final owner = registry.controllers

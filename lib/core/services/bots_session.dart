@@ -19,6 +19,7 @@ import 'bot_screen_session.dart';
 import 'bot_group_read_state.dart';
 import 'bot_group_session.dart';
 import 'bot_avatar_disk_cache.dart';
+import 'connection_diagnostics.dart';
 import 'recent_conversation_snapshots.dart';
 
 part 'bot_avatar_cache.dart';
@@ -976,7 +977,10 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
       _preferences ??= await _loadPreferences();
       if (!current()) return;
       _groupPins = _preferences!.pins;
+      final refreshWatch = Stopwatch()..start();
+      final sourcesWatch = Stopwatch()..start();
       final sources = await _loadSources(current);
+      final sourcesMs = sourcesWatch.elapsedMilliseconds;
       if (!current()) return;
       _retainRepositories(sources);
       final identities = sources
@@ -999,20 +1003,63 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
       _emptySourcesObserved = sources.isEmpty;
       _errors = const [];
       _publishAvatarChange();
+      var statusMs = 0;
+      var readinessMs = 0;
+      var groupsMs = 0;
       await Future.wait(
         sources.map((source) async {
           source.retain();
           try {
             await Future.wait([
-              _readStatus(source, generation),
-              _readReadiness(source, generation),
-              _readGroups(source, generation),
+              () async {
+                final sw = Stopwatch()..start();
+                try {
+                  await _readStatus(source, generation);
+                } finally {
+                  if (sw.elapsedMilliseconds > statusMs) {
+                    statusMs = sw.elapsedMilliseconds;
+                  }
+                }
+              }(),
+              () async {
+                final sw = Stopwatch()..start();
+                try {
+                  await _readReadiness(source, generation);
+                } finally {
+                  if (sw.elapsedMilliseconds > readinessMs) {
+                    readinessMs = sw.elapsedMilliseconds;
+                  }
+                }
+              }(),
+              () async {
+                final sw = Stopwatch()..start();
+                try {
+                  await _readGroups(source, generation);
+                } finally {
+                  if (sw.elapsedMilliseconds > groupsMs) {
+                    groupsMs = sw.elapsedMilliseconds;
+                  }
+                }
+              }(),
             ]);
           } finally {
             source.release();
           }
         }),
       );
+      if (current()) {
+        logConnectionDiagnostic(
+          'bots.refresh',
+          details: {
+            'sources': sources.length,
+            'elapsed_ms': refreshWatch.elapsedMilliseconds,
+            'sources_ms': sourcesMs,
+            'status_ms': statusMs,
+            'readiness_ms': readinessMs,
+            'groups_ms': groupsMs,
+          },
+        );
+      }
       _wakeAvatars();
     } catch (_) {
       if (current()) {

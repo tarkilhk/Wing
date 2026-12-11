@@ -1878,12 +1878,25 @@ class ProfileGateway {
         summary['root_title'] != 'Bot Chat') {
       throw const FormatException('Invalid canonical Bot Chat');
     }
-    final root = await sessionMetadata(id);
-    if (root == null) return null;
-    final tip = id == tipId ? root : await sessionMetadata(tipId);
-    if (tip == null) {
+    final Map<String, dynamic>? rootRow;
+    final Map<String, dynamic>? tipRow;
+    if (id == tipId) {
+      rootRow = await sessionMetadata(id);
+      tipRow = rootRow;
+    } else {
+      final results = await Future.wait([
+        sessionMetadata(id),
+        sessionMetadata(tipId),
+      ]);
+      rootRow = results[0];
+      tipRow = results[1];
+    }
+    if (rootRow == null) return null;
+    if (tipRow == null) {
       throw const FormatException('Canonical Bot Chat tip is unavailable');
     }
+    final root = rootRow;
+    final tip = tipRow;
     bool flag(String name) => root[name] == true || root[name] == 1;
     return (
       tipId: tipId,

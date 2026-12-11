@@ -2099,6 +2099,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           final items = <ProfileSessionKey, ProfileRecentChat>{};
           final rows = <ProfileSessionKey, Map<String, dynamic>>{};
           final checkedSessions = <String>{};
+          final listedSessions = <String>{};
           String? profileError;
           try {
             int? offset = 0;
@@ -2114,6 +2115,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
               num? lastUnpinnedTime;
               final candidates = <Map<String, dynamic>>[];
               for (final row in page.rows) {
+                final rowId = row['id'];
+                if (rowId is String) listedSessions.add(rowId);
                 final time = row['last_active'];
                 if (time is! num || !time.isFinite) continue;
                 if (row['pinned'] != true) {
@@ -2233,7 +2236,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   (chat) =>
                       SessionVisibility.chats.includes(chat.source) &&
                       !resource.blocksSession(chat.key.sessionId) &&
-                      !checkedSessions.contains(chat.key.sessionId),
+                      !checkedSessions.contains(chat.key.sessionId) &&
+                      !listedSessions.contains(chat.key.sessionId),
                 )
                 .map((chat) => chat.key)
                 .toList();
@@ -2244,6 +2248,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     key.sessionId,
                   );
                   if (row == null) return null;
+                  final activityTime =
+                      row['last_active'] ?? row['last_activity_at'];
+                  if (activityTime is num &&
+                      activityTime.isFinite &&
+                      activityTime < cutoff) {
+                    return null;
+                  }
                   final message = await _recentMessageObservation(
                     resource,
                     key.sessionId,
@@ -2370,26 +2381,40 @@ class ProfileWorkspaceController extends ChangeNotifier {
     } finally {
       if (liveRefresh != null) await liveRefresh;
       if (!_closed && generation == _recentsGeneration) {
-        for (final live in liveActivity) {
-          final key = ProfileSessionKey(live.workspace, live.sessionId);
-          if (!SessionVisibility.chats.includes(live.source) ||
-              _recentMessageTimes.containsKey(key)) {
-            continue;
-          }
-          try {
-            final message = await _recentMessageObservation(
-              _resource(live.workspace.profileName),
-              live.sessionId,
-              generation,
-            );
-            if (_closed || generation != _recentsGeneration) return;
-            final time = message.time;
-            if (time != null) {
-              _recentMessageTimes[key] = time;
-              _recentMessagePreviews[key] = message.preview;
+        final missingLive = [
+          for (final live in liveActivity)
+            if (SessionVisibility.chats.includes(live.source) &&
+                !_recentMessageTimes.containsKey(
+                  ProfileSessionKey(live.workspace, live.sessionId),
+                ))
+              live,
+        ];
+        if (missingLive.isNotEmpty) {
+          final liveMessages = await Future.wait(
+            missingLive.map((live) async {
+              final key = ProfileSessionKey(live.workspace, live.sessionId);
+              try {
+                final message = await _recentMessageObservation(
+                  _resource(live.workspace.profileName),
+                  live.sessionId,
+                  generation,
+                );
+                return (key: key, message: message);
+              } catch (_) {
+                /* Unknown message age stays unknown, never a runtime age. */
+                return null;
+              }
+            }),
+          );
+          if (!_closed && generation == _recentsGeneration) {
+            for (final entry in liveMessages) {
+              if (entry == null) continue;
+              final time = entry.message.time;
+              if (time != null) {
+                _recentMessageTimes[entry.key] = time;
+                _recentMessagePreviews[entry.key] = entry.message.preview;
+              }
             }
-          } catch (_) {
-            /* Unknown message age stays unknown, never a runtime age. */
           }
         }
       }
@@ -3529,14 +3554,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
   bool _isLiveResumeCandidateHealthy(ProfileWorkspaceData resource) =>
       connectionStatus.liveAvailable(resource.scope.profileName) &&
       !resource._recovering &&
-      !resource._offlineSnapshot &&
+      (resource != _current || !resource._offlineSnapshot) &&
       resource._reconnectError == null &&
       resource._retry == null &&
+      !_unrestoredPending.any((key) => key.workspace == resource.scope) &&
       !resource._chats.values.any(
         (chat) =>
             chat.runtime.reconnecting ||
-            chat.runtime.offline ||
-            chat.composer.observation.queue.isNotEmpty,
+            chat.composer.observation.queue.isNotEmpty ||
+            (chat.runtime.offline &&
+                (chat == resource.chat || chat.runtime.blocksTurnAdmission)),
       );
 
   /// Foreground entry also recovers a workspace that never finished loading.
@@ -4090,11 +4117,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
           final resource = _resource(profile.name);
           try {
             final matches = <String, Map<String, dynamic>>{};
-            for (final sessionId in sessionIds) {
-              final metadata = await resource.gateway.sessionMetadata(
-                sessionId,
+            if (sessionIds.isNotEmpty) {
+              final entries = await Future.wait(
+                sessionIds.map((sessionId) async {
+                  final metadata = await resource.gateway.sessionMetadata(
+                    sessionId,
+                  );
+                  return (sessionId, metadata);
+                }),
               );
-              if (metadata != null) matches[sessionId] = metadata;
+              for (final (sessionId, metadata) in entries) {
+                if (metadata != null) matches[sessionId] = metadata;
+              }
             }
             return (
               profile: profile.name,

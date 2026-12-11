@@ -1316,6 +1316,8 @@ final class ChatBrowserData extends ChangeNotifier {
     _loading = true;
     final initialWatch = initialAutomatic ? (Stopwatch()..start()) : null;
     var deferredProjectsCount = 0;
+    var pagesFetched = 0;
+    var firstPagesMs = -1;
     final preferredProfiles =
         viewPreferences.display?.profiles ?? const <String>{};
     final currentProfile = _controller.current?.scope.profileName;
@@ -1365,11 +1367,13 @@ final class ChatBrowserData extends ChangeNotifier {
         _readActive &&
         generation == _generation &&
         _controller.sessionVisibility == visibility;
+    var primaryFirstPagesRemaining = primaryProfiles.length;
     Future<void> runPool(
       List<HermesProfile> batch, {
       required int concurrency,
       required int pageBatchSize,
       required bool yieldToRecents,
+      bool isPrimaryBatch = false,
     }) async {
       var cursor = 0;
       Future<void> worker() async {
@@ -1379,6 +1383,14 @@ final class ChatBrowserData extends ChangeNotifier {
             if (!valid()) return;
           }
           final profile = batch[cursor++].name;
+          var primaryFirstPageAccounted = !isPrimaryBatch;
+          void markPrimaryFirstPageDone({bool hasMore = false}) {
+            if (primaryFirstPageAccounted) return;
+            primaryFirstPageAccounted = true;
+            if (--primaryFirstPagesRemaining == 0) {
+              firstPagesMs = initialWatch?.elapsedMilliseconds ?? -1;
+            }
+          }
         final resource = _controller.browserResource(profile);
         bool active() =>
             valid() &&
@@ -1453,9 +1465,11 @@ final class ChatBrowserData extends ChangeNotifier {
             );
           }, isActive: active);
           if (!active()) return;
+          pagesFetched++;
           for (final row in firstPage.rows) {
             fetched[row['id'] as String] = row;
           }
+          markPrimaryFirstPageDone(hasMore: firstPage.nextOffset != null);
           // Show a first page promptly on entry only when the profile has no
           // visible snapshot yet and project membership is already known (or
           // unused for archived chats). Otherwise keep existing rows stable
@@ -1495,6 +1509,7 @@ final class ChatBrowserData extends ChangeNotifier {
               ),
             );
             if (!active()) return;
+            pagesFetched += pages.length;
             var maxFetchedEnd = batchOffsets.last + 100;
             for (final page in pages) {
               for (final row in page.rows) {
@@ -1651,6 +1666,7 @@ final class ChatBrowserData extends ChangeNotifier {
             }
           }
         } finally {
+          markPrimaryFirstPageDone();
           if (projectsFuture != null && !deferredProjects) {
             try {
               await projectsFuture;
@@ -1678,8 +1694,9 @@ final class ChatBrowserData extends ChangeNotifier {
     await runPool(
       primaryProfiles,
       concurrency: 6,
-      pageBatchSize: 3,
+      pageBatchSize: 6,
       yieldToRecents: false,
+      isPrimaryBatch: true,
     );
     if (initialWatch != null && valid()) {
       logConnectionDiagnostic(
@@ -1687,6 +1704,8 @@ final class ChatBrowserData extends ChangeNotifier {
         details: {
           'connection': _controller.connection.id,
           'elapsed_ms': initialWatch.elapsedMilliseconds,
+          'first_pages_ms': firstPagesMs,
+          'pages_fetched': pagesFetched,
           'profiles_primary': primaryProfiles.length,
           'profiles_total': profiles.length,
           'rows': _entries.length,
@@ -1719,6 +1738,8 @@ final class ChatBrowserData extends ChangeNotifier {
           details: {
             'connection': _controller.connection.id,
             'elapsed_ms': initialWatch.elapsedMilliseconds,
+            'first_pages_ms': firstPagesMs,
+            'pages_fetched': pagesFetched,
             'profiles_total': profiles.length,
             'profiles_complete': _complete.length,
             'rows': _entries.length,
@@ -1733,6 +1754,8 @@ final class ChatBrowserData extends ChangeNotifier {
         details: {
           'connection': _controller.connection.id,
           'elapsed_ms': initialWatch.elapsedMilliseconds,
+          'first_pages_ms': firstPagesMs,
+          'pages_fetched': pagesFetched,
           'profiles_total': profiles.length,
           'profiles_complete': _complete.length,
           'rows': _entries.length,
