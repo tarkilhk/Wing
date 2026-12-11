@@ -184,23 +184,26 @@ class AdministrationRepository {
     ConnectionAccess access,
     String identity, {
     required ServerConnectionStatus connectionStatus,
+    ProfileGatewayConnection? gatewayConnection,
     WingClientIdentityLoader loadClientIdentity =
         loadInstalledWingClientIdentity,
   }) {
     final connection = access.connection;
-    final dashboard = DashboardClient(
-      host: connection.host,
-      port: connection.dashboardPort,
-      useHttps: connection.useHttps,
-      pathPrefix: connection.dashboardPrefix ?? '',
-      proxied: connection.dashboardProxied,
-      username: connection.dashboardUsername,
-      password: connection.dashboardPassword,
-      dashboardOAuth: access.dashboardOAuth,
-      requiresOAuth: connection.isCloud,
-      gatewayHeaders: connection.gatewayHeaders,
-      authentication: access.dashboardAuthentication,
-    );
+    final dashboard =
+        gatewayConnection?.createDashboardReadClient() ??
+        DashboardClient(
+          host: connection.host,
+          port: connection.dashboardPort,
+          useHttps: connection.useHttps,
+          pathPrefix: connection.dashboardPrefix ?? '',
+          proxied: connection.dashboardProxied,
+          username: connection.dashboardUsername,
+          password: connection.dashboardPassword,
+          dashboardOAuth: access.dashboardOAuth,
+          requiresOAuth: connection.isCloud,
+          gatewayHeaders: connection.gatewayHeaders,
+          authentication: access.dashboardAuthentication,
+        );
     final gateways = <String, ProfileGateway>{};
     final console = ProviderConsole.dashboard(
       dashboard,
@@ -319,18 +322,23 @@ class AdministrationRepository {
       },
       gateway: (name) => gateways.putIfAbsent(
         name,
-        () =>
-            ProfileGateway.forConnection(
-                access,
-                WorkspaceScope(
-                  connectionId: connection.id,
-                  connectionIdentity: identity,
-                  profileName: name,
-                ),
-                loadClientIdentity: loadClientIdentity,
-              )
-              ..connectionStatus = connectionStatus
-              ..reportsLiveChat = false,
+        () {
+          final scope = WorkspaceScope(
+            connectionId: connection.id,
+            connectionIdentity: identity,
+            profileName: name,
+          );
+          final gateway = gatewayConnection != null
+              ? gatewayConnection.createSharedRpc(scope)
+              : ProfileGateway.forConnection(
+                  access,
+                  scope,
+                  loadClientIdentity: loadClientIdentity,
+                );
+          return gateway
+            ..connectionStatus = connectionStatus
+            ..reportsLiveChat = false;
+        },
       ),
       close: () {
         for (final gateway in gateways.values) {

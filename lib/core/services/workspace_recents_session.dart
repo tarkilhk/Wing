@@ -74,6 +74,7 @@ class WorkspaceRecentsSession extends ChangeNotifier
     groupsAvailable: false,
     connectionInterrupted: false,
   );
+  bool get awaitingInitialLoad => !controller.recentsLoaded && !_initialLoadSettled;
   bool get contentAvailable =>
       _items.isNotEmpty ||
       (_loadingFacts.chatsLoaded &&
@@ -160,7 +161,7 @@ class WorkspaceRecentsSession extends ChangeNotifier
       _refresh(
         force: force,
         retryFailures: retryFailures,
-        preferFreshProjects: false,
+        preferFreshProjects: !force,
       );
 
   Future<void> _refresh({
@@ -220,7 +221,21 @@ class WorkspaceRecentsSession extends ChangeNotifier
 
   void _publish() {
     if (_closed || !_foreground) return;
-    final items = workspaceRecentItems(controller, bots);
+    // Before the first Recents catalog read completes, suppress idle
+    // locally-restored snapshot chats so Recents shows a clean loading state
+    // instead of flashing one card and jumping when the full catalog arrives.
+    // Preserve already-published group entries if a caller pre-loaded Bots
+    // before invoking Recents refresh.
+    final awaitingInitialCatalog =
+        !controller.recentsLoaded &&
+        !_initialLoadSettled &&
+        (_refreshing != null ||
+            controller.recentsLoading ||
+            _warmUpRequested ||
+            _active);
+    final items = awaitingInitialCatalog
+        ? _items.where((item) => item.group != null).toList(growable: false)
+        : workspaceRecentItems(controller, bots);
     final facts = <Object?>[
       for (final item in items)
         (

@@ -3396,4 +3396,83 @@ void main() {
       expect(find.byType(SessionForkCue), findsNothing);
     });
   });
+
+  test(
+    'Recents history reads send tool_preview_chars=1, exit early on stale messages, and cap deep tool tails',
+    () async {
+      final now = fixture.now;
+      fixture.messageRows[('personal', 'heartbeat')] = [
+        for (var i = 1; i <= 30; i++)
+          {
+            'id': i,
+            'role': 'tool',
+            'content': 'stale-tool-$i',
+            'timestamp': now - 90000 + i,
+          },
+      ];
+      fixture.messageRows[('personal', 'shared-id')] = [
+        {
+          'id': 1,
+          'role': 'assistant',
+          'content': 'Older summary',
+          'timestamp': now - 600,
+        },
+        for (var i = 2; i <= 600; i++)
+          {
+            'id': i,
+            'role': 'tool',
+            'content': 'tool-output-$i',
+            'timestamp': now - 600 + (i * 0.1),
+          },
+      ];
+      fixture.reads.clear();
+      await controller.refreshRecents();
+      final messageReads = fixture.reads
+          .where((read) => read.$1.endsWith('/messages'))
+          .toList();
+      expect(messageReads, isNotEmpty);
+      expect(
+        messageReads.map((read) => read.$2['tool_preview_chars']),
+        everyElement('1'),
+        reason:
+            'Recents ignores tool outputs and must request minimal tool previews',
+      );
+      final staleLimits = messageReads
+          .where(
+            (read) =>
+                read.$1 == 'sessions/heartbeat/messages' &&
+                read.$2['profile'] == 'personal',
+          )
+          .map((read) => read.$2['limit'])
+          .toList();
+      expect(
+        staleLimits,
+        ['1'],
+        reason:
+            'Latest message older than 24h must exit immediately with zero follow-ups',
+      );
+      final deepLimits = messageReads
+          .where(
+            (read) =>
+                read.$1 == 'sessions/shared-id/messages' &&
+                read.$2['profile'] == 'personal',
+          )
+          .map((read) => read.$2['limit'])
+          .toList();
+      expect(
+        deepLimits,
+        ['1', '20', '20', '100', '100', '100'],
+        reason:
+            'Deep tool tails must escalate page size and cap cursor paging',
+      );
+      expect(
+        controller.recentChats().map((c) => c.key.sessionId),
+        contains('shared-id'),
+      );
+      expect(
+        controller.recentChats().map((c) => c.key.sessionId),
+        isNot(contains('heartbeat')),
+      );
+    },
+  );
 }

@@ -110,16 +110,19 @@ class BotsRepository {
       }
     },
     ownership: (profile, sessions) async {
+      if (sessions.isEmpty) return const <String>{};
       server.retain();
       try {
-        final found = <String>{};
-        for (final id in sessions) {
-          // Search resolves compression ancestors to their current tip. Only
-          // exact profile-owned metadata can establish this live key's owner.
-          final row = await server.gateway(profile).sessionMetadata(id);
-          if (row != null) found.add(id);
-        }
-        return found;
+        final gateway = server.gateway(profile);
+        final rows = await Future.wait(
+          sessions.map((id) async {
+            // Search resolves compression ancestors to their current tip. Only
+            // exact profile-owned metadata can establish this live key's owner.
+            final row = await gateway.sessionMetadata(id);
+            return row != null ? id : null;
+          }),
+        );
+        return {for (final id in rows) ?id};
       } finally {
         server.release();
       }
@@ -302,8 +305,17 @@ class BotsRepository {
         _requiredText(row['status']);
       }
       final owners = <String, Set<String>>{};
-      for (final bot in roster) {
-        owners[bot.id] = await _ownership(bot.profile.name, keys);
+      if (keys.isEmpty) {
+        for (final bot in roster) {
+          owners[bot.id] = const <String>{};
+        }
+      } else {
+        final entries = await Future.wait(
+          roster.map((bot) async => (bot.id, await _ownership(bot.profile.name, keys))),
+        );
+        for (final (id, owned) in entries) {
+          owners[id] = owned;
+        }
       }
       return BotPresenceObservation({
         for (final bot in roster) bot.id: _presenceFor(bot, live, owners, now),

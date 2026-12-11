@@ -1355,4 +1355,149 @@ void main() {
       );
     },
   );
+
+  test(
+    'Recents stops session paging once descending unpinned rows pass cutoff',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final fixture = TechnicalSessionsFixture();
+      fixture.extraRows.addAll([
+        {
+          'id': 'recent-chat',
+          'title': 'Recent chat',
+          'source': 'desktop',
+          'profile': 'personal',
+          'last_active': fixture.now - 10,
+        },
+        for (var i = 0; i < 99; i++)
+          {
+            'id': 'older-$i',
+            'title': 'Older $i',
+            'source': 'desktop',
+            'profile': 'personal',
+            'last_active': fixture.now - 100000 - i,
+          },
+      ]);
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'cutoff-stop',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: fixture.gateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      fixture.reads.clear();
+      await controller.refreshRecents();
+      expect(
+        controller.recentChats().map((chat) => chat.key.sessionId),
+        ['recent-chat', 'user-chat'],
+      );
+      expect(
+        fixture.reads.any(
+          (read) => read.$1 == 'sessions' && read.$2['offset'] == '100',
+        ),
+        isFalse,
+        reason:
+            'Descending unpinned rows already below 24h must not request page 2',
+      );
+    },
+  );
+
+  testWidgets(
+    'Recents suppresses idle restored snapshot chat until initial catalog settles',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      final fixture = TechnicalSessionsFixture();
+      final restoredTime = fixture.now - 12 * 3600;
+      final newerTime = fixture.now - 3600;
+      fixture.extraRows.addAll([
+        {
+          'id': 'newer-1h',
+          'title': 'Acknowledge message receipt',
+          'source': 'desktop',
+          'profile': 'personal',
+          'last_active': newerTime,
+        },
+        {
+          'id': 'restored-12h',
+          'title': 'Find files to clean on VM',
+          'source': 'desktop',
+          'profile': 'personal',
+          'last_active': restoredTime,
+        },
+      ]);
+      final holdRecents = Completer<void>();
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-no-jump',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: fixture.gateway,
+      );
+      final bots = BotsSession((_) async => []);
+      final recents = WorkspaceRecentsSession(
+        controller,
+        bots,
+        foreground: true,
+      );
+      addTearDown(() async {
+        if (!holdRecents.isCompleted) holdRecents.complete();
+        await tester.pumpWidget(const SizedBox.shrink());
+        recents.dispose();
+        bots.dispose();
+        controller.dispose();
+        appPreferences.dispose();
+      });
+      await controller.initialize();
+      await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'restored-12h'),
+      );
+      expect(controller.recentsLoaded, isFalse);
+      expect(
+        controller.recentChats().map((chat) => chat.key.sessionId),
+        contains('restored-12h'),
+      );
+      fixture.pageDelays[('personal', 0)] = holdRecents;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            appBar: AppBar(actions: const [StudioLoadingSlot()]),
+            body: WorkspaceActivityContent(
+              recents: recents,
+              visible: true,
+              onOpen: (_, _) {},
+              onOpenGroup: (_) async {},
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.text('Find files to clean on VM'),
+        findsNothing,
+        reason:
+            'Must not flash the lone restored snapshot card before initial Recents loads',
+      );
+      expect(find.text('No recent chats'), findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+      holdRecents.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Acknowledge message receipt'), findsOneWidget);
+      expect(find.text('Find files to clean on VM'), findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+    },
+  );
 }

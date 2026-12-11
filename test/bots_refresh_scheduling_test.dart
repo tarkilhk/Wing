@@ -482,7 +482,7 @@ void main() {
             administration.requests.map(
               (request) => (request.$2, request.$3['profile']),
             ),
-            [
+            unorderedEquals([
               for (final profile in proofProfiles) ...[
                 ('profiles', null),
                 ('profiles/active', null),
@@ -492,7 +492,7 @@ void main() {
                   ('profiles/active', null),
                 ],
               ],
-            ],
+            ]),
           );
           expect(administration.requests, hasLength(collision ? 16 : 13));
           expect(

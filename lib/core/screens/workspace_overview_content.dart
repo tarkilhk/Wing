@@ -121,7 +121,19 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   @override
   Widget build(BuildContext context) {
     final controller = widget.controller;
-    final allItems = _session.items();
+    final rawAllItems = _session.items();
+    final awaitingInitial =
+        widget.visible &&
+        _session.awaitingInitialLoad &&
+        rawAllItems.every(
+          (item) =>
+              item.group == null &&
+              item.chat?.activity == null &&
+              item.chat?.inbox == null,
+        );
+    final allItems = awaitingInitial
+        ? const <WorkspaceRecentItem>[]
+        : rawAllItems;
     final inboxItems = _session.inboxItems();
     final items = _inboxOnly ? inboxItems : allItems;
     final inboxUnread = _session.inboxUnreadCount;
@@ -132,7 +144,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
     return ValueListenableBuilder(
       valueListenable: colors,
       builder: (context, choices, _) => StudioPageLoading(
-        active: _session.contentLoading || _refreshing,
+        active: _session.contentLoading || _refreshing || awaitingInitial,
         label: _refreshing ? 'Refreshing recent chats' : 'Loading recent chats',
         child: StudioRefresh(
           available: true,

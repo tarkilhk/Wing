@@ -17,6 +17,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/chat_browser_preferences.dart';
+import 'package:wing/core/services/bots_repository.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -1308,6 +1309,230 @@ void main() {
       order.clear();
       await browser.refresh(archivedOnly: false);
       expect(order.first, 'zeta');
+    },
+  );
+
+  test(
+    'Recents and Bots share the workspace WebSocket and DashboardClient across 5 profiles',
+    () async {
+      final profiles = ['default', 'butler', 'client-work', 'pace', 'memory-eval'];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <WebSocket>[];
+      var logins = 0;
+      var wsTickets = 0;
+      var wsConnections = 0;
+      var profilesListRpcs = 0;
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      final subscription = server.listen((request) async {
+        if (request.uri.path == '/api/ws') {
+          wsConnections++;
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          gatewayApplicationRequests(socket).listen((raw) {
+            final rpc = jsonDecode(raw as String) as Map<String, dynamic>;
+            final method = rpc['method'] as String;
+            if (method == 'profiles.list') profilesListRpcs++;
+            final Object result = switch (method) {
+              'client.hello' => {'ok': true},
+              'projects.tree' => {'projects': <Object>[]},
+              'inbox.list' => {'items': <Object>[], 'unread_count': 0},
+              'session.active_list' => {'sessions': <Object>[]},
+              'profiles.list' => {
+                'profiles': [
+                  for (final name in profiles)
+                    {
+                      'name': name,
+                      'display_name': name,
+                      'description': '$name profile',
+                      'is_default': name == 'default',
+                      'model': 'model-1',
+                      'provider': 'provider-1',
+                      'has_avatar': false,
+                      'ui_meta': {
+                        'hermes-bots': {
+                          'title': name,
+                          'shape': 'squircle',
+                          'color': '#65c7bc',
+                        },
+                      },
+                      'ui_meta_revisions': {'hermes-bots': 1},
+                    },
+                ],
+                'bot_mode_protocol': true,
+                'install_id': 'inst-shared-ws',
+              },
+              'groups.capabilities' => {'available': true},
+              'groups.list' => {'groups': <Object>[]},
+              _ => {'sessions': <Object>[]},
+            };
+            socket.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': rpc['id'],
+                'result': result,
+              }),
+            );
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        if (request.uri.path == '/auth/password-login') {
+          logins++;
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=shared; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/auth/ws-ticket') wsTickets++;
+        final profile = request.uri.queryParameters['profile'] ?? 'default';
+        final Object payload = switch (request.uri.path) {
+          '/api/profiles' => {
+            'profiles': [
+              for (final name in profiles)
+                {'name': name, 'is_default': name == 'default'},
+            ],
+          },
+          '/api/profiles/active' => {
+            'current': 'default',
+            'active': 'default',
+          },
+          '/api/auth/ws-ticket' => {'ticket': 'shared-ticket'},
+          '/api/sessions' => {
+            'sessions': profile == 'default'
+                ? [
+                    {
+                      'id': 'recent-1',
+                      'title': 'Recent chat',
+                      'source': 'desktop',
+                      'profile': 'default',
+                      'last_active': now - 30,
+                    },
+                  ]
+                : <Object>[],
+            'offset': int.parse(request.uri.queryParameters['offset']!),
+            'limit': int.parse(request.uri.queryParameters['limit']!),
+            'total': profile == 'default' ? 1 : 0,
+          },
+          '/api/sessions/recent-1/messages' => () {
+            expect(request.uri.queryParameters['tool_preview_chars'], '1');
+            return {
+              'session_id': 'recent-1',
+              'profile': 'default',
+              'messages': [
+                {
+                  'id': 10,
+                  'role': 'assistant',
+                  'content': 'Quick reply',
+                  'timestamp': now - 30,
+                },
+              ],
+              'pagination': {
+                'offset': 0,
+                'limit': int.parse(request.uri.queryParameters['limit'] ?? '1'),
+                'returned': 1,
+                'order': 'latest',
+                'has_more': false,
+                'next_cursor': null,
+              },
+            };
+          }(),
+          _ => <String, Object?>{},
+        };
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(payload));
+        await request.response.close();
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'recents-shared-ws',
+          label: 'Shared WS',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final gateways = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      final controller = ProfileWorkspaceController(
+        access: access,
+        connectionIdentity: 'recents-shared-ws',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayConnection: gateways,
+      );
+      final bots = BotsSession(
+        (_) async => [
+          BotsRepository.forServer(
+            controller.healthSession().server,
+            groupObservations: controller.groupObservations,
+          ),
+        ],
+      );
+      final recents = WorkspaceRecentsSession(
+        controller,
+        bots,
+        foreground: true,
+      );
+      addTearDown(() async {
+        recents.dispose();
+        bots.dispose();
+        controller.dispose();
+        gateways.close();
+        appPreferences.dispose();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      await controller.initialize();
+      await recents.refresh();
+      expect(controller.recentsLoaded, isTrue);
+      expect(recents.items().map((item) => item.chat?.key.sessionId), [
+        'recent-1',
+      ]);
+      expect(bots.state.bots, hasLength(5));
+      expect(profilesListRpcs, greaterThanOrEqualTo(1));
+      expect(
+        logins,
+        1,
+        reason: 'AdministrationRepository must reuse the workspace DashboardClient',
+      );
+      expect(
+        wsTickets,
+        1,
+        reason: 'Recents and Bots must share one ws-ticket across all 5 profiles',
+      );
+      expect(
+        wsConnections,
+        1,
+        reason: 'Recents and Bots must reuse the workspace live WebSocket',
+      );
     },
   );
 }

@@ -624,6 +624,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           access,
           connectionIdentity,
           connectionStatus: connectionStatus,
+          gatewayConnection: _gatewayConnection,
         ),
     preferences,
     connectionStatus: connectionStatus,
@@ -633,6 +634,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   late final ProfileGatewayFactory _readOnlyFactory;
   final ProfileChatRuntimeFactory _runtimeFactory;
   final ProfileGatewayConnection _gatewayConnection;
+  final bool _ownsGatewayConnection;
   Future<ProfileDiscovery>? _discoveringProfiles;
   final _browserProjectsInFlight =
       <
@@ -816,6 +818,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   bool _activityLoading = false;
   bool get activityLoading => _activityLoading;
   int _activityGeneration = 0;
+  Future<void>? _activityRefreshInFlight;
   Map<String, _NotificationSession>? _notificationSnapshot;
   Map<String, ProfileSessionKey> _backgroundChats = const {};
   final _uncertainNotificationRuntimes = <String>{};
@@ -1101,6 +1104,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required this.appPreferences,
     ProfileGatewayFactory? gatewayFactory,
     ProfileGatewayFactory? readOnlyGatewayFactory,
+    ProfileGatewayConnection? gatewayConnection,
     ProfileChatRuntimeFactory? runtimeFactory,
     AttachmentDraftService? attachmentService,
     ComposerDraftStore? draftStore,
@@ -1118,7 +1122,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }) : _notificationInputsFor = notificationInputsFor,
        // ignore: prefer_initializing_formals
        _onOperationalError = onOperationalError,
-       _gatewayConnection = ProfileGatewayConnection(access),
+       _gatewayConnection =
+           gatewayConnection ?? ProfileGatewayConnection(access),
+       _ownsGatewayConnection = gatewayConnection == null,
        _runtimeFactory = runtimeFactory ?? _createRuntime,
        attachments = attachmentService ?? AttachmentDraftService() {
     _factory = gatewayFactory ?? _gatewayConnection.create;
@@ -1399,6 +1405,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return lastRead == null || time > lastRead;
     }
     final time = _latestMessageTime(messages);
+    if (readThrough != null) {
+      int? latestId;
+      for (final row in messages.reversed) {
+        final id = row['id'];
+        if (id is int) {
+          latestId = id;
+          break;
+        }
+      }
+      if (latestId != null && latestId <= readThrough) return false;
+    }
     return lastRead != null && time != null && time <= lastRead ? false : null;
   }
 
@@ -1544,13 +1561,22 @@ class ProfileWorkspaceController extends ChangeNotifier {
     int generation, {
     bool checkUnread = false,
     Object? lastRead,
+    double? minTimestamp,
   }) async {
+    // Recents skips tool outputs completely; request the smallest valid server
+    // preview so tool-heavy chats transfer kilobytes instead of megabytes.
+    const recentsToolPreviewChars = 1;
+    const maxCursorPages = 5;
     var page = await resource.gateway.history(
       id,
       limit: 1,
       inlineImages: false,
+      toolPreviewChars: recentsToolPreviewChars,
     );
     final time = _latestMessageTime(page.rows);
+    if (time == null || (minTimestamp != null && time < minTimestamp)) {
+      return (time: time, preview: '', unread: false);
+    }
     var preview = recentChatMessagePreview(page.rows);
     final watermark = lastRead is num && lastRead.isFinite ? lastRead : null;
     // Stock zero is an explicit unread choice, independent of local progress.
@@ -1562,15 +1588,20 @@ class ProfileWorkspaceController extends ChangeNotifier {
     bool? unread = checkUnread || watermark != null || localRead != null
         ? _recentUnreadAnswer(page.rows, watermark, readThrough: localRead)
         : false;
+    var cursorPages = 0;
     while ((preview == null || unread == null) &&
         page.nextCursor != null &&
+        cursorPages < maxCursorPages &&
         !_closed &&
         generation == _recentsGeneration) {
+      final pageLimit = cursorPages < 2 ? 20 : 100;
+      cursorPages++;
       page = await resource.gateway.history(
         id,
         beforeCursor: page.nextCursor,
-        limit: 20,
+        limit: pageLimit,
         inlineImages: false,
+        toolPreviewChars: recentsToolPreviewChars,
       );
       preview ??= recentChatMessagePreview(page.rows);
       unread ??= _recentUnreadAnswer(
@@ -1851,10 +1882,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
               );
               if (_closed || generation != _recentsGeneration) break;
               var hasRecent = false;
+              var unpinnedDescending = true;
+              num? lastUnpinnedTime;
               final candidates = <Map<String, dynamic>>[];
               for (final row in page.rows) {
                 final time = row['last_active'];
-                if (time is! num || !time.isFinite || time < cutoff) continue;
+                if (time is! num || !time.isFinite) continue;
+                if (row['pinned'] != true) {
+                  if (lastUnpinnedTime != null && time > lastUnpinnedTime) {
+                    unpinnedDescending = false;
+                  }
+                  lastUnpinnedTime = time;
+                }
+                if (time < cutoff) continue;
                 hasRecent = true;
                 if (!SessionVisibility.chats.includes(
                   row['source'] as String?,
@@ -1867,24 +1907,44 @@ class ProfileWorkspaceController extends ChangeNotifier {
               }
               // Session activity includes heartbeats and creation. Check actual
               // message timestamps with bounded, read-only history requests.
-              for (var start = 0; start < candidates.length; start += 4) {
-                final batch = candidates.skip(start).take(4);
-                final messages = await Future.wait(
-                  batch.map((row) async {
+              if (candidates.isNotEmpty) {
+                final messages =
+                    <
+                      ({
+                        Map<String, dynamic> row,
+                        double? time,
+                        String preview,
+                        bool unread,
+                      })
+                    >[];
+                var cursor = 0;
+                Future<void> candidateWorker() async {
+                  while (!_closed &&
+                      generation == _recentsGeneration &&
+                      cursor < candidates.length) {
+                    final row = candidates[cursor++];
                     final message = await _recentMessageObservation(
                       resource,
                       row['id'] as String,
                       generation,
                       checkUnread: row['unread'] == true,
                       lastRead: row['last_read_at'],
+                      minTimestamp: cutoff,
                     );
-                    return (
+                    messages.add((
                       row: row,
                       time: message.time,
                       preview: message.preview,
                       unread: message.unread,
-                    );
-                  }),
+                    ));
+                  }
+                }
+
+                await Future.wait(
+                  List.generate(
+                    math.min(8, candidates.length),
+                    (_) => candidateWorker(),
+                  ),
                 );
                 if (_closed || generation != _recentsGeneration) {
                   await projectsFuture;
@@ -1923,7 +1983,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   );
                 }
               }
-              offset = hasRecent ? page.nextOffset : null;
+              final reachedCutoff =
+                  unpinnedDescending &&
+                  lastUnpinnedTime != null &&
+                  lastUnpinnedTime < cutoff;
+              offset = hasRecent && !reachedCutoff ? page.nextOffset : null;
             }
             // Stock session lists omit hidden canonical Bot Chats. Their
             // retained transcript is not a read receipt: fetch the exact owner
@@ -1950,6 +2014,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     generation,
                     checkUnread: true,
                     lastRead: row['last_read_at'],
+                    minTimestamp: cutoff,
                   );
                   return (
                     key: key,
@@ -3505,7 +3570,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshActivity({ProfileDiscovery? discovery}) async {
+  Future<void> refreshActivity({ProfileDiscovery? discovery}) {
+    if (_activityRefreshInFlight case final pending?) return pending;
+    late final Future<void> run;
+    run = _refreshActivity(discovery: discovery).whenComplete(() {
+      if (identical(_activityRefreshInFlight, run)) {
+        _activityRefreshInFlight = null;
+      }
+    });
+    return _activityRefreshInFlight = run;
+  }
+
+  Future<void> _refreshActivity({ProfileDiscovery? discovery}) async {
     final generation = ++_activityGeneration;
     Future<void>? detachedRefresh;
     _activityLoading = true;
@@ -12680,7 +12756,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource._retry?.cancel();
       resource.gateway.close();
     }
-    _gatewayConnection.close();
+    if (_ownsGatewayConnection) _gatewayConnection.close();
     super.dispose();
   }
 }

@@ -465,6 +465,170 @@ class ProfileGatewayConnection {
     return gateway;
   }
 
+  /// Creates a long-lived non-live-chat gateway (e.g. administration, Bots,
+  /// plugins) that shares this connection's authenticated HTTP client and
+  /// borrows an already-admitted live WebSocket when connected, falling back
+  /// to the ref-counted read-only RPC pool per call without retaining sockets.
+  ProfileGateway createSharedRpc(WorkspaceScope scope) {
+    if (_closed) throw StateError('Connection is closed');
+    if (scope.connectionId != connection.id) {
+      throw ArgumentError('Connection does not own this workspace');
+    }
+    late final ProfileGateway gateway;
+    gateway = ProfileGateway(
+      loadClientIdentity: _loadClientIdentity,
+      apiPricing: ModelsDevPricing.shared.load,
+      scope: scope,
+      get: (endpoint, query) =>
+          _dashboard.apiGet(endpoint, queryParameters: query),
+      ownedPatch: (endpoint, body, canDispatch, onDispatched) async {
+        var dispatchAllowed = true;
+        try {
+          return await _dashboard
+              .apiWriteOwned(
+                'PATCH',
+                endpoint,
+                body: body,
+                canDispatch: () =>
+                    !gateway._closed && dispatchAllowed && canDispatch(),
+                onDispatched: onDispatched,
+              )
+              .timeout(const Duration(seconds: 20));
+        } finally {
+          dispatchAllowed = false;
+        }
+      },
+      ownedDelete: (endpoint, body, canDispatch, onDispatched) async {
+        var dispatchAllowed = true;
+        try {
+          return await _dashboard
+              .apiWriteOwned(
+                'DELETE',
+                Uri.parse(endpoint)
+                    .replace(
+                      queryParameters: body.map(
+                        (key, value) => MapEntry(key, value.toString()),
+                      ),
+                    )
+                    .toString(),
+                body: const {},
+                canDispatch: () =>
+                    !gateway._closed && dispatchAllowed && canDispatch(),
+                onDispatched: onDispatched,
+              )
+              .timeout(const Duration(seconds: 20));
+        } finally {
+          dispatchAllowed = false;
+        }
+      },
+      ownedDeleteJson: (endpoint, body, canDispatch, onDispatched) async {
+        var dispatchAllowed = true;
+        try {
+          return await _dashboard
+              .apiWriteOwned(
+                'DELETE',
+                endpoint,
+                body: body,
+                canDispatch: () =>
+                    !gateway._closed && dispatchAllowed && canDispatch(),
+                onDispatched: onDispatched,
+              )
+              .timeout(const Duration(seconds: 20));
+        } finally {
+          dispatchAllowed = false;
+        }
+      },
+      post: (endpoint, body) => _dashboard
+          .apiPost(endpoint, body: body)
+          .timeout(const Duration(seconds: 30)),
+      ownedPost: (endpoint, body, canDispatch, onDispatched) async {
+        var dispatchAllowed = true;
+        bool active() => !gateway._closed && dispatchAllowed && canDispatch();
+        try {
+          return await _dashboard
+              .apiWriteOwned(
+                'POST',
+                endpoint,
+                body: body,
+                canDispatch: active,
+                onDispatched: onDispatched,
+              )
+              .timeout(const Duration(seconds: 30));
+        } finally {
+          dispatchAllowed = false;
+        }
+      },
+      ownedPut: (endpoint, body, canDispatch, onDispatched) async {
+        var dispatchAllowed = true;
+        bool active() => !gateway._closed && dispatchAllowed && canDispatch();
+        try {
+          return await _dashboard
+              .apiWriteOwned(
+                'PUT',
+                endpoint,
+                body: body,
+                canDispatch: active,
+                onDispatched: onDispatched,
+              )
+              .timeout(const Duration(seconds: 30));
+        } finally {
+          dispatchAllowed = false;
+        }
+      },
+      rpc: (method, params) async {
+        if (gateway._closed || _closed) {
+          throw JsonRpcError(
+            method,
+            'Connection unavailable',
+            reason: 'connection_closed',
+          );
+        }
+        if (_admittedLiveSockets.isNotEmpty) {
+          final live = _admittedLiveSockets.last;
+          final envelope = await live.send(
+            method,
+            params,
+            timeout: _gatewayRpcTimeout(method, params),
+          );
+          return _decodeGatewayResult(method, envelope);
+        }
+        _readOnlyTransport.retain();
+        WsClient? current;
+        try {
+          current = await _readOnlyTransport.ensureConnected(
+            scope: scope,
+            connectionStatus: gateway.connectionStatus,
+          );
+          if (gateway._closed || _closed) {
+            throw JsonRpcError(
+              method,
+              'Connection unavailable',
+              reason: 'connection_closed',
+            );
+          }
+          final envelope = await current.send(
+            method,
+            params,
+            timeout: _gatewayRpcTimeout(method, params),
+          );
+          return _decodeGatewayResult(method, envelope);
+        } catch (failure) {
+          if (current != null && isTemporaryWorkspaceFailure(failure)) {
+            _readOnlyTransport.retireSocket(current);
+          }
+          rethrow;
+        } finally {
+          _readOnlyTransport.release();
+        }
+      },
+      discover: () => ProfilesRepository(_dashboard.apiGet).discover(),
+      connect: () async {
+        if (gateway._closed || _closed) throw StateError('Gateway is closed');
+      },
+    )..reportsLiveChat = false;
+    return gateway;
+  }
+
   void close() {
     if (_closed) return;
     _closed = true;
