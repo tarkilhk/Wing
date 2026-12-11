@@ -1297,6 +1297,7 @@ final class ChatBrowserData extends ChangeNotifier {
     final generation = ++_generation;
     _wakeRecentsYields();
     final visibility = _controller.sessionVisibility;
+    final requestVisibility = visibility ?? SessionVisibility.chats;
     if (!failedOnly) {
       _searchGeneration++;
       _pendingSearch.clear();
@@ -1458,7 +1459,7 @@ final class ChatBrowserData extends ChangeNotifier {
           final firstPage = await retryTransientRead(() {
             if (!active()) throw StateError('Browser is closed');
             return resource.gateway.sessions(
-              visibility: SessionVisibility.all,
+              visibility: requestVisibility,
               archivedOnly: archivedOnly,
               offset: 0,
               limit: 100,
@@ -1500,7 +1501,7 @@ final class ChatBrowserData extends ChangeNotifier {
                 (pageOffset) => retryTransientRead(() {
                   if (!active()) throw StateError('Browser is closed');
                   return resource.gateway.sessions(
-                    visibility: SessionVisibility.all,
+                    visibility: requestVisibility,
                     archivedOnly: archivedOnly,
                     offset: pageOffset,
                     limit: 100,
@@ -1694,7 +1695,7 @@ final class ChatBrowserData extends ChangeNotifier {
     await runPool(
       primaryProfiles,
       concurrency: 6,
-      pageBatchSize: 6,
+      pageBatchSize: requestVisibility == SessionVisibility.all ? 2 : 4,
       yieldToRecents: false,
       isPrimaryBatch: true,
     );
@@ -1703,6 +1704,7 @@ final class ChatBrowserData extends ChangeNotifier {
         'browser.primary_ready',
         details: {
           'connection': _controller.connection.id,
+          'visibility': requestVisibility.name,
           'elapsed_ms': initialWatch.elapsedMilliseconds,
           'first_pages_ms': firstPagesMs,
           'pages_fetched': pagesFetched,
@@ -1737,6 +1739,7 @@ final class ChatBrowserData extends ChangeNotifier {
           'browser.initial_ready',
           details: {
             'connection': _controller.connection.id,
+            'visibility': requestVisibility.name,
             'elapsed_ms': initialWatch.elapsedMilliseconds,
             'first_pages_ms': firstPagesMs,
             'pages_fetched': pagesFetched,
@@ -1753,6 +1756,7 @@ final class ChatBrowserData extends ChangeNotifier {
         'browser.initial_canceled',
         details: {
           'connection': _controller.connection.id,
+          'visibility': requestVisibility.name,
           'elapsed_ms': initialWatch.elapsedMilliseconds,
           'first_pages_ms': firstPagesMs,
           'pages_fetched': pagesFetched,

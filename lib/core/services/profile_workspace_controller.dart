@@ -6114,12 +6114,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         generation == _generation &&
         (isCurrentRequest?.call() ?? true);
     try {
+      Future<void>? speculativeConnect;
+      if (_discovery?.named(scope.profileName) != null) {
+        speculativeConnect = resource.gateway.connect()..ignore();
+      }
       final profiles = await resource.gateway.discover();
       if (!valid()) return false;
       if (profiles.named(scope.profileName) == null) {
         throw StateError('Profile ${scope.profileName} is no longer available');
       }
-      await resource.gateway.connect();
+      await (speculativeConnect ?? resource.gateway.connect());
       if (!valid()) return false;
       _adoptDiscovery(profiles);
       _current = resource;
@@ -6281,6 +6285,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     bool Function()? isCurrentRequest,
     void Function(ProfileChat)? onReadingAvailable,
   }) async {
+    final openWatch = Stopwatch()..start();
+    var selectProfileMs = 0;
+    var historyMs = 0;
+    var resumeMs = 0;
+    var initialHistoryRefreshed = false;
+    String? initialHistorySessionId;
+    var skippedSecondHistory = false;
     final navigation = ++_navigationGeneration;
     if (!owns(key)) {
       throw ArgumentError('Wrong connection settings or host');
@@ -6338,9 +6349,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     // A newer selection must supersede an unfinished switch even when the
     // user chooses a chat in the profile that is still on screen.
-    if ((_current?.scope != key.workspace || switching) &&
-        !await _selectChatProfile(key.workspace, isCurrentRequest)) {
-      return null;
+    if (_current?.scope != key.workspace || switching) {
+      final selectWatch = Stopwatch()..start();
+      final selected = await _selectChatProfile(
+        key.workspace,
+        isCurrentRequest,
+      );
+      selectProfileMs = selectWatch.elapsedMilliseconds;
+      if (!selected) return null;
     }
     if (isCurrentRequest?.call() == false) return null;
     final resource = _resource(key.workspace.profileName);
@@ -6445,10 +6461,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
           navigation == _navigationGeneration) {
         resource._selectedSession = key.sessionId;
       }
+      final historyWatch = Stopwatch()..start();
       await refreshHistory(
         chat,
         propagateFailure: onReadingAvailable != null || propagateHistoryFailure,
       );
+      historyMs += historyWatch.elapsedMilliseconds;
+      initialHistoryRefreshed = chat.reading.historyError == null;
+      initialHistorySessionId = chat.reading.historySessionId;
       if (_closed ||
           isCurrentRequest?.call() == false ||
           navigation != _navigationGeneration ||
@@ -6470,6 +6490,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // A chat opened elsewhere may have progressed while this view was away.
       // Keep an in-flight local submission intact until its acknowledgement.
       Map<String, dynamic>? response;
+      final resumeWatch = Stopwatch()..start();
       try {
         response = await resource.gateway.resume(key.sessionId);
       } on JsonRpcError catch (error) {
@@ -6496,6 +6517,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (!read.owned()) return null;
         if (!read.current()) return chat;
         rethrow;
+      } finally {
+        resumeMs += resumeWatch.elapsedMilliseconds;
       }
       if (_closed || resource.blocksSession(key.sessionId)) {
         return null;
@@ -6531,8 +6554,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
       unawaited(refreshSessionControl(chat));
       unawaited(refreshSubagents(chat));
       unawaited(_loadChatProject(resource, chat));
-      await refreshHistory(chat, propagateFailure: propagateHistoryFailure);
+      final canSkipSecondHistory =
+          initialHistoryRefreshed &&
+          !replacedExpiredDraft &&
+          !chat.runtime.blocksTurnAdmission &&
+          chat.reading.historySessionId == initialHistorySessionId &&
+          chat.reading.historyError == null;
+      if (canSkipSecondHistory) {
+        skippedSecondHistory = true;
+      } else {
+        final historyWatch = Stopwatch()..start();
+        await refreshHistory(chat, propagateFailure: propagateHistoryFailure);
+        historyMs += historyWatch.elapsedMilliseconds;
+      }
       chat._runtime.recovered();
+      logConnectionDiagnostic(
+        'chat.opened',
+        details: {
+          'connection': connection.id,
+          'profile': resource.scope.profileName,
+          'elapsed_ms': openWatch.elapsedMilliseconds,
+          'select_profile_ms': selectProfileMs,
+          'history_ms': historyMs,
+          'resume_ms': resumeMs,
+          'skipped_second_history': skippedSecondHistory,
+        },
+      );
       if (!_closed &&
           _current?.chat == chat &&
           navigation == _navigationGeneration &&

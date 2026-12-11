@@ -1869,4 +1869,186 @@ void main() {
       await refreshFuture;
     },
   );
+
+  test(
+    'ChatBrowserData passes exclude_sources in Chats visibility mode instead of fetching all automation rows',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final listQueries = <Map<String, String>>[];
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'default', isDefault: true)],
+          activeName: 'default',
+          currentName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            listQueries.add(Map<String, String>.from(query));
+            return {
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+              'sessions': [
+                {
+                  'id': 'chat-1',
+                  'profile': 'default',
+                  'title': 'Human Chat',
+                  'source': 'web',
+                  'last_active': 1700000000,
+                },
+              ],
+            };
+          }
+          return {'messages': <Object>[]};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') return {'projects': <Object>[]};
+          if (method == 'inbox.list') return {'items': <Object>[]};
+          if (method == 'session.active_list') return {'sessions': <Object>[]};
+          return {...canonicalSnapshotFields};
+        },
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'browser-visibility-exclude',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      listQueries.clear();
+
+      final browser = ChatBrowserData(controller);
+      addTearDown(browser.dispose);
+      await browser.refresh(archivedOnly: false);
+
+      expect(listQueries, isNotEmpty);
+      expect(
+        listQueries.every(
+          (query) =>
+              query['exclude_sources'] ==
+              'cron,tool,subagent,kanban,oneshot,bot_room',
+        ),
+        isTrue,
+        reason:
+            'Chats mode must filter out automated sources server-side to avoid paginating thousands of cron/subagent rows',
+      );
+    },
+  );
+
+  test(
+    'Opening an idle offline chat skips the redundant second history fetch when resume keeps the same session',
+    () async {
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      var historyReads = 0;
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'default', isDefault: true)],
+          activeName: 'default',
+          currentName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+              'sessions': [
+                {
+                  'id': 'recent-1',
+                  'profile': 'default',
+                  'title': 'Recent Chat',
+                  'source': 'web',
+                  'last_active': now - 60,
+                },
+              ],
+            };
+          }
+          if (path == 'sessions/recent-1/messages') {
+            historyReads++;
+            return {
+              'session_id': 'recent-1',
+              'messages': [
+                {
+                  'id': 1,
+                  'role': 'assistant',
+                  'content': 'Hello!',
+                  'timestamp': now - 60,
+                },
+              ],
+              'pagination': {
+                'offset': int.parse(query['offset'] ?? '0'),
+                'limit': int.parse(query['limit'] ?? '50'),
+                'returned': 1,
+                'has_more': false,
+                'next_cursor': null,
+                'order': 'latest',
+              },
+            };
+          }
+          return {'id': 'recent-1', 'title': 'Recent Chat', 'source': 'web'};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') return {'projects': <Object>[]};
+          if (method == 'inbox.list') return {'items': <Object>[]};
+          if (method == 'session.active_list') return {'sessions': <Object>[]};
+          if (method == 'session.resume') {
+            return {
+              ...canonicalSnapshotFields,
+              'session_id': 'runtime-recent-1',
+              'stored_session_id': 'recent-1',
+              'session_key': 'recent-1',
+              'info': {'profile_name': 'default'},
+            };
+          }
+          return {...canonicalSnapshotFields};
+        },
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'single-history-open',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      final key = ProfileSessionKey(controller.current!.scope, 'recent-1');
+      final opened = await controller.openSessionForReading(
+        key,
+        isCurrentRequest: () => true,
+        onReadingAvailable: (_) {},
+      );
+      expect(opened, isNotNull);
+      expect(
+        historyReads,
+        1,
+        reason:
+            'Opening an idle chat should fetch history once instead of repeating it after session.resume',
+      );
+    },
+  );
 }
