@@ -1526,14 +1526,13 @@ final class ChatBrowserData extends ChangeNotifier {
           if (!active()) return;
           final savedProjectSnapshot =
               _projects[profile] ??
-              (resource.projects.isNotEmpty ? resource.projects : null);
+              (resource.hasPersistedProjects ? resource.projects : null);
           final deferLiveProjects =
               initialAutomatic &&
               !archivedOnly &&
               !failedOnly &&
               !canReuseInitialProjects &&
               savedProjectSnapshot != null &&
-              savedProjectSnapshot.isNotEmpty &&
               ((pendingInitialTree != null && fetched.length <= 2000) ||
                   (projectsFuture != null &&
                       fetched.length <= requestedProjectLimit));
@@ -1728,6 +1727,18 @@ final class ChatBrowserData extends ChangeNotifier {
         );
       }
       if (valid()) await _refreshBotAppearances(valid);
+    } else if (initialWatch != null) {
+      logConnectionDiagnostic(
+        'browser.initial_canceled',
+        details: {
+          'connection': _controller.connection.id,
+          'elapsed_ms': initialWatch.elapsedMilliseconds,
+          'profiles_total': profiles.length,
+          'profiles_complete': _complete.length,
+          'rows': _entries.length,
+          'deferred_projects': deferredProjectsCount,
+        },
+      );
     }
   }
 

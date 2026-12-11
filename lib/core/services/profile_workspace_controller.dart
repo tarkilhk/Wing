@@ -417,6 +417,7 @@ class ProfileWorkspaceData {
   bool _recovering = false;
   bool _loaded = false;
   bool _offlineSnapshot = false;
+  bool _hasPersistedProjects = false;
   String? _reconnectError;
 
   List<Map<String, dynamic>> get sessions => _sessions;
@@ -442,6 +443,7 @@ class ProfileWorkspaceData {
   bool get recovering => _recovering;
   bool get loaded => _loaded;
   bool get offlineSnapshot => _offlineSnapshot;
+  bool get hasPersistedProjects => _hasPersistedProjects;
   String? get reconnectError => _reconnectError;
   bool get reconnectScheduled => _retry != null;
 
@@ -2068,6 +2070,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
             resource.scope,
             canRead: () => !_closed && generation == _recentsGeneration,
           );
+          final deferProjects =
+              preferFreshProjects &&
+              (resource._hasPersistedProjects || resource._projects.isNotEmpty);
           final projectsFuture =
               browserProjects(
                     profile.name,
@@ -2078,11 +2083,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   .then((projects) {
                     if (!_closed && generation == _recentsGeneration) {
                       resource._projects = _readonlyWorkspaceRows(projects);
+                      resource._hasPersistedProjects = true;
+                      if (deferProjects) {
+                        unawaited(_saveReadingSnapshot());
+                        _changed();
+                      }
                     }
                   })
                   .catchError((Object _, StackTrace _) {
                     // Project context is optional; keep independently readable chats.
                   });
+          if (deferProjects) {
+            projectsFuture.ignore();
+          }
           final items = <ProfileSessionKey, ProfileRecentChat>{};
           final rows = <ProfileSessionKey, Map<String, dynamic>>{};
           final checkedSessions = <String>{};
@@ -2170,7 +2183,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   ),
                 );
                 if (_closed || generation != _recentsGeneration) {
-                  await projectsFuture;
+                  if (!deferProjects) await projectsFuture;
                   return (
                     profile: profile.name,
                     items: <ProfileRecentChat>[],
@@ -2278,7 +2291,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           } catch (_) {
             profileError = 'Recent chats unavailable for ${profile.label}.';
           }
-          await projectsFuture;
+          if (!deferProjects) await projectsFuture;
           return (
             profile: profile.name,
             items: items.values.toList(),
@@ -2645,6 +2658,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource._projects = _readonlyWorkspaceRows(
         _snapshotRecords(saved['projects']),
       );
+      resource._hasPersistedProjects = saved.containsKey('projects');
       for (final row in _snapshotRecords(saved['chats'])) {
         final id = row['id'];
         if (id is! String || resource.blocksSession(id)) continue;
@@ -2719,7 +2733,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
                         r.loaded ||
                         r.offlineSnapshot ||
                         r._chats.isNotEmpty ||
-                        r._projects.isNotEmpty,
+                        r._projects.isNotEmpty ||
+                        r._hasPersistedProjects,
                   )
                   .take(12))
             {
@@ -3042,11 +3057,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
               resource._projectTreeFreshAt = DateTime.now();
               resource._projectTreeFreshLimit = sessionLimit;
               resource._projectTreeFreshSaved = savedProjects;
-              if (savedProjects.isNotEmpty &&
-                  (!resource._loaded ||
-                      resource._offlineSnapshot ||
-                      resource._projects.isEmpty)) {
+              if (!resource._loaded ||
+                  resource._offlineSnapshot ||
+                  !resource._hasPersistedProjects) {
                 resource._projects = _readonlyWorkspaceRows(savedProjects);
+                resource._hasPersistedProjects = true;
                 unawaited(_saveReadingSnapshot());
               }
               resource._projectMembershipLabels = {
@@ -3674,7 +3689,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final deferInitialProjects =
           preloadedDiscovery != null &&
           target._offlineSnapshot &&
-          target._projects.isNotEmpty;
+          target._hasPersistedProjects;
       if (preloadedDiscovery != null &&
           !_closed &&
           generation == _generation) {
@@ -3704,6 +3719,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             final (freshProjects, freshError) = result;
             if (freshProjects != null) {
               target._projects = _readonlyWorkspaceRows(freshProjects);
+              target._hasPersistedProjects = true;
               _invalidateProjectMembership(target);
             }
             target._projectsError = freshError;
@@ -3734,6 +3750,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!deferInitialProjects) {
         if (projects != null) {
           target._projects = _readonlyWorkspaceRows(projects);
+          target._hasPersistedProjects = true;
         }
         _invalidateProjectMembership(target);
         target._projectsError = projectError;
@@ -13114,31 +13131,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<List<ProfileChat>> _restorePendingForResource(
     ProfileWorkspaceData resource,
   ) async {
-    final restored = <ProfileChat>[];
-    for (final key
-        in _unrestoredPending
-            .where((key) => key.workspace == resource.scope)
-            .toList()) {
-      if (resource.blocksSession(key.sessionId)) continue;
+    final keys = _unrestoredPending
+        .where((key) => key.workspace == resource.scope)
+        .toList();
+    if (keys.isEmpty) return <ProfileChat>[];
+
+    Future<ProfileChat?> restoreOne(ProfileSessionKey key) async {
+      if (resource.blocksSession(key.sessionId)) return null;
       final existing = resource._chats[key.sessionId];
       final read = existing == null ? null : _captureResume(resource, existing);
-      final title = await _pendingChatTitle(resource, key.sessionId);
-      if (_closed || resource._restartReconnect) return restored;
-      if (resource.blocksSession(key.sessionId)) continue;
+      final titleFuture = _pendingChatTitle(resource, key.sessionId);
+      titleFuture.ignore();
       final result = await resource.gateway.resume(key.sessionId);
-      if (_closed || resource._restartReconnect) return restored;
+      final title = await titleFuture;
+      if (_closed || resource._restartReconnect) return null;
       if (!identical(_resources[key.workspace], resource) ||
           resource.blocksSession(key.sessionId)) {
-        continue;
+        return null;
       }
       final concurrent = resource._chats[key.sessionId];
       if (!identical(concurrent, existing)) {
         if (concurrent != null && !concurrent.runtime.offline) {
           _unrestoredPending.remove(key);
         }
-        continue;
+        return null;
       }
-      if (read != null && !read.current()) continue;
+      if (read != null && !read.current()) return null;
       final chat =
           existing ??
           _createChatRecord(
@@ -13151,19 +13169,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _hydrate(chat, result);
       final continuation = _captureResume(resource, chat, startRead: false);
       await _restoreDraft(chat);
-      if (_closed || resource._restartReconnect) return restored;
-      if (!continuation.current()) continue;
+      if (_closed || resource._restartReconnect) return null;
+      if (!continuation.current()) return null;
       await refreshHistory(chat, propagateFailure: true);
-      if (_closed || resource._restartReconnect) return restored;
-      if (!continuation.current()) continue;
+      if (_closed || resource._restartReconnect) return null;
+      if (!continuation.current()) return null;
       chat._runtime.recovered();
       _unrestoredPending.remove(key);
       if (!chat.runtime.blocksTurnAdmission) {
         _notifyRecoveredResult(chat);
       }
-      restored.add(chat);
+      return chat;
     }
-    return restored;
+
+    if (keys.length == 1) {
+      final restored = await restoreOne(keys.single);
+      return [?restored];
+    }
+    final results = await Future.wait(keys.map(restoreOne));
+    return [for (final chat in results) ?chat];
   }
 
   @override

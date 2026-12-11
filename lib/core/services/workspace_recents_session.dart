@@ -183,6 +183,9 @@ class WorkspaceRecentsSession extends ChangeNotifier
     final completion = Completer<void>();
     final initial = !_initialLoadSettled;
     final stopwatch = Stopwatch()..start();
+    var recentsMs = 0;
+    var botsMs = 0;
+    var appearancesMs = 0;
     _refreshing = completion.future;
     _retryFailuresRequested = retryFailures;
     _lastRefresh = DateTime.now();
@@ -191,11 +194,28 @@ class WorkspaceRecentsSession extends ChangeNotifier
       try {
         var retriedFailures = retryFailures;
         await Future.wait([
-          controller.refreshRecents(preferFreshProjects: preferFreshProjects),
-          bots.refresh(retryFailures: retryFailures),
+          () async {
+            final sw = Stopwatch()..start();
+            try {
+              await controller.refreshRecents(
+                preferFreshProjects: preferFreshProjects,
+              );
+            } finally {
+              recentsMs = sw.elapsedMilliseconds;
+            }
+          }(),
+          () async {
+            final sw = Stopwatch()..start();
+            try {
+              await bots.refresh(retryFailures: retryFailures);
+            } finally {
+              botsMs = sw.elapsedMilliseconds;
+            }
+          }(),
         ]);
         // Metadata and admitted image reads can outlive the catalog reads.
         // Join the current decoration generation before settling initial entry.
+        final appearanceWatch = Stopwatch()..start();
         while (!_closed && _foreground) {
           // An explicit retry can join after automatic bot reads have already
           // skipped their cooldown. Honor that intent inside this operation.
@@ -210,6 +230,7 @@ class WorkspaceRecentsSession extends ChangeNotifier
             break;
           }
         }
+        appearancesMs = appearanceWatch.elapsedMilliseconds;
         completion.complete();
       } catch (error, stack) {
         completion.completeError(error, stack);
@@ -224,6 +245,9 @@ class WorkspaceRecentsSession extends ChangeNotifier
               'connection': controller.connection.id,
               'initial': initial,
               'elapsed_ms': stopwatch.elapsedMilliseconds,
+              'recents_ms': recentsMs,
+              'bots_ms': botsMs,
+              'appearances_ms': appearancesMs,
               'entries': _items.length,
             },
           );

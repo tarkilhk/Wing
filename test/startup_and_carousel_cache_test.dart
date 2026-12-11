@@ -1367,4 +1367,219 @@ void main() {
       await initFuture;
     },
   );
+
+  test(
+    'refreshRecents(preferFreshProjects: true) finishes without awaiting slow projects.tree for persisted zero-project and populated profiles',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      Completer<void>? projectsGate;
+      addTearDown(() {
+        final gate = projectsGate;
+        if (gate != null && !gate.isCompleted) gate.complete();
+      });
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'default', isDefault: true),
+            HermesProfile(name: 'empty-proj'),
+          ],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': <Map<String, dynamic>>[],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 0,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') {
+            final gate = projectsGate;
+            if (gate != null) await gate.future;
+            return {
+              'projects': scope.profileName == 'default'
+                  ? [
+                      {
+                        'id': 'p1',
+                        'label': 'Alpha',
+                        'path': '/alpha',
+                        'sessionCount': 0,
+                        'sessionIds': <String>[],
+                        'lastActive': 100.0,
+                      },
+                    ]
+                  : <Map<String, dynamic>>[],
+            };
+          }
+          if (method == 'inbox.list') {
+            return {'items': <Map<String, dynamic>>[], 'unread_count': 0};
+          }
+          if (method == 'sessions.list' || method == 'session.active_list') {
+            return {'sessions': <Map<String, dynamic>>[]};
+          }
+          return {};
+        },
+      );
+
+      // Cold start #1 persists both 'default' (1 project) and 'empty-proj' (0 projects).
+      final first = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-defer-projects-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      await first.initialize();
+      await first.refreshRecents(preferFreshProjects: true);
+      first.dispose();
+
+      // Cold start #2 blocks live projects.tree for BOTH profiles.
+      // refreshRecents(preferFreshProjects: true) must settle immediately.
+      projectsGate = Completer<void>();
+      final second = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-defer-projects-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(second.dispose);
+      await second.initialize();
+      expect(second.browserResource('empty-proj').hasPersistedProjects, isTrue);
+
+      await second
+          .refreshRecents(preferFreshProjects: true)
+          .timeout(const Duration(seconds: 2));
+      expect(second.recentsLoaded, isTrue);
+      expect(projectsGate.isCompleted, isFalse);
+      projectsGate.complete();
+    },
+  );
+
+  test(
+    'Pending chat restoration resumes multiple saved pending chats in parallel',
+    () async {
+      final scope = WorkspaceScope(
+        connectionId: 'same-id',
+        connectionIdentity: 'parallel-pending-test',
+        profileName: 'default',
+      );
+      SharedPreferences.setMockInitialValues({
+        'profile_pending_v2_parallel-pending-test': [
+          jsonEncode(ProfileSessionKey(scope, 'pending-1').toJson()),
+          jsonEncode(ProfileSessionKey(scope, 'pending-2').toJson()),
+        ],
+      });
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final firstResumeGate = Completer<void>();
+      addTearDown(() {
+        if (!firstResumeGate.isCompleted) firstResumeGate.complete();
+      });
+      final resumedIds = <String>{};
+
+      ProfileGateway makeGateway(WorkspaceScope s) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: s,
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'default', isDefault: true)],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': <Map<String, dynamic>>[],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 0,
+            };
+          }
+          if (path.endsWith('/messages')) {
+            return {
+              'session_id': path.split('/')[1],
+              'messages': <Map<String, dynamic>>[],
+              'pagination': {
+                'offset': 0,
+                'limit': 50,
+                'returned': 0,
+                'has_more': false,
+                'next_cursor': null,
+                'order': 'latest',
+              },
+            };
+          }
+          return {'id': path.split('/').last, 'title': 'Pending Chat'};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') {
+            return {'projects': <Map<String, dynamic>>[]};
+          }
+          if (method == 'sessions.list' || method == 'session.active_list') {
+            return {'sessions': <Map<String, dynamic>>[]};
+          }
+          if (method == 'session.resume') {
+            final id = params['session_id'] as String;
+            resumedIds.add(id);
+            if (id == 'pending-1') {
+              await firstResumeGate.future;
+            }
+            return {
+              ...canonicalSnapshotFields,
+              'session_id': 'runtime-$id',
+              'stored_session_id': id,
+              'session_key': id,
+              'info': {'profile_name': 'default'},
+            };
+          }
+          return {...canonicalSnapshotFields};
+        },
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'parallel-pending-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+
+      final initFuture = controller.initialize();
+      for (var i = 0; i < 40 && !resumedIds.contains('pending-2'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(
+        resumedIds,
+        containsAll(['pending-1', 'pending-2']),
+        reason:
+            'Pending chats must resume in parallel rather than blocking serially',
+      );
+      firstResumeGate.complete();
+      await initFuture;
+    },
+  );
 }
