@@ -21,6 +21,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/recent_conversation_snapshot_store.dart';
 import 'package:wing/core/services/recent_conversation_snapshots.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/services/workspace_recents_session.dart';
 import 'package:wing/core/widgets/recent_conversations/conversation_card_snapshots.dart';
 
@@ -1076,6 +1077,294 @@ void main() {
       );
       resumeGate.complete();
       await recoveryFuture;
+    },
+  );
+
+  test(
+    'ChatBrowserData clears loading immediately for secondary profile with persisted projects while live projects.tree is blocked',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      Completer<void>? defaultProjectsGate;
+      addTearDown(() {
+        final gate = defaultProjectsGate;
+        if (gate != null && !gate.isCompleted) {
+          gate.complete();
+        }
+      });
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'default', isDefault: true),
+            HermesProfile(name: 'client-work'),
+          ],
+          currentName: 'client-work',
+          activeName: 'client-work',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': [
+                {
+                  'id': '${scope.profileName}-chat-1',
+                  'profile': scope.profileName,
+                  'title': '${scope.profileName} Chat',
+                  'last_active': 100.0,
+                  'source': 'web',
+                },
+              ],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') {
+            final gate = defaultProjectsGate;
+            if (scope.profileName == 'default' && gate != null) {
+              await gate.future;
+            }
+            return {
+              'projects': [
+                {
+                  'id': '${scope.profileName}-proj-1',
+                  'label': '${scope.profileName} Project',
+                  'path': '/${scope.profileName}',
+                  'sessionCount': 1,
+                  'sessionIds': ['${scope.profileName}-chat-1'],
+                  'lastActive': 100.0,
+                },
+              ],
+            };
+          }
+          if (method == 'sessions.list') {
+            return {'sessions': <Map<String, dynamic>>[]};
+          }
+          return {};
+        },
+      );
+
+      // Cold start #1 persists both profiles' projects snapshots via browser.
+      final first = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'secondary-defer-loading-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      await first.initialize();
+      final firstBrowser = ChatBrowserData(first);
+      await firstBrowser.refresh(archivedOnly: false);
+      firstBrowser.dispose();
+      first.dispose();
+
+      // Cold start #2 blocks default's live projects.tree behind a Completer.
+      // ChatBrowserData must still finish loading (loading == false) without
+      // awaiting projectsFuture in finally.
+      defaultProjectsGate = Completer<void>();
+      final second = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'secondary-defer-loading-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(second.dispose);
+      final browser = ChatBrowserData(second)..start();
+      addTearDown(browser.dispose);
+
+      await second.initialize();
+      for (var i = 0; i < 40 && browser.state.loading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(
+        browser.state.loading,
+        isFalse,
+        reason:
+            'Deferred secondary profile projects.tree must not keep Chats spinner active in finally',
+      );
+      expect(browser.hasCompleteSnapshot('default'), isTrue);
+      expect(defaultProjectsGate.isCompleted, isFalse);
+      defaultProjectsGate.complete();
+    },
+  );
+
+  test(
+    'Healthy live-socket resumeConnection refreshes profiles in parallel without flashing reconnecting',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final clientWorkGate = Completer<void>();
+      addTearDown(() {
+        if (!clientWorkGate.isCompleted) clientWorkGate.complete();
+      });
+      var resuming = false;
+      final startedDuringResume = <String>{};
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'default', isDefault: true),
+            HermesProfile(name: 'client-work'),
+          ],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+        connect: () async {
+          if (resuming) {
+            startedDuringResume.add(scope.profileName);
+            if (scope.profileName == 'client-work') {
+              await clientWorkGate.future;
+            }
+          }
+        },
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': <Map<String, dynamic>>[],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 0,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async => method == 'projects.tree'
+            ? {'projects': <Map<String, dynamic>>[]}
+            : {'sessions': <Map<String, dynamic>>[]},
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'silent-parallel-resume-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.switchProfile('client-work');
+      expect(controller.connectionStatus.liveAvailable('default'), isTrue);
+      expect(controller.connectionStatus.liveAvailable('client-work'), isTrue);
+
+      final observedPhases = <ServerConnectionPhase>[];
+      controller.connectionStatus.addListener(() {
+        observedPhases.add(controller.connectionStatus.phase);
+      });
+
+      resuming = true;
+      final resumeFuture = controller.resumeConnection();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        startedDuringResume,
+        containsAll(['client-work', 'default']),
+        reason: 'Healthy live profiles must refresh in parallel on warm resume',
+      );
+      expect(controller.connectionStatus.phase, ServerConnectionPhase.connected);
+      expect(controller.recovering, isFalse);
+      clientWorkGate.complete();
+      await resumeFuture;
+      expect(observedPhases, isNot(contains(ServerConnectionPhase.reconnecting)));
+    },
+  );
+
+  test(
+    'Cold start pre-connects saved Chats filter profile in parallel with active profile',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+      await appPrefs.chooseBrowserPreferences(
+        'filter-preconnect-test',
+        BrowserPreferenceIntent.toggle(BrowserFilter.profile, 'default'),
+      );
+
+      final activeConnectGate = Completer<void>();
+      addTearDown(() {
+        if (!activeConnectGate.isCompleted) activeConnectGate.complete();
+      });
+      final connects = <String>[];
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'default', isDefault: true),
+            HermesProfile(name: 'client-work'),
+          ],
+          currentName: 'client-work',
+          activeName: 'client-work',
+        ),
+        connect: () async {
+          connects.add(scope.profileName);
+          if (scope.profileName == 'client-work') {
+            await activeConnectGate.future;
+          }
+        },
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': <Map<String, dynamic>>[],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 0,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async => method == 'projects.tree'
+            ? {'projects': <Map<String, dynamic>>[]}
+            : {'sessions': <Map<String, dynamic>>[]},
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'filter-preconnect-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+
+      final initFuture = controller.initialize();
+      for (var i = 0; i < 20 && !connects.contains('default'); i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(
+        connects,
+        containsAll(['default', 'client-work']),
+        reason:
+            'Saved Chats filter profile must start connecting in parallel during initialize()',
+      );
+      activeConnectGate.complete();
+      await initFuture;
     },
   );
 }

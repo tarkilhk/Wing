@@ -3299,6 +3299,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           if (_usesRealGateway) {
             // Overlap WS handshake + client.hello with profile discovery.
             candidateResource.gateway.connect().ignore();
+            _preconnectSavedBrowserProfiles(
+              excludeProfile: candidateProfile,
+              requireOfflineSnapshot: true,
+            );
           }
           final archivedOnly = candidateResource._archivedOnly;
           final sessionGeneration = candidateResource._sessionGeneration;
@@ -3325,6 +3329,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         availableNames: _discovery!.profiles.map((profile) => profile.name),
         preferredName: _discovery!.serverPreferred.name,
       );
+      _preconnectSavedBrowserProfiles(excludeProfile: initial);
       if (!await _switchProfile(
         initial,
         preloadedDiscovery: profiles,
@@ -3459,6 +3464,66 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  void _preconnectSavedBrowserProfiles({
+    required String? excludeProfile,
+    bool requireOfflineSnapshot = false,
+  }) {
+    final preferred =
+        appPreferences
+            .browserPreferencesFor(connectionIdentity)
+            .value
+            .display
+            ?.profiles ??
+        const <String>{};
+    final targets = <String>[
+      for (final name in preferred)
+        if (name != excludeProfile) name,
+    ];
+    if (targets.isEmpty && _usesRealGateway && _discovery != null) {
+      for (final resource in _resources.values) {
+        final name = resource.scope.profileName;
+        if (name != excludeProfile &&
+            resource._offlineSnapshot &&
+            _discovery!.named(name) != null) {
+          targets.add(name);
+          break;
+        }
+      }
+    }
+    var started = 0;
+    for (final name in targets) {
+      if (started >= 2) break;
+      final scope = WorkspaceScope(
+        connectionId: connection.id,
+        connectionIdentity: connectionIdentity,
+        profileName: name,
+      );
+      if (requireOfflineSnapshot) {
+        final existing = _resources[scope];
+        if (existing == null || !existing._offlineSnapshot) continue;
+        existing.gateway.connect().ignore();
+        started++;
+      } else {
+        if (_discovery?.named(name) == null) continue;
+        browserResource(name).gateway.connect().ignore();
+        started++;
+      }
+    }
+  }
+
+  bool _isLiveResumeCandidateHealthy(ProfileWorkspaceData resource) =>
+      connectionStatus.liveAvailable(resource.scope.profileName) &&
+      !resource._recovering &&
+      !resource._offlineSnapshot &&
+      resource._reconnectError == null &&
+      resource._retry == null &&
+      !resource._chats.values.any(
+        (chat) =>
+            chat.runtime.reconnecting ||
+            chat.runtime.offline ||
+            chat.composer.observation.queue.isNotEmpty,
+      );
+
   /// Foreground entry also recovers a workspace that never finished loading.
   Future<void> resumeConnection({bool networkChanged = false}) async {
     if (_closed) return;
@@ -3480,7 +3545,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
     } else {
       final candidates = _resources.values.where(_needsLiveRecovery).toList();
       final current = _current;
-      if (current != null && candidates.contains(current)) {
+      final currentNeedsReconnect =
+          current != null &&
+          candidates.contains(current) &&
+          !_isLiveResumeCandidateHealthy(current);
+      if (currentNeedsReconnect) {
         await _resumeResource(current, networkChanged: networkChanged);
         if (_closed) return;
         final others = candidates
@@ -3527,7 +3596,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       }
     }
-    if (!_closed) await reconnect(resource.scope);
+    if (!_closed) {
+      await _reconnectResource(resource, allowSilent: !networkChanged);
+    }
   }
 
   void _adoptDiscovery(ProfileDiscovery discovered) {
@@ -12399,16 +12470,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<void> reconnect(WorkspaceScope scope) async {
     final resource = _resources[scope];
     if (resource == null || _closed) return;
+    await _reconnectResource(resource, allowSilent: false);
+  }
+
+  Future<void> _reconnectResource(
+    ProfileWorkspaceData resource, {
+    required bool allowSilent,
+  }) async {
+    if (_closed) return;
     _invalidateProjectMembership(resource);
     // A user retry or app resume doesn't wait for the next scheduled attempt.
     resource._retry?.cancel();
     resource._retry = null;
     resource._reconnectAttempt = 0;
     resource._reconnectError = null;
-    await _reconnect(resource);
+    await _reconnect(resource, allowSilent: allowSilent);
   }
 
-  Future<void> _reconnect(ProfileWorkspaceData resource) {
+  Future<void> _reconnect(
+    ProfileWorkspaceData resource, {
+    bool allowSilent = false,
+  }) {
     // A notification tap must await recovery already started by another caller.
     if (resource._reconnectFuture case final pending?) return pending;
     final completion = Completer<void>();
@@ -12417,7 +12499,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       try {
         do {
           resource._restartReconnect = false;
-          await _performReconnect(resource);
+          await _performReconnect(resource, allowSilent: allowSilent);
         } while (!_closed && resource._restartReconnect);
         completion.complete();
       } catch (error, stack) {
@@ -12429,20 +12511,28 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return completion.future;
   }
 
-  Future<void> _performReconnect(ProfileWorkspaceData resource) async {
+  Future<void> _performReconnect(
+    ProfileWorkspaceData resource, {
+    bool allowSilent = false,
+  }) async {
     if (_closed) return;
+    final silent = allowSilent && _isLiveResumeCandidateHealthy(resource);
+    final stopwatch = Stopwatch()..start();
     resource._reconnecting = true;
-    resource._recovering = true;
+    if (!silent) {
+      resource._recovering = true;
+      connectionStatus.beginRecovery(resource.scope.profileName);
+    }
     logConnectionDiagnostic(
       'workspace.recovery_started',
       details: {
         'connection': connection.id,
         'profile': resource.scope.profileName,
         'attempt': resource._reconnectAttempt,
+        'silent': silent,
       },
     );
-    connectionStatus.beginRecovery(resource.scope.profileName);
-    _changed();
+    if (!silent) _changed();
     var retry = false;
     final resumedChats = <ProfileChat>[];
     try {
@@ -12538,13 +12628,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
           'connection': connection.id,
           'profile': resource.scope.profileName,
           'attempt': resource._reconnectAttempt,
+          'silent': silent,
+          'elapsed_ms': stopwatch.elapsedMilliseconds,
         },
       );
       resource._reconnectAttempt = 0;
       resource._reconnectError = null;
       resource._recovering = false;
       resource._offlineSnapshot = false;
-      connectionStatus.endRecovery(resource.scope.profileName);
+      if (!silent) connectionStatus.endRecovery(resource.scope.profileName);
       for (final chat in resumedChats) {
         await _drainQueuedPrompts(chat);
       }

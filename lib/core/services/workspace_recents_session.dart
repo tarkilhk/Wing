@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import '../models/profile_session_key.dart';
 import '../models/recent_conversation.dart';
 import 'bots_session.dart';
+import 'connection_diagnostics.dart';
 import 'profile_workspace_controller.dart';
 import 'recent_conversation_snapshots.dart';
 import 'server_connection_status.dart';
@@ -180,6 +181,8 @@ class WorkspaceRecentsSession extends ChangeNotifier
       return Future.value();
     }
     final completion = Completer<void>();
+    final initial = !_initialLoadSettled;
+    final stopwatch = Stopwatch()..start();
     _refreshing = completion.future;
     _retryFailuresRequested = retryFailures;
     _lastRefresh = DateTime.now();
@@ -213,7 +216,18 @@ class WorkspaceRecentsSession extends ChangeNotifier
       } finally {
         _refreshing = null;
         _initialLoadSettled = true;
-        if (!_closed) _publish();
+        if (!_closed) {
+          _publish();
+          logConnectionDiagnostic(
+            'recents.ready',
+            details: {
+              'connection': controller.connection.id,
+              'initial': initial,
+              'elapsed_ms': stopwatch.elapsedMilliseconds,
+              'entries': _items.length,
+            },
+          );
+        }
       }
     }());
     return completion.future;

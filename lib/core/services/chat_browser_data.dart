@@ -1314,6 +1314,8 @@ final class ChatBrowserData extends ChangeNotifier {
     }
     _archived = archivedOnly;
     _loading = true;
+    final initialWatch = initialAutomatic ? (Stopwatch()..start()) : null;
+    var deferredProjectsCount = 0;
     final preferredProfiles =
         viewPreferences.display?.profiles ?? const <String>{};
     final currentProfile = _controller.current?.scope.profileName;
@@ -1411,6 +1413,7 @@ final class ChatBrowserData extends ChangeNotifier {
             resource.projectsError == null &&
             !resource.archivedOnly;
         Future<List<Map<String, dynamic>>>? projectsFuture;
+        var deferredProjects = false;
         var requestedProjectLimit = 0;
         Future<ProfileCanonicalBotChat?>? canonicalFuture;
         Future<ProfileCanonicalBotChat?> startCanonicalRead() {
@@ -1536,6 +1539,8 @@ final class ChatBrowserData extends ChangeNotifier {
                       fetched.length <= requestedProjectLimit));
           final List<Map<String, dynamic>> tree;
           if (deferLiveProjects) {
+            deferredProjects = true;
+            deferredProjectsCount++;
             tree = savedProjectSnapshot;
             final Future<List<Map<String, dynamic>>?> backgroundTree =
                 pendingInitialTree ??
@@ -1647,7 +1652,7 @@ final class ChatBrowserData extends ChangeNotifier {
             }
           }
         } finally {
-          if (projectsFuture != null) {
+          if (projectsFuture != null && !deferredProjects) {
             try {
               await projectsFuture;
             } catch (_) {}
@@ -1677,6 +1682,19 @@ final class ChatBrowserData extends ChangeNotifier {
       pageBatchSize: 3,
       yieldToRecents: false,
     );
+    if (initialWatch != null && valid()) {
+      logConnectionDiagnostic(
+        'browser.primary_ready',
+        details: {
+          'connection': _controller.connection.id,
+          'elapsed_ms': initialWatch.elapsedMilliseconds,
+          'profiles_primary': primaryProfiles.length,
+          'profiles_total': profiles.length,
+          'rows': _entries.length,
+          'deferred_projects': deferredProjectsCount,
+        },
+      );
+    }
     // Once the visible filtered profile(s) settle, release startup gating so
     // Recents warm-up starts immediately instead of waiting behind hidden
     // profiles' full historical pagination.
@@ -1696,6 +1714,19 @@ final class ChatBrowserData extends ChangeNotifier {
       _initialReadSettled = true;
       if (!failedOnly) _arrangement.reset();
       _changed();
+      if (initialWatch != null) {
+        logConnectionDiagnostic(
+          'browser.initial_ready',
+          details: {
+            'connection': _controller.connection.id,
+            'elapsed_ms': initialWatch.elapsedMilliseconds,
+            'profiles_total': profiles.length,
+            'profiles_complete': _complete.length,
+            'rows': _entries.length,
+            'deferred_projects': deferredProjectsCount,
+          },
+        );
+      }
       if (valid()) await _refreshBotAppearances(valid);
     }
   }
