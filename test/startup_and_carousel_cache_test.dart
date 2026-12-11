@@ -1959,6 +1959,7 @@ void main() {
       addTearDown(appPrefs.dispose);
 
       var historyReads = 0;
+      final contextBreakdownSessions = <Object?>[];
       ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
         loadClientIdentity: loadTestWingClientIdentity,
         scope: scope,
@@ -2021,6 +2022,17 @@ void main() {
               'info': {'profile_name': 'default'},
             };
           }
+          if (method == 'session.context_breakdown') {
+            contextBreakdownSessions.add(params['session_id']);
+            return {
+              'context_used': 32768,
+              'context_max': 131072,
+              'context_percent': 25,
+            };
+          }
+          if (method == 'session.stats') {
+            return <String, dynamic>{};
+          }
           return {...canonicalSnapshotFields};
         },
       );
@@ -2051,6 +2063,14 @@ void main() {
         reason:
             'Opening an idle chat should fetch history once instead of repeating it after session.resume',
       );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        contextBreakdownSessions,
+        contains('runtime-recent-1'),
+        reason:
+            'Skipping the redundant second history fetch must still refresh context against the resumed runtime',
+      );
+      expect(opened!.context?.used, 32768);
     },
   );
 

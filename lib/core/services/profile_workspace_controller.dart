@@ -6621,6 +6621,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat.reading.historyError == null;
       if (canSkipSecondHistory) {
         skippedSecondHistory = true;
+        chat._runtime.reconcileHistoricalActivity();
+        if (!chat.readingInboxResult) {
+          unawaited(refreshContext(chat));
+        }
       } else {
         final historyWatch = Stopwatch()..start();
         await refreshHistory(chat, propagateFailure: propagateHistoryFailure);
