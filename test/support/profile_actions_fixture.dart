@@ -160,6 +160,9 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
           }
           _verifyMutationFence(params);
           moves.add((scope.profileName, params));
+          if (mutationStarted != null && !mutationStarted!.isCompleted) {
+            mutationStarted!.complete();
+          }
           await mutationDelay?.future;
           if (failMutation) throw StateError('Move rejected');
           _verifyMutationFence(params);
@@ -249,7 +252,9 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
         }
         onDispatched();
         updates.add((scope.profileName, endpoint, body));
-        mutationStarted?.complete();
+        if (mutationStarted != null && !mutationStarted!.isCompleted) {
+          mutationStarted!.complete();
+        }
         await mutationDelay?.future;
         if (failMutation) throw StateError('Write rejected');
         final id = Uri.decodeComponent(endpoint.split('/').last);

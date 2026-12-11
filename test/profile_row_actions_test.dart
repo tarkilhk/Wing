@@ -1467,6 +1467,7 @@ void main() {
     'late write and duplicate taps stay bound to the original profile',
     () async {
       host.mutationDelay = Completer<void>();
+      host.mutationStarted = Completer<void>();
       final personal = controller.current!;
       final owner = key();
       final pending = controller.mutateSession(
@@ -1479,6 +1480,7 @@ void main() {
         changes: {'pinned': true},
         canDispatch: () => true,
       );
+      await host.mutationStarted!.future.timeout(const Duration(seconds: 5));
       await controller.navigateProfile('work');
       host.mutationDelay!.complete();
       await pending;
@@ -1686,6 +1688,7 @@ void main() {
       final personal = controller.current!;
       final project = personal.projects.first;
       host.mutationDelay = Completer<void>();
+      host.mutationStarted = Completer<void>();
       final move = controller.moveSessionToProject(
         owner,
         project,
@@ -1699,6 +1702,7 @@ void main() {
         ),
         false,
       );
+      await host.mutationStarted!.future.timeout(const Duration(seconds: 5));
       await controller.navigateProfile('work');
       host.mutationDelay!.complete();
       await move;
