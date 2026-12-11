@@ -84,10 +84,15 @@ void main() async {
   initializeDiagnosticCapture();
   ProjectIconGlyphs.registerLicense();
   WingIcons.registerLicense();
-  final dependencies = await createApplicationDependencies();
   final shareIntents = AndroidShareIntentService();
   final launchIntents = AndroidLaunchIntentService();
-  await Future.wait([shareIntents.initialize(), launchIntents.initialize()]);
+  final dependenciesFuture = createApplicationDependencies();
+  await Future.wait([
+    dependenciesFuture,
+    shareIntents.initialize(),
+    launchIntents.initialize(),
+  ]);
+  final dependencies = await dependenciesFuture;
   runApp(
     WingApp(
       connManager: dependencies.connectionManager,

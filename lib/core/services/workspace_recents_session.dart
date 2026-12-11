@@ -156,7 +156,18 @@ class WorkspaceRecentsSession extends ChangeNotifier
   }
 
   @override
-  Future<void> refresh({bool force = false, bool retryFailures = false}) {
+  Future<void> refresh({bool force = false, bool retryFailures = false}) =>
+      _refresh(
+        force: force,
+        retryFailures: retryFailures,
+        preferFreshProjects: false,
+      );
+
+  Future<void> _refresh({
+    required bool force,
+    required bool retryFailures,
+    required bool preferFreshProjects,
+  }) {
     if (_closed) return Future.value();
     if (_refreshing case final pending?) {
       _retryFailuresRequested |= retryFailures;
@@ -176,7 +187,7 @@ class WorkspaceRecentsSession extends ChangeNotifier
       try {
         var retriedFailures = retryFailures;
         await Future.wait([
-          controller.refreshRecents(),
+          controller.refreshRecents(preferFreshProjects: preferFreshProjects),
           bots.refresh(retryFailures: retryFailures),
         ]);
         // Metadata and admitted image reads can outlive the catalog reads.
@@ -282,9 +293,16 @@ class WorkspaceRecentsSession extends ChangeNotifier
             _foreground &&
             _warmUpRequested &&
             controller.initialized &&
+            !controller.initialBrowserLoading &&
             !_initialLoadSettled &&
             _refreshing == null) {
-          unawaited(refresh());
+          unawaited(
+            _refresh(
+              force: false,
+              retryFailures: false,
+              preferFreshProjects: true,
+            ),
+          );
         }
       });
     }

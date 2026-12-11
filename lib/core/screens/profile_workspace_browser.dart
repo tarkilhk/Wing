@@ -911,7 +911,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
             ),
         ],
       ],
-      if (workspace.scope == null && !workspace.repairRequired)
+      if (workspace.scope == null && groups.isEmpty && !workspace.repairRequired)
         const Padding(
           padding: EdgeInsets.all(24),
           child: Text('Opening your chats'),

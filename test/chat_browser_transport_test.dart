@@ -16,9 +16,23 @@ import 'package:wing/core/services/ws_client.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/chat_browser_preferences.dart';
+import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/workspace_recents_session.dart';
+
+class _StartupTransportMetrics {
+  int profilesRequests = 0;
+  int profilesActiveRequests = 0;
+  int wsTickets = 0;
+  int wsConnections = 0;
+  int projectsTreeRpcs = 0;
+  int sessionListProbeRpcs = 0;
+  int inboxListRpcs = 0;
+  int closedSockets = 0;
+}
 
 void main() {
   test('read acknowledgement supplies stock mutation identity', () async {
@@ -659,6 +673,641 @@ void main() {
         1,
         reason: 'profile readers share the saved connection authentication',
       );
+    },
+  );
+
+  test(
+    'multi-profile cold startup reuses one discovery, one socket, and one project tree per profile',
+    () async {
+      const profileNames = ['default', 'b', 'c', 'm', 'p'];
+      const sessionsPerProfile = 320;
+      const recentPerProfile = 4;
+
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      final metrics = _StartupTransportMetrics();
+      final sockets = <WebSocket>[];
+      var chatsReady = false;
+      var inboxRequestedBeforeChatsReady = false;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+
+      List<Map<String, dynamic>> sessionsFor(String profile) => [
+        for (var i = 0; i < sessionsPerProfile; i++)
+          {
+            'id': '$profile-chat-$i',
+            'title': 'Chat $i',
+            'source': 'desktop',
+            'profile': profile,
+            'last_active': i < recentPerProfile
+                ? now - (i * 60)
+                : now - 200000 - (i * 60),
+          },
+      ];
+
+      final subscription = server.listen((request) async {
+        if (request.uri.path == '/api/ws') {
+          metrics.wsConnections++;
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          socket.done.whenComplete(() => metrics.closedSockets++);
+          gatewayApplicationRequests(socket).listen((raw) async {
+            final rpc = jsonDecode(raw as String) as Map;
+            final method = rpc['method'] as String;
+            final params = (rpc['params'] as Map?) ?? const {};
+            if (method == 'projects.tree') {
+              metrics.projectsTreeRpcs++;
+              await Future<void>.delayed(const Duration(milliseconds: 20));
+            } else if (method == 'session.list' && params['limit'] == 1) {
+              metrics.sessionListProbeRpcs++;
+            } else if (method == 'inbox.list') {
+              metrics.inboxListRpcs++;
+              if (!chatsReady) inboxRequestedBeforeChatsReady = true;
+            }
+            final profile = (params['profile'] as String?) ?? 'default';
+            final Object result = switch (method) {
+              'session.list' => {'sessions': []},
+              'session.active_list' => {'sessions': []},
+              'inbox.list' => {'items': [], 'unread_count': 0},
+              'groups.list' => {'rooms': [], 'next_offset': null},
+              'projects.tree' => {
+                'projects': [
+                  {
+                    'id': '$profile-proj',
+                    'label': 'Project $profile',
+                    'path': '/work/$profile',
+                    'lastActive': now,
+                    'sessionIds': [
+                      for (var i = 0; i < 10; i++) '$profile-chat-$i',
+                    ],
+                  },
+                  {
+                    'id': 'home',
+                    'label': 'Home',
+                    'isNoProject': true,
+                    'lastActive': now,
+                    'sessionIds': [
+                      for (var i = 10; i < sessionsPerProfile; i++)
+                        '$profile-chat-$i',
+                    ],
+                  },
+                ],
+              },
+              _ => <String, Object?>{},
+            };
+            if (socket.readyState == WebSocket.open) {
+              socket.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'id': rpc['id'],
+                  'result': result,
+                }),
+              );
+            }
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+
+        final path = request.uri.path;
+        if (path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=fixture; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+
+        late final Object payload;
+        if (path == '/api/profiles') {
+          metrics.profilesRequests++;
+          payload = {
+            'profiles': [
+              for (final name in profileNames) {'name': name},
+            ],
+          };
+        } else if (path == '/api/profiles/active') {
+          metrics.profilesActiveRequests++;
+          payload = {'current': 'default', 'active': 'default'};
+        } else if (path == '/api/auth/ws-ticket') {
+          metrics.wsTickets++;
+          payload = {'ticket': 'ticket-${metrics.wsTickets}'};
+        } else if (path == '/api/sessions') {
+          final profile = request.uri.queryParameters['profile'] ?? 'default';
+          final offset = int.parse(
+            request.uri.queryParameters['offset'] ?? '0',
+          );
+          final limit = int.parse(
+            request.uri.queryParameters['limit'] ?? '50',
+          );
+          final rows = sessionsFor(profile);
+          payload = {
+            'sessions': rows.skip(offset).take(limit).toList(),
+            'offset': offset,
+            'limit': limit,
+            'total': rows.length,
+          };
+        } else if (path.startsWith('/api/sessions/') &&
+            path.endsWith('/messages')) {
+          payload = {
+            'messages': [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content': 'Recent reply',
+                'timestamp': now - 30,
+              },
+            ],
+            'offset': 0,
+            'limit': 20,
+            'has_more': false,
+          };
+        } else {
+          payload = <String, Object?>{};
+        }
+
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(payload));
+        await request.response.close();
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'startup-budget',
+          label: 'Budget',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final gateways = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      final controller = ProfileWorkspaceController(
+        access: access,
+        connectionIdentity: 'startup-budget',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: gateways.create,
+        readOnlyGatewayFactory: gateways.createReadOnly,
+        onAttention: (_) async {},
+      );
+      final bots = BotsSession((_) async => const []);
+      final recents = WorkspaceRecentsSession(
+        controller,
+        bots,
+        foreground: true,
+      );
+      final browser = ChatBrowserData(controller);
+
+      addTearDown(() async {
+        browser.dispose();
+        recents.dispose();
+        bots.dispose();
+        controller.dispose();
+        gateways.close();
+        appPreferences.dispose();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      final chatsSettled = Completer<void>();
+      final recentsSettled = Completer<void>();
+
+      void checkProgress() {
+        if (!chatsReady &&
+            browser.state.profiles.length == profileNames.length &&
+            browser.state.profiles.values.every((p) => p.complete)) {
+          chatsReady = true;
+          if (!chatsSettled.isCompleted) chatsSettled.complete();
+        }
+        if (controller.recentsLoaded &&
+            !recents.contentLoading &&
+            !recentsSettled.isCompleted) {
+          recentsSettled.complete();
+        }
+      }
+
+      controller.addListener(checkProgress);
+      browser.addListener(checkProgress);
+      recents.addListener(checkProgress);
+
+      browser.start();
+      recents.warmUp();
+      await controller.initialize();
+      checkProgress();
+      await chatsSettled.future.timeout(const Duration(seconds: 10));
+      await recentsSettled.future.timeout(const Duration(seconds: 10));
+
+      expect(
+        browser.state.profiles.values.every(
+          (p) => p.complete && p.error == null,
+        ),
+        isTrue,
+      );
+      expect(browser.entries.length, profileNames.length * sessionsPerProfile);
+      expect(controller.recentsLoaded, isTrue);
+
+      expect(metrics.profilesRequests, 1);
+      expect(metrics.profilesActiveRequests, 1);
+      expect(metrics.wsTickets, 1);
+      expect(metrics.wsConnections, 1);
+      expect(metrics.projectsTreeRpcs, profileNames.length);
+      expect(metrics.sessionListProbeRpcs, 1);
+      expect(metrics.inboxListRpcs, profileNames.length);
+      expect(
+        inboxRequestedBeforeChatsReady,
+        isFalse,
+        reason: 'Recents warm-up must yield until initial Chats load settles',
+      );
+      for (final profile in profileNames) {
+        final projectEntries = browser.entries
+            .where((entry) => entry.projectKey == '$profile/$profile-proj')
+            .length;
+        expect(projectEntries, 10);
+      }
+    },
+  );
+
+  test(
+    'read-only gateway pool shares one socket when no live socket exists and closes when idle',
+    () async {
+      final metrics = _StartupTransportMetrics();
+      final sockets = <WebSocket>[];
+      final requestedProfiles = <String>{};
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final subscription = server.listen((request) async {
+        if (request.uri.path == '/api/ws') {
+          metrics.wsConnections++;
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          socket.done.whenComplete(() => metrics.closedSockets++);
+          gatewayApplicationRequests(socket).listen((raw) async {
+            final rpc = jsonDecode(raw as String) as Map;
+            final params = (rpc['params'] as Map?) ?? const {};
+            final profile = params['profile'] as String?;
+            if (profile != null) requestedProfiles.add(profile);
+            await Future<void>.delayed(const Duration(milliseconds: 15));
+            if (socket.readyState == WebSocket.open) {
+              socket.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'id': rpc['id'],
+                  'result': {'projects': []},
+                }),
+              );
+            }
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=fixture; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/auth/ws-ticket') {
+          metrics.wsTickets++;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(
+            jsonEncode({'ticket': 't-${metrics.wsTickets}'}),
+          );
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = 404;
+        await request.response.close();
+      });
+
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'pool-test',
+          label: 'Pool',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final connection = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      addTearDown(() async {
+        connection.close();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      final readers = [
+        for (final name in ['alpha', 'beta', 'gamma'])
+          connection.createReadOnly(
+            WorkspaceScope(connectionId: 'pool-test', profileName: name),
+          ),
+      ];
+      await Future.wait(
+        readers.map((reader) async {
+          try {
+            await reader.connect();
+            await reader.call('projects.tree', {'preview_limit': 3});
+          } finally {
+            reader.close();
+          }
+        }),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(metrics.wsTickets, 1);
+      expect(metrics.wsConnections, 1);
+      expect(requestedProfiles, {'alpha', 'beta', 'gamma'});
+      expect(
+        metrics.closedSockets,
+        1,
+        reason: 'Shared read-only socket must close once all leases release',
+      );
+    },
+  );
+
+  test(
+    'read-only failure on a borrowed live socket leaves the live socket healthy',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <WebSocket>[];
+      final subscription = server.listen((request) async {
+        if (request.uri.path == '/api/ws') {
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          gatewayApplicationRequests(socket).listen((raw) {
+            final rpc = jsonDecode(raw as String) as Map;
+            final method = rpc['method'] as String;
+            final params = (rpc['params'] as Map?) ?? const {};
+            if (method == 'projects.tree' && params['profile'] == 'broken') {
+              socket.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'id': rpc['id'],
+                  'error': {'code': -32000, 'message': 'profile unavailable'},
+                }),
+              );
+              return;
+            }
+            socket.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': rpc['id'],
+                'result':
+                    method == 'session.list' || method == 'session.active_list'
+                    ? {'sessions': []}
+                    : {'projects': []},
+              }),
+            );
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=fixture; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/auth/ws-ticket') {
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'ticket': 't-live'}));
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = 404;
+        await request.response.close();
+      });
+
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'live-isolation',
+          label: 'Isolation',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final connection = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      final live = connection.create(
+        WorkspaceScope(connectionId: 'live-isolation', profileName: 'default'),
+      );
+      final readOnly = connection.createReadOnly(
+        WorkspaceScope(connectionId: 'live-isolation', profileName: 'broken'),
+      );
+      addTearDown(() async {
+        readOnly.close();
+        live.close();
+        connection.close();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      await live.connect();
+      await readOnly.connect();
+      await expectLater(
+        readOnly.call('projects.tree', {'preview_limit': 3}),
+        throwsA(isA<Exception>()),
+      );
+      readOnly.close();
+      expect(await live.call('session.active_list'), {'sessions': []});
+      expect(sockets, hasLength(1));
+    },
+  );
+
+  test(
+    'ChatBrowserData prioritizes filtered profiles ahead of unfiltered ones',
+    () async {
+      final order = <String>[];
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <WebSocket>[];
+      final subscription = server.listen((request) async {
+        if (request.uri.path == '/api/ws') {
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          gatewayApplicationRequests(socket).listen((raw) {
+            final rpc = jsonDecode(raw as String) as Map;
+            socket.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': rpc['id'],
+                'result': rpc['method'] == 'projects.tree'
+                    ? {'projects': []}
+                    : {'sessions': []},
+              }),
+            );
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=fixture; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        final Object payload = switch (request.uri.path) {
+          '/api/profiles' => {
+            'profiles': [
+              {'name': 'default'},
+              {'name': 'alpha'},
+              {'name': 'zeta'},
+            ],
+          },
+          '/api/profiles/active' => {
+            'current': 'default',
+            'active': 'default',
+          },
+          '/api/auth/ws-ticket' => {'ticket': 't-order'},
+          '/api/sessions' => () {
+            final profile = request.uri.queryParameters['profile']!;
+            if (request.uri.queryParameters['limit'] == '100') {
+              order.add(profile);
+            }
+            return {
+              'sessions': <Object>[],
+              'offset': int.parse(request.uri.queryParameters['offset']!),
+              'limit': int.parse(request.uri.queryParameters['limit']!),
+              'total': 0,
+            };
+          }(),
+          _ => <String, Object?>{},
+        };
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(payload));
+        await request.response.close();
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'filter-priority',
+          label: 'Priority',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final gateways = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      final controller = ProfileWorkspaceController(
+        access: access,
+        connectionIdentity: 'filter-priority',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: gateways.create,
+        readOnlyGatewayFactory: gateways.createReadOnly,
+      );
+      final browser = ChatBrowserData(controller);
+      addTearDown(() async {
+        browser.dispose();
+        controller.dispose();
+        gateways.close();
+        appPreferences.dispose();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      await controller.initialize();
+      await browser.chooseView(
+        BrowserPreferenceIntent.toggle(BrowserFilter.profile, 'zeta'),
+      );
+      order.clear();
+      await browser.refresh(archivedOnly: false);
+      expect(order.first, 'zeta');
     },
   );
 }

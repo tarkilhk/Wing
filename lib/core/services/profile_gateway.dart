@@ -118,8 +118,219 @@ DashboardClient _dashboardFor(ConnectionAccess access) {
   );
 }
 
+Map<String, dynamic> _decodeGatewayResult(
+  String method,
+  Map<String, dynamic> envelope,
+) {
+  final error = envelope['error'];
+  if (error is Map) {
+    throw JsonRpcError.fromGateway(
+      method,
+      error,
+      fallbackMessage: 'Gateway request failed',
+    );
+  }
+  final result = envelope['result'];
+  if (result is! Map) throw const FormatException('Missing RPC result');
+  return Map<String, dynamic>.from(result);
+}
+
+Duration _gatewayRpcTimeout(String method, Map<String, dynamic> params) =>
+    switch (method) {
+      'mcp.servers.oauth.start' ||
+      'connection.respond' ||
+      'connectors.connect' => const Duration(seconds: 45),
+      'command.dispatch' || 'slash.exec' => ProfileGateway.commandTimeout,
+      // Plugin maintenance can clone, scan and install dependencies;
+      // healthy operations can outlast the ordinary RPC wait.
+      'plugins.manage'
+          when const {
+            'update_all',
+            'install',
+            'update',
+            'toggle',
+          }.contains(params['action']) =>
+        const Duration(minutes: 5),
+      'session.mutate' when params['operation'] == 'compress' => const Duration(
+        minutes: 11,
+      ),
+      _ => const Duration(seconds: 30),
+    };
+
+/// Short-lived, reference-counted read-only WebSocket multiplexed across
+/// profiles of one saved connection. Closes as soon as active readers settle
+/// and never owns conversation streaming or live-chat availability.
+class _SharedReadOnlyRpcTransport {
+  _SharedReadOnlyRpcTransport(
+    this._connection,
+    this._dashboard,
+    this._loadClientIdentity,
+  );
+
+  final SavedConnection _connection;
+  final DashboardClient _dashboard;
+  final WingClientIdentityLoader _loadClientIdentity;
+  late final Future<WingClientIdentity> _clientIdentity = _loadClientIdentity();
+
+  WsClient? _socket;
+  WsClient? _openingSocket;
+  Future<WsClient>? _opening;
+  int _leases = 0;
+  int _generation = 0;
+  bool _closed = false;
+
+  void retain() {
+    if (_closed) throw StateError('Connection is closed');
+    _leases++;
+  }
+
+  void release() {
+    if (_leases <= 0) return;
+    _leases--;
+    if (_leases == 0) {
+      _closeSocket();
+    }
+  }
+
+  void retireSocket(WsClient candidate) {
+    if (identical(_socket, candidate) || identical(_openingSocket, candidate)) {
+      _closeSocket();
+    }
+  }
+
+  void _closeSocket() {
+    _generation++;
+    final socket = _socket;
+    final opening = _openingSocket;
+    _socket = null;
+    _openingSocket = null;
+    _opening = null;
+    opening?.close();
+    if (!identical(socket, opening)) {
+      socket?.close();
+    }
+  }
+
+  void close() {
+    if (_closed) return;
+    _closed = true;
+    _leases = 0;
+    _closeSocket();
+  }
+
+  Future<WsClient> ensureConnected({
+    required WorkspaceScope scope,
+    ServerConnectionStatus? connectionStatus,
+  }) {
+    if (_closed) {
+      return Future.error(StateError('Connection is closed'));
+    }
+    final existing = _socket;
+    if (existing != null) return Future.value(existing);
+    final pending = _opening;
+    if (pending != null) return pending;
+    final generation = _generation;
+    late final Future<WsClient> future;
+    future =
+        _open(
+          generation: generation,
+          scope: scope,
+          connectionStatus: connectionStatus,
+        ).whenComplete(() {
+          if (identical(_opening, future)) _opening = null;
+        });
+    return _opening = future;
+  }
+
+  Future<WsClient> _open({
+    required int generation,
+    required WorkspaceScope scope,
+    required ServerConnectionStatus? connectionStatus,
+  }) async {
+    void requireCurrent() {
+      if (_closed) throw StateError('Connection is closed');
+      if (generation != _generation || _leases == 0) {
+        throw JsonRpcError(
+          'connect',
+          'Connection retired during profile setup',
+          reason: 'connection_closed',
+        );
+      }
+    }
+
+    final clientIdentity = await _clientIdentity;
+    requireCurrent();
+    logConnectionDiagnostic(
+      'gateway.credentials_requested',
+      details: {
+        'connection': scope.connectionId,
+        'profile': scope.profileName,
+        'read_only_pool': true,
+      },
+    );
+    final credentials =
+        await (connectionStatus?.observeAccess(_dashboard.gatewayCredentials) ??
+            _dashboard.gatewayCredentials());
+    requireCurrent();
+    logConnectionDiagnostic(
+      'gateway.credentials_ready',
+      details: {
+        'connection': scope.connectionId,
+        'profile': scope.profileName,
+        'read_only_pool': true,
+      },
+    );
+    final candidate = WsClient(
+      _connection.desktopGatewayUrl ?? _dashboard.baseUrl,
+      clientIdentity: clientIdentity,
+      token: credentials.token,
+      ticket: credentials.ticket,
+      gatewayHeaders: _connection.gatewayHeaders,
+      diagnosticContext: {
+        'connection': scope.connectionId,
+        'profile': scope.profileName,
+        'read_only_pool': true,
+      },
+    );
+    _openingSocket = candidate;
+    candidate.onConnectionChanged = (value) {
+      if (value || _closed || generation != _generation) return;
+      if (identical(_socket, candidate)) {
+        _socket = null;
+        _generation++;
+      }
+    };
+    try {
+      await candidate.connect();
+      await candidate.helloReady;
+      requireCurrent();
+      final ready = await candidate.waitForGatewayReady();
+      requireCurrent();
+      final supported =
+          ready['params']?['payload']?['session_authority'] == true;
+      connectionStatus?.observeChatEndpoint(supported);
+      if (!supported) {
+        throw JsonRpcError(
+          'gateway.ready',
+          'Canonical session authority is unavailable at this address',
+          reason: 'session_authority_unavailable',
+        );
+      }
+      requireCurrent();
+      _socket = candidate;
+      return candidate;
+    } catch (_) {
+      candidate.close();
+      rethrow;
+    } finally {
+      if (identical(_openingSocket, candidate)) _openingSocket = null;
+    }
+  }
+}
+
 /// Authentication and HTTP pooling belong to one saved connection, not to each
-/// profile or short-lived project reader. Gateways still own separate sockets.
+/// profile or short-lived project reader. Live conversation gateways still own
+/// separate sockets; short-lived read-only readers share one ref-counted socket.
 class ProfileGatewayConnection {
   ProfileGatewayConnection(
     this.access, {
@@ -130,6 +341,9 @@ class ProfileGatewayConnection {
   final ConnectionAccess access;
   SavedConnection get connection => access.connection;
   late final DashboardClient _dashboard = _dashboardFor(access);
+  late final _SharedReadOnlyRpcTransport _readOnlyTransport =
+      _SharedReadOnlyRpcTransport(connection, _dashboard, _loadClientIdentity);
+  final _admittedLiveSockets = <WsClient>[];
   // An explicitly distinct file origin owns its own sign-in. Never share a
   // cookie between that origin and the workspace's Dashboard origin.
   DashboardClient? _fileDashboard;
@@ -157,12 +371,105 @@ class ProfileGatewayConnection {
       _dashboard,
       ownsDashboard: false,
       loadClientIdentity: _loadClientIdentity,
+      onLiveSocketAdmitted: (socket) {
+        if (!_closed && !_admittedLiveSockets.contains(socket)) {
+          _admittedLiveSockets.add(socket);
+        }
+      },
+      onLiveSocketRetired: _admittedLiveSockets.remove,
     );
+  }
+
+  /// Creates a short-lived read-only gateway that borrows an already-admitted
+  /// live socket when available (never closing or retiring it) and otherwise
+  /// shares one connection-scoped ref-counted read-only socket. Every request
+  /// remains strictly scoped to [scope.profileName].
+  ProfileGateway createReadOnly(WorkspaceScope scope) {
+    if (_closed) throw StateError('Connection is closed');
+    if (scope.connectionId != connection.id) {
+      throw ArgumentError('Connection does not own this workspace');
+    }
+    var leased = false;
+    var borrowedLive = false;
+    WsClient? activeSocket;
+    late final ProfileGateway gateway;
+    void releaseLease() {
+      activeSocket = null;
+      borrowedLive = false;
+      if (leased) {
+        leased = false;
+        _readOnlyTransport.release();
+      }
+    }
+
+    gateway = ProfileGateway(
+      loadClientIdentity: _loadClientIdentity,
+      apiPricing: ModelsDevPricing.shared.load,
+      scope: scope,
+      get: (endpoint, query) =>
+          _dashboard.apiGet(endpoint, queryParameters: query),
+      rpc: (method, params) async {
+        final current = activeSocket;
+        if (current == null || gateway._closed) {
+          throw JsonRpcError(
+            method,
+            'Connection unavailable',
+            reason: 'connection_closed',
+          );
+        }
+        try {
+          final envelope = await current.send(
+            method,
+            params,
+            timeout: _gatewayRpcTimeout(method, params),
+          );
+          return _decodeGatewayResult(method, envelope);
+        } catch (failure) {
+          if (!borrowedLive && isTemporaryWorkspaceFailure(failure)) {
+            _readOnlyTransport.retireSocket(current);
+          }
+          rethrow;
+        }
+      },
+      discover: () => ProfilesRepository(_dashboard.apiGet).discover(),
+      connect: () async {
+        if (gateway._closed) throw StateError('Gateway is closed');
+        if (activeSocket != null) return;
+        if (_admittedLiveSockets.isNotEmpty) {
+          activeSocket = _admittedLiveSockets.last;
+          borrowedLive = true;
+          return;
+        }
+        if (!leased) {
+          _readOnlyTransport.retain();
+          leased = true;
+        }
+        try {
+          final socket = await _readOnlyTransport.ensureConnected(
+            scope: scope,
+            connectionStatus: gateway.connectionStatus,
+          );
+          if (gateway._closed || !leased) {
+            throw StateError('Gateway is closed');
+          }
+          activeSocket = socket;
+          borrowedLive = false;
+        } catch (_) {
+          releaseLease();
+          rethrow;
+        }
+      },
+      disconnect: releaseLease,
+      close: releaseLease,
+    )..reportsLiveChat = false;
+    return gateway;
   }
 
   void close() {
     if (_closed) return;
     _closed = true;
+    _admittedLiveSockets.clear();
+    _readOnlyTransport.close();
     final fileDashboard = _fileDashboard;
     if (fileDashboard != null && !identical(fileDashboard, _dashboard)) {
       fileDashboard.close();
@@ -422,6 +729,8 @@ class ProfileGateway {
     DashboardClient dashboard, {
     required bool ownsDashboard,
     required WingClientIdentityLoader loadClientIdentity,
+    void Function(WsClient socket)? onLiveSocketAdmitted,
+    void Function(WsClient socket)? onLiveSocketRetired,
   }) {
     if (scope.connectionId != connection.id) {
       throw ArgumentError('Connection does not own this workspace');
@@ -431,23 +740,6 @@ class ProfileGateway {
     var connected = false;
     Future<void>? connecting;
     late final ProfileGateway gateway;
-    Map<String, dynamic> decodeResult(
-      String method,
-      Map<String, dynamic> envelope,
-    ) {
-      final error = envelope['error'];
-      if (error is Map) {
-        throw JsonRpcError.fromGateway(
-          method,
-          error,
-          fallbackMessage: 'Gateway request failed',
-        );
-      }
-      final result = envelope['result'];
-      if (result is! Map) throw const FormatException('Missing RPC result');
-      return Map<String, dynamic>.from(result);
-    }
-
     Future<void> open() async {
       final openingGeneration = gateway._connectionGeneration;
       void requireCurrent() {
@@ -522,6 +814,7 @@ class ProfileGateway {
         if (value) return;
         connected = value;
         if (!value && identical(socket, candidate)) {
+          onLiveSocketRetired?.call(candidate);
           gateway._liveChanged(false);
         }
         gateway.onConnectionChanged?.call(value);
@@ -553,7 +846,7 @@ class ProfileGateway {
         // Stock Hermes creates a fresh profile's store through its gateway
         // owner, not through REST browsing. Complete a bounded scoped read
         // before callers can browse that profile's sessions over HTTP.
-        final listing = decodeResult(
+        final listing = _decodeGatewayResult(
           'session.list',
           await candidate.send('session.list', {
             'profile': scope.profileName,
@@ -566,6 +859,7 @@ class ProfileGateway {
         requireCurrent();
         socket = candidate;
         connected = true;
+        onLiveSocketAdmitted?.call(candidate);
         for (final event in openingEvents) {
           requireCurrent();
           gateway.onEvent?.call(event);
@@ -711,27 +1005,9 @@ class ProfileGateway {
         final envelope = await current.send(
           method,
           params,
-          timeout: switch (method) {
-            'mcp.servers.oauth.start' ||
-            'connection.respond' ||
-            'connectors.connect' => const Duration(seconds: 45),
-            'command.dispatch' || 'slash.exec' => commandTimeout,
-            // Plugin maintenance can clone, scan and install dependencies;
-            // healthy operations can outlast the ordinary RPC wait.
-            'plugins.manage'
-                when const {
-                  'update_all',
-                  'install',
-                  'update',
-                  'toggle',
-                }.contains(params['action']) =>
-              const Duration(minutes: 5),
-            'session.mutate' when params['operation'] == 'compress' =>
-              const Duration(minutes: 11),
-            _ => const Duration(seconds: 30),
-          },
+          timeout: _gatewayRpcTimeout(method, params),
         );
-        return decodeResult(method, envelope);
+        return _decodeGatewayResult(method, envelope);
       },
       discover: () => ProfilesRepository(dashboard.apiGet).discover(),
       connect: () =>
@@ -739,8 +1015,12 @@ class ProfileGateway {
           (connected && socket != null
               ? Future<void>.value()
               : connecting = (() async {
-                  socket?.close();
+                  final previous = socket;
                   socket = null;
+                  if (previous != null) {
+                    onLiveSocketRetired?.call(previous);
+                    previous.close();
+                  }
                   try {
                     await open();
                   } finally {
@@ -753,12 +1033,15 @@ class ProfileGateway {
         socket = null;
         openingSocket = null;
         connected = false;
+        if (previous != null) onLiveSocketRetired?.call(previous);
         opening?.close();
         previous?.close();
       },
       close: () {
+        final previous = socket;
+        if (previous != null) onLiveSocketRetired?.call(previous);
         openingSocket?.close();
-        socket?.close();
+        previous?.close();
         if (ownsDashboard) dashboard.close();
       },
     );

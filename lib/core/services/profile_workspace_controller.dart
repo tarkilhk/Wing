@@ -398,6 +398,9 @@ class ProfileWorkspaceData {
   int _projectMembershipGeneration = 0;
   int _projectMembershipLimit = 0;
   bool _projectMembershipCoverageChecked = false;
+  DateTime? _projectTreeFreshAt;
+  int _projectTreeFreshLimit = 0;
+  List<Map<String, dynamic>>? _projectTreeFreshSaved;
   ({String epoch, int sequence})? _projectSessionNotice;
   final Map<String, ProfileChat> _chats = {};
   String? _selectedSession;
@@ -627,8 +630,74 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ownsServer: repository == null,
   );
   late final ProfileGatewayFactory _factory;
+  late final ProfileGatewayFactory _readOnlyFactory;
   final ProfileChatRuntimeFactory _runtimeFactory;
   final ProfileGatewayConnection _gatewayConnection;
+  Future<ProfileDiscovery>? _discoveringProfiles;
+  final _browserProjectsInFlight =
+      <
+        String,
+        ({
+          int generation,
+          int sessionLimit,
+          List<bool Function()> readers,
+          Future<List<Map<String, dynamic>>> future,
+        })
+      >{};
+  int _initialBrowserLoads = 0;
+  bool get initialBrowserLoading => _initialBrowserLoads > 0;
+  int? _startupBrowserReadyGeneration;
+  bool get startupBrowserReady =>
+      !_closed &&
+      _startupBrowserReadyGeneration == _generation &&
+      _discovery != null;
+  ({
+    String profile,
+    int generation,
+    Future<List<Map<String, dynamic>>?> future,
+  })?
+  _pendingInitialProjects;
+
+  /// Joins the initial profile's in-flight `projects.tree` read during startup
+  /// so the Chats browser overlaps with `switchProfile` without duplicating it.
+  Future<List<Map<String, dynamic>>?>? pendingInitialProjects(String profile) {
+    final pending = _pendingInitialProjects;
+    if (_closed ||
+        pending == null ||
+        pending.profile != profile ||
+        pending.generation != _generation) {
+      return null;
+    }
+    return pending.future;
+  }
+
+  void beginInitialBrowserLoad() {
+    if (_closed) return;
+    _initialBrowserLoads++;
+  }
+
+  void endInitialBrowserLoad() {
+    if (_initialBrowserLoads <= 0) return;
+    _initialBrowserLoads--;
+    if (_initialBrowserLoads == 0 && !_closed) {
+      // Defer notification off dispose() frames while the widget tree is locked.
+      scheduleMicrotask(() {
+        if (!_closed && _initialBrowserLoads == 0) _changed();
+      });
+    }
+  }
+
+  Future<ProfileDiscovery> _discoverProfiles() {
+    final pending = _discoveringProfiles;
+    if (pending != null) return pending;
+    late final Future<ProfileDiscovery> request;
+    request = _resource('default').gateway.discover().whenComplete(() {
+      if (identical(_discoveringProfiles, request)) {
+        _discoveringProfiles = null;
+      }
+    });
+    return _discoveringProfiles = request;
+  }
   final AttachmentDraftService attachments;
   late final ComposerDraftStore _drafts;
   late final DeletedDraftCleanupStore _deletedDrafts;
@@ -1031,6 +1100,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required this.preferences,
     required this.appPreferences,
     ProfileGatewayFactory? gatewayFactory,
+    ProfileGatewayFactory? readOnlyGatewayFactory,
     ProfileChatRuntimeFactory? runtimeFactory,
     AttachmentDraftService? attachmentService,
     ComposerDraftStore? draftStore,
@@ -1052,6 +1122,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
        _runtimeFactory = runtimeFactory ?? _createRuntime,
        attachments = attachmentService ?? AttachmentDraftService() {
     _factory = gatewayFactory ?? _gatewayConnection.create;
+    _readOnlyFactory =
+        readOnlyGatewayFactory ??
+        gatewayFactory ??
+        _gatewayConnection.createReadOnly;
     if (connectionIdentity.isEmpty) {
       throw ArgumentError('A verified connection identity is required');
     }
@@ -1710,14 +1784,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
           );
   }
 
-  Future<void> refreshRecents() {
+  Future<void> refreshRecents({bool preferFreshProjects = false}) {
     if (_recentsRefresh case final pending?) return pending;
     final completion = Completer<void>();
     // Install the shared operation before publishing Loading to observers.
     _recentsRefresh = completion.future;
     unawaited(() async {
       try {
-        await _refreshRecents();
+        await _refreshRecents(preferFreshProjects: preferFreshProjects);
         completion.complete();
       } catch (error, stack) {
         completion.completeError(error, stack);
@@ -1728,13 +1802,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return completion.future;
   }
 
-  Future<void> _refreshRecents() async {
+  Future<void> _refreshRecents({bool preferFreshProjects = false}) async {
     final generation = ++_recentsGeneration;
     _recentsLoading = true;
     _changed();
-    final liveRefresh = refreshActivity();
+    Future<void>? liveRefresh;
     try {
-      final profiles = await _resource('default').gateway.discover();
+      final profiles = (preferFreshProjects && _discovery != null)
+          ? _discovery!
+          : await _discoverProfiles();
+      if (_closed || generation != _recentsGeneration) return;
+      liveRefresh = refreshActivity(discovery: profiles);
       final cutoff = DateTime.now().millisecondsSinceEpoch / 1000 - 86400;
       final capturedInboxReadVersion = _inboxReadVersion;
       final results = await Future.wait(
@@ -1744,23 +1822,26 @@ class ProfileWorkspaceController extends ChangeNotifier {
             resource.scope,
             canRead: () => !_closed && generation == _recentsGeneration,
           );
+          final projectsFuture =
+              browserProjects(
+                    profile.name,
+                    sessionLimit: ProfileGateway.projectSessionScanLimit,
+                    canRead: () => !_closed && generation == _recentsGeneration,
+                    preferFresh: preferFreshProjects,
+                  )
+                  .then((projects) {
+                    if (!_closed && generation == _recentsGeneration) {
+                      resource._projects = _readonlyWorkspaceRows(projects);
+                    }
+                  })
+                  .catchError((Object _, StackTrace _) {
+                    // Project context is optional; keep independently readable chats.
+                  });
           final items = <ProfileSessionKey, ProfileRecentChat>{};
           final rows = <ProfileSessionKey, Map<String, dynamic>>{};
           final checkedSessions = <String>{};
           String? profileError;
           try {
-            try {
-              final projects = await browserProjects(
-                profile.name,
-                sessionLimit: ProfileGateway.projectSessionScanLimit,
-                canRead: () => !_closed && generation == _recentsGeneration,
-              );
-              if (!_closed && generation == _recentsGeneration) {
-                resource._projects = _readonlyWorkspaceRows(projects);
-              }
-            } catch (_) {
-              // Project context is optional; keep independently readable chats.
-            }
             int? offset = 0;
             while (offset != null) {
               final page = await resource.gateway.sessions(
@@ -1806,6 +1887,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   }),
                 );
                 if (_closed || generation != _recentsGeneration) {
+                  await projectsFuture;
                   return (
                     profile: profile.name,
                     items: <ProfileRecentChat>[],
@@ -1908,6 +1990,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           } catch (_) {
             profileError = 'Recent chats unavailable for ${profile.label}.';
           }
+          await projectsFuture;
           return (
             profile: profile.name,
             items: items.values.toList(),
@@ -1984,7 +2067,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _recentsProfileErrors = {'recents': 'Recent chats could not be loaded.'};
       _recentsAvailableProfiles = 0;
     } finally {
-      await liveRefresh;
+      if (liveRefresh != null) await liveRefresh;
       if (!_closed && generation == _recentsGeneration) {
         for (final live in liveActivity) {
           final key = ProfileSessionKey(live.workspace, live.sessionId);
@@ -2021,7 +2104,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     WorkspaceScope scope, {
     required bool Function() canRead,
   }) async {
-    final reader = _factory(scope);
+    final reader = _readOnlyFactory(scope);
     try {
       await reader.connect();
       return canRead() ? await reader.inbox() : null;
@@ -2569,7 +2652,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required bool Function() canRead,
   }) async {
     if (_closed || !canRead()) throw StateError('Browser is closed');
-    final reader = _factory(browserResource(name).scope);
+    final reader = _readOnlyFactory(browserResource(name).scope);
     try {
       await reader.connect();
       if (_closed || !canRead()) throw StateError('Browser is closed');
@@ -2585,69 +2668,128 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String name, {
     required int sessionLimit,
     required bool Function() canRead,
+    bool preferFresh = false,
   }) async {
     if (_closed || !canRead()) throw StateError('Browser is closed');
     final resource = browserResource(name);
     final generation = resource._projectMembershipGeneration;
-    final reader = _factory(browserResource(name).scope);
-    try {
-      await reader.connect();
-      if (_closed || !canRead()) throw StateError('Browser is closed');
-      final result = await reader.call('projects.tree', {
-        'preview_limit': 3,
-        'session_limit': sessionLimit,
-      });
-      if (result['projects'] is! List) {
-        throw const FormatException('Missing project tree');
+    if (preferFresh) {
+      final freshAt = resource._projectTreeFreshAt;
+      final freshSaved = resource._projectTreeFreshSaved;
+      if (freshAt != null &&
+          freshSaved != null &&
+          resource._projectTreeFreshLimit >= sessionLimit &&
+          DateTime.now().difference(freshAt) < const Duration(seconds: 10)) {
+        return freshSaved;
       }
-      final projects = ProfileGateway.records(result['projects']).map((
-        project,
-      ) {
-        if (project['id'] is! String ||
-            project['label'] is! String ||
-            project['sessionIds'] is! List ||
-            (project['sessionIds'] as List).any(
-              (id) => id is! String || id.isEmpty,
-            )) {
-          throw const FormatException('Invalid project membership');
-        }
-        return {
-          ...project,
-          'name': project['label'],
-          'primary_path': project['path'],
-        };
-      }).toList();
-      if (!_closed &&
-          canRead() &&
-          generation == resource._projectMembershipGeneration) {
-        resource._projectMembershipCoverageChecked =
-            resource._projectMembershipCoverageChecked &&
-            sessionLimit >= resource._projectMembershipLimit;
-        resource._projectMembershipLimit = sessionLimit;
-        resource._projectMembershipLabels = {
-          for (final project in projects)
-            if (ProfileGateway.isSavedProject(project))
-              project['id'] as String: project['label'] as String,
-        };
-        resource._projectMembership = {
-          for (final project in projects)
-            for (final id in project['sessionIds'] as List)
-              if (id is String)
-                id: ProfileGateway.isSavedProject(project)
-                    ? project['id'] as String
-                    : null,
-        };
-        for (final chat in resource._chats.values) {
-          if (resource._projectMembership!.containsKey(chat.key.sessionId)) {
-            chat._projectId = resource._projectMembership![chat.key.sessionId];
-            chat._projectLookupFailed = false;
-          }
-        }
+      if (resource._loaded &&
+          resource._projectsError == null &&
+          !resource._archivedOnly &&
+          resource._sessions.length <= 2000 &&
+          sessionLimit <= ProfileGateway.projectSessionScanLimit &&
+          resource._projects.isNotEmpty) {
+        return resource._projects;
       }
-      return projects.where(ProfileGateway.isSavedProject).toList();
-    } finally {
-      reader.close();
     }
+    final existing = _browserProjectsInFlight[name];
+    if (existing != null &&
+        existing.generation == generation &&
+        existing.sessionLimit >= sessionLimit) {
+      existing.readers.add(canRead);
+      try {
+        final result = await existing.future;
+        if (_closed || !canRead()) throw StateError('Browser is closed');
+        return result;
+      } finally {
+        existing.readers.remove(canRead);
+      }
+    }
+    final readers = <bool Function()>[canRead];
+    bool anyActive() => !_closed && readers.any((check) => check());
+    late final Future<List<Map<String, dynamic>>> pending;
+    pending =
+        (() async {
+          final reader = _readOnlyFactory(resource.scope);
+          try {
+            await reader.connect();
+            if (!anyActive()) throw StateError('Browser is closed');
+            final result = await reader.call('projects.tree', {
+              'preview_limit': 3,
+              'session_limit': sessionLimit,
+            });
+            if (result['projects'] is! List) {
+              throw const FormatException('Missing project tree');
+            }
+            final projects = ProfileGateway.records(result['projects']).map((
+              project,
+            ) {
+              if (project['id'] is! String ||
+                  project['label'] is! String ||
+                  project['sessionIds'] is! List ||
+                  (project['sessionIds'] as List).any(
+                    (id) => id is! String || id.isEmpty,
+                  )) {
+                throw const FormatException('Invalid project membership');
+              }
+              return {
+                ...project,
+                'name': project['label'],
+                'primary_path': project['path'],
+              };
+            }).toList();
+            final savedProjects = List<Map<String, dynamic>>.unmodifiable(
+              projects.where(ProfileGateway.isSavedProject).toList(),
+            );
+            if (anyActive() &&
+                generation == resource._projectMembershipGeneration) {
+              resource._projectMembershipCoverageChecked =
+                  resource._projectMembershipCoverageChecked &&
+                  sessionLimit >= resource._projectMembershipLimit;
+              resource._projectMembershipLimit = sessionLimit;
+              resource._projectTreeFreshAt = DateTime.now();
+              resource._projectTreeFreshLimit = sessionLimit;
+              resource._projectTreeFreshSaved = savedProjects;
+              resource._projectMembershipLabels = {
+                for (final project in projects)
+                  if (ProfileGateway.isSavedProject(project))
+                    project['id'] as String: project['label'] as String,
+              };
+              resource._projectMembership = {
+                for (final project in projects)
+                  for (final id in project['sessionIds'] as List)
+                    if (id is String)
+                      id: ProfileGateway.isSavedProject(project)
+                          ? project['id'] as String
+                          : null,
+              };
+              for (final chat in resource._chats.values) {
+                if (resource._projectMembership!.containsKey(
+                  chat.key.sessionId,
+                )) {
+                  chat._projectId =
+                      resource._projectMembership![chat.key.sessionId];
+                  chat._projectLookupFailed = false;
+                }
+              }
+            }
+            return savedProjects;
+          } finally {
+            reader.close();
+          }
+        })().whenComplete(() {
+          if (identical(_browserProjectsInFlight[name]?.future, pending)) {
+            _browserProjectsInFlight.remove(name);
+          }
+        });
+    _browserProjectsInFlight[name] = (
+      generation: generation,
+      sessionLimit: sessionLimit,
+      readers: readers,
+      future: pending,
+    );
+    final result = await pending;
+    if (_closed || !canRead()) throw StateError('Browser is closed');
+    return result;
   }
 
   bool _sessionNoticeKeepsProjectMembership(
@@ -2690,6 +2832,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     resource._projectMembershipRead = null;
     resource._projectMembershipLimit = 0;
     resource._projectMembershipCoverageChecked = false;
+    resource._projectTreeFreshAt = null;
+    resource._projectTreeFreshLimit = 0;
+    resource._projectTreeFreshSaved = null;
   }
 
   Future<void> _readProjectMembership(ProfileWorkspaceData resource) {
@@ -2828,7 +2973,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // discovery or the saved restart selection prevents opening a profile.
       _seedPendingOwners();
       // This temporary owner is used only for host-level discovery, not data.
-      final profiles = await _resource('default').gateway.discover();
+      final profiles = await _discoverProfiles();
       if (_closed || generation != _generation) return;
       _adoptDiscovery(profiles);
       await _recoverDeletedDrafts();
@@ -2838,7 +2983,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         availableNames: _discovery!.profiles.map((profile) => profile.name),
         preferredName: _discovery!.serverPreferred.name,
       );
-      if (!await switchProfile(initial)) return;
+      if (!await _switchProfile(initial, preloadedDiscovery: profiles)) return;
     } catch (e, stack) {
       if (_closed || generation != _generation) return;
       _initializationFailed(e, stack);
@@ -2872,13 +3017,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
     connectionStatus.endRecovery('initialization');
     _recoveringInitialization = false;
     _initializationAttempt = 0;
-    await _restorePending();
-    if (_closed) return;
-    await _restoreWaitingOutboxes();
+    // Publish initialized workspace immediately so the Chats browser can start
+    // reading in parallel with background pending/notification reconciliation.
+    _changed();
+    await Future.wait([_restorePending(), _restoreWaitingOutboxes()]);
     if (_closed) return;
     if (generation == _generation && onAttention != null && _current != null) {
-      await _groupNotifications.activate();
-      await _scheduleNotificationReconciliation(_current!);
+      await Future.wait([
+        _groupNotifications.activate(),
+        _scheduleNotificationReconciliation(_current!, discovery: _discovery),
+      ]);
     }
   }
 
@@ -3033,9 +3181,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
-  Future<bool> switchProfile(
+  Future<bool> switchProfile(String name, {bool resetNavigation = false}) =>
+      _switchProfile(name, resetNavigation: resetNavigation);
+
+  Future<bool> _switchProfile(
     String name, {
     bool resetNavigation = false,
+    ProfileDiscovery? preloadedDiscovery,
   }) async {
     final generation = ++_generation;
     final navigating = _current?.scope.profileName != name || resetNavigation;
@@ -3049,7 +3201,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _failedSwitchError = null;
     _changed();
     try {
-      final profiles = await target.gateway.discover();
+      final profiles = preloadedDiscovery ?? await target.gateway.discover();
       if (profiles.named(name) == null) {
         throw StateError('Profile $name is no longer available');
       }
@@ -3062,13 +3214,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
           archivedOnly: archivedOnly,
         ),
       );
-      var (sessionReadGeneration, sessions) = await readSessions();
-      List<Map<String, dynamic>>? projects;
-      String? projectError;
-      try {
-        projects = await target.gateway.projects();
-      } catch (_) {
-        projectError = 'Projects are unavailable for $name.';
+      final sessionsFuture = readSessions();
+      final projectsFuture = target.gateway
+          .projects()
+          .then<(List<Map<String, dynamic>>?, String?)>(
+            (value) => (value, null),
+            onError: (Object _, StackTrace _) =>
+                (null, 'Projects are unavailable for $name.'),
+          );
+      if (preloadedDiscovery != null &&
+          !_closed &&
+          generation == _generation) {
+        _pendingInitialProjects = (
+          profile: name,
+          generation: generation,
+          future: projectsFuture.then((result) => result.$1),
+        );
+        _startupBrowserReadyGeneration = generation;
+        _changed();
+      }
+      var (sessionReadGeneration, sessions) = await sessionsFuture;
+      final (projects, projectError) = await projectsFuture;
+      if (_pendingInitialProjects?.generation == generation) {
+        _pendingInitialProjects = null;
+      }
+      if (_startupBrowserReadyGeneration == generation) {
+        _startupBrowserReadyGeneration = null;
       }
       if (_closed || generation != _generation) return false;
       // Turn completion and chat edits can supersede the catalog independently
@@ -3139,6 +3310,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _changed();
       return true;
     } catch (e, stack) {
+      if (_pendingInitialProjects?.generation == generation) {
+        _pendingInitialProjects = null;
+      }
+      if (_startupBrowserReadyGeneration == generation) {
+        _startupBrowserReadyGeneration = null;
+      }
       if (!_closed && generation == _generation) {
         logConnectionDiagnostic(
           'workspace.profile_open_failed',
@@ -3328,14 +3505,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
-  Future<void> refreshActivity() async {
+  Future<void> refreshActivity({ProfileDiscovery? discovery}) async {
     final generation = ++_activityGeneration;
     Future<void>? detachedRefresh;
     _activityLoading = true;
     _activityProfileErrors = const {};
     _changed();
     try {
-      final profiles = await _resource('default').gateway.discover();
+      final profiles = discovery ?? await _discoverProfiles();
       final activeResource = _resource(profiles.serverPreferred.name);
       // Recents can refresh as foreground recovery restores this same profile.
       // Borrow the owned recovery before reading live activity.
@@ -11290,8 +11467,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   Future<void> _scheduleNotificationReconciliation(
-    ProfileWorkspaceData resource,
-  ) {
+    ProfileWorkspaceData resource, {
+    ProfileDiscovery? discovery,
+  }) {
     if (_closed || onAttention == null) return Future<void>.value();
     if (_notificationReconciliation != null) {
       _notificationReconcileAgain = true;
@@ -11299,9 +11477,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     _notificationReconciliation =
         (() async {
+          var nextDiscovery = discovery;
           do {
             _notificationReconcileAgain = false;
-            await _reconcileNotificationActivity(resource);
+            await _reconcileNotificationActivity(
+              resource,
+              discovery: nextDiscovery,
+            );
+            nextDiscovery = null;
           } while (_notificationReconcileAgain && !_closed);
         })().whenComplete(() {
           _notificationReconciliation = null;
@@ -11310,8 +11493,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   Future<void> _reconcileNotificationActivity(
-    ProfileWorkspaceData source,
-  ) async {
+    ProfileWorkspaceData source, {
+    ProfileDiscovery? discovery,
+  }) async {
     if (_closed || onAttention == null) return;
     final cachedActivity = _liveActivity;
     final turnGenerations = {
@@ -11320,7 +11504,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat: chat._runtime.turnRevision,
     };
     try {
-      final profiles = await source.gateway.discover();
+      final profiles = discovery ?? await source.gateway.discover();
       unawaited(_refreshDetachedWork(source, discovery: profiles));
       if (_closed) return;
       final response = await source.gateway.call('session.active_list');

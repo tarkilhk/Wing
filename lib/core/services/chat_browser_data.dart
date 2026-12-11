@@ -105,8 +105,9 @@ class _BrowserRow extends _BrowserValue<ChatListEntry> {
   }
 }
 
-/// A read-only connection-wide index. Four profiles at a time, 100 rows per
-/// request. Publication is generation guarded and never changes chat ownership.
+/// A read-only connection-wide index. Up to six profiles at a time, 100 rows
+/// per request. Publication is generation guarded and never changes chat
+/// ownership.
 class _BrowserPage {
   _BrowserPage(Iterable<Map<String, dynamic>> source)
     : wire = List.unmodifiable(
@@ -441,6 +442,20 @@ final class ChatBrowserData extends ChangeNotifier {
   bool _running = false;
   bool _started = false;
   bool _visitStarted = false;
+  bool _reportedInitialLoad = false;
+
+  void _beginInitialLoad() {
+    if (_reportedInitialLoad || _disposed) return;
+    _reportedInitialLoad = true;
+    _controller.beginInitialBrowserLoad();
+  }
+
+  void _endInitialLoad() {
+    if (!_reportedInitialLoad) return;
+    _reportedInitialLoad = false;
+    _controller.endInitialBrowserLoad();
+  }
+
   void start() {
     if (_disposed) return;
     _visitStarted = true;
@@ -898,9 +913,10 @@ final class ChatBrowserData extends ChangeNotifier {
     if (_visitStarted &&
         !_started &&
         _controller.discovery != null &&
-        _controller.current != null) {
+        (_controller.current != null || _controller.startupBrowserReady)) {
       _started = true;
-      unawaited(refresh(archivedOnly: _archived));
+      _beginInitialLoad();
+      unawaited(_refreshInitial());
     }
     final key = _controller.browserChanges.value.chat;
     if (key != null) {
@@ -1144,6 +1160,28 @@ final class ChatBrowserData extends ChangeNotifier {
   }
 
   int _visitRefreshGeneration = 0;
+
+  Future<void> _refreshInitial() async {
+    try {
+      final visit = ++_visitRefreshGeneration;
+      await _startRefresh(
+        archivedOnly: _archived,
+        failedOnly: false,
+        initialAutomatic: true,
+      );
+      if (_disposed || !_readActive || visit != _visitRefreshGeneration) {
+        return;
+      }
+      if (!_disposed) {
+        unawaited(
+          _controller.refreshActivity(discovery: _controller.discovery),
+        );
+      }
+    } finally {
+      _endInitialLoad();
+    }
+  }
+
   Future<void> refresh({required bool archivedOnly}) async {
     final visit = ++_visitRefreshGeneration;
     await _startRefresh(archivedOnly: archivedOnly, failedOnly: false);
@@ -1159,6 +1197,7 @@ final class ChatBrowserData extends ChangeNotifier {
   Future<void> _startRefresh({
     required bool archivedOnly,
     required bool failedOnly,
+    bool initialAutomatic = false,
   }) {
     final active = _refreshing;
     if (_disposed) return Future.value();
@@ -1175,8 +1214,12 @@ final class ChatBrowserData extends ChangeNotifier {
     _refreshingArchived = archivedOnly;
     _refreshingVisibility = _controller.sessionVisibility;
     late final Future<void> pending;
-    pending = _drainRefresh(archivedOnly: archivedOnly, failedOnly: failedOnly)
-        .whenComplete(() {
+    pending =
+        _drainRefresh(
+          archivedOnly: archivedOnly,
+          failedOnly: failedOnly,
+          initialAutomatic: initialAutomatic,
+        ).whenComplete(() {
           if (identical(_refreshing, pending)) _refreshing = null;
         });
     return _refreshing = pending;
@@ -1185,12 +1228,19 @@ final class ChatBrowserData extends ChangeNotifier {
   Future<void> _drainRefresh({
     required bool archivedOnly,
     required bool failedOnly,
+    bool initialAutomatic = false,
   }) async {
     var recoverOnly = failedOnly;
+    var reuseInitial = initialAutomatic;
     while (!_disposed) {
       final revision = _mutationRevision;
       final generation = _generation + 1;
-      await _refresh(archivedOnly: archivedOnly, failedOnly: recoverOnly);
+      await _refresh(
+        archivedOnly: archivedOnly,
+        failedOnly: recoverOnly,
+        initialAutomatic: reuseInitial,
+      );
+      reuseInitial = false;
       if (_disposed || _archived != archivedOnly || generation != _generation) {
         return;
       }
@@ -1211,6 +1261,7 @@ final class ChatBrowserData extends ChangeNotifier {
   Future<void> _refresh({
     required bool archivedOnly,
     required bool failedOnly,
+    bool initialAutomatic = false,
   }) async {
     final generation = ++_generation;
     final visibility = _controller.sessionVisibility;
@@ -1231,9 +1282,26 @@ final class ChatBrowserData extends ChangeNotifier {
     }
     _archived = archivedOnly;
     _loading = true;
-    final profiles = (_controller.discovery?.profiles ?? [])
+    final preferredProfiles =
+        viewPreferences.display?.profiles ?? const <String>{};
+    final currentProfile = _controller.current?.scope.profileName;
+    int profilePriority(HermesProfile profile) {
+      if (preferredProfiles.contains(profile.name)) return 0;
+      if (profile.name == currentProfile) return 1;
+      return 2;
+    }
+
+    final indexedProfiles = (_controller.discovery?.profiles ?? [])
         .where((p) => !failedOnly || _retryableProfiles.contains(p.name))
-        .toList();
+        .indexed
+        .toList()
+      ..sort((a, b) {
+        final byPriority = profilePriority(a.$2).compareTo(
+          profilePriority(b.$2),
+        );
+        return byPriority != 0 ? byPriority : a.$1.compareTo(b.$1);
+      });
+    final profiles = [for (final entry in indexedProfiles) entry.$2];
     _pendingProfiles
       ..clear()
       ..addAll(profiles.map((profile) => profile.name));
@@ -1273,43 +1341,116 @@ final class ChatBrowserData extends ChangeNotifier {
         };
         final sessionMutations = Map.of(_sessionMutations);
         final projectMutations = Map.of(_projectMutations);
+        final startProjectGeneration = resource.projectGeneration;
+        final pendingInitialTree = initialAutomatic && !archivedOnly && !failedOnly
+            ? _controller.pendingInitialProjects(profile)
+            : null;
+        final canReuseInitialProjects =
+            pendingInitialTree == null &&
+            initialAutomatic &&
+            !archivedOnly &&
+            !failedOnly &&
+            resource.loaded &&
+            resource.projectsError == null &&
+            !resource.archivedOnly;
+        Future<List<Map<String, dynamic>>>? projectsFuture;
+        var requestedProjectLimit = 0;
+        Future<ProfileCanonicalBotChat?>? canonicalFuture;
+        Future<ProfileCanonicalBotChat?> startCanonicalRead() {
+          final future = retryTransientRead(
+            () => _controller.browserCanonicalBotChat(profile, canRead: active),
+            isActive: active,
+          );
+          future.ignore();
+          return future;
+        }
+
         try {
-          int? offset = 0;
-          do {
-            if (!active()) return;
-            final page = await retryTransientRead(() {
+          if (!active()) return;
+          if (pendingInitialTree == null && !canReuseInitialProjects) {
+            requestedProjectLimit = ProfileGateway.projectSessionScanLimit;
+            projectsFuture = retryTransientRead(() {
               if (!active()) throw StateError('Browser is closed');
-              return resource.gateway.sessions(
-                visibility: SessionVisibility.all,
-                archivedOnly: archivedOnly,
-                offset: offset!,
-                limit: 100,
+              return _controller.browserProjects(
+                profile,
+                sessionLimit: requestedProjectLimit,
+                canRead: active,
               );
             }, isActive: active);
-            if (!active()) return;
-            for (final row in page.rows) {
-              fetched[row['id'] as String] = row;
-            }
-            // Show a first page promptly on entry only when the profile has no
-            // visible snapshot yet and project membership is already known (or
-            // unused for archived chats). Otherwise keep existing rows stable
-            // until the complete page set and project tree are ready.
-            if (!hasVisibleSnapshot && hasProjectSnapshot && offset == 0) {
-              _rows[profile] = _BrowserPage(fetched.values);
-              _changed();
-            }
-            offset = page.nextOffset;
-          } while (offset != null);
-          final needsCanonical =
-              visibility == SessionVisibility.all ||
-              fetched.values.any((row) => row['title'] == 'Bot Chat') ||
-              resource.chats.values.any((chat) => chat.title == 'Bot Chat');
-          if (needsCanonical) {
-            final canonical = await retryTransientRead(
-              () =>
-                  _controller.browserCanonicalBotChat(profile, canRead: active),
-              isActive: active,
+            projectsFuture.ignore();
+          }
+          if (visibility == SessionVisibility.all ||
+              resource.chats.values.any((chat) => chat.title == 'Bot Chat')) {
+            canonicalFuture = startCanonicalRead();
+          }
+          final firstPage = await retryTransientRead(() {
+            if (!active()) throw StateError('Browser is closed');
+            return resource.gateway.sessions(
+              visibility: SessionVisibility.all,
+              archivedOnly: archivedOnly,
+              offset: 0,
+              limit: 100,
             );
+          }, isActive: active);
+          if (!active()) return;
+          for (final row in firstPage.rows) {
+            fetched[row['id'] as String] = row;
+          }
+          // Show a first page promptly on entry only when the profile has no
+          // visible snapshot yet and project membership is already known (or
+          // unused for archived chats). Otherwise keep existing rows stable
+          // until the complete page set and project tree are ready.
+          if (!hasVisibleSnapshot && hasProjectSnapshot) {
+            _rows[profile] = _BrowserPage(fetched.values);
+            _changed();
+          }
+          if (canonicalFuture == null &&
+              fetched.values.any((row) => row['title'] == 'Bot Chat')) {
+            canonicalFuture = startCanonicalRead();
+          }
+          var nextOffset = firstPage.nextOffset;
+          var knownTotal = firstPage.total;
+          while (nextOffset != null) {
+            if (!active()) return;
+            final batchOffsets = <int>[];
+            while (nextOffset != null && batchOffsets.length < 3) {
+              batchOffsets.add(nextOffset);
+              final candidate = nextOffset + 100;
+              nextOffset = candidate < knownTotal ? candidate : null;
+            }
+            final pages = await Future.wait(
+              batchOffsets.map(
+                (pageOffset) => retryTransientRead(() {
+                  if (!active()) throw StateError('Browser is closed');
+                  return resource.gateway.sessions(
+                    visibility: SessionVisibility.all,
+                    archivedOnly: archivedOnly,
+                    offset: pageOffset,
+                    limit: 100,
+                  );
+                }, isActive: active),
+              ),
+            );
+            if (!active()) return;
+            var maxFetchedEnd = batchOffsets.last + 100;
+            for (final page in pages) {
+              for (final row in page.rows) {
+                fetched[row['id'] as String] = row;
+              }
+              if (page.total > knownTotal) {
+                knownTotal = page.total;
+              }
+            }
+            if (nextOffset == null && maxFetchedEnd < knownTotal) {
+              nextOffset = maxFetchedEnd;
+            }
+          }
+          if (canonicalFuture == null &&
+              fetched.values.any((row) => row['title'] == 'Bot Chat')) {
+            canonicalFuture = startCanonicalRead();
+          }
+          if (canonicalFuture != null) {
+            final canonical = await canonicalFuture;
             if (!active()) return;
             if (canonical == null) {
               _canonicalBotChats.remove(profile);
@@ -1320,14 +1461,46 @@ final class ChatBrowserData extends ChangeNotifier {
           // Ask for enough membership rows for the entire active list, not
           // just the desktop's preview. Archived chats are outside this tree.
           if (!active()) return;
-          final tree = await retryTransientRead(() {
-            if (!active()) throw StateError('Browser is closed');
-            return _controller.browserProjects(
-              profile,
-              sessionLimit: math.max(2000, fetched.length),
-              canRead: active,
-            );
-          }, isActive: active);
+          final List<Map<String, dynamic>> tree;
+          if (pendingInitialTree != null && fetched.length <= 2000) {
+            final initialProjects = await pendingInitialTree;
+            if (!active()) return;
+            if (initialProjects != null &&
+                resource.projectGeneration == startProjectGeneration) {
+              tree = initialProjects;
+            } else {
+              tree = await retryTransientRead(() {
+                if (!active()) throw StateError('Browser is closed');
+                return _controller.browserProjects(
+                  profile,
+                  sessionLimit: math.max(
+                    ProfileGateway.projectSessionScanLimit,
+                    fetched.length,
+                  ),
+                  canRead: active,
+                );
+              }, isActive: active);
+            }
+          } else if (canReuseInitialProjects &&
+              fetched.length <= 2000 &&
+              resource.projectGeneration == startProjectGeneration) {
+            tree = resource.projects;
+          } else if (projectsFuture != null &&
+              fetched.length <= requestedProjectLimit) {
+            tree = await projectsFuture;
+          } else {
+            tree = await retryTransientRead(() {
+              if (!active()) throw StateError('Browser is closed');
+              return _controller.browserProjects(
+                profile,
+                sessionLimit: math.max(
+                  ProfileGateway.projectSessionScanLimit,
+                  fetched.length,
+                ),
+                canRead: active,
+              );
+            }, isActive: active);
+          }
           if (!active()) return;
           _rows[profile] = _BrowserPage(fetched.values);
           _projects[profile] = tree;
@@ -1372,6 +1545,17 @@ final class ChatBrowserData extends ChangeNotifier {
               _retryableProfiles.remove(profile);
             }
           }
+        } finally {
+          if (projectsFuture != null) {
+            try {
+              await projectsFuture;
+            } catch (_) {}
+          }
+          if (canonicalFuture != null) {
+            try {
+              await canonicalFuture;
+            } catch (_) {}
+          }
         }
         if (active()) {
           _pendingProfiles.remove(profile);
@@ -1381,7 +1565,7 @@ final class ChatBrowserData extends ChangeNotifier {
     }
 
     await Future.wait(
-      List.generate(math.min(4, profiles.length), (_) => worker()),
+      List.generate(math.min(6, profiles.length), (_) => worker()),
     );
     if (valid()) {
       _loading = false;
@@ -1521,7 +1705,7 @@ final class ChatBrowserData extends ChangeNotifier {
     }
 
     await Future.wait(
-      List.generate(math.min(4, profiles.length), (_) => worker()),
+      List.generate(math.min(6, profiles.length), (_) => worker()),
     );
     if (valid()) {
       _searching = false;
@@ -1672,6 +1856,7 @@ final class ChatBrowserData extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    _endInitialLoad();
     _preferences.removeListener(_preferencesChanged);
     _controller.browserChanges.removeListener(_controllerChanged);
     _controller.browserMutations.removeListener(_mutationChanged);

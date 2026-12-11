@@ -470,13 +470,14 @@ class ConnectionManager {
 
   Future<void> _loadSnapshot() async {
     final connections = _connectionsFromMaps(_readConnectionMaps());
-    final hydrated = <SavedConnection>[];
-    for (final connection in connections) {
-      final encoded = await _credentialStore.read(
-        _credentialKey(connection.id),
-      );
-      hydrated.add(_hydrate(connection, encoded));
-    }
+    final encoded = await Future.wait([
+      for (final connection in connections)
+        _credentialStore.read(_credentialKey(connection.id)),
+    ]);
+    final hydrated = <SavedConnection>[
+      for (var i = 0; i < connections.length; i++)
+        _hydrate(connections[i], encoded[i]),
+    ];
     _publish(hydrated);
   }
 
