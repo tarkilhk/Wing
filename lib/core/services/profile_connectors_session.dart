@@ -28,20 +28,28 @@ class ProfileConnectorsSession extends ChangeNotifier {
   int _generation = 0, _notificationDepth = 0;
   String? _error, _notice;
   ConnectorFailureScope? _failureScope;
-  ProfileConnectorsState get state => ProfileConnectorsState(
-    connectors: _connectors,
-    checked: _checked,
-    verified: _verified,
-    phase: _phase,
-    probe: _probe,
-    reviewRequired: _review,
-    error: _error,
-    notice: _notice,
-    failureScope: _failureScope,
-    runtime:
-        _profile.server.connectorInventory.runtimeObservations[profileName],
-    runtimeError: _profile.server.connectorInventory.runtimeError(profileName),
-  );
+  ProfileConnectorsState get state {
+    final inventory = _profile.server.connectorInventory;
+    return ProfileConnectorsState(
+      connectors: _connectors,
+      checked: _checked,
+      verified: _verified,
+      phase: _phase,
+      probe: _probe,
+      reviewRequired: _review,
+      error: _error,
+      notice: _notice,
+      failureScope: _failureScope,
+      runtime: inventory.runtimeObservations[profileName],
+      runtimeError: inventory.runtimeError(profileName),
+      supersededRuntimeFailures: [
+        for (final connector in _connectors)
+          if (inventory.isRuntimeFailureSuperseded(profileName, connector))
+            (connector.name, connector.plugin),
+      ],
+    );
+  }
+
   bool get canRecoverRead => !_disposed && !state.busy && _retryable;
   bool _live(int generation) => !_disposed && generation == _generation;
   void _emit() {
@@ -505,6 +513,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
       _emit();
       if (!active()) return;
       await _reloadMcp('default', active);
+      _profile.server.connectorInventory.clearSupersededRuntimeFailures();
       if (active()) _notice = 'MCP tools reconnected.';
     } catch (failure) {
       if (active()) {

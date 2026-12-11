@@ -30,6 +30,9 @@ Open MCP connectors from Hermes administration or Bot settings. Choose a connect
 Connector rows and details show cached runtime status separately from the explicit
 Test connection result. Sign in again identifies a cached authentication problem;
 the existing sign-in action supports HTTP OAuth connectors from configuration or plugins.
+A passing **Test connection** clears a stale cached runtime failure in connector
+views until a failed test, an authentication escalation, an explicit MCP reconnect
+or a new failure after runtime recovery.
 Refresh connectors reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
 An open connector list or detail follows shared status updates, including the

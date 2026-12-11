@@ -6,12 +6,15 @@ import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/app_connections.dart';
 import 'package:wing/core/models/profile_connectors.dart';
 import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/services/administration_overview.dart';
+import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/connector_inventory.dart';
 import 'package:wing/core/services/health_alert_incident_store.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
+import 'package:wing/core/widgets/studio_error.dart';
 
 import 'helpers/journey_controls.dart';
 import 'support/administration_fixture.dart';
@@ -758,4 +761,286 @@ void main() {
       });
     }
   }
+
+  for (final dark in [false, true]) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'passing Test connection clears stale cached runtime failure ($dark, $scale)',
+        (tester) async {
+          final width = scale == 2 ? 320.0 : 390.0;
+          tester.view.physicalSize = Size(width, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+          final fixture = AdministrationFixture('Claw');
+          addTearDown(fixture.server.close);
+          var probePass = true;
+          Completer<Map<String, dynamic>>? probeGate;
+          fixture.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'butler'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'butler'};
+            if (path == 'mcp/servers') {
+              return {
+                'servers': [_member('airbnb')],
+              };
+            }
+            if (path == 'mcp/servers/airbnb/test') {
+              if (probeGate case final gate?) return gate.future;
+              return probePass
+                  ? {
+                      'ok': true,
+                      'tools': [
+                        {'name': 'search', 'description': 'Search listings'},
+                      ],
+                    }
+                  : {
+                      'ok': false,
+                      'error': 'Connection refused',
+                      'tools': <Object>[],
+                    };
+            }
+            throw StateError('Unexpected $method $path');
+          };
+          fixture.rpcOverride = (method, params) async {
+            expectSync(method, 'mcp.servers.status');
+            expectSync(params['profile'], 'butler');
+            // Stock Hermes keeps reporting the cached runtime failure after /test.
+            return _status([_runtime('airbnb', 'failed')]);
+          };
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: AdminConnectorsPage(
+                createSession: () =>
+                    ProfileConnectorsSession(fixture.server.profile('butler')),
+                pushSetup: (_, _) async => throw StateError('Unexpected setup'),
+                pushDetail: (context, name, createRoute) =>
+                    Navigator.of(context).push<void>(
+                      MaterialPageRoute(
+                        builder: (_) => AdminConnectorDetail(
+                          createRoute: () => createRoute(name),
+                        ),
+                      ),
+                    ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('http · Cached: Connection failed'), findsOneWidget);
+
+          await tester.tap(find.text('airbnb'));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('Cached runtime: Connection failed'),
+            findsOneWidget,
+          );
+          expect(find.text('Not tested'), findsOneWidget);
+
+          probeGate = Completer<Map<String, dynamic>>();
+          await tester.scrollUntilVisible(find.text('Test connection'), 200);
+          await tester.tap(find.text('Test connection'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Test'));
+          await tester.pump();
+          expect(find.bySemanticsLabel('Testing connection'), findsOneWidget);
+          expect(
+            tester
+                .widget<FilledButton>(
+                  find.widgetWithText(FilledButton, 'Test connection'),
+                )
+                .onPressed,
+            isNull,
+          );
+
+          probeGate.complete({
+            'ok': true,
+            'tools': [
+              {'name': 'search', 'description': 'Search listings'},
+            ],
+          });
+          probeGate = null;
+          await tester.pumpAndSettle();
+          expect(find.text('Connected'), findsOneWidget);
+          expect(
+            find.textContaining('Cached runtime: Connection failed'),
+            findsNothing,
+          );
+
+          // A subsequent background refresh still returning the same pre-test
+          // cached failure must not bring the stale error back.
+          await fixture.server.connectorInventory.refresh('butler');
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('Cached runtime: Connection failed'),
+            findsNothing,
+          );
+          expect(find.text('Connected'), findsOneWidget);
+
+          // Returning to the connectors list refreshes against stock Hermes
+          // and keeps the stale failure cleared on the row as well.
+          await tester.pageBack();
+          await tester.pumpAndSettle();
+          expect(find.text('http · Cached: Connection failed'), findsNothing);
+          expect(find.text('http'), findsOneWidget);
+
+          // A later failing test unsupersedes the cached failure so both errors surface.
+          probePass = false;
+          await tester.tap(find.text('airbnb'));
+          await tester.pumpAndSettle();
+          expect(
+            find.textContaining('Cached runtime: Connection failed'),
+            findsNothing,
+          );
+          await tester.scrollUntilVisible(find.text('Test connection'), 200);
+          await tester.tap(find.text('Test connection'));
+          await tester.pumpAndSettle();
+          await tester.tap(find.byTooltip('Test'));
+          await tester.pumpAndSettle();
+          expect(
+            find.widgetWithText(StudioError, 'Connection failed'),
+            findsOneWidget,
+          );
+          expect(
+            find.textContaining('Cached runtime: Connection failed'),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+
+  test(
+    'superseded runtime failure resets on recovery, auth escalation, owner change and reconnect',
+    () async {
+      final fixture = AdministrationFixture('Claw');
+      addTearDown(fixture.server.close);
+      var status = 'failed';
+      var needsAuth = false;
+      String? plugin;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'butler'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'butler'};
+        if (path == 'mcp/servers') {
+          return {
+            'servers': [_member('airbnb', plugin: plugin)],
+          };
+        }
+        if (path == 'mcp/servers/airbnb/test') {
+          return {'ok': true, 'tools': <Object>[]};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+      fixture.rpcOverride = (method, params) async {
+        if (method == 'reload.mcp') return {'status': 'reloaded'};
+        expect(method, 'mcp.servers.status');
+        return _status([
+          _runtime('airbnb', status, auth: needsAuth, plugin: plugin),
+        ]);
+      };
+
+      final session = ProfileConnectorsSession(
+        fixture.server.profile('butler'),
+      );
+      addTearDown(session.dispose);
+      final connections = AppConnectionsSession(
+        fixture.server.profile('butler'),
+        mcpConnectors: session,
+      );
+      addTearDown(connections.dispose);
+      await session.refresh();
+      final row = session.state.connectors.single;
+      expect(
+        session.state.visibleRuntime(row)?.status,
+        ConnectorRuntimeStatus.failed,
+      );
+      expect(
+        connections.state.items.single.statusTone,
+        AppConnectionStatusTone.error,
+      );
+
+      // Passing test supersedes the stale cached failure in connector views,
+      // while raw runtimeObservations remains intact for Health/alerts.
+      final route = session.openDetail('airbnb', signInOnOpen: false);
+      addTearDown(route.dispose);
+      await session.test(route, () async => true);
+      expect(session.state.visibleRuntime(row), isNull);
+      expect(
+        fixture.server.connectorInventory.runtimeObservations['butler']!
+            .forConnector(row)!
+            .status,
+        ConnectorRuntimeStatus.failed,
+      );
+      expect(
+        connections.state.items.single.statusTone,
+        AppConnectionStatusTone.muted,
+      );
+
+      // Escalating from a connection failure to Sign in again surfaces immediately.
+      needsAuth = true;
+      await fixture.server.connectorInventory.refresh('butler');
+      expect(session.state.visibleRuntime(row)?.needsAuth, isTrue);
+
+      // A passing test after Sign in again supersedes the auth failure too.
+      await session.test(route, () async => true);
+      expect(session.state.visibleRuntime(row), isNull);
+
+      // Recovering to connected clears superseding so a brand-new failure later surfaces.
+      status = 'connected';
+      needsAuth = false;
+      await fixture.server.connectorInventory.refresh('butler');
+      expect(
+        session.state.visibleRuntime(row)?.status,
+        ConnectorRuntimeStatus.connected,
+      );
+      status = 'failed';
+      await fixture.server.connectorInventory.refresh('butler');
+      expect(
+        session.state.visibleRuntime(row)?.status,
+        ConnectorRuntimeStatus.failed,
+      );
+
+      // Replacing the connector with a different plugin owner never inherits suppression.
+      await session.test(route, () async => true);
+      expect(session.state.visibleRuntime(row), isNull);
+      plugin = 'other-plugin';
+      await session.refresh();
+      final replaced = session.state.connectors.single;
+      expect(
+        session.state.visibleRuntime(replaced)?.status,
+        ConnectorRuntimeStatus.failed,
+      );
+
+      // Explicit Reconnect MCP tools clears superseded state so post-reconnect failures show.
+      final replacedRoute = session.openDetail('airbnb', signInOnOpen: false);
+      addTearDown(replacedRoute.dispose);
+      await session.test(replacedRoute, () async => true);
+      expect(session.state.visibleRuntime(replaced), isNull);
+      await session.reconnect(() async => true);
+      expect(
+        session.state.visibleRuntime(replaced)?.status,
+        ConnectorRuntimeStatus.failed,
+      );
+    },
+  );
 }

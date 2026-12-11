@@ -17,6 +17,8 @@ class ConnectorInventory extends ChangeNotifier {
   final _generations = <String, int>{};
   final _tests = <String, Map<String, ConnectorTestObservation>>{};
   final _testTickets = <String, Map<String, (ProfileConnector, Object)>>{};
+  final _supersededRuntimeFailures =
+      <String, Map<String, ({String? plugin, bool needsAuth})>>{};
   final _pending = <String, Future<Map<String, dynamic>>>{};
   bool _disposed = false;
 
@@ -25,6 +27,22 @@ class ConnectorInventory extends ChangeNotifier {
 
   Iterable<ConnectorTestObservation> testsFor(String profile) =>
       _tests[profile]?.values ?? const [];
+
+  bool isRuntimeFailureSuperseded(String profile, ProfileConnector connector) {
+    final runtime = _runtime[profile]?.forConnector(connector);
+    if (runtime == null || !runtime.needsAttention) return false;
+    final entry = _supersededRuntimeFailures[profile]?[connector.name];
+    if (entry == null || entry.plugin != connector.plugin) return false;
+    return !runtime.needsAuth || entry.needsAuth;
+  }
+
+  /// Clear superseded cached-runtime failures after an explicit server-wide
+  /// MCP reconnect so any failure reported afterward surfaces afresh.
+  void clearSupersededRuntimeFailures() {
+    if (_supersededRuntimeFailures.isEmpty) return;
+    _supersededRuntimeFailures.clear();
+    if (!_disposed) notifyListeners();
+  }
 
   /// Both test entry points publish here. Only a settled test on the same
   /// enabled connector and the latest dispatch can update its finding.
@@ -41,6 +59,20 @@ class ConnectorInventory extends ChangeNotifier {
         checkedAt: DateTime.now(),
         passed: passed,
       );
+      if (passed == true) {
+        final runtime = _runtime[profile]?.forConnector(connector);
+        if (runtime != null && runtime.needsAttention) {
+          _supersededRuntimeFailures.putIfAbsent(
+            profile,
+            () => {},
+          )[connector.name] = (
+            plugin: connector.plugin,
+            needsAuth: runtime.needsAuth,
+          );
+        }
+      } else if (passed == false) {
+        _supersededRuntimeFailures[profile]?.remove(connector.name);
+      }
       notifyListeners();
     };
   }
@@ -61,6 +93,7 @@ class ConnectorInventory extends ChangeNotifier {
     _observations.remove(profile);
     _runtime.remove(profile);
     _runtimeErrors.remove(profile);
+    _supersededRuntimeFailures.remove(profile);
     _testTickets.remove(profile)?.clear();
     if (!_disposed) notifyListeners();
   }
@@ -102,6 +135,17 @@ class ConnectorInventory extends ChangeNotifier {
           _testTickets[profile]?.removeWhere(
             (_, test) => !_contains(observation, test.$1),
           );
+          _supersededRuntimeFailures[profile]?.removeWhere((name, entry) {
+            final current = observation.connectors[name];
+            if (current?.enabled != true || current?.plugin != entry.plugin) {
+              return true;
+            }
+            if (cached == null) return false;
+            final row = cached.forConnector(current);
+            return row == null ||
+                !row.needsAttention ||
+                (row.needsAuth && !entry.needsAuth);
+          });
           notifyListeners();
         }
         return response;
@@ -110,6 +154,7 @@ class ConnectorInventory extends ChangeNotifier {
           _observations.remove(profile);
           _runtime.remove(profile);
           _runtimeErrors.remove(profile);
+          _supersededRuntimeFailures.remove(profile);
           notifyListeners();
         }
         rethrow;

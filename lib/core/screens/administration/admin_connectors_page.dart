@@ -212,7 +212,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
         subtitle: Text(
           [
             row.transport,
-            if (state.runtime?.forConnector(row) case final runtime?)
+            if (state.visibleRuntime(row) case final runtime?)
               'Cached: ${runtime.label}',
           ].join(' · '),
         ),
@@ -379,7 +379,7 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
           padding: const EdgeInsets.all(16),
           children: [
             if (_configuration case final configuration?) ...[
-              if (_session.state.runtime?.forConnector(configuration)
+              if (_session.state.visibleRuntime(configuration)
                   case final runtime?)
                 AdminNotice(
                   'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}. This is separate from Test connection.',

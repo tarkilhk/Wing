@@ -46,7 +46,10 @@ Connector rows and details also show Hermes' last runtime observation, including
 connection and authentication status. Refresh reads this cache without starting
 a connector or testing it. **Sign in again** identifies a reported authentication
 problem. Cached status and an explicit test have separate check times and results;
-a failed refresh keeps the last known observation labelled as such.
+a failed refresh keeps the last known observation labelled as such. A passing
+**Test connection** clears a stale cached runtime failure from the connector
+screens; use **Reconnect MCP tools** to apply recovered connections to existing
+chats.
 
 ## Connected apps
 
