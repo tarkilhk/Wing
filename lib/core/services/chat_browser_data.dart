@@ -1258,6 +1258,15 @@ final class ChatBrowserData extends ChangeNotifier {
             _controller.discovery?.named(profile) != null &&
             identical(_controller.browserResource(profile), resource);
         final hadRows = _rows.containsKey(profile);
+        final hasVisibleSnapshot =
+            hadRows ||
+            (resource.archivedOnly == archivedOnly &&
+                resource.sessions.isNotEmpty);
+        final hasProjectSnapshot =
+            archivedOnly ||
+            _projects.containsKey(profile) ||
+            (resource.loaded && resource.projectsError == null) ||
+            resource.projects.isNotEmpty;
         final fetched = <String, Map<String, dynamic>>{};
         final baseline = {
           for (final row in resource.sessions) row['id'] as String: row,
@@ -1281,10 +1290,11 @@ final class ChatBrowserData extends ChangeNotifier {
             for (final row in page.rows) {
               fetched[row['id'] as String] = row;
             }
-            // Show a first page promptly on entry. A refresh keeps the last
-            // complete snapshot until its replacement is ready, rather than
-            // shrinking and regrowing every group for each background page.
-            if (!hadRows && offset == 0) {
+            // Show a first page promptly on entry only when the profile has no
+            // visible snapshot yet and project membership is already known (or
+            // unused for archived chats). Otherwise keep existing rows stable
+            // until the complete page set and project tree are ready.
+            if (!hasVisibleSnapshot && hasProjectSnapshot && offset == 0) {
               _rows[profile] = _BrowserPage(fetched.values);
               _changed();
             }

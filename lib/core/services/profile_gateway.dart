@@ -1449,8 +1449,10 @@ class ProfileGateway {
       project['isAuto'] != true && project['isNoProject'] != true;
 
   Future<List<Map<String, dynamic>>> projects() async {
+    // Request the unpaged tree so every saved project carries full sessionIds;
+    // per_project_limit invokes Hermes's paged slice and truncates sessionIds.
     final rows = records(
-      (await call('projects.tree', {'per_project_limit': 1}))['projects'],
+      (await call('projects.tree', {'preview_limit': 0}))['projects'],
     );
     final projects = <Map<String, dynamic>>[];
     for (final row in rows) {

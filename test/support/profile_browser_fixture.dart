@@ -378,6 +378,39 @@ class ProfileBrowserFixture {
       }
       if (method == 'projects.tree') {
         if (failProjects) throw StateError('Projects unavailable');
+        final perProjectLimit = params['per_project_limit'] is int
+            ? params['per_project_limit'] as int
+            : null;
+        final liveIds = {
+          for (final row in liveSessions[scope.profileName] ?? const [])
+            if (row['session_key'] is String) row['session_key'] as String,
+          for (final row in liveSessions[scope.profileName] ?? const [])
+            if (row['id'] is String) row['id'] as String,
+        };
+        final sessionById = {
+          for (final row in sessions(scope.profileName))
+            row['id'] as String: row,
+        };
+        List<String> sliceIds(List<String> ids) {
+          if (perProjectLimit == null) return ids;
+          final ordered = [...ids]
+            ..sort(
+              (a, b) =>
+                  ((sessionById[b]?['last_active'] as num?) ?? 0).compareTo(
+                    (sessionById[a]?['last_active'] as num?) ?? 0,
+                  ),
+            );
+          final page = ordered.take(perProjectLimit).toList();
+          final pageSet = page.toSet();
+          final shelf = [
+            for (final id in ordered)
+              if (!pageSet.contains(id) &&
+                  (sessionById[id]?['pinned'] == true || liveIds.contains(id)))
+                id,
+          ];
+          return [...page, ...shelf];
+        }
+
         final projectRows = projects(scope.profileName);
         final assignedIds = {
           for (final project in projectRows)
@@ -392,19 +425,26 @@ class ProfileBrowserFixture {
         return {
           'projects': [
             for (final project in projectRows)
-              {
-                ...project,
-                if (!project.containsKey('sessionIds'))
-                  'sessionIds': project['isNoProject'] == true
-                      ? sessions(scope.profileName)
-                            .where((row) => !assignedIds.contains(row['id']))
-                            .map((row) => row['id'])
-                            .toList()
-                      : projectSessions(
-                          scope.profileName,
-                          project['id'] as String,
-                        ).map((row) => row['id']).toList(),
-              },
+              () {
+                final rawIds = project.containsKey('sessionIds')
+                    ? [
+                        for (final id in project['sessionIds'] as List)
+                          if (id is String) id,
+                      ]
+                    : project['isNoProject'] == true
+                    ? sessions(scope.profileName)
+                          .where((row) => !assignedIds.contains(row['id']))
+                          .map((row) => row['id'] as String)
+                          .toList()
+                    : projectSessions(
+                        scope.profileName,
+                        project['id'] as String,
+                      ).map((row) => row['id'] as String).toList();
+                return {
+                  ...project,
+                  'sessionIds': sliceIds(rawIds),
+                };
+              }(),
           ],
         };
       }

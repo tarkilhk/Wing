@@ -1742,12 +1742,23 @@ void main() {
         if (!gate.isCompleted) gate.complete();
       });
       final owner = controller.current!;
+      final beforeIds = List<Object?>.from(
+        owner.projects.firstWhere((p) => p['id'] == 'p2')['sessionIds']
+                as List? ??
+            const [],
+      );
       await controller.updateProject(
         owner.scope,
         'p2',
         name: 'Renamed project',
         color: '#112233',
         canDispatch: () => true,
+      );
+      expect(
+        owner.projects.firstWhere((p) => p['id'] == 'p2')['sessionIds'],
+        beforeIds,
+        reason:
+            'metadata-only project edit retains sessionIds before refresh completes',
       );
       expect(
         data

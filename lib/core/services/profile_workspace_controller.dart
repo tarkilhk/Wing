@@ -6667,7 +6667,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final project = _savedProject(confirmed);
       _applyProjects(resource, [
         for (final existing in resource._projects)
-          if (existing['id'] == id) project else existing,
+          if (existing['id'] == id)
+            {
+              if (path == null && existing['sessionIds'] != null)
+                'sessionIds': existing['sessionIds'],
+              ...project,
+            }
+          else
+            existing,
       ]);
       _browserMutated(ProjectBrowserMutation(resource.scope, id, project));
     }

@@ -22,6 +22,7 @@ class ReaderFixture extends ProfilePagingFixture {
   final ready = <int>{};
   final prematureCanonicalReads = <String>[];
   final connectionDelays = <String, Completer<void>>{};
+  final treeDelays = <String, Completer<void>>{};
   Completer<void>? connectionEntered;
   bool requireReadySocket = false;
   final owners = <int, String>{};
@@ -102,6 +103,9 @@ class ReaderFixture extends ProfilePagingFixture {
         if (failNextTree && method == 'projects.tree') {
           failNextTree = false;
           throw TimeoutException('Temporary tree timeout');
+        }
+        if (method == 'projects.tree') {
+          await treeDelays[scope.profileName]?.future;
         }
         final result = await base.call(method, params);
         if (method == 'session.resume' &&
@@ -1433,6 +1437,120 @@ void main() {
         (entry) => entry.profile == 'personal' && entry.id == 'local-fork',
       );
       expect(localEntry.parentSessionId, 'chat-0');
+    },
+  );
+
+  test(
+    'startup keeps multi-chat project membership intact while browser refresh is in flight',
+    () async {
+      // Simulate the browser opening immediately after switchProfile while the
+      // connection-wide refresh is still paging sessions / awaiting projects.tree.
+      final heldRefresh = Completer<void>();
+      fixture.pageDelays[('personal', 0)] = heldRefresh;
+      addTearDown(() {
+        if (!heldRefresh.isCompleted) heldRefresh.complete();
+      });
+
+      final observed = <ChatBrowserProjection>[];
+      data.addListener(() => observed.add(data.project('')));
+      final initial = data.project('');
+      observed.add(initial);
+
+      final refreshing = data.refresh(archivedOnly: false);
+      await Future<void>.delayed(Duration.zero);
+
+      // Before refresh finishes, non-pinned chats 0, 1, 2 must already be in
+      // shared-project rather than collapsing to 1 chat and spilling into Home.
+      final during = data.project('');
+      final homeDuring = during.groups
+          .where((group) => group.key == 'personal/home')
+          .expand((group) => group.entries)
+          .map((entry) => entry.id)
+          .toSet();
+      final projectDuring = during.groups
+          .where((group) => group.key == 'personal/shared-project')
+          .expand((group) => group.entries)
+          .map((entry) => entry.id)
+          .toSet();
+      expect(projectDuring, containsAll(['chat-0', 'chat-1', 'chat-2']));
+      expect(homeDuring.intersection({'chat-0', 'chat-1', 'chat-2'}), isEmpty);
+      expect(
+        fixture.calls
+            .where((call) => call.$2 == 'projects.tree')
+            .any((call) => call.$3.containsKey('per_project_limit')),
+        isFalse,
+        reason:
+            'projects.tree must not pass per_project_limit and truncate sessionIds',
+      );
+
+      heldRefresh.complete();
+      await refreshing;
+
+      for (final snapshot in observed) {
+        final spilled = snapshot.groups
+            .where((group) => group.key == 'personal/home')
+            .expand((group) => group.entries)
+            .where((entry) => {'chat-0', 'chat-1', 'chat-2'}.contains(entry.id))
+            .map((entry) => entry.id)
+            .toList();
+        expect(
+          spilled,
+          isEmpty,
+          reason:
+              'project chats must never spill into unassigned during startup',
+        );
+      }
+    },
+  );
+
+  test(
+    'non-initial profile does not flash project chats under unassigned before project tree loads',
+    () async {
+      final heldWorkTree = Completer<void>();
+      fixture.treeDelays['work'] = heldWorkTree;
+      addTearDown(() {
+        if (!heldWorkTree.isCompleted) heldWorkTree.complete();
+      });
+
+      final observed = <ChatBrowserProjection>[];
+      data.addListener(() => observed.add(data.project('')));
+
+      final refreshing = data.refresh(archivedOnly: false);
+      // Let work's session pages complete while its projects.tree stays held.
+      for (var i = 0; i < 10; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+
+      final during = data.project('');
+      final workHomeDuring = during.groups
+          .where((group) => group.key == 'work/home')
+          .expand((group) => group.entries)
+          .map((entry) => entry.id)
+          .toList();
+      expect(
+        workHomeDuring,
+        isEmpty,
+        reason:
+            'work project chats must not publish under < work > before projects.tree arrives',
+      );
+
+      heldWorkTree.complete();
+      await refreshing;
+
+      final settled = data.project('');
+      final workProject = settled.groups
+          .where((group) => group.key == 'work/shared-project')
+          .expand((group) => group.entries)
+          .map((entry) => entry.id)
+          .toSet();
+      expect(workProject, containsAll(['chat-0', 'chat-1', 'chat-2']));
+      for (final snapshot in observed) {
+        final workHome = snapshot.groups
+            .where((group) => group.key == 'work/home')
+            .expand((group) => group.entries)
+            .toList();
+        expect(workHome, isEmpty);
+      }
     },
   );
 }
