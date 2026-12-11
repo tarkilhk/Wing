@@ -206,7 +206,7 @@ dependencies {
    testImplementation("junit:junit:4.13.2")
    testImplementation("org.robolectric:robolectric:4.16.1")
    // API35 preinstrumented SDK selected by Robolectric 4.16.1.
-   add(robolectricSdk.name, "org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
+   add(robolectricSdk.name, "org.robolectric:android-all-instrumented:17-robolectric-16653203-i7")
    // JVM tests exercise the actual native JSON boundary, outside Android's stub jar.
    testImplementation("org.json:json:20260814")
 }
