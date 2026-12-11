@@ -6,12 +6,14 @@ import 'dart:ui' as ui;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/chat_browser_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/recent_conversation.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bot_avatar_disk_cache.dart';
 import 'package:wing/core/services/bots_session.dart';
+import 'package:wing/core/services/chat_browser_data.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
@@ -24,6 +26,7 @@ import 'package:wing/core/widgets/recent_conversations/conversation_card_snapsho
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/bots_fixture.dart';
+import 'support/canonical_gateway_fixture.dart';
 import 'support/profile_browser_fixture.dart';
 import 'support/wing_client_identity_fixture.dart';
 
@@ -815,6 +818,264 @@ void main() {
       activeGate.complete();
       await resumeFuture;
       expect(recoveryConnectOrder, ['client-work', 'default']);
+    },
+  );
+
+  test(
+    'ChatBrowserData publishes Chats immediately from persisted projects snapshot while live projects.tree finishes in background',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      var projects = <Map<String, dynamic>>[
+        {
+          'id': 'proj-1',
+          'label': 'Alpha',
+          'path': '/alpha',
+          'sessionCount': 1,
+          'sessionIds': ['newest'],
+          'lastActive': 100.0,
+        },
+      ];
+      Completer<void>? projectsGate;
+      addTearDown(() {
+        final gate = projectsGate;
+        if (gate != null && !gate.isCompleted) {
+          gate.complete();
+        }
+      });
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'default', isDefault: true)],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            return {
+              'sessions': [
+                {
+                  'id': 'newest',
+                  'profile': 'default',
+                  'title': 'Newest',
+                  'last_active': 100.0,
+                  'source': 'web',
+                },
+              ],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') {
+            if (projectsGate case final gate?) await gate.future;
+            return {'projects': projects};
+          }
+          if (method == 'sessions.list') {
+            return {'sessions': <Map<String, dynamic>>[]};
+          }
+          return {};
+        },
+      );
+
+      // Cold start #1 persists the projects snapshot for 'default'.
+      final first = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'browser-defer-projects-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      await first.initialize();
+      first.dispose();
+
+      // Cold start #2 blocks live projects.tree; ChatBrowserData must finish
+      // loading using the persisted project snapshot, then adopt fresh projects.
+      projectsGate = Completer<void>();
+      projects = [
+        {
+          'id': 'proj-1',
+          'label': 'Alpha',
+          'path': '/alpha',
+          'sessionCount': 1,
+          'sessionIds': ['newest'],
+          'lastActive': 100.0,
+        },
+        {
+          'id': 'proj-2',
+          'label': 'Beta',
+          'path': '/beta',
+          'sessionCount': 0,
+          'sessionIds': <String>[],
+          'lastActive': 90.0,
+        },
+      ];
+      final second = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'browser-defer-projects-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(second.dispose);
+      final browser = ChatBrowserData(second);
+      addTearDown(browser.dispose);
+
+      await second.initialize();
+      browser.setReadActive(true);
+      for (var i = 0; i < 30 && browser.state.loading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(
+        browser.state.loading,
+        isFalse,
+        reason:
+            'ChatBrowserData must publish immediately from persisted project snapshot',
+      );
+      expect(
+        browser.filterChoices(BrowserFilter.project).map((c) => c.label),
+        contains('Alpha · default'),
+      );
+
+      projectsGate.complete();
+      for (
+        var i = 0;
+        i < 30 &&
+            !browser
+                .filterChoices(BrowserFilter.project)
+                .any((c) => c.label.startsWith('Beta'));
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      expect(
+        browser.filterChoices(BrowserFilter.project).map((c) => c.label),
+        containsAll(['Alpha · default', 'Beta · default']),
+      );
+    },
+  );
+
+  test(
+    'Warm resume runs sessions refresh in parallel with chat resume/history',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      var resuming = false;
+      final resumeGate = Completer<void>();
+      addTearDown(() {
+        if (!resumeGate.isCompleted) resumeGate.complete();
+      });
+      var sessionsStartedWhileResuming = false;
+
+      ProfileGateway makeGateway(WorkspaceScope scope) => ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: scope,
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'default', isDefault: true)],
+          currentName: 'default',
+          activeName: 'default',
+        ),
+        get: (path, query) async {
+          if (path == 'sessions') {
+            if (resuming && !resumeGate.isCompleted) {
+              sessionsStartedWhileResuming = true;
+            }
+            return {
+              'sessions': [
+                {
+                  'id': 'chat-1',
+                  'profile': 'default',
+                  'title': 'Chat 1',
+                  'last_active': 100.0,
+                  'source': 'web',
+                },
+              ],
+              'offset': int.parse(query['offset'] ?? '0'),
+              'limit': int.parse(query['limit'] ?? '50'),
+              'total': 1,
+            };
+          }
+          if (path.endsWith('/messages')) {
+            return {
+              'session_id': 'chat-1',
+              'messages': <Map<String, dynamic>>[],
+              'pagination': {
+                'offset': 0,
+                'limit': 50,
+                'returned': 0,
+                'has_more': false,
+                'next_cursor': null,
+                'order': 'latest',
+              },
+            };
+          }
+          return {};
+        },
+        rpc: (method, params) async {
+          if (method == 'projects.tree') {
+            return {'projects': <Map<String, dynamic>>[]};
+          }
+          if (method == 'sessions.list') {
+            return {'sessions': <Map<String, dynamic>>[]};
+          }
+          if (method == 'session.create' || method == 'session.resume') {
+            if (resuming && method == 'session.resume') {
+              await resumeGate.future;
+            }
+            return {
+              ...canonicalSnapshotFields,
+              'session_id': 'runtime-1',
+              'stored_session_id': 'chat-1',
+              'session_key': 'chat-1',
+              'info': {'profile_name': 'default'},
+            };
+          }
+          return {};
+        },
+      );
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'parallel-resume-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: makeGateway,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.createChat(canDispatch: () => true);
+
+      resuming = true;
+      final recoveryFuture = controller.resumeConnection();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        sessionsStartedWhileResuming,
+        isTrue,
+        reason:
+            'Warm resume must refresh sessions in parallel with chat resume/history',
+      );
+      resumeGate.complete();
+      await recoveryFuture;
     },
   );
 }

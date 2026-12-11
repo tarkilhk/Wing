@@ -1521,8 +1521,49 @@ final class ChatBrowserData extends ChangeNotifier {
           // Ask for enough membership rows for the entire active list, not
           // just the desktop's preview. Archived chats are outside this tree.
           if (!active()) return;
+          final savedProjectSnapshot =
+              _projects[profile] ??
+              (resource.projects.isNotEmpty ? resource.projects : null);
+          final deferLiveProjects =
+              initialAutomatic &&
+              !archivedOnly &&
+              !failedOnly &&
+              !canReuseInitialProjects &&
+              savedProjectSnapshot != null &&
+              savedProjectSnapshot.isNotEmpty &&
+              ((pendingInitialTree != null && fetched.length <= 2000) ||
+                  (projectsFuture != null &&
+                      fetched.length <= requestedProjectLimit));
           final List<Map<String, dynamic>> tree;
-          if (pendingInitialTree != null && fetched.length <= 2000) {
+          if (deferLiveProjects) {
+            tree = savedProjectSnapshot;
+            final Future<List<Map<String, dynamic>>?> backgroundTree =
+                pendingInitialTree ??
+                projectsFuture!.then<List<Map<String, dynamic>>?>(
+                  (value) => value,
+                );
+            unawaited(
+              backgroundTree.then(
+                (freshTree) {
+                  if (!active() ||
+                      freshTree == null ||
+                      resource.projectGeneration != startProjectGeneration) {
+                    return;
+                  }
+                  _projects[profile] = freshTree;
+                  _projectMutations.removeWhere(
+                    (key, mutation) =>
+                        key.$1 == profile &&
+                        identical(projectMutations[key], mutation),
+                  );
+                  _changed();
+                },
+                onError: (Object _, StackTrace _) {
+                  // Keep the persisted project snapshot on transient failure.
+                },
+              ),
+            );
+          } else if (pendingInitialTree != null && fetched.length <= 2000) {
             final initialProjects = await pendingInitialTree;
             if (!active()) return;
             if (initialProjects != null &&

@@ -2715,7 +2715,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           for (final resource
               in _resources.values
                   .where(
-                    (r) => r.loaded || r.offlineSnapshot || r._chats.isNotEmpty,
+                    (r) =>
+                        r.loaded ||
+                        r.offlineSnapshot ||
+                        r._chats.isNotEmpty ||
+                        r._projects.isNotEmpty,
                   )
                   .take(12))
             {
@@ -3038,6 +3042,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
               resource._projectTreeFreshAt = DateTime.now();
               resource._projectTreeFreshLimit = sessionLimit;
               resource._projectTreeFreshSaved = savedProjects;
+              if (savedProjects.isNotEmpty &&
+                  (!resource._loaded ||
+                      resource._offlineSnapshot ||
+                      resource._projects.isEmpty)) {
+                resource._projects = _readonlyWorkspaceRows(savedProjects);
+                unawaited(_saveReadingSnapshot());
+              }
               resource._projectMembershipLabels = {
                 for (final project in projects)
                   if (ProfileGateway.isSavedProject(project))
@@ -3285,6 +3296,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
               profileName: candidateProfile,
             )];
         if (candidateResource != null && candidateResource._offlineSnapshot) {
+          if (_usesRealGateway) {
+            // Overlap WS handshake + client.hello with profile discovery.
+            candidateResource.gateway.connect().ignore();
+          }
           final archivedOnly = candidateResource._archivedOnly;
           final sessionGeneration = candidateResource._sessionGeneration;
           final future = candidateResource.gateway
@@ -12433,23 +12448,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
     try {
       await resource.gateway.connect();
       if (_closed || resource._restartReconnect) return;
-      for (final chat in resource._chats.values.toList()) {
-        if (resource.blocksSession(chat._key.sessionId) ||
-            _unrestoredPending.contains(chat._key)) {
-          continue;
-        }
-        if (!chat.runtime.blocksTurnAdmission &&
-            chat != resource.chat &&
-            chat.composer.observation.queue.isEmpty) {
-          continue;
-        }
+      final sessionsRefreshFuture = _refreshSessions(resource);
+      sessionsRefreshFuture.ignore();
+      final chatsToResume = <ProfileChat>[
+        for (final chat in resource._chats.values.toList())
+          if (!resource.blocksSession(chat._key.sessionId) &&
+              !_unrestoredPending.contains(chat._key) &&
+              (chat.runtime.blocksTurnAdmission ||
+                  chat == resource.chat ||
+                  chat.composer.observation.queue.isNotEmpty))
+            chat,
+      ];
+      Future<void> resumeOne(ProfileChat chat) async {
         final wasBusy = chat.runtime.blocksTurnAdmission;
         final read = _captureResume(resource, chat);
         Map<String, dynamic>? result;
         try {
           result = await resource.gateway.resume(chat._key.sessionId);
         } on JsonRpcError catch (error) {
-          if (!read.owned() || !read.current()) continue;
+          if (!read.owned() || !read.current()) return;
           if (_isDefinitivelyExpiredDraft(chat, error)) {
             await _replaceExpiredDraftRuntime(resource, chat);
           } else if (_isMissingSessionResume(error) &&
@@ -12465,27 +12482,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
               'This conversation is no longer available. Your unsent messages are kept.',
             );
             await chat.composer.saveWork();
-            continue;
+            return;
           } else {
             rethrow;
           }
         } catch (_) {
-          if (!read.current()) continue;
+          if (!read.current()) return;
           rethrow;
         }
         if (_closed || resource._restartReconnect) return;
-        if (!read.owned()) continue;
+        if (!read.owned()) return;
         final applied = result != null && read.current();
         if (applied) _hydrate(chat, result);
         final continuation = _captureResume(resource, chat, startRead: false);
         try {
           await refreshHistory(chat, propagateFailure: true);
         } catch (_) {
-          if (!continuation.current()) continue;
+          if (!continuation.current()) return;
           rethrow;
         }
         if (_closed || resource._restartReconnect) return;
-        if (!continuation.current()) continue;
+        if (!continuation.current()) return;
         if (!chat.runtime.blocksTurnAdmission) chat.reading.updateStreaming('');
         chat._runtime.recovered();
         if (applied && wasBusy && !chat.runtime.blocksTurnAdmission) {
@@ -12493,6 +12510,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         if (applied) resumedChats.add(chat);
       }
+      if (chatsToResume.length == 1) {
+        await resumeOne(chatsToResume.single);
+      } else if (chatsToResume.length > 1) {
+        await Future.wait(chatsToResume.map(resumeOne));
+      }
+      if (_closed || resource._restartReconnect) return;
       resumedChats.addAll(await _restorePendingForResource(resource));
       if (_closed || resource._restartReconnect) return;
       if (_unrestoredPending.any(
@@ -12507,7 +12530,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
       }
       await _journal();
-      await _refreshSessions(resource);
+      await sessionsRefreshFuture;
       if (_closed || resource._restartReconnect) return;
       logConnectionDiagnostic(
         'workspace.recovered',
@@ -12532,7 +12555,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       // Notification reconciliation can scan every profile and continue while
       // sessions change. A restored chat socket must not stay orange during it.
-      await _scheduleNotificationReconciliation(resource);
+      unawaited(_scheduleNotificationReconciliation(resource));
     } catch (failure, stack) {
       if (_closed || resource._restartReconnect) return;
       retry = isTemporaryWorkspaceFailure(failure);
