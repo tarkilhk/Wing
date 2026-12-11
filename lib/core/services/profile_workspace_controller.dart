@@ -3486,7 +3486,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _error = null;
     _failedSwitchProfile = null;
     _failedSwitchError = null;
-    _changed();
+    _changed(saveReading: false);
     try {
       final profiles = preloadedDiscovery ?? await target.gateway.discover();
       if (profiles.named(name) == null) {
@@ -3509,6 +3509,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
             onError: (Object _, StackTrace _) =>
                 (null, 'Projects are unavailable for $name.'),
           );
+      final deferInitialProjects =
+          preloadedDiscovery != null &&
+          target._offlineSnapshot &&
+          target._projects.isNotEmpty;
       if (preloadedDiscovery != null &&
           !_closed &&
           generation == _generation) {
@@ -3518,12 +3522,40 @@ class ProfileWorkspaceController extends ChangeNotifier {
           future: projectsFuture.then((result) => result.$1),
         );
         _startupBrowserReadyGeneration = generation;
-        _changed();
+        _changed(saveReading: false);
       }
       var (sessionReadGeneration, sessions) = await sessionsFuture;
-      final (projects, projectError) = await projectsFuture;
-      if (_pendingInitialProjects?.generation == generation) {
-        _pendingInitialProjects = null;
+      List<Map<String, dynamic>>? projects;
+      String? projectError;
+      if (deferInitialProjects) {
+        final startProjectGeneration = target._projectGeneration;
+        unawaited(
+          projectsFuture.then((result) {
+            if (_pendingInitialProjects?.generation == generation) {
+              _pendingInitialProjects = null;
+            }
+            if (_closed ||
+                generation != _generation ||
+                target._projectGeneration != startProjectGeneration) {
+              return;
+            }
+            final (freshProjects, freshError) = result;
+            if (freshProjects != null) {
+              target._projects = _readonlyWorkspaceRows(freshProjects);
+              _invalidateProjectMembership(target);
+            }
+            target._projectsError = freshError;
+            _changed();
+            if (freshProjects != null) {
+              unawaited(_saveReadingSnapshot());
+            }
+          }),
+        );
+      } else {
+        (projects, projectError) = await projectsFuture;
+        if (_pendingInitialProjects?.generation == generation) {
+          _pendingInitialProjects = null;
+        }
       }
       if (_startupBrowserReadyGeneration == generation) {
         _startupBrowserReadyGeneration = null;
@@ -3537,11 +3569,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       target._archivedOnly = archivedOnly;
       _replaceSessions(target, sessions);
-      if (projects != null) {
-        target._projects = _readonlyWorkspaceRows(projects);
+      if (!deferInitialProjects) {
+        if (projects != null) {
+          target._projects = _readonlyWorkspaceRows(projects);
+        }
+        _invalidateProjectMembership(target);
+        target._projectsError = projectError;
       }
-      _invalidateProjectMembership(target);
-      target._projectsError = projectError;
       if (resetNavigation) {
         target._selectedSession = null;
         target._selectedProject = null;
@@ -3595,6 +3629,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         return false;
       }
       _changed();
+      unawaited(_saveReadingSnapshot());
       return true;
     } catch (e, stack) {
       if (_pendingInitialProjects?.generation == generation) {

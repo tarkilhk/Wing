@@ -5,6 +5,23 @@ enum DashboardCredentialKind { cookie, token }
 /// Ephemeral sign-in for one captured saved authority. Each origin and auth
 /// mode has its own credential; HTTP transports still belong to their readers.
 class DashboardAuthentication {
+  DashboardAuthentication({
+    Map<String, String>? initialCookies,
+    this.onCookieStored,
+    this.onCookieRejected,
+  }) {
+    if (initialCookies != null) {
+      for (final entry in initialCookies.entries) {
+        if (entry.value.isNotEmpty) {
+          _credentials[(entry.key, DashboardCredentialKind.cookie)] =
+              _DashboardCredential()..value = entry.value;
+        }
+      }
+    }
+  }
+
+  final void Function(String baseUrl, String cookie)? onCookieStored;
+  final void Function(String baseUrl)? onCookieRejected;
   final _credentials =
       <(String, DashboardCredentialKind), _DashboardCredential>{};
 
@@ -37,7 +54,12 @@ class DashboardAuthentication {
     final pending = _DashboardSignIn(authenticate(), isActive);
     state.pending = pending;
     try {
-      return state.value = await pending.result;
+      final value = await pending.result;
+      state.value = value;
+      if (kind == DashboardCredentialKind.cookie) {
+        onCookieStored?.call(baseUrl, value);
+      }
+      return value;
     } finally {
       if (identical(state.pending, pending)) state.pending = null;
     }
@@ -46,7 +68,12 @@ class DashboardAuthentication {
   void reject(String baseUrl, DashboardCredentialKind kind, String? rejected) {
     final state = _credentials[(baseUrl, kind)];
     // A delayed 401 must not discard a newer sign-in or its in-flight renewal.
-    if (state != null && state.value == rejected) state.value = null;
+    if (state != null && state.value == rejected) {
+      state.value = null;
+      if (kind == DashboardCredentialKind.cookie) {
+        onCookieRejected?.call(baseUrl);
+      }
+    }
   }
 }
 

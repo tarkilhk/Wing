@@ -259,6 +259,7 @@ class _ConnectionCredentials {
 class _ConnectionPersistenceState {
   final sessions = <String, DashboardOAuthSession>{};
   final dashboardAuthentications = <String, DashboardAuthentication>{};
+  final persistedCookies = <String, Map<String, String>>{};
   List<SavedConnection>? snapshot;
   bool blocked = false;
 }
@@ -268,12 +269,14 @@ class _ConnectionPersistenceState {
 class ConnectionManager {
   static const String _key = 'saved_connections';
   static const String _credentialKeyPrefix = 'connection_credentials_v1.';
+  static const String _cookieKeyPrefix = 'dashboard_cookie_v1.';
   static const Uuid _uuid = Uuid();
   static final CredentialStore _sharedCredentialStore =
       FlutterSecureCredentialStore();
 
   final SharedPreferences prefs;
   final CredentialStore _credentialStore;
+  final CredentialStore? _cookieStore;
   final DashboardOAuthSession Function(DashboardOAuthGrant) _createOAuthSession;
 
   static DashboardOAuthSession _newOAuthSession(DashboardOAuthGrant grant) =>
@@ -368,20 +371,28 @@ class ConnectionManager {
   ConnectionManager(
     this.prefs, {
     CredentialStore? credentialStore,
+    CredentialStore? cookieStore,
     DashboardOAuthSession Function(DashboardOAuthGrant) createOAuthSession =
         _newOAuthSession,
   }) : _credentialStore = credentialStore ?? _sharedCredentialStore,
+       // Persist encrypted session cookies on the default platform secure store
+       // or an explicit test cookieStore without perturbing credentialStore tests.
+       _cookieStore =
+           cookieStore ??
+           (credentialStore == null ? _sharedCredentialStore : null),
        _createOAuthSession = createOAuthSession;
 
   static Future<ConnectionManager> create(
     SharedPreferences prefs, {
     CredentialStore? credentialStore,
+    CredentialStore? cookieStore,
     DashboardOAuthSession Function(DashboardOAuthGrant) createOAuthSession =
         _newOAuthSession,
   }) async {
     final manager = ConnectionManager(
       prefs,
       credentialStore: credentialStore,
+      cookieStore: cookieStore,
       createOAuthSession: createOAuthSession,
     );
     await manager.initialize();
@@ -430,12 +441,23 @@ class ConnectionManager {
         _authority(current.single) != _authority(connection)) {
       throw StateError('This connection access has been replaced.');
     }
+    final authority = _authority(connection);
     return ConnectionAccess(
       connection: connection,
       dashboardOAuth: _sessions[connection.id],
       dashboardAuthentication: _state.dashboardAuthentications.putIfAbsent(
         connection.id,
-        DashboardAuthentication.new,
+        () => DashboardAuthentication(
+          initialCookies: _state.persistedCookies[connection.id],
+          onCookieStored: _cookieStore == null
+              ? null
+              : (baseUrl, cookie) =>
+                    _persistCookie(connection.id, authority, baseUrl, cookie),
+          onCookieRejected: _cookieStore == null
+              ? null
+              : (baseUrl) =>
+                    _clearPersistedCookie(connection.id, authority, baseUrl),
+        ),
       ),
     );
   }
@@ -470,15 +492,107 @@ class ConnectionManager {
 
   Future<void> _loadSnapshot() async {
     final connections = _connectionsFromMaps(_readConnectionMaps());
-    final encoded = await Future.wait([
+    final cookieStore = _cookieStore;
+    final credentialsFuture = Future.wait([
       for (final connection in connections)
         _credentialStore.read(_credentialKey(connection.id)),
     ]);
+    final cookiesFuture = cookieStore == null
+        ? Future.value(List<String?>.filled(connections.length, null))
+        : Future.wait([
+            for (final connection in connections)
+              cookieStore
+                  .read(_cookieKey(connection.id))
+                  .catchError((Object _, StackTrace _) => null),
+          ]);
+    final encoded = await credentialsFuture;
+    final encodedCookies = await cookiesFuture;
     final hydrated = <SavedConnection>[
       for (var i = 0; i < connections.length; i++)
         _hydrate(connections[i], encoded[i]),
     ];
+    for (var i = 0; i < hydrated.length; i++) {
+      final raw = encodedCookies[i];
+      if (raw == null || raw.isEmpty) continue;
+      final parsed = _decodePersistedCookies(raw, _authority(hydrated[i]));
+      if (parsed != null && parsed.isNotEmpty) {
+        _state.persistedCookies[hydrated[i].id] = parsed;
+      }
+    }
     _publish(hydrated);
+  }
+
+  static Map<String, String>? _decodePersistedCookies(
+    String raw,
+    String expectedAuthority,
+  ) {
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['authority'] != expectedAuthority) return null;
+      final cookies = decoded['cookies'];
+      if (cookies is! Map) return null;
+      final result = <String, String>{};
+      for (final entry in cookies.entries) {
+        if (entry.key is String &&
+            entry.value is String &&
+            (entry.value as String).isNotEmpty) {
+          result[entry.key as String] = entry.value as String;
+        }
+      }
+      return result;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  void _persistCookie(
+    String connectionId,
+    String authority,
+    String baseUrl,
+    String cookie,
+  ) {
+    final store = _cookieStore;
+    if (store == null) return;
+    final map = _state.persistedCookies.putIfAbsent(
+      connectionId,
+      () => <String, String>{},
+    );
+    if (map[baseUrl] == cookie) return;
+    map[baseUrl] = cookie;
+    final payload = jsonEncode({'authority': authority, 'cookies': map});
+    unawaited(
+      store
+          .write(_cookieKey(connectionId), payload)
+          .catchError((Object _, StackTrace _) {}),
+    );
+  }
+
+  void _clearPersistedCookie(
+    String connectionId,
+    String authority,
+    String baseUrl,
+  ) {
+    final store = _cookieStore;
+    if (store == null) return;
+    final map = _state.persistedCookies[connectionId];
+    if (map == null || !map.containsKey(baseUrl)) return;
+    map.remove(baseUrl);
+    if (map.isEmpty) {
+      _state.persistedCookies.remove(connectionId);
+      unawaited(
+        store
+            .delete(_cookieKey(connectionId))
+            .catchError((Object _, StackTrace _) {}),
+      );
+      return;
+    }
+    final payload = jsonEncode({'authority': authority, 'cookies': map});
+    unawaited(
+      store
+          .write(_cookieKey(connectionId), payload)
+          .catchError((Object _, StackTrace _) {}),
+    );
   }
 
   SavedConnection _hydrate(SavedConnection connection, String? encoded) {
@@ -508,16 +622,41 @@ class ConnectionManager {
       if (previous != null && _authority(previous) != _authority(connection)) {
         _sessions.remove(connection.id)?.retire();
         _state.dashboardAuthentications.remove(connection.id);
+        _state.persistedCookies.remove(connection.id);
+        if (_cookieStore case final store?) {
+          unawaited(
+            store
+                .delete(_cookieKey(connection.id))
+                .catchError((Object _, StackTrace _) {}),
+          );
+        }
       }
     }
     for (final id in replaced) {
       _sessions.remove(id)?.retire();
       _state.dashboardAuthentications.remove(id);
+      _state.persistedCookies.remove(id);
+      if (_cookieStore case final store?) {
+        unawaited(
+          store.delete(_cookieKey(id)).catchError((Object _, StackTrace _) {}),
+        );
+      }
     }
     final present = connections.map((connection) => connection.id).toSet();
     _state.dashboardAuthentications.removeWhere(
       (id, _) => !present.contains(id),
     );
+    for (final id
+        in _state.persistedCookies.keys
+            .where((id) => !present.contains(id))
+            .toList()) {
+      _state.persistedCookies.remove(id);
+      if (_cookieStore case final store?) {
+        unawaited(
+          store.delete(_cookieKey(id)).catchError((Object _, StackTrace _) {}),
+        );
+      }
+    }
     for (final id
         in _sessions.keys.where((id) => !present.contains(id)).toList()) {
       _sessions.remove(id)?.retire();
@@ -982,6 +1121,13 @@ class ConnectionManager {
         .encode(utf8.encode(connectionId))
         .replaceAll('=', '');
     return '$_credentialKeyPrefix$encodedId';
+  }
+
+  static String _cookieKey(String connectionId) {
+    final encodedId = base64Url
+        .encode(utf8.encode(connectionId))
+        .replaceAll('=', '');
+    return '$_cookieKeyPrefix$encodedId';
   }
 }
 

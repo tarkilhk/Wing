@@ -356,6 +356,7 @@ final class _WorkspaceRecentConversationSource
       entry.key.chat!.sessionId,
       limit: _recentPreviewMessageLimit,
       inlineImages: false,
+      toolPreviewChars: 1,
     );
     if (!canRead() ||
         !admits(entry.key) ||

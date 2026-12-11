@@ -18,6 +18,7 @@ import 'bots_preferences.dart';
 import 'bot_screen_session.dart';
 import 'bot_group_read_state.dart';
 import 'bot_group_session.dart';
+import 'bot_avatar_disk_cache.dart';
 import 'recent_conversation_snapshots.dart';
 
 part 'bot_avatar_cache.dart';
@@ -44,9 +45,12 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     this.onIdentityChanged,
     this.onOperationalError,
     DateTime Function()? now,
+    BotAvatarDiskCache? avatarDiskCache,
   }) : _now = now ?? DateTime.now,
-       _loadPreferences = loadPreferences ?? BotsPreferences.load;
+       _loadPreferences = loadPreferences ?? BotsPreferences.load,
+       _avatarDiskCache = avatarDiskCache ?? BotAvatarDiskCache.shared;
   final DateTime Function() _now;
+  final BotAvatarDiskCache _avatarDiskCache;
   final groupReads = BotGroupReadState();
   final BotsSources _sources;
   final Future<void> Function(BotGroup, int)? onGroupRead;
@@ -509,6 +513,29 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
           await (_avatarAvailable ??= Completer<void>()).future;
         }
         if (!current() || !_avatars.shouldRead(scope, _now())) return;
+        // On cold start (no bytes in RAM yet), check the best-effort disk cache
+        // first so previously fetched bot avatars paint on frame 1 without an RPC.
+        if (entry.bytes == null && !_avatarDiskCache.isDisabled) {
+          final cachedBytes = await _avatarDiskCache.read(
+            scope,
+            entry.bot!.revision,
+          );
+          if (!current()) return;
+          if (cachedBytes != null) {
+            final changed = _avatars.accept(
+              scope,
+              BotAvatarRead.usable(cachedBytes),
+              _now(),
+            );
+            if (changed || entry.bytes != null) {
+              for (final borrower in _avatars.borrowers.toList()) {
+                borrower.changed();
+              }
+              notifyListeners();
+            }
+            return;
+          }
+        }
         final source = _repositories
             ?.where(
               (source) =>
@@ -522,6 +549,12 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
         try {
           final outcome = await source.readAvatar(entry.bot!);
           if (!current()) return;
+          if (outcome.kind == BotAvatarReadKind.usable &&
+              outcome.bytes != null) {
+            _avatarDiskCache.write(scope, entry.bot!.revision, outcome.bytes!);
+          } else if (outcome.kind == BotAvatarReadKind.missing) {
+            _avatarDiskCache.evict(scope);
+          }
           final hadBytes = entry.bytes != null;
           final changed = _avatars.accept(scope, outcome, _now());
           if (changed || hadBytes != (entry.bytes != null)) {
@@ -568,6 +601,11 @@ class BotsSession extends ChangeNotifier implements BotGroupAppearanceSource {
     }
     _replaceBot(bot);
     if (assetSaved) {
+      if (image == null) {
+        _avatarDiskCache.evict(bot.scope);
+      } else {
+        _avatarDiskCache.write(bot.scope, bot.revision, image);
+      }
       _avatars.due(bot.scope);
       _avatars.accept(
         bot.scope,

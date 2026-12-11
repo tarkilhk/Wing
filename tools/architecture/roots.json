@@ -6347,6 +6347,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/bot_avatar_disk_cache.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/bot_avatar_io.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -7005,6 +7010,11 @@
       "path": "lib/core/services/recent_conversation_session.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/recent_conversation_snapshot_store.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/services/recent_conversation_snapshots.dart",
@@ -11055,6 +11065,11 @@
       "path": "test/speech_synthesis_view_dependency_guard_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/startup_and_carousel_cache_test.dart",
+      "area": "test",
+      "provenance": "tracked"
     },
     {
       "path": "test/startup_notification_permission_test.dart",

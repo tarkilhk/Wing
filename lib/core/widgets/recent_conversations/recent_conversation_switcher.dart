@@ -304,6 +304,12 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
           _snapshots.imageFor(key) != null &&
               _snapshots.revisionFor(key) == _snapshotRevision(key)) {
         _completeCard(key);
+      } else if (_snapshots.imageFor(key) == null) {
+        unawaited(
+          _snapshots.restoreFromDisk(key).then((restored) {
+            if (restored && mounted) setState(() {});
+          }),
+        );
       }
     }
     _batchTimer = Timer(const Duration(seconds: 15), () {
@@ -400,6 +406,13 @@ class RecentConversationSwitcherState extends State<RecentConversationSwitcher>
           _completeCard(key);
         } else {
           needed.add(key);
+          if (snapshots.imageFor(key) == null) {
+            unawaited(
+              snapshots.restoreFromDisk(key).then((restored) {
+                if (restored && mounted) setState(() {});
+              }),
+            );
+          }
         }
       }
       widget.session.prepare(needed);

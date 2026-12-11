@@ -861,16 +861,19 @@ class HomeScreenState extends State<HomeScreen> {
   late final FleetSession _fleetSession;
   bool _settingUpConnection = false;
   bool _startupAutoOpening = false;
+  Future<WorkspaceEntryPlan?>? _startupAutoOpenPlan;
 
   AppDestination _destination = AppDestination.connections;
   String? _shownEntryError;
 
-  void _refresh() {
+  void _refresh({bool syncFleet = true}) {
     final connections = widget.connManager.getConnections();
     _connectionOwners.removeWhere(
       (connection, _) => !connections.contains(connection),
     );
-    _fleetSession.syncConnections(connections);
+    if (syncFleet) {
+      _fleetSession.syncConnections(connections);
+    }
     setState(() => _connections = connections);
     widget.onConfigurationChanged?.call();
   }
@@ -992,7 +995,39 @@ class HomeScreenState extends State<HomeScreen> {
       startupReady: widget.startupExternalNavigationReady,
       deferredShareId: widget.deferredShareId,
     );
-    _refresh();
+    final startupConnection = _entrySession.startupConnection(
+      hasPendingShare: _sharedDraft.state.hasPending,
+    );
+    if (startupConnection != null) {
+      _startupAutoOpening = true;
+      // Start secure identity resolution and workspace connection immediately
+      // before the first frame finishes, avoiding Fleet status/update polling
+      // contention during cold-start auto-entry.
+      final planFuture = _entrySession.prepare(startupConnection).then((plan) {
+        if (plan != null &&
+            _entrySession.isCurrent(plan) &&
+            !plan.controller.initialized &&
+            plan.controller.notificationChat == null) {
+          unawaited(plan.controller.initialize());
+        }
+        return plan;
+      });
+      _startupAutoOpenPlan = planFuture;
+      _refresh(syncFleet: false);
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _startupAutoOpening = false;
+        if (mounted) {
+          unawaited(
+            _navigateToWorkspace(
+              startupConnection,
+              preparedPlan: planFuture,
+            ),
+          );
+        }
+      });
+    } else {
+      _refresh();
+    }
     widget.launchIntents?.pendingAction.addListener(_onLauncherAction);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _presentShareNotice();
@@ -1149,6 +1184,7 @@ class HomeScreenState extends State<HomeScreen> {
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (_startupAutoOpenPlan != null) return;
     final connection = _entrySession.startupConnection(
       hasPendingShare: _sharedDraft.state.hasPending,
     );
@@ -1165,20 +1201,32 @@ class HomeScreenState extends State<HomeScreen> {
     SavedConnection conn, {
     AppDestination destination = AppDestination.chats,
     SharedDraftNavigation? incomingSharedDraft,
+    Future<WorkspaceEntryPlan?>? preparedPlan,
     bool replaceWorkspace = false,
     ProfileSessionKey? botChat,
     bool Function()? canUse,
   }) async {
     if (canUse != null && !canUse()) return;
-    if (_opening ||
-        _entrySession.state.opening ||
-        (_sharedDraft.state.reviewing && incomingSharedDraft == null)) {
+    if (_sharedDraft.state.reviewing && incomingSharedDraft == null) {
+      if (identical(_startupAutoOpenPlan, preparedPlan)) {
+        _startupAutoOpenPlan = null;
+      }
+      return;
+    }
+    if (preparedPlan == null && (_opening || _entrySession.state.opening)) {
       return;
     }
     final plan =
-        incomingSharedDraft?.entry ?? await _entrySession.prepare(conn);
+        incomingSharedDraft?.entry ??
+        await (preparedPlan ?? _entrySession.prepare(conn));
+    if (identical(_startupAutoOpenPlan, preparedPlan)) {
+      _startupAutoOpenPlan = null;
+    }
     if (!mounted) return;
-    if (plan == null || !_entrySession.isCurrent(plan)) return;
+    if (plan == null || !_entrySession.isCurrent(plan)) {
+      if (preparedPlan != null) _refresh();
+      return;
+    }
     if (canUse != null && !canUse()) return;
     final controller = plan.controller;
     if (botChat != null && !controller.owns(botChat)) {
@@ -1234,6 +1282,7 @@ class HomeScreenState extends State<HomeScreen> {
           onConnections: () {
             if (mounted) {
               setState(() => _destination = AppDestination.connections);
+              _refresh();
             }
             Navigator.of(context).popUntil((route) => route.isFirst);
           },

@@ -1351,6 +1351,11 @@
       "feature": "bots",
       "library": "lib/core/services/bots_session.dart"
     },
+    "lib/core/services/bot_avatar_disk_cache.dart": {
+      "role": "platform",
+      "feature": "bots",
+      "library": "lib/core/services/bot_avatar_disk_cache.dart"
+    },
     "lib/core/services/bot_avatar_io.dart": {
       "role": "platform",
       "feature": "bots",
@@ -2005,6 +2010,11 @@
       "role": "application",
       "feature": "conversation",
       "library": "lib/core/services/recent_conversation_session.dart"
+    },
+    "lib/core/services/recent_conversation_snapshot_store.dart": {
+      "role": "platform",
+      "feature": "conversation",
+      "library": "lib/core/services/recent_conversation_snapshot_store.dart"
     },
     "lib/core/services/recent_conversation_snapshots.dart": {
       "role": "application",

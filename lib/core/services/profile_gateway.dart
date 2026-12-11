@@ -349,6 +349,14 @@ class ProfileGatewayConnection {
   Future<WsClient?> _borrowLiveSocket() async {
     if (_closed) return null;
     if (_admittedLiveSockets.isNotEmpty) return _admittedLiveSockets.last;
+    // Allow a sibling live connect scheduled on the same startup turn (e.g.
+    // right after profile discovery notifies listeners) to register before
+    // opening a duplicate read-only pool socket.
+    if (_pendingLiveConnects.isEmpty) {
+      await Future<void>.delayed(Duration.zero);
+      if (_closed) return null;
+      if (_admittedLiveSockets.isNotEmpty) return _admittedLiveSockets.last;
+    }
     if (_pendingLiveConnects.isEmpty) return null;
     try {
       await Future.any(
