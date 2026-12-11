@@ -330,6 +330,22 @@ void main() {
       );
     },
   );
+
+  test(
+    'browserPreferencesSnapshot reads without pinning an unopened channel',
+    () async {
+      await open();
+      expect(
+        owner.browserPreferencesSnapshot(identity).validity,
+        BrowserPreferencesValidity.valid,
+      );
+      await preferences.setString(key, '{');
+      final channel = owner.browserPreferencesFor(identity);
+      expect(channel.value.validity, BrowserPreferencesValidity.invalid);
+      expect(channel.value.confirmed, isNull);
+      expect(channel.value.display, isNull);
+    },
+  );
 }
 
 class _BrowserStorage extends InMemorySharedPreferencesStore {

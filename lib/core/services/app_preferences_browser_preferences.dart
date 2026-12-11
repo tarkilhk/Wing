@@ -60,6 +60,24 @@ class _BrowserPreferences {
     );
   }
 
+  BrowserPreferencesFact snapshot(String identity) {
+    ChatBrowserPreferencesCodec.storageKey(identity);
+    final existing = _entries[identity];
+    if (existing != null) {
+      if (existing.pending.isEmpty &&
+          !existing.unverified &&
+          !owner._reloadFailed) {
+        _read(identity, existing);
+      }
+      return _fact(existing);
+    }
+    final probe = _BrowserPreferencesEntry();
+    if (!owner._reloadFailed) {
+      _read(identity, probe);
+    }
+    return _fact(probe);
+  }
+
   ValueListenable<BrowserPreferencesFact> channel(String identity) {
     final entry = _entry(identity);
     return entry.channel ??= _BrowserPreferencesChannel(_fact(entry));

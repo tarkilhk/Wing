@@ -531,6 +531,9 @@ class AppPreferences {
     return _browserPreferences ??= _BrowserPreferences(this);
   }
 
+  BrowserPreferencesFact browserPreferencesSnapshot(String identity) =>
+      _browser.snapshot(identity);
+
   ValueListenable<BrowserPreferencesFact> browserPreferencesFor(
     String identity,
   ) => _browser.channel(identity);

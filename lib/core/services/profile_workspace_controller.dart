@@ -3510,8 +3510,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }) {
     final preferred =
         appPreferences
-            .browserPreferencesFor(connectionIdentity)
-            .value
+            .browserPreferencesSnapshot(connectionIdentity)
             .display
             ?.profiles ??
         const <String>{};
