@@ -24,6 +24,26 @@ class _StubFilePicker extends FilePickerPlatform {
   _StubFilePicker(this.files);
   final List<PlatformFile> files;
   FileType? requestedType;
+  bool single = false;
+
+  @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    requestedType = type;
+    single = true;
+    return files.isEmpty ? null : files.single;
+  }
 
   @override
   Future<List<PlatformFile>> pickFiles({
@@ -54,6 +74,36 @@ void main() {
           ComposerAttachmentPicker.photoLibraryChannel,
           null,
         );
+  });
+
+  test('Single-photo and file requests open single-item pickers', () async {
+    debugDefaultTargetPlatformOverride = TargetPlatform.android;
+    MethodCall? native;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          ComposerAttachmentPicker.photoLibraryChannel,
+          (call) async {
+            native = call;
+            return [];
+          },
+        );
+    expect(
+      await ComposerAttachmentPicker.pickPhotoLibrary(maxItems: 1),
+      isEmpty,
+    );
+    expect(native!.arguments['maxItems'], 1);
+    final original = FilePickerPlatform.instance;
+    final picker = _StubFilePicker([
+      _StubFile(Uri.file('/cache/item.pdf'), name: 'item.pdf'),
+    ]);
+    FilePickerPlatform.instance = picker;
+    addTearDown(() => FilePickerPlatform.instance = original);
+    final files = await ComposerAttachmentPicker.pickFiles(multiple: false);
+    expect(files.single.name, 'item.pdf');
+    expect(picker.single, isTrue);
+    expect(picker.requestedType, FileType.any);
+    FilePickerPlatform.instance = _StubFilePicker([]);
+    expect(await ComposerAttachmentPicker.pickFiles(multiple: false), isEmpty);
   });
 
   test('Android Photo library invokes native channel for photos and videos', () async {
@@ -201,7 +251,7 @@ void main() {
     addTearDown(() => FilePickerPlatform.instance = original);
 
     await expectLater(
-      ComposerAttachmentPicker.pickFiles(),
+      ComposerAttachmentPicker.pickFiles(multiple: true),
       throwsA(isA<AttachmentDraftException>()),
     );
     expect(stub.requestedType, FileType.any);

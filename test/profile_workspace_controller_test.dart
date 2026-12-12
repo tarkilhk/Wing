@@ -164,6 +164,24 @@ class PhotoPickerFixture extends FilePickerPlatform {
   final FileType type;
 
   @override
+  Future<PlatformFile?> pickFile({
+    String? dialogTitle,
+    String? initialDirectory,
+    FileType type = FileType.any,
+    List<String>? allowedExtensions,
+    Function(FilePickerStatus)? onFileLoading,
+    int compressionQuality = 0,
+    AndroidOptions androidOptions = const AndroidOptions(),
+    DarwinOptions darwinOptions = const DarwinOptions(),
+    WindowsOptions windowsOptions = const WindowsOptions(),
+    LinuxOptions linuxOptions = const LinuxOptions(),
+    WebOptions webOptions = const WebOptions(),
+  }) async {
+    expect(type, this.type);
+    return files.isEmpty ? null : files.single;
+  }
+
+  @override
   Future<List<PlatformFile>> pickFiles({
     String? dialogTitle,
     String? initialDirectory,
@@ -3805,7 +3823,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip(photos ? 'Photo library' : 'Files'));
+        await tester.longPress(find.byTooltip(photos ? 'Photo library' : 'Files'));
         await tester.pump();
         for (var attempt = 0; attempt < 400; attempt++) {
           await tester.runAsync(
@@ -3994,7 +4012,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Photo library'));
+    await tester.longPress(find.byTooltip('Photo library'));
     await tester.pump();
     for (var attempt = 0; attempt < 400; attempt++) {
       await tester.runAsync(

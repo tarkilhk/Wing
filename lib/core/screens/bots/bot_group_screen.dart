@@ -14,7 +14,6 @@ import 'dart:async';
 import 'dart:typed_data';
 import '../../models/chat_output.dart';
 import '../../services/attachment_draft_service.dart';
-import '../../services/composer_attachment_picker.dart';
 import '../../services/android_share_intent_service.dart';
 import '../../services/remote_file_saver.dart';
 import '../../models/attachment_draft.dart';
@@ -151,18 +150,11 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     }
   }
 
-  Future<void> _pickAttachments({
-    required bool photoLibrary,
-    required List<PickedComposerAttachment> recent,
-  }) async {
+  Future<void> _pickAttachments(ComposerAttachmentRequest request) async {
     if (!_session.canAddAttachments) return;
     _focus.unfocus();
     try {
-      final files = recent.isNotEmpty
-          ? recent
-          : photoLibrary
-          ? await ComposerAttachmentPicker.pickPhotoLibrary(maxItems: 8)
-          : await ComposerAttachmentPicker.pickFiles();
+      final files = await request.pick(maxItems: 8);
       if (!mounted || files.isEmpty) return;
       await _session.addAttachments([
         for (final file in files)
@@ -172,7 +164,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
             byteLength: file.byteLength,
             mediaType: file.mediaType,
           ),
-      ], atomic: recent.isNotEmpty);
+      ], atomic: request.recent.isNotEmpty);
     } on AttachmentDraftException catch (error) {
       if (mounted) {
         showStudioError(context, error.message);
@@ -1247,13 +1239,9 @@ class _BotGroupScreenState extends State<BotGroupScreen>
                   _voiceInput.active ||
                   _launchingCamera
               ? null
-              : (choice, recent) async {
-                  if (choice != ComposerAttachmentSource.camera) {
-                    await _pickAttachments(
-                      recent: recent,
-                      photoLibrary:
-                          choice == ComposerAttachmentSource.photoLibrary,
-                    );
+              : (request) async {
+                  if (request.source != ComposerAttachmentSource.camera) {
+                    await _pickAttachments(request);
                     return;
                   }
                   setState(() => _launchingCamera = true);

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -90,6 +91,12 @@ Future<void> _render(WidgetTester tester, String name) async {
     expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
     expect(find.byIcon(Icons.folder_open_outlined), findsOneWidget);
     await _captureFrame(tester, '$name-attachments');
+    await tester.longPress(
+      find.descendant(of: strip, matching: find.byKey(const ValueKey(1))),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Attach 1 selected'), findsOneWidget);
+    await _captureFrame(tester, '$name-selected-attachments');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     final hold = await tester.startGesture(anchor.center);
@@ -191,6 +198,90 @@ void main() {
   normal.main(capture: _render);
 
   testWidgets(
+    'Tap attaches one recent item and a failed copy stays in single mode',
+    (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final requests = <ComposerAttachmentRequest>[];
+      final first = Completer<Object?>();
+      final copies = <List<int>>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            ComposerAttachmentPicker.photoLibraryChannel,
+            (call) async {
+              switch (call.method) {
+                case 'recent':
+                  return {'items': media, 'full': true};
+                case 'thumbnail':
+                  return pixel;
+                case 'pick':
+                  final ids = (call.arguments['recentIds'] as List).cast<int>();
+                  copies.add(ids);
+                  if (copies.length == 1) return first.future;
+                  return [
+                    {
+                      'name': 'clip.mp4',
+                      'path': '/cache/clip.mp4',
+                      'byteLength': 20,
+                      'mediaType': 'video/mp4',
+                    },
+                  ];
+                default:
+                  throw StateError(call.method);
+              }
+            },
+          );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ConversationComposer(
+                field: TextField(focusNode: focus),
+                focusNode: focus,
+                primaryAction: const SizedBox.shrink(),
+                onAttach: (request) async {
+                  requests.add(request);
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byTooltip('Attach file'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey(1)));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(find.byTooltip('Attach 1 selected'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey(2)));
+      await tester.pump();
+      expect(copies, [
+        [1],
+      ]);
+      expect(requests, isEmpty);
+      first.complete([]);
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Could not attach this item'), findsOneWidget);
+      expect(find.byTooltip('Attach 1 selected'), findsNothing);
+      await tester.longPress(find.byKey(const ValueKey(1)));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Attach 1 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey(1)));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Attach 1 selected'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey(2)));
+      await tester.pumpAndSettle();
+      expect(copies, [
+        [1],
+        [2],
+      ]);
+      expect(requests.single.recent.single.name, 'clip.mp4');
+      expect(find.byKey(const Key('attachment-tray')), findsNothing);
+    },
+  );
+
+  testWidgets(
     'Recent media uses optional access, lazy thumbnails and ordered confirmation',
     (tester) async {
       final focus = FocusNode();
@@ -235,8 +326,8 @@ void main() {
                 remainingAttachments: 2,
                 focusNode: focus,
                 primaryAction: const SizedBox.shrink(),
-                onAttach: (source, recent) async {
-                  attached.addAll(recent.map((file) => file.name));
+                onAttach: (request) async {
+                  attached.addAll(request.recent.map((file) => file.name));
                 },
               ),
             ),
@@ -255,7 +346,11 @@ void main() {
       expect(find.text('Manage access'), findsOneWidget);
       expect(find.text('1:05'), findsOneWidget);
       expect(loaded.length, lessThan(30));
-      for (final id in [2, 1, 2, 3]) {
+      await tester.longPress(find.byKey(const ValueKey(2)));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Attach 1 selected'), findsOneWidget);
+      expect(attached, isEmpty);
+      for (final id in [1, 2, 3]) {
         await tester.tap(find.byKey(ValueKey(id)));
         await tester.pumpAndSettle();
       }
@@ -285,6 +380,7 @@ void main() {
       addTearDown(draft.dispose);
       addTearDown(focus.dispose);
       final selected = <ComposerAttachmentSource>[];
+      final modes = <bool>[];
       Future<void> mount({required bool camera, required bool enabled}) =>
           tester.pumpWidget(
             MaterialApp(
@@ -298,8 +394,9 @@ void main() {
                     primaryAction: const SizedBox.shrink(),
                     canCapturePhoto: camera,
                     onAttach: enabled
-                        ? (source, recent) async {
-                            selected.add(source);
+                        ? (request) async {
+                            selected.add(request.source);
+                            modes.add(request.multiple);
                           }
                         : null,
                   ),
@@ -321,6 +418,15 @@ void main() {
         await tester.tap(find.byTooltip(entry.key));
         await tester.pumpAndSettle();
         expect(selected.last, entry.value);
+        expect(modes.last, isFalse);
+        if (entry.value != ComposerAttachmentSource.camera) {
+          await tester.tap(find.byTooltip('Attach file'));
+          await tester.pumpAndSettle();
+          await tester.longPress(find.byTooltip(entry.key));
+          await tester.pumpAndSettle();
+          expect(selected.last, entry.value);
+          expect(modes.last, isTrue);
+        }
         expect(find.byKey(const Key('attachment-tray')), findsNothing);
         expect(draft.text, 'Keep this draft');
       }

@@ -121,6 +121,21 @@ void main() {
   }
 
   test(
+    'recent attachments survive reopening without another draft edit',
+    () async {
+      final owner = session();
+      fixture.commandHook = (_, method, _) async =>
+          method == 'groups.attachment.upload' ? manifest : null;
+      expect(await owner.addAttachments([await file()], atomic: true), isTrue);
+      owner.dispose();
+      final reopened = session();
+      addTearDown(reopened.dispose);
+      expect(reopened.attachments.single.id, manifest['attachment_id']);
+      expect(fixture.events, isEmpty);
+    },
+  );
+
+  test(
     'shared intake retry saves the same staged text and files once',
     () async {
       final storage = _FailingDraftPreferences(

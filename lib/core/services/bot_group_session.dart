@@ -23,6 +23,8 @@ import 'hermes_voice.dart';
 import 'recent_conversation_snapshots.dart';
 import 'ws_client.dart';
 
+enum _AttachmentSave { each, batch, withSharedText }
+
 /// Canonical member appearance observations, shared by live and passive views.
 abstract interface class BotGroupAppearanceSource implements Listenable {
   BotGroupAppearance appearanceForGroup(BotGroup group);
@@ -362,7 +364,15 @@ class BotGroupSession extends ChangeNotifier {
   Future<bool> addAttachments(
     List<AndroidSharedFile> files, {
     bool atomic = false,
-  }) async {
+  }) => _prepareAttachments(
+    files,
+    atomic ? _AttachmentSave.batch : _AttachmentSave.each,
+  );
+
+  Future<bool> _prepareAttachments(
+    List<AndroidSharedFile> files,
+    _AttachmentSave save,
+  ) async {
     if (!canAddAttachments) return false;
     if (files.isEmpty) return true;
     final originalIds = _attachments.map((item) => item.id).toSet();
@@ -425,7 +435,7 @@ class BotGroupSession extends ChangeNotifier {
           _attachmentPreviews[attachment.id] = draft;
           retained = true;
           _draftRevision++;
-          if (!atomic && !await _saveDraft()) {
+          if (save == _AttachmentSave.each && !await _saveDraft()) {
             throw StateError('Draft persistence failed');
           }
           if (!_closed) notifyListeners();
@@ -435,9 +445,12 @@ class BotGroupSession extends ChangeNotifier {
           }
         }
       }
+      if (save == _AttachmentSave.batch && !await _saveDraft()) {
+        throw StateError('Draft persistence failed');
+      }
       success = true;
     } catch (error) {
-      if (atomic && !_closed) {
+      if (save != _AttachmentSave.each && !_closed) {
         final removed = _attachments
             .where((item) => !originalIds.contains(item.id))
             .toList();
@@ -478,7 +491,10 @@ class BotGroupSession extends ChangeNotifier {
         (payload.id != null && _stagedShare?.id == payload.id);
     if (alreadyStaged) return await _saveDraft() && !_closed;
     if ((payload.files.isNotEmpty &&
-            !await addAttachments(payload.files, atomic: true)) ||
+            !await _prepareAttachments(
+              payload.files,
+              _AttachmentSave.withSharedText,
+            )) ||
         _closed) {
       return false;
     }

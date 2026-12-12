@@ -96,6 +96,11 @@ class AndroidShareIntentService {
 
   final ValueNotifier<AndroidSharePayload?> pendingShare =
       ValueNotifier<AndroidSharePayload?>(null);
+  // A live capture can arrive while the oldest share awaits review. Keep
+  // that review's identity stable through staging and acknowledgement.
+  final ValueNotifier<AndroidSharePayload?> pendingCapture = ValueNotifier(
+    null,
+  );
   final ValueNotifier<String?> intakeError = ValueNotifier<String?>(null);
 
   bool _initialized = false;
@@ -119,7 +124,9 @@ class AndroidShareIntentService {
   }
 
   Future<bool> acknowledgeShare(AndroidSharePayload payload) async {
-    final current = pendingShare.value;
+    final capture = identical(pendingCapture.value, payload);
+    final slot = capture ? pendingCapture : pendingShare;
+    final current = slot.value;
     final id = payload.id;
     if (current == null || id == null || id.isEmpty || current.id != id) {
       return false;
@@ -128,18 +135,23 @@ class AndroidShareIntentService {
       final raw = await _channel.invokeMethod<Object?>('acknowledgeShare', {
         'id': id,
       });
-      if (pendingShare.value?.id != id) {
+      if (slot.value?.id != id) {
         return false;
       }
       if (raw == null) {
-        pendingShare.value = null;
+        slot.value = null;
         return true;
       }
       final next = AndroidSharePayload.fromPlatform(raw);
       if (next == null || next.id == id) {
         return false;
       }
-      pendingShare.value = next;
+      if (capture) {
+        pendingCapture.value = null;
+        if (pendingShare.value?.id != next.id) pendingShare.value = next;
+      } else {
+        pendingShare.value = pendingCapture.value?.id == next.id ? null : next;
+      }
       return true;
     } on PlatformException {
       return false;
@@ -185,11 +197,14 @@ class AndroidShareIntentService {
       return;
     }
     final current = pendingShare.value;
+    if (current?.id == payload.id || pendingCapture.value?.id == payload.id) {
+      return;
+    }
     if (current == null) {
       pendingShare.value = payload;
+    } else if (payload.target != null) {
+      pendingCapture.value = payload;
     }
-    // Native always publishes its oldest queued item. Keep the current review
-    // stable until that exact item has been acknowledged.
   }
 
   void clearIntakeError() => intakeError.value = null;
@@ -197,6 +212,7 @@ class AndroidShareIntentService {
   void dispose() {
     _channel.setMethodCallHandler(null);
     pendingShare.dispose();
+    pendingCapture.dispose();
     intakeError.dispose();
   }
 }

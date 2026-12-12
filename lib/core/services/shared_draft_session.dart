@@ -69,6 +69,7 @@ class SharedDraftSession extends ChangeNotifier {
        _entry = entrySession,
        _shares = shareIntents {
     _shares?.pendingShare.addListener(_intakeChanged);
+    _shares?.pendingCapture.addListener(_intakeChanged);
     _shares?.intakeError.addListener(_intakeError);
   }
   static const _newChat = '__new_chat__', _recoverDraft = '__recover_draft__';
@@ -77,14 +78,16 @@ class SharedDraftSession extends ChangeNotifier {
   final WorkspaceEntrySession _entry;
   final AndroidShareIntentService? _shares;
   SharedDraftOffer? _active;
-  AndroidSharePayload? _lastAutomatic;
+  final _presented = Expando<bool>();
+  AndroidSharePayload? get _pending =>
+      _shares?.pendingCapture.value ?? _shares?.pendingShare.value;
   SharedDraftNotice? _notice;
   bool _closed = false, _ready = false, _discarding = false;
   String? _deferredId;
   int _notificationDepth = 0;
 
   SharedDraftState get state => SharedDraftState(
-    hasPending: _shares?.pendingShare.value != null,
+    hasPending: _pending != null,
     reviewing: _active != null,
     discarding: _discarding,
     canReview:
@@ -162,7 +165,8 @@ class SharedDraftSession extends ChangeNotifier {
 
   void _requireIntake(SharedDraftOffer offer) {
     _require(offer);
-    if (!identical(_shares?.pendingShare.value, offer._native)) {
+    if (!identical(_shares?.pendingShare.value, offer._native) &&
+        !identical(_shares?.pendingCapture.value, offer._native)) {
       throw StateError(
         'The incoming shared content has changed. Review it again.',
       );
@@ -173,7 +177,7 @@ class SharedDraftSession extends ChangeNotifier {
     required bool explicit,
     required bool presentationBlocked,
   }) {
-    final payload = _shares?.pendingShare.value;
+    final payload = _pending;
     if (_closed ||
         !_ready ||
         _entry.state.opening ||
@@ -181,11 +185,10 @@ class SharedDraftSession extends ChangeNotifier {
         payload == null ||
         !state.canReview ||
         (!explicit &&
-            (payload.id == _deferredId ||
-                identical(payload, _lastAutomatic)))) {
+            (payload.id == _deferredId || _presented[payload] == true))) {
       return null;
     }
-    _lastAutomatic = payload;
+    _presented[payload] = true;
     final offer = SharedDraftOffer._(
       this,
       payload,
@@ -222,19 +225,6 @@ class SharedDraftSession extends ChangeNotifier {
       controller.addListener(_controllerChanged);
       if (controller.discovery == null) await controller.initialize();
       _requireEntry(offer);
-      final bots = offer._bots = createBotsSession?.call();
-      if (bots != null) {
-        await bots.refresh();
-        _requireEntry(offer);
-        offer._groups = bots.state.groups
-            .where(
-              (group) =>
-                  group.scope.connectionId == controller.connection.id &&
-                  group.scope.connectionIdentity ==
-                      controller.connectionIdentity,
-            )
-            .toList();
-      }
       ProfileSessionKey? verified;
       final target = offer._payload.target;
       if (target != null && !target.containsKey('room')) {
@@ -274,6 +264,23 @@ class SharedDraftSession extends ChangeNotifier {
         _requireEntry(offer);
       }
       offer._resource = controller.current;
+      if (offer._initial != null && reviewDestination == null) {
+        await _stage(offer, offer._initial!);
+        return false;
+      }
+      final bots = offer._bots = createBotsSession?.call();
+      if (bots != null) {
+        await bots.refresh();
+        _requireEntry(offer);
+        offer._groups = bots.state.groups
+            .where(
+              (group) =>
+                  group.scope.connectionId == controller.connection.id &&
+                  group.scope.connectionIdentity ==
+                      controller.connectionIdentity,
+            )
+            .toList();
+      }
       if (target?['room'] case final roomId?) {
         final group = offer._groups
             .where(
@@ -289,10 +296,6 @@ class SharedDraftSession extends ChangeNotifier {
           await _stageGroup(offer, group);
           return false;
         }
-      }
-      if (offer._initial != null && reviewDestination == null) {
-        await _stage(offer, offer._initial!);
-        return false;
       }
       if (reviewDestination != null &&
           controller.owns(reviewDestination) &&
@@ -720,7 +723,7 @@ class SharedDraftSession extends ChangeNotifier {
   }
 
   Future<void> discard() async {
-    final payload = _shares?.pendingShare.value;
+    final payload = _pending;
     if (_closed || _active != null || _discarding || payload == null) return;
     _discarding = true;
     _changed();
@@ -754,6 +757,7 @@ class SharedDraftSession extends ChangeNotifier {
     _active?._groupDraft?.dispose();
     _active?._bots?.dispose();
     _shares?.pendingShare.removeListener(_intakeChanged);
+    _shares?.pendingCapture.removeListener(_intakeChanged);
     _shares?.intakeError.removeListener(_intakeError);
     if (_notificationDepth == 0) super.dispose();
   }

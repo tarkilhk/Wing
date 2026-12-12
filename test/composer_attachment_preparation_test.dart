@@ -401,7 +401,7 @@ void main() {
         if (configuration.fail) attachments.failAt = 3;
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Photo library'));
+        await tester.longPress(find.byTooltip('Photo library'));
         for (var attempt = 0; attempt < 100; attempt++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),

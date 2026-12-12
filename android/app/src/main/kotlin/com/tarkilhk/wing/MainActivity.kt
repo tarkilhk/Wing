@@ -522,8 +522,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         val queue = readQueue()
-        enqueueCameraIfReady(descriptor, queue)
-        postSharePayload(oldestPayload(queue))
+        postSharePayload(enqueueCameraIfReady(descriptor, queue))
     }
 
     private fun recoverPendingCamera() {
@@ -570,17 +569,18 @@ class MainActivity : FlutterActivity() {
             return
         }
         try {
-            enqueueCameraIfReady(descriptor, queue)
-            postSharePayload(oldestPayload(queue))
+            postSharePayload(enqueueCameraIfReady(descriptor, queue))
         } finally {
             cameraOutputUri(descriptor)?.let(::revokeCameraGrant)
         }
     }
 
-    private fun enqueueCameraIfReady(descriptor: CameraDescriptor, queue: JSONArray) {
+    // Publish the exact capture to the originating draft. An older share may
+    // still be waiting for review and keeps its place in the durable queue.
+    private fun enqueueCameraIfReady(descriptor: CameraDescriptor, queue: JSONArray): Map<String, Any?>? {
         if (queueContains(queue, descriptor.id)) {
             writeCameraDescriptor(null)
-            return
+            return null
         }
         val output = completedCapture(File(descriptor.path))
         val length = if (output.isFile) output.length() else 0L
@@ -597,14 +597,13 @@ class MainActivity : FlutterActivity() {
             .put("name", if (output.extension == "mp4") "Camera video.mp4" else "Camera photo.jpg")
             .put("mediaType", if (output.extension == "mp4") "video/mp4" else "image/jpeg")
             .put("byteLength", length)
-        queue.put(
-            JSONObject()
-                .put("id", descriptor.id)
-                .put("fingerprint", "camera:${descriptor.id}")
-                .put("text", JSONObject.NULL)
-                .put("files", JSONArray().put(file))
-                .put("target", JSONObject(descriptor.target)),
-        )
+        val record = JSONObject()
+            .put("id", descriptor.id)
+            .put("fingerprint", "camera:${descriptor.id}")
+            .put("text", JSONObject.NULL)
+            .put("files", JSONArray().put(file))
+            .put("target", JSONObject(descriptor.target))
+        queue.put(record)
         if (!writeQueue(queue)) {
             queue.remove(queue.length() - 1)
             throw CameraCaptureException("camera_unavailable", cameraStorageError)
@@ -612,6 +611,7 @@ class MainActivity : FlutterActivity() {
         // A crash between these commits leaves both markers. Recovery matches the
         // record ID and clears the descriptor without enqueueing a duplicate.
         writeCameraDescriptor(null)
+        return payloadMap(record)
     }
 
     private fun validatedCameraTarget(raw: Map<*, *>?): Map<String, String> {

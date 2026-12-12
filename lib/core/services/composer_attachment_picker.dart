@@ -64,7 +64,7 @@ class ComposerAttachmentPicker {
   /// On Android, invokes Wing's native Photo Picker channel (`ACTION_PICK_IMAGES`
   /// on Android 11+ with Photo Picker, or `ACTION_GET_CONTENT` filtered strictly
   /// to `image/*` and `video/*` on older devices). Falls back to
-  /// `FilePicker.pickFiles(type: FileType.media)` on non-Android platforms or
+  /// `FilePicker in media mode` on non-Android platforms or
   /// when the native Android channel is unavailable (e.g. host widget tests).
   static Future<List<PickedComposerAttachment>> pickPhotoLibrary({
     int maxItems = maxRemoteAttachmentDrafts,
@@ -93,17 +93,21 @@ class ComposerAttachmentPicker {
         );
       }
     }
-    return _pickWithFilePicker(FileType.media);
+    return _pickWithFilePicker(FileType.media, multiple: maxItems > 1);
   }
 
   /// Opens the general system file picker for arbitrary documents and files.
-  static Future<List<PickedComposerAttachment>> pickFiles() =>
-      _pickWithFilePicker(FileType.any);
+  static Future<List<PickedComposerAttachment>> pickFiles({
+    required bool multiple,
+  }) => _pickWithFilePicker(FileType.any, multiple: multiple);
 
   static Future<List<PickedComposerAttachment>> _pickWithFilePicker(
-    FileType type,
-  ) async {
-    final files = await FilePicker.pickFiles(type: type);
+    FileType type, {
+    required bool multiple,
+  }) async {
+    final files = multiple
+        ? await FilePicker.pickFiles(type: type)
+        : <PlatformFile>[?await FilePicker.pickFile(type: type)];
     if (files.isEmpty) return const [];
     if (files.any((file) => file.path == null)) {
       throw const AttachmentDraftException(

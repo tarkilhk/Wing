@@ -73,7 +73,6 @@ import '../widgets/workspace_connection_status.dart';
 import 'dart:async';
 import '../widgets/mention_suggestions.dart';
 
-import '../services/composer_attachment_picker.dart';
 import 'package:flutter/material.dart';
 import 'chat_account_usage_screen.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -4232,9 +4231,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 canCapturePhoto: widget.onCapturePhoto != null,
                 onAttach: !controller.canAddAttachment(chat) || _launchingCamera
                     ? null
-                    : (choice, recent) => _run(() async {
+                    : (request) => _run(() async {
                         final target = chat.key;
-                        if (choice == ComposerAttachmentSource.camera) {
+                        if (request.source == ComposerAttachmentSource.camera) {
                           if (_launchingCamera) {
                             return;
                           }
@@ -4248,11 +4247,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                           }
                           return;
                         }
-                        final files = recent.isNotEmpty
-                            ? recent
-                            : choice == ComposerAttachmentSource.photoLibrary
-                            ? await ComposerAttachmentPicker.pickPhotoLibrary()
-                            : await ComposerAttachmentPicker.pickFiles();
+                        final files = await request.pick(
+                          maxItems: maxRemoteAttachmentDrafts,
+                        );
                         if (files.isEmpty) {
                           return;
                         }

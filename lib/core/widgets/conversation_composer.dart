@@ -24,11 +24,32 @@ enum ComposerAttachmentSource {
   final IconData icon;
 }
 
+typedef ComposerAttachmentRequest = ({
+  ComposerAttachmentSource source,
+  bool multiple,
+  List<PickedComposerAttachment> recent,
+});
+
+extension ComposerAttachmentSelection on ComposerAttachmentRequest {
+  Future<List<PickedComposerAttachment>> pick({required int maxItems}) async {
+    if (recent.isNotEmpty) return recent;
+    return switch (source) {
+      ComposerAttachmentSource.photoLibrary =>
+        ComposerAttachmentPicker.pickPhotoLibrary(
+          maxItems: multiple ? maxItems : 1,
+        ),
+      ComposerAttachmentSource.files => ComposerAttachmentPicker.pickFiles(
+        multiple: multiple,
+      ),
+      ComposerAttachmentSource.camera => throw StateError(
+        'Camera requires a draft destination.',
+      ),
+    };
+  }
+}
+
 typedef ComposerAttachCallback =
-    Future<void> Function(
-      ComposerAttachmentSource source,
-      List<PickedComposerAttachment> recent,
-    );
+    Future<void> Function(ComposerAttachmentRequest request);
 
 /// Shared composer surface and responsive controls; callers supply capabilities.
 class ConversationComposer extends StatelessWidget {

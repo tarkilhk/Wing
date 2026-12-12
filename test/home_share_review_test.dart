@@ -6,6 +6,7 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/shared_draft_session.dart';
 import 'home_config_restore_test.dart' show homeEntryFactory;
 import 'package:wing/core/services/backup_session.dart';
+import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/config_backup_service.dart';
 import 'package:wing/core/services/config_backup_io.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -49,6 +50,21 @@ class _CameraAttachments extends AttachmentDraftService {
   bool fail = false;
   int prepared = 0;
   Completer<void>? delay;
+
+  @override
+  Future<AttachmentDraft> prepareGenericFile({
+    required String sourcePath,
+    required String displayName,
+    String mediaType = 'application/octet-stream',
+    required Iterable<AttachmentDraft> existingDrafts,
+  }) async => AttachmentDraft(
+    id: 'video',
+    cachedPath: sourcePath,
+    name: displayName,
+    byteLength: 12_788_351,
+    mediaType: mediaType,
+    kind: AttachmentDraftKind.genericFile,
+  );
 
   @override
   Future<AttachmentDraft> prepareImage({
@@ -175,14 +191,18 @@ Future<void> _pumpHome(
   Set<String> missingSessions = const {},
   String resumeFailureReason = 'not_found',
   ProfileWorkspaceController? controller,
+  BotsSession Function()? createBotsSession,
+  String? deferredShareId,
 }) async {
   await tester.pumpWidget(
     MaterialApp(
       home: HomeScreen(
+        deferredShareId: deferredShareId,
         createSharedDraftSession: (entry) => SharedDraftSession(
           connectionManager: manager,
           entrySession: entry,
           shareIntents: shareIntents,
+          createBotsSession: createBotsSession,
         ),
         connManager: manager,
         appPreferences: appPreferences,
@@ -688,6 +708,103 @@ void main() {
         expect(shares.pendingShare.value, isNull);
       }
     });
+  }
+
+  for (final pending in [false, true]) {
+    testWidgets(
+      'live photo joins video without discovery, pending share: $pending',
+      (tester) async {
+        final (:manager, :appPreferences) = await _homeFixture();
+        await manager.saveConnection('Work', 'work.local', 8642, 'work-key');
+        final connection = manager.getConnections().single;
+        final controller = _controller(
+          connection,
+          manager.prefs,
+          appPreferences,
+          attachments: _CameraAttachments(),
+        );
+        await controller.initialize();
+        final chat = await controller.createChat(canDispatch: () => true);
+        await controller.updateDraft(chat, 'Existing text');
+        await controller.addAttachments(chat, [
+          (name: 'clip.mp4', path: '/cache/clip.mp4'),
+        ]);
+        await manager.prefs.setString('last_connection_id', connection.id);
+        final shares = AndroidShareIntentService();
+        addTearDown(shares.dispose);
+        final acknowledgements = <String>[];
+        final earlier = {'id': 'earlier', 'text': 'Review later', 'files': []};
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(channel, (call) async {
+              if (call.method != 'acknowledgeShare') return null;
+              acknowledgements.add((call.arguments as Map)['id'] as String);
+              expect(chat.composer.observation.attachments, hasLength(2));
+              return pending ? earlier : null;
+            });
+        await shares.initialize();
+        var discovery = 0;
+        await _pumpHome(
+          tester,
+          manager,
+          shares,
+          appPreferences: appPreferences,
+          controller: controller,
+          deferredShareId: pending ? 'earlier' : null,
+          createBotsSession: () {
+            discovery++;
+            throw StateError('Bot discovery unavailable');
+          },
+        );
+        await tester.pumpAndSettle();
+        final original = tester.state(find.byType(ProfileWorkspaceScreen));
+        if (pending) {
+          // Simulate a share left for later, then return to the same chat.
+          shares.pendingShare.value = AndroidSharePayload.fromPlatform(earlier);
+          await tester.pumpAndSettle();
+        }
+        final previous = shares.pendingShare.value;
+        await tester.tap(find.byTooltip('Attach file'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Camera'));
+        await tester.pumpAndSettle();
+        await tester.binding.defaultBinaryMessenger.handlePlatformMessage(
+          channel.name,
+          channel.codec.encodeMethodCall(
+            MethodCall('sharePayload', {
+              'id': 'new-camera',
+              'target': chat.key.toJson(),
+              'files': [
+                {
+                  'path': '/intake/camera.jpg',
+                  'name': 'Camera photo.jpg',
+                  'mediaType': 'image/jpeg',
+                  'byteLength': 1234,
+                },
+              ],
+            }),
+          ),
+          (_) {},
+        );
+        await tester.pumpAndSettle();
+        expect(discovery, 0);
+        expect(acknowledgements, ['new-camera']);
+        expect(shares.pendingShare.value, same(previous));
+        expect(chat.composer.observation.text, 'Existing text');
+        expect(chat.composer.observation.attachments.map((file) => file.id), [
+          'video',
+          'captured-photo-1',
+        ]);
+        expect(
+          find.byKey(const ValueKey('composer-image-thumbnail')),
+          findsOneWidget,
+        );
+        expect(find.text('Add shared content'), findsNothing);
+        expect(
+          tester.state(find.byType(ProfileWorkspaceScreen)),
+          same(original),
+        );
+      },
+    );
   }
 
   testWidgets('camera intake retains the screen during resume recovery', (

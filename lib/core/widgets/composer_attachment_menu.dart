@@ -1,10 +1,5 @@
 part of 'conversation_composer.dart';
 
-typedef _Selection = ({
-  ComposerAttachmentSource source,
-  List<PickedComposerAttachment> recent,
-});
-
 class _AttachmentMenu extends StatefulWidget {
   const _AttachmentMenu({
     super.key,
@@ -23,7 +18,7 @@ class _AttachmentMenu extends StatefulWidget {
 
 class _AttachmentMenuState extends State<_AttachmentMenu>
     with WidgetsBindingObserver {
-  RawDialogRoute<_Selection>? _route;
+  RawDialogRoute<ComposerAttachmentRequest>? _route;
   OverlayEntry? _held;
   bool _dispatching = false;
   Rect _bounds = Rect.zero;
@@ -111,7 +106,7 @@ class _AttachmentMenuState extends State<_AttachmentMenu>
     final remaining = widget.remaining;
     final keyboard =
         FocusManager.instance.highlightMode == FocusHighlightMode.traditional;
-    final route = RawDialogRoute<_Selection>(
+    final route = RawDialogRoute<ComposerAttachmentRequest>(
       barrierLabel: MaterialLocalizations.of(context).modalBarrierDismissLabel,
       transitionDuration: Duration.zero,
       barrierColor: Colors.transparent,
@@ -151,12 +146,12 @@ class _AttachmentMenuState extends State<_AttachmentMenu>
     }
   }
 
-  Future<void> _dispatch(_Selection selection) async {
+  Future<void> _dispatch(ComposerAttachmentRequest selection) async {
     final attach = widget.onAttach;
     if (attach == null || _dispatching) return;
     setState(() => _dispatching = true);
     try {
-      await attach(selection.source, selection.recent);
+      await attach(selection);
     } finally {
       if (mounted) setState(() => _dispatching = false);
     }
@@ -271,7 +266,7 @@ class _AttachmentMenuState extends State<_AttachmentMenu>
     if (source != null &&
         _enabled(source) &&
         ModalRoute.isCurrentOf(context) != false) {
-      _dispatch((source: source, recent: const []));
+      _dispatch((source: source, multiple: false, recent: const []));
     }
   }
 
@@ -369,19 +364,18 @@ class _AttachmentTrayState extends State<_AttachmentTray>
     }
   }
 
-  Future<void> _attach() async {
-    if (_copying || _selected.isEmpty) return;
+  Future<void> _attach(List<int> ids) async {
+    if (_reading || _copying || ids.isEmpty) return;
     setState(() {
       _copying = true;
       _error = null;
     });
     try {
-      final files = await ComposerAttachmentPicker.pickRecent(
-        List.of(_selected),
-      );
+      final files = await ComposerAttachmentPicker.pickRecent(ids);
       if (mounted && ModalRoute.isCurrentOf(context) == true) {
         Navigator.pop(context, (
           source: ComposerAttachmentSource.photoLibrary,
+          multiple: ids.length > 1,
           recent: files,
         ));
       }
@@ -389,8 +383,9 @@ class _AttachmentTrayState extends State<_AttachmentTray>
       if (mounted) {
         setState(() {
           _copying = false;
-          _error =
-              'Could not attach this selection. Choose fewer or smaller items.';
+          _error = ids.length == 1
+              ? 'Could not attach this item. Try again or choose another.'
+              : 'Could not attach this selection. Choose fewer or smaller items.';
         });
       }
     }
@@ -400,16 +395,31 @@ class _AttachmentTrayState extends State<_AttachmentTray>
     final enabled =
         !_copying &&
         (source != ComposerAttachmentSource.camera || widget.canCapture);
-    return StudioButtonPress(
+    final picker = source != ComposerAttachmentSource.camera;
+    void choose({required bool multiple}) {
+      Navigator.pop(context, (
+        source: source,
+        multiple: multiple,
+        recent: const <PickedComposerAttachment>[],
+      ));
+    }
+
+    final button = StudioButtonPress(
       child: IconButton(
         tooltip: source.label,
         icon: icon ?? Icon(source.icon),
-        onPressed: enabled
-            ? () => Navigator.pop(context, (
-                source: source,
-                recent: const <PickedComposerAttachment>[],
-              ))
-            : null,
+        onPressed: enabled ? () => choose(multiple: false) : null,
+        onLongPress: enabled && picker ? () => choose(multiple: true) : null,
+      ),
+    );
+    if (!picker) return button;
+    return Semantics(
+      hint: 'Tap to choose one item. Hold to choose several.',
+      child: TooltipTheme(
+        data: TooltipTheme.of(
+          context,
+        ).copyWith(triggerMode: TooltipTriggerMode.manual),
+        child: button,
       ),
     );
   }
@@ -468,12 +478,18 @@ class _AttachmentTrayState extends State<_AttachmentTray>
       return StudioButtonPress(
         child: IconButton(
           tooltip: 'Attach ${_selected.length} selected',
-          onPressed: _attach,
-          icon: Badge(
-            label: Text('${_selected.length}'),
-            backgroundColor: Theme.of(context).colorScheme.primary,
-            textColor: Theme.of(context).colorScheme.onPrimary,
-            child: const Icon(Icons.check),
+          onPressed: () => _attach(List.of(_selected)),
+          icon: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(Icons.check),
+              const SizedBox(width: 4),
+              Badge(
+                label: Text('${_selected.length}'),
+                backgroundColor: Theme.of(context).colorScheme.primary,
+                textColor: Theme.of(context).colorScheme.onPrimary,
+              ),
+            ],
           ),
         ),
       );
@@ -498,7 +514,12 @@ class _AttachmentTrayState extends State<_AttachmentTray>
     return Text('Recent', style: Theme.of(context).textTheme.labelLarge);
   }
 
-  void _toggle(int id) {
+  void _chooseRecent(int id, {required bool held}) {
+    if (_reading || _copying) return;
+    if (!held && _selected.isEmpty && (widget.remaining ?? 1) > 0) {
+      _attach([id]);
+      return;
+    }
     setState(() {
       _error = null;
       if (_selected.remove(id)) return;
@@ -559,7 +580,13 @@ class _AttachmentTrayState extends State<_AttachmentTray>
             key: ValueKey(item.id),
             item: item,
             number: _selected.indexOf(item.id) + 1,
-            onTap: _copying || _reading ? null : () => _toggle(item.id),
+            onTap: _copying || _reading
+                ? null
+                : () => _chooseRecent(item.id, held: false),
+            onLongPress: _copying || _reading
+                ? null
+                : () => _chooseRecent(item.id, held: true),
+            selecting: _selected.isNotEmpty,
           ),
         );
       },
@@ -636,10 +663,13 @@ class _RecentTile extends StatefulWidget {
     required this.item,
     required this.number,
     required this.onTap,
+    required this.onLongPress,
+    required this.selecting,
   });
   final RecentMedia item;
   final int number;
-  final VoidCallback? onTap;
+  final VoidCallback? onTap, onLongPress;
+  final bool selecting;
   @override
   State<_RecentTile> createState() => _RecentTileState();
 }
@@ -672,12 +702,16 @@ class _RecentTileState extends State<_RecentTile> {
           );
         }
         return Semantics(
-          selected: selected,
+          selected: widget.selecting ? selected : null,
+          hint: widget.selecting
+              ? (selected ? 'Tap to deselect' : 'Tap to select')
+              : 'Tap to attach. Hold to select several.',
           button: true,
           label: time == null ? 'Photo' : 'Video $time',
           child: StudioButtonPress(
             child: InkWell(
               onTap: widget.onTap,
+              onLongPress: widget.onLongPress,
               borderRadius: WingRadius.card,
               child: ClipRRect(
                 borderRadius: WingRadius.card,
