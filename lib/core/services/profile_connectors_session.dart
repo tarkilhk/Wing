@@ -378,7 +378,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
     bool live() => _live(generation);
     bool active() => live() && (child == null || identical(_detail, child));
     var dispatched = false, acknowledged = false;
-    void Function(bool?)? settleTest;
+    void Function(bool?, Iterable<ConnectorTool>)? settleTest;
     _phase = confirm == null ? phase : ConnectorPhase.confirming;
     _error = null;
     _notice = null;
@@ -415,7 +415,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
           result,
           (error) => mcpErrorMessage(error, summary: 'Connection test failed.'),
         );
-        settleTest?.call(observation.connected);
+        settleTest?.call(observation.connected, observation.tools);
         settleTest = null;
         if (!live()) return false;
         _probe = observation;
@@ -477,7 +477,7 @@ class ProfileConnectorsSession extends ChangeNotifier {
       if (reconcileAfterSave) _notice = 'Saved. MCP tools reloaded.';
       return true;
     } catch (failure) {
-      settleTest?.call(null);
+      settleTest?.call(null, const []);
       if (live()) {
         _verified = false;
         _failureScope = acknowledged

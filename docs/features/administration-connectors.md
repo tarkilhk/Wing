@@ -2,13 +2,14 @@
 
 Open a connector, edit its configuration or complete its authorization, save for the captured profile, and recover or cancel setup.
 
-Hosted app accounts have their own Connected apps destination. Multiple accounts
-for one app keep separate names and exact account identities.
+Open an app in Connections to manage its accounts. Each account keeps its own name and identity.
 
 Feature ID: `administration-connectors`.
 
 ## Sub-features
 
+- `administration-connectors.suggestions` — Find a task, connect any missing app
+  and start an editable draft in a fresh chat for the selected profile.
 - `administration-connectors.received-request` — Resolve a received conversation
   connection request with browser authorization, explicit MCP enable or install
   consent, per-target Skip and Retry, Check status, and Close. Canonical
@@ -71,6 +72,19 @@ Signal, etc.) plus embedded **DM pairing & access** under **Messaging**.
 Tapping a messaging channel opens its configuration page with live status, home
 channel, enable toggle, one-tap connection test, and environment variables.
 
+In **All** or **Apps**, swipe through up to four illustrated ideas. Use the
+grid icon to browse more when available, or search by task or app. Bot settings
+→ **Connections** has the same suggestions. Ready ideas appear first, followed
+by ideas that need another connection. Tap an idea to see the prompt and apps.
+Choose a missing app to open its accounts, then return to the idea. **Open in
+chat** creates a new draft for this profile. Edit the draft and send it when
+ready.
+
+Workout ideas such as **Plan a weekend run** need Google Calendar in the
+catalog and an allowed workout tool discovered by a successful **Test
+connection** on this profile. Wing keeps that result in memory. Browsing ideas
+doesn't run a test, read your activity or call a model.
+
 For hosted apps, choose the add-link action beside an app, give the account a
 name, then open its authorization link. Use Check authorization to read the
 result. Each account has separate rename, reconnect and remove actions. Profile
@@ -100,9 +114,15 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
+  flutter test --no-pub test/connection_suggestions_test.dart
   flutter test --no-pub test/profile_connectors_session_test.dart test/administration_mcp_test.dart test/studio_selection_test.dart test/mcp_setup_test.dart test/mcp_oauth_test.dart test/administration_connector_health_test.dart test/connector_runtime_test.dart test/connectors_view_dependency_guard_test.dart
   flutter test --no-pub test/hosted_connector_accounts_session_test.dart test/upstream_capabilities_ui_test.dart test/hosted_connection_request_test.dart
   ```
+
+- **Ideas** — The host tests exercise search, setup and return at normal and
+  double text size in both themes. They check that a fresh chat contains the
+  exact draft on the captured profile without submitting it. They also cover
+  failed refresh, account replacement and a changed MCP tool policy.
 
 - **Device/external entry:** follow the user path on an authorized instance and capture its trigger/result. The host command does not establish that boundary. Report the attempted route and any missing driver or prerequisite.
 

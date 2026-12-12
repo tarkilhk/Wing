@@ -299,6 +299,7 @@ class AdministrationOverview extends ChangeNotifier {
               connector,
             );
             bool? passed;
+            List<ConnectorTool> tools = const [];
             try {
               final result = await profile.probeConnector(
                 name,
@@ -308,9 +309,12 @@ class AdministrationOverview extends ChangeNotifier {
                 onDispatched: () {},
               );
               passed = result['ok'] is bool ? result['ok'] as bool : null;
+              if (passed == true) {
+                tools = ConnectorProbe.decode(result, (_) => '').tools;
+              }
             } catch (_) {}
             if (_disposed || generation != _generations[key]) return;
-            settle(passed);
+            settle(passed, tools);
           }
         }
         if (_disposed || generation != _generations[key]) return;

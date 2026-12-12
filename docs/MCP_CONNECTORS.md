@@ -55,8 +55,12 @@ refresh this profile’s cached status.
 
 ## Connected apps
 
-Hosted app accounts have a separate destination at **Administration → Access and
-connectors → Connected apps**, when supported by your Hermes setup. Add a named
+Open **Administration → Access and connectors → Apps** to see the apps available
+to your profile. Tap an illustrated idea to review the task, its prompt and the
+apps it needs. You can connect a missing app from there. Once the connections
+are ready, **Open in chat** puts the prompt in a new chat for you to review.
+
+To connect an app directly, select it in the list. Add a named
 account, open its authorization link, then use **Check authorization** to confirm
 it. Accounts for the same app can be named, reconnected or removed separately.
 

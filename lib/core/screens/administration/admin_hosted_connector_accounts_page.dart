@@ -17,9 +17,11 @@ class AdminHostedConnectorAccountsPage extends StatefulWidget {
     super.key,
     required this.profile,
     this.suggested = const [],
+    this.focusedSlug,
   });
   final ProfileAdministration profile;
   final List<String> suggested;
+  final String? focusedSlug;
   @override
   State<AdminHostedConnectorAccountsPage> createState() =>
       _HostedAccountsState();
@@ -120,6 +122,9 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
       );
 
   Iterable<HostedConnector> get _visibleConnectors {
+    if (widget.focusedSlug case final slug?) {
+      return _session.catalog.where((row) => row.slug == slug);
+    }
     final matches = _session.catalog.where((row) => row.matches(_query));
     if (widget.suggested.isEmpty) return matches;
     final bySlug = {for (final row in matches) row.slug: row};
@@ -157,19 +162,26 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            const Text(
-              'Hosted app accounts for this profile. Connect work and personal accounts with separate names.',
-            ),
-            const SizedBox(height: 12),
-            viewportSelection(
-              TextField(
-                decoration: const InputDecoration(
-                  labelText: 'Find an app',
-                  prefixIcon: Icon(Icons.search),
-                ),
-                onChanged: (value) => setState(() => _query = value),
+            if (widget.focusedSlug == null) ...[
+              const Text(
+                'Hosted app accounts for this profile. Connect work and personal accounts with separate names.',
               ),
-            ),
+              const SizedBox(height: 12),
+              viewportSelection(
+                TextField(
+                  decoration: const InputDecoration(
+                    labelText: 'Find an app',
+                    prefixIcon: Icon(Icons.search),
+                  ),
+                  onChanged: (value) => setState(() => _query = value),
+                ),
+              ),
+            ] else if (!_session.loading &&
+                _session.error == null &&
+                _visibleConnectors.isEmpty)
+              const AdminNotice(
+                'This app is no longer available for this profile.',
+              ),
             if (_session.error != null)
               AdminNotice.error(
                 _session.error!,

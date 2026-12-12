@@ -4,7 +4,7 @@
     "root": ".",
     "revision": "a5650fa675209b6a782a5adf3f39ff12c53efb4c",
     "tracked_count": 976,
-    "intentional_untracked_count": 735,
+    "intentional_untracked_count": 741,
     "exclude": [
       ".git/**",
       "build/**",
@@ -295,6 +295,14 @@
       "path": "assets/fonts/TABLER-LICENSE",
       "purpose": "Steering-wheel glyph copyright/license obligation",
       "source": "assets/fonts/README.md",
+      "status": "supported"
+    },
+    {
+      "id": "asset-assets/connections/catalog.png",
+      "kind": "asset-or-source",
+      "path": "assets/connections/catalog.png",
+      "purpose": "Offline hosted app marks for connection suggestions",
+      "source": "lib/core/screens/administration/connection_suggestions.dart",
       "status": "supported"
     },
     {
@@ -3942,6 +3950,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "assets/connections/catalog.png",
+      "area": "assets",
+      "provenance": "task-authored"
+    },
+    {
       "path": "assets/fonts/CODICONS-LICENSE",
       "area": "assets",
       "provenance": "tracked"
@@ -5257,6 +5270,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/models/connection_suggestion.dart",
+      "area": "lib",
+      "provenance": "task-authored"
+    },
+    {
       "path": "lib/core/models/context_occupancy.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -5415,6 +5433,11 @@
       "path": "lib/core/models/local_transcript_message.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/models/mcp_tool_filter.dart",
+      "area": "lib",
+      "provenance": "task-authored"
     },
     {
       "path": "lib/core/models/media_reference.dart",
@@ -6060,6 +6083,11 @@
       "path": "lib/core/screens/administration/connection_scheduled_tasks_page.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/administration/connection_suggestions.dart",
+      "area": "lib",
+      "provenance": "task-authored"
     },
     {
       "path": "lib/core/screens/administration/provider_access_navigation.dart",
@@ -7575,6 +7603,11 @@
       "path": "lib/core/widgets/config_backup_card.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/connection_artwork.dart",
+      "area": "lib",
+      "provenance": "task-authored"
     },
     {
       "path": "lib/core/widgets/connection_icon_picker.dart",
@@ -9265,6 +9298,11 @@
       "path": "test/connection_setup_transport_test.dart",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/connection_suggestions_test.dart",
+      "area": "test",
+      "provenance": "task-authored"
     },
     {
       "path": "test/connection_visibility_owner_test.dart",

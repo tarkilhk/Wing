@@ -44,7 +44,10 @@ class BotSettingsScreen extends StatefulWidget {
     required this.bot,
     required this.session,
     this.onRunPluginCommand,
+    this.onOpenConnectionDraft,
   });
+  final void Function(WorkspaceScope owner, String prompt)?
+  onOpenConnectionDraft;
   final ProfileAdministration profile;
   final BotRecord bot;
   final BotsSession session;
@@ -207,15 +210,27 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
                   'Apps, providers and MCP in one view',
                   Icons.hub_outlined,
                   () => AdminAppConnectionsPage(
+                    key: ValueKey(profile.scope),
+                    onOpenDraft: widget.onOpenConnectionDraft == null
+                        ? null
+                        : (prompt) => widget.onOpenConnectionDraft!(
+                            profile.scope,
+                            prompt,
+                          ),
                     createSession: () => AppConnectionsSession(profile),
                     onOpenProvider: (context, _) =>
                         _push(context, AdminProvidersPage(profile: profile)),
-                    onOpenHostedApp: (context, _) => _push(
+                    onOpenHostedApp: (context, slug) => _push(
                       context,
-                      AdminHostedConnectorAccountsPage(profile: profile),
+                      AdminHostedConnectorAccountsPage(
+                        profile: profile,
+                        focusedSlug: slug,
+                      ),
                     ),
-                    onOpenMcpServer: (context, _, _) =>
-                        _push(context, profileConnectorsPage(profile)),
+                    onOpenMcpServer: (context, name, plugin) => _push(
+                      context,
+                      profileConnectorIssuePage(profile, name, plugin: plugin),
+                    ),
                     onOpenAllProviders: (context) =>
                         _push(context, AdminProvidersPage(profile: profile)),
                     onOpenAllMcp: (context) =>

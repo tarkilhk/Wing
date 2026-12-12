@@ -201,6 +201,11 @@
       "feature": "connections",
       "library": "lib/core/models/connection_setup.dart"
     },
+    "lib/core/models/connection_suggestion.dart": {
+      "role": "domain",
+      "feature": "administration-connectors",
+      "library": "lib/core/models/connection_suggestion.dart"
+    },
     "lib/core/models/context_occupancy.dart": {
       "role": "domain",
       "feature": "chat-activity",
@@ -360,6 +365,11 @@
       "role": "domain",
       "feature": "conversation",
       "library": "lib/core/models/local_transcript_message.dart"
+    },
+    "lib/core/models/mcp_tool_filter.dart": {
+      "role": "domain",
+      "feature": "administration-connectors",
+      "library": "lib/core/models/mcp_tool_filter.dart"
     },
     "lib/core/models/media_reference.dart": {
       "role": "domain",
@@ -1005,6 +1015,11 @@
       "role": "view",
       "feature": "scheduled-tasks",
       "library": "lib/core/screens/administration/connection_scheduled_tasks_page.dart"
+    },
+    "lib/core/screens/administration/connection_suggestions.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/connection_suggestions.dart"
     },
     "lib/core/screens/administration/provider_access_navigation.dart": {
       "role": "view",
@@ -2515,6 +2530,11 @@
       "role": "view",
       "feature": "app-preferences-backup",
       "library": "lib/core/widgets/config_backup_card.dart"
+    },
+    "lib/core/widgets/connection_artwork.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/widgets/connection_artwork.dart"
     },
     "lib/core/widgets/connection_icon_picker.dart": {
       "role": "view",

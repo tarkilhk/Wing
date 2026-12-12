@@ -275,6 +275,7 @@ final class AppConnectionItem {
     required this.needsAttention,
     this.description,
     this.pluginName,
+    this.hasActiveAccount = false,
     this.quotaWindow,
   });
 
@@ -289,6 +290,7 @@ final class AppConnectionItem {
   final bool needsAttention;
   final String? description;
   final String? pluginName;
+  final bool hasActiveAccount;
   final AppConnectionQuotaWindow? quotaWindow;
 
   bool matches(String query, AppConnectionsFilter filter) {
@@ -467,6 +469,7 @@ final class AppConnectionItem {
         id: 'hosted:$slug',
         targetId: slug,
         kind: AppConnectionKind.hostedApp,
+        hasActiveAccount: activeAccounts.isNotEmpty,
         name: name,
         description: description?.isNotEmpty == true ? description : null,
         accountSummary: accountSummary,

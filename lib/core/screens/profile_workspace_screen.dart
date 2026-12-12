@@ -322,27 +322,55 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Future<void> _openCardsPermissionChat(WingCardsChatRequest request) {
-    final owner = request.owner;
+  Future<void> _openCardsPermissionChat(WingCardsChatRequest request) =>
+      _openDraftChat(
+        request.owner,
+        request.prompt,
+        title: 'Cards permission',
+        label: 'Opening cards permission chat',
+        recovery: 'Reopen Wing plugin settings.',
+      );
+
+  void _openConnectionDraft(WorkspaceScope owner, String prompt) {
+    if (!mounted) return;
+    final root = ModalRoute.of(context);
+    if (root == null || !root.isActive) return;
+    Navigator.of(context).popUntil((route) => route == root);
+    unawaited(
+      _openDraftChat(
+        owner,
+        prompt,
+        title: 'New chat',
+        label: 'Opening chat draft',
+        recovery: 'Reopen Connections on the original profile.',
+      ),
+    );
+  }
+
+  Future<void> _openDraftChat(
+    WorkspaceScope owner,
+    String prompt, {
+    required String title,
+    required String label,
+    required String recovery,
+  }) {
     final workspace = controller;
     ProfileChat? prepared;
     return _openConversationDestination(
       (current) async {
         if (owner.connectionId != workspace.connection.id ||
             owner.connectionIdentity != workspace.connectionIdentity) {
-          throw StateError(
-            'The connection changed. Reopen Wing plugin settings.',
-          );
+          throw StateError('The connection changed. $recovery');
         }
         prepared ??= await workspace.createBrowserChat(
           profileName: owner.profileName,
-          initialDraft: request.prompt,
+          initialDraft: prompt,
           canDispatch: current,
         );
         return prepared!.key;
       },
-      title: 'Cards permission',
-      label: 'Opening cards permission chat',
+      title: title,
+      label: label,
       owner: owner,
       resumeStoredChat: false,
       origin: _destination,
@@ -2033,6 +2061,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       target,
       MaterialPageRoute(
         builder: (_) => BotSettingsScreen(
+          onOpenConnectionDraft: _openConnectionDraft,
           profile: server.profile(bot.profile.name),
           bot: bot,
           session: bots,
@@ -5252,6 +5281,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             Expanded(
               child: switch (_destination) {
                 AppDestination.bots => BotsContent(
+                  onOpenConnectionDraft: _openConnectionDraft,
                   session: _bots,
                   instanceHeader: _instanceHeader(),
                   viewState: _botsView,
@@ -5366,6 +5396,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       _selectDestination(AppDestination.connections),
                 ),
                 _ => HermesAdministrationContent(
+                  onOpenConnectionDraft: _openConnectionDraft,
                   onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
                   key: ValueKey(controller.connectionIdentity),
                   controller: controller,

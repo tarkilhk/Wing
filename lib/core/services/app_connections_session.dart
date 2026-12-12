@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 
 import '../models/app_connections.dart';
+import '../models/connection_suggestion.dart';
 import '../models/messaging_platforms.dart';
 import 'administration_repository.dart';
 import 'hosted_connector_accounts_session.dart';
@@ -95,7 +96,15 @@ class AppConnectionsSession extends ChangeNotifier {
 
   void _recompute() {
     if (_disposed) return;
+    // Keep the list anchored while the four independent reads settle.
+    if (_refreshing &&
+        _state.loading &&
+        _state.filter == _filter &&
+        _state.query == _query) {
+      return;
+    }
     _state = _buildState();
+    if (!loading) _suggestions = _selectSuggestions();
     _emit();
   }
 
@@ -196,6 +205,52 @@ class AppConnectionsSession extends ChangeNotifier {
           _messagingPlatforms.hasObservation,
       filter: _filter,
       query: _query,
+    );
+  }
+
+  // Publish a complete set after a coordinated refresh. An intermediate
+  // provider/connector read must not shuffle the cards under the user's finger.
+  List<ConnectionSuggestion> _suggestions = const [];
+  List<ConnectionSuggestion> get suggestions {
+    if (_filter != AppConnectionsFilter.all &&
+        _filter != AppConnectionsFilter.hostedApps) {
+      return const [];
+    }
+    return _query.trim().isEmpty
+        ? _suggestions
+        : List.unmodifiable(_suggestions.where((row) => row.matches(_query)));
+  }
+
+  ConnectionSuggestion? suggestion(ConnectionIdea idea) =>
+      _suggestions.where((row) => row.idea == idea).firstOrNull;
+
+  String? draftFor(ConnectionIdea idea) {
+    if (_disposed || loading || _hostedApps.error != null) return null;
+    return _selectSuggestions().any((row) => row.idea == idea && row.ready)
+        ? idea.prompt
+        : null;
+  }
+
+  List<ConnectionSuggestion> _selectSuggestions() {
+    if (!_hostedApps.hasObservation || _hostedApps.error != null) {
+      return const [];
+    }
+    final mcp = _mcpConnectors.state;
+    return ConnectionSuggestion.select(
+      _state.items,
+      catalog: {for (final app in _hostedApps.catalog) app.slug},
+      workoutServers: {
+        if (mcp.verified && mcp.error == null)
+          for (final connector
+              in _profile.server.connectorInventory
+                  .testedWithAny(profileName, const {
+                    'health_records',
+                    'list_workouts',
+                    'get_workouts',
+                    'list_exercise_sessions',
+                  }))
+            connector.name,
+      },
     );
   }
 

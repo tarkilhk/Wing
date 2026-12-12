@@ -12,6 +12,8 @@ The development-only renderer harness uses [Playwright Core](https://github.com/
 
 The vendored Flutter setup action retains [its MIT license](.github/actions/setup-flutter/LICENSE) and upstream copyright notice.
 
+The Connections illustrations are original Wing artwork. The [app marks](assets/connections/catalog.png) are bundled from the [Composio logo service](https://logos.composio.dev/) used by the Hermes connector catalog. Each mark identifies the corresponding service and belongs to its respective owner.
+
 The New chat and Fork icons use Lucide's `square-pen` and `git-fork` from `lucide-static` 0.468.0, under the [ISC license](assets/fonts/LUCIDE-LICENSE). Steer uses Tabler's `steering-wheel` under the [MIT license](assets/fonts/TABLER-LICENSE). The app includes these three glyphs in its action font and the matching New chat Android shortcut vector; see [icon provenance](assets/fonts/README.md).
 
 The website self-hosts Latin subsets of Manrope and Source Sans 3, distributed under the SIL Open Font License 1.1. Their copyright and license notices are retained in [Manrope's OFL notice](website/assets/fonts/MANROPE-OFL.txt) and [Source Sans 3's OFL notice](website/assets/fonts/SOURCE-SANS-3-OFL.txt). These web fonts are not bundled in the Android app.

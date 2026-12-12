@@ -19,6 +19,11 @@ Use several features together and retain the exact connection, profile, conversa
 
 Start with [connection setup](connections.md), then [Chats](chat-browser.md), [conversation work](chat-inputs.md) and [Activity](chat-activity.md). For OS entry paths start from the notification shade, Android Home, share sheet or [voice controls](voice.md). [Profile administration](profiles.md) begins in the drawer or Bot settings.
 
+Open [Connections](administration-connectors.md) from Administration or Bot
+settings, select an idea and connect any missing app. **Open in chat** carries
+the prompt into a new [composer](chat-inputs.md) on the same profile. The
+draft waits for you to send it.
+
 An Inbox result links [scheduled work](scheduled-tasks.md) to the saved run in
 [Recents](chat-browser.md). Reading its visible answer settles the shared Inbox
 receipt through the run's owning Hermes profile.

@@ -73,6 +73,7 @@ class HermesAdministrationContent extends StatefulWidget {
   final ValueChanged<String>? onOpenLibrary;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
+  final void Function(WorkspaceScope owner, String prompt)? onOpenConnectionDraft;
   final bool healthOnly;
   const HermesAdministrationContent({
     super.key,
@@ -87,6 +88,7 @@ class HermesAdministrationContent extends StatefulWidget {
     this.onOpenLibrary,
     this.openCardsChat,
     this.onRunPluginCommand,
+    this.onOpenConnectionDraft,
     this.healthOnly = false,
   });
   @override
@@ -689,6 +691,10 @@ class _HermesAdministrationContentState
     ProfileAdministration profile, {
     AppConnectionsFilter initialFilter = AppConnectionsFilter.all,
   }) => AdminAppConnectionsPage(
+    key: ValueKey(profile.scope),
+    onOpenDraft: widget.onOpenConnectionDraft == null
+        ? null
+        : (prompt) => widget.onOpenConnectionDraft!(profile.scope, prompt),
     createSession: () =>
         AppConnectionsSession(profile, initialFilter: initialFilter),
     createPairingSession: () => MessagingPairingSession(profile),
@@ -705,7 +711,10 @@ class _HermesAdministrationContentState
       () => adminPushProfile(
         context,
         profile,
-        (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
+        (_, profile) => AdminHostedConnectorAccountsPage(
+          profile: profile,
+          focusedSlug: connectorSlug,
+        ),
       ),
     ),
     onOpenMcpServer: (context, serverName, pluginName) => _pushWithGuide(
@@ -713,7 +722,11 @@ class _HermesAdministrationContentState
       () => adminPushProfile(
         context,
         profile,
-        (_, profile) => profileConnectorsPage(profile),
+        (_, profile) => profileConnectorIssuePage(
+          profile,
+          serverName,
+          plugin: pluginName,
+        ),
       ),
     ),
     onOpenMessagingPlatform: (context, session, platformId) => _pushWithGuide(

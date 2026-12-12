@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../../models/bots.dart';
+import '../../models/hermes_profile.dart';
 import '../../models/scheduled_task.dart';
 import '../../services/administration_repository.dart';
 import '../../services/bot_profile_edit_session.dart';
@@ -51,7 +52,9 @@ class BotsContent extends StatefulWidget {
     this.acquireRoutines,
     this.onOpenRoutines,
     this.onOpenAdministration,
+    this.onOpenConnectionDraft,
   });
+  final void Function(WorkspaceScope owner, String prompt)? onOpenConnectionDraft;
   final BotsSession session;
   final Widget instanceHeader;
   final BotsViewState viewState;
@@ -104,6 +107,7 @@ class _BotsContentState extends State<BotsContent> {
     if (server == null) return;
     await _push(
       BotSettingsScreen(
+        onOpenConnectionDraft: widget.onOpenConnectionDraft,
         profile: server.profile(bot.profile.name),
         bot: bot,
         session: widget.session,
@@ -244,6 +248,7 @@ class _BotsContentState extends State<BotsContent> {
         if (server != null) {
           await _push(
             BotSettingsScreen(
+              onOpenConnectionDraft: widget.onOpenConnectionDraft,
               profile: server.profile(bot.profile.name),
               bot: bot,
               session: widget.session,
@@ -1098,6 +1103,7 @@ class _BotsContentState extends State<BotsContent> {
                         ? null
                         : () => _push(
                             BotSettingsScreen(
+                              onOpenConnectionDraft: widget.onOpenConnectionDraft,
                               profile: server.profile(bot.profile.name),
                               bot: bot,
                               session: widget.session,

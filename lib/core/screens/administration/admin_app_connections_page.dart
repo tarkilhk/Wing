@@ -14,6 +14,7 @@ import '../../widgets/studio_loading.dart';
 import 'admin_messaging_platform_page.dart';
 import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
+import 'connection_suggestions.dart';
 
 /// App-centric view over model providers, hosted app accounts, MCP servers,
 /// and messaging channels + DM pairing.
@@ -25,6 +26,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.createPairingSession,
     this.onOpenProvider,
     this.onOpenHostedApp,
+    this.onOpenDraft,
     this.onOpenMcpServer,
     this.onOpenMessagingPlatform,
     this.onOpenAllProviders,
@@ -53,6 +55,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
   final Future<void> Function(BuildContext context)? onOpenAllProviders;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
   final DateTime Function() now;
+  final ValueChanged<String>? onOpenDraft;
 
   @override
   State<AdminAppConnectionsPage> createState() =>
@@ -224,7 +227,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     controller: _searchController,
                     decoration: InputDecoration(
                       labelText:
-                          'Search providers, apps, MCP, or messaging',
+                          widget.onOpenDraft != null &&
+                              (state.filter == AppConnectionsFilter.all ||
+                                  state.filter ==
+                                      AppConnectionsFilter.hostedApps)
+                          ? 'Search connections and ideas'
+                          : 'Search connections',
                       prefixIcon: const Icon(Icons.search),
                       suffixIcon: state.query.isEmpty
                           ? null
@@ -269,6 +277,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     ),
                 ],
                 const SizedBox(height: WingSpacing.md),
+                if (widget.onOpenDraft case final draft?
+                    when _session.suggestions.isNotEmpty)
+                  ConnectionSuggestions(
+                    key: ValueKey((state.filter, state.query)),
+                    session: _session,
+                    onOpen: _openItem,
+                    onDraft: draft,
+                  ),
                 if (state.filter != AppConnectionsFilter.messaging) ...[
                   if (!state.loading &&
                       state.hasAnyObservation &&
@@ -276,7 +292,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     const AdminNotice(
                       'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
                     )
-                  else if (state.items.isNotEmpty && visible.isEmpty)
+                  else if (state.items.isNotEmpty &&
+                      visible.isEmpty &&
+                      (widget.onOpenDraft == null ||
+                          _session.suggestions.isEmpty))
                     const AdminNotice('No connections match this filter.'),
                 ],
                 for (final item in visible) ...[
@@ -392,11 +411,13 @@ class _AppConnectionCard extends StatelessWidget {
                   children: [
                     Padding(
                       padding: const EdgeInsets.only(top: 2),
-                      child: Icon(
-                        _kindIcon(item),
-                        size: 20,
-                        color: tokens.muted,
-                      ),
+                      child: item.kind == AppConnectionKind.hostedApp
+                          ? ConnectionMark(item)
+                          : Icon(
+                              _kindIcon(item),
+                              size: 20,
+                              color: tokens.muted,
+                            ),
                     ),
                     const SizedBox(width: WingSpacing.sm),
                     Expanded(

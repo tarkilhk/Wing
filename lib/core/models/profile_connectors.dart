@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 /// Authoritative membership only; a listed connector is not proof it connects.
 final class ConnectorInventoryObservation {
   ConnectorInventoryObservation._(this.connectors, this.checkedAt);
@@ -152,7 +156,11 @@ final class ProfileConnector {
     required this.authentication,
     required this.enabled,
     required this.plugin,
+    this.definition,
   });
+  // Bind explicit tool observations to the exact server and policy without
+  // retaining its command, environment or endpoint.
+  final Digest? definition;
   final String name, transport;
   final String? authentication, plugin;
   final bool enabled;
@@ -187,6 +195,7 @@ final class ProfileConnector {
     }
     return ProfileConnector(
       name: name,
+      definition: sha256.convert(utf8.encode(jsonEncode(row))),
       transport: transport,
       authentication: auth as String?,
       enabled: enabled,
@@ -224,6 +233,7 @@ typedef ConnectorTestObservation = ({
   ProfileConnector connector,
   DateTime checkedAt,
   bool? passed,
+  Set<String> tools,
 });
 
 final class ConnectorProbe {

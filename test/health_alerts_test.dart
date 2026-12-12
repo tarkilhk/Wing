@@ -813,6 +813,7 @@ void main() {
         ),
         checkedAt: start.add(Duration(seconds: seconds)),
         passed: false,
+        tools: const <String>{},
       ),
       current: true,
       lastKnown: false,

@@ -1,10 +1,36 @@
 import 'package:flutter/foundation.dart';
 
+import '../models/mcp_tool_filter.dart';
 import '../models/profile_connectors.dart';
 
 /// Connection-owned configuration membership, shared by editors and Health.
 /// Reads do not connect to MCP servers or execute their configured programs.
 class ConnectorInventory extends ChangeNotifier {
+  final _filters = <String, Map<String, McpToolFilter>>{};
+
+  /// Only a completed test can establish tool names. Cached status carries a
+  /// count, and an include pattern alone cannot prove a tool exists.
+  Iterable<ProfileConnector> testedWithAny(
+    String profile,
+    Set<String> tools,
+  ) sync* {
+    if (_runtimeErrors.containsKey(profile)) return;
+    for (final test in testsFor(profile)) {
+      final connector = test.connector;
+      final status = _runtime[profile]?.forConnector(connector);
+      if (test.passed == true &&
+          connector.definition != null &&
+          _observations[profile]?.connectors[connector.name]?.definition ==
+              connector.definition &&
+          _testTickets[profile]?[connector.name] == null &&
+          status?.needsAttention != true &&
+          status?.status != ConnectorRuntimeStatus.disabled &&
+          test.tools.any(tools.contains)) {
+        yield connector;
+      }
+    }
+  }
+
   ConnectorInventory(this._read, this._readRuntime);
   final Future<Map<String, dynamic>> Function(String profile) _read,
       _readRuntime;
@@ -28,11 +54,14 @@ class ConnectorInventory extends ChangeNotifier {
 
   /// Both test entry points publish here. Only a settled test on the same
   /// enabled connector and the latest dispatch can update its finding.
-  void Function(bool?) beginTest(String profile, ProfileConnector connector) {
+  void Function(bool?, Iterable<ConnectorTool>) beginTest(
+    String profile,
+    ProfileConnector connector,
+  ) {
     final tickets = _testTickets.putIfAbsent(profile, () => {});
     final ticket = Object();
     tickets[connector.name] = (connector, ticket);
-    return (passed) {
+    return (passed, tools) {
       if (_disposed || tickets[connector.name]?.$2 != ticket) return;
       tickets.remove(connector.name);
       if (!_contains(_observations[profile], connector)) return;
@@ -40,6 +69,16 @@ class ConnectorInventory extends ChangeNotifier {
         connector: connector,
         checkedAt: DateTime.now(),
         passed: passed,
+        tools: Set.unmodifiable({
+          if (passed == true &&
+              connector.definition ==
+                  _observations[profile]
+                      ?.connectors[connector.name]
+                      ?.definition)
+            for (final tool in tools)
+              if (_filters[profile]?[connector.name]?.allows(tool.name) == true)
+                tool.name,
+        }),
       );
       notifyListeners();
     };
@@ -58,6 +97,7 @@ class ConnectorInventory extends ChangeNotifier {
   void invalidate(String profile) {
     _generations.update(profile, (value) => value + 1, ifAbsent: () => 1);
     _pending.remove(profile);
+    _filters.remove(profile);
     _observations.remove(profile);
     _runtime.remove(profile);
     _runtimeErrors.remove(profile);
@@ -96,6 +136,18 @@ class ConnectorInventory extends ChangeNotifier {
             _runtimeErrors[profile] = 'Cached connector status is unavailable.';
           }
           _observations[profile] = observation;
+          final filters = <String, McpToolFilter>{};
+          for (final row in (response['servers'] as List).whereType<Map>()) {
+            if (!row.containsKey('tools')) continue;
+            try {
+              filters[row['name'] as String] = McpToolFilter.decode(
+                row['tools'],
+              );
+            } on FormatException {
+              // A malformed policy cannot grant access to suggestions.
+            }
+          }
+          _filters[profile] = filters;
           _tests[profile]?.removeWhere(
             (_, test) => !_contains(observation, test.connector),
           );
@@ -107,6 +159,7 @@ class ConnectorInventory extends ChangeNotifier {
         return response;
       } catch (_) {
         if (!_disposed && generation == (_generations[profile] ?? 0)) {
+          _filters.remove(profile);
           _observations.remove(profile);
           _runtime.remove(profile);
           _runtimeErrors.remove(profile);
