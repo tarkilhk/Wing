@@ -71,8 +71,8 @@ void main() {
             ),
           ),
         );
-        await tester.tap(find.text('Start sign-in'));
         await tester.pumpAndSettle();
+        expect(find.text('Start sign-in'), findsNothing);
         await tester.tap(find.text('Check status'));
         await exhaustReadRetries(tester);
         final before = fixture.requests.length;
@@ -128,8 +128,8 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Start sign-in'));
     await tester.pumpAndSettle();
+    expect(find.text('Start sign-in'), findsNothing);
     await resume(tester);
     await tester.pumpAndSettle();
     expect(

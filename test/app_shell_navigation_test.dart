@@ -745,7 +745,15 @@ void main() {
     final calls = recordPlatformCalls(tester);
     await show(tester);
     await navigate(tester, AppDestination.administration);
-    await tester.ensureVisible(find.text('Behavior'));
+    await tester.scrollUntilVisible(
+      find.text('Behavior'),
+      200,
+      scrollable: find
+          .byWidgetPredicate(
+            (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+          )
+          .first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Behavior'));
     await tester.pumpAndSettle();
@@ -1097,6 +1105,16 @@ void main() {
             .map((request) => (request.$1, request.$2.path)),
         [('POST', '/api/auth/ws-ticket')],
       );
+      await tester.scrollUntilVisible(
+        find.text('Identity'),
+        200,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
       final identityRpcStart = rpcReads.length;
       final identityStart = requests.length;
       await tester.tap(find.text('Identity'));

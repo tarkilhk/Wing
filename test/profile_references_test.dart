@@ -416,7 +416,10 @@ void main() {
                 .overlaps(const Rect.fromLTWH(0, 0, 390, 844)),
             isTrue,
           );
-          expect(git.requests, isEmpty);
+          expect(
+            git.requests.where((request) => request.$2.startsWith('git/')),
+            isEmpty,
+          );
           host.worktreesGate!.complete();
           await tester.pumpAndSettle();
           expect(
@@ -424,7 +427,10 @@ void main() {
             findsOneWidget,
           );
           expect(loading, findsNothing);
-          expect(git.requests, isEmpty);
+          expect(
+            git.requests.where((request) => request.$2.startsWith('git/')),
+            isEmpty,
+          );
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },

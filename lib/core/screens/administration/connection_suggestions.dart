@@ -5,6 +5,7 @@ import '../../models/connection_suggestion.dart';
 import '../../services/app_connections_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/connection_artwork.dart';
+import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_widgets.dart';
 
@@ -474,7 +475,7 @@ class _SuggestionDetail extends StatelessWidget {
                     const SizedBox(height: 20),
                     Text('Chat draft', style: theme.titleMedium),
                     const SizedBox(height: 8),
-                    SelectableText(idea.prompt),
+                    viewportSelection(SelectableText(idea.prompt)),
                     const SizedBox(height: 20),
                     if (row.ready)
                       StudioButtonPress(
