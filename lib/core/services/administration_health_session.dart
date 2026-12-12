@@ -156,6 +156,10 @@ class AdministrationHealthSession extends ChangeNotifier {
     DateTime checkedAt,
   ) {
     if (_disposed) return;
+    if (!_overviews.containsKey(profileName) &&
+        !_savedProfiles.containsKey(profileName)) {
+      return;
+    }
     _overviewFor(profileName).acceptObservation('access', data, checkedAt);
   }
 
