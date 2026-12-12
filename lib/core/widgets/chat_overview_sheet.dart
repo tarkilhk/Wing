@@ -266,10 +266,7 @@ class _ChatOverviewSheetState extends State<ChatOverviewSheet> {
               crossAxisAlignment: CrossAxisAlignment.start,
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text(
-                  snapshot.agentName,
-                  style: theme.textTheme.titleMedium,
-                ),
+                Text(snapshot.agentName, style: theme.textTheme.titleMedium),
                 if (metadataParts.isNotEmpty) ...[
                   const SizedBox(height: 2),
                   Text(
@@ -302,10 +299,17 @@ class _ChatOverviewSheetState extends State<ChatOverviewSheet> {
     );
   }
 
-  Widget _sectionHeading(BuildContext context, String title, {String? trailing}) {
+  Widget _sectionHeading(
+    BuildContext context,
+    String title, {
+    String? trailing,
+  }) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.only(top: WingSpacing.lg, bottom: WingSpacing.sm),
+      padding: const EdgeInsets.only(
+        top: WingSpacing.lg,
+        bottom: WingSpacing.sm,
+      ),
       child: Row(
         children: [
           Expanded(
@@ -491,15 +495,12 @@ class _ChatOverviewSheetState extends State<ChatOverviewSheet> {
             minVerticalPadding: 6,
             leading: const Icon(Icons.folder_outlined, size: 20),
             title: Text('Chat items', style: theme.textTheme.titleSmall),
-            subtitle: Text(
-              switch (widget.snapshot.chatItemsCount) {
-                null => 'Files, code and outputs from this chat',
-                0 => 'No saved items yet',
-                1 => '1 item in this chat',
-                final count => '$count items in this chat',
-              },
-              style: theme.textTheme.bodySmall,
-            ),
+            subtitle: Text(switch (widget.snapshot.chatItemsCount) {
+              null => 'Files, code and outputs from this chat',
+              0 => 'No saved items yet',
+              1 => '1 item in this chat',
+              final count => '$count items in this chat',
+            }, style: theme.textTheme.bodySmall),
             trailing: const Icon(Icons.chevron_right, size: 20),
             onTap: () => _popAndRun(widget.onOpenChatItems),
           ),
@@ -520,7 +521,7 @@ class _ChatOverviewSheetState extends State<ChatOverviewSheet> {
               style: theme.textTheme.bodySmall,
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: () => _popAndRun(widget.onOpenFiles),
+            onTap: widget.onOpenFiles,
           ),
         ),
       if (widget.onOpenScreen != null)

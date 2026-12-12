@@ -13,7 +13,7 @@ Feature ID: `server-files`.
 ## How to get to it (user POV)
 
 - Open **Files** from a project's action menu (`Project actions` → **Files**) to browse that project's folder without requiring an active chat session.
-- Open **Files** from the chat overview sheet to browse, preview, upload, delete, or edit files in the chat's working directory.
+- Open **Files** from the chat overview sheet to browse, preview, upload, delete, or edit files in the chat's working directory; pressing Back from the landing folder returns to the still-open chat overview sheet.
 - Open the server folder picker while creating or editing a project, or use a composer `@` reference to attach a server file or folder.
 
 ## Driving it with Wing harnesses

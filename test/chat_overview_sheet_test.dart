@@ -72,14 +72,11 @@ void main() {
           () => summary.operationalAttention.clear(),
           throwsUnsupportedError,
         );
-        expect(
-          summary.operationalAttention.map((item) => item.destination),
-          [
-            ProfileOverviewDestination.scheduledTasks,
-            ProfileOverviewDestination.access,
-            ProfileOverviewDestination.skills,
-          ],
-        );
+        expect(summary.operationalAttention.map((item) => item.destination), [
+          ProfileOverviewDestination.scheduledTasks,
+          ProfileOverviewDestination.access,
+          ProfileOverviewDestination.skills,
+        ]);
         // Deriving operational attention performs zero additional requests.
         expect(fixture.requests.length, requestsAfterLoad);
 
@@ -265,8 +262,14 @@ void main() {
           find.text('claude-sonnet-4-5 · 38% context · Home server'),
           findsOneWidget,
         );
-        expect(find.byKey(const ValueKey('chat-overview-needs-card')), findsNothing);
-        expect(find.byKey(const ValueKey('chat-overview-view-screen')), findsNothing);
+        expect(
+          find.byKey(const ValueKey('chat-overview-needs-card')),
+          findsNothing,
+        );
+        expect(
+          find.byKey(const ValueKey('chat-overview-view-screen')),
+          findsNothing,
+        );
         expect(find.text('3 items in this chat'), findsOneWidget);
 
         // Verify 48dp icon-only header actions.
@@ -304,7 +307,10 @@ void main() {
         expect(find.text('Approve shell command'), findsOneWidget);
         expect(find.text('git status --short'), findsOneWidget);
         expect(find.text('Clarification needed'), findsOneWidget);
-        expect(find.byKey(const ValueKey('chat-overview-view-screen')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('chat-overview-view-screen')),
+          findsOneWidget,
+        );
 
         await tester.tap(find.byKey(const ValueKey('chat-overview-need-0')));
         await tester.pumpAndSettle();
@@ -314,7 +320,9 @@ void main() {
         // Tap Chat items.
         await tester.tap(find.text('Open overview'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('chat-overview-chat-items')));
+        await tester.tap(
+          find.byKey(const ValueKey('chat-overview-chat-items')),
+        );
         await tester.pumpAndSettle();
         expect(chatItemsCalls, 1);
         expect(find.byType(ChatOverviewSheet), findsNothing);
@@ -322,7 +330,9 @@ void main() {
         // Tap View screen.
         await tester.tap(find.text('Open overview'));
         await tester.pumpAndSettle();
-        await tester.tap(find.byKey(const ValueKey('chat-overview-view-screen')));
+        await tester.tap(
+          find.byKey(const ValueKey('chat-overview-view-screen')),
+        );
         await tester.pumpAndSettle();
         expect(screenCalls, 1);
         expect(find.byType(ChatOverviewSheet), findsNothing);
@@ -339,7 +349,7 @@ void main() {
     );
 
     testWidgets(
-      'renders optional Files quick action with custom subtitle and pops on tap',
+      'renders optional Files quick action with custom subtitle and keeps sheet open when returning from Files',
       (tester) async {
         var filesCalls = 0;
         await tester.pumpWidget(
@@ -352,7 +362,18 @@ void main() {
                     onPressed: () => showChatOverviewSheet(
                       context,
                       snapshot: sampleSnapshot(),
-                      onOpenFiles: () => filesCalls++,
+                      onOpenFiles: () {
+                        filesCalls++;
+                        unawaited(
+                          Navigator.of(context).push<void>(
+                            MaterialPageRoute(
+                              builder: (_) => const Scaffold(
+                                body: Center(child: Text('Files route')),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
                       filesSubtitle: '/srv/project',
                     ),
                     child: const Text('Open files overview'),
@@ -366,14 +387,33 @@ void main() {
         await tester.tap(find.text('Open files overview'));
         await tester.pumpAndSettle();
 
-        expect(find.byKey(const ValueKey('chat-overview-files')), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('chat-overview-files')),
+          findsOneWidget,
+        );
         expect(find.text('Files'), findsOneWidget);
         expect(find.text('/srv/project'), findsOneWidget);
 
         await tester.tap(find.byKey(const ValueKey('chat-overview-files')));
         await tester.pumpAndSettle();
         expect(filesCalls, 1);
+        expect(find.text('Files route'), findsOneWidget);
+
+        // Returning from Files leaves the chat overview sheet still open.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
+        expect(find.text('Files route'), findsNothing);
+        expect(find.byType(ChatOverviewSheet), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('chat-overview-files')),
+          findsOneWidget,
+        );
+
+        // Next Back closes the chat overview sheet back to the underlying screen.
+        await tester.binding.handlePopRoute();
+        await tester.pumpAndSettle();
         expect(find.byType(ChatOverviewSheet), findsNothing);
+        expect(find.text('Open files overview'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
@@ -382,10 +422,8 @@ void main() {
       'lists up to 4 routines, shows held pending toggle feedback, recovers from server refusal and releases lease on close',
       (tester) async {
         final fixture = ScheduledTasksFixture(serverId: 'Overview routines');
-        fixture.jobs['extra-1'] = taskJson(
-          id: 'extra-1',
-          name: 'Nightly index',
-        )..['schedule_display'] = 'Daily at 02:00';
+        fixture.jobs['extra-1'] = taskJson(id: 'extra-1', name: 'Nightly index')
+          ..['schedule_display'] = 'Daily at 02:00';
         fixture.jobs['extra-2'] = taskJson(
           id: 'extra-2',
           name: 'Monthly archive',
@@ -466,7 +504,10 @@ void main() {
           findsNothing,
         );
         expect(tester.widget<CompactSwitch>(morningSwitch).value, isFalse);
-        expect(tester.widget<CompactSwitch>(morningSwitch).onChanged, isNotNull);
+        expect(
+          tester.widget<CompactSwitch>(morningSwitch).onChanged,
+          isNotNull,
+        );
 
         // Server refuses resume -> inline error displayed and switch stays paused.
         fixture.mutationError = const CronHttpException(
@@ -481,9 +522,15 @@ void main() {
           find.byKey(const ValueKey('chat-overview-routine-error-morning')),
           findsOneWidget,
         );
-        expect(find.textContaining('Scheduler paused by policy'), findsOneWidget);
+        expect(
+          find.textContaining('Scheduler paused by policy'),
+          findsOneWidget,
+        );
         expect(tester.widget<CompactSwitch>(morningSwitch).value, isFalse);
-        expect(tester.widget<CompactSwitch>(morningSwitch).onChanged, isNotNull);
+        expect(
+          tester.widget<CompactSwitch>(morningSwitch).onChanged,
+          isNotNull,
+        );
 
         // Retry resume succeeds and clears inline error.
         fixture.mutationError = null;
@@ -545,7 +592,8 @@ void main() {
                             needs: const [
                               ChatOverviewNeed(
                                 title: 'Confirm sensitive API token entry',
-                                detail: 'Required before syncing repository notes',
+                                detail:
+                                    'Required before syncing repository notes',
                                 kind: 'secret',
                               ),
                             ],
