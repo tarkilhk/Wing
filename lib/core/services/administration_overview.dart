@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 
 import '../models/model_choice.dart';
@@ -108,6 +110,52 @@ class AdministrationOverview extends ChangeNotifier {
   AdministrationOverview(this.profile) {
     profile.server.connectorInventory.addListener(_inventoryChanged);
   }
+
+  /// The profile landing page shares display reads. Health keeps its own
+  /// diagnostic timestamps, explicit probes and persisted observations.
+  AdministrationOverview.forProfile(this.profile) {
+    _shared = profile.inventory.overview;
+    for (final source in _shared.values) {
+      source.addListener(_sharedChanged);
+    }
+    _sharedChanged();
+  }
+  Map<String, InventoryRead<Object>> _shared = const {};
+
+  bool _publishing = false;
+  void _sharedChanged() {
+    if (_disposed) return;
+    for (final entry in _shared.entries) {
+      final source = entry.value;
+      final value = source.value;
+      final data = switch (value) {
+        ConnectorInventoryObservation snapshot =>
+          Map<String, dynamic>.unmodifiable({
+            'servers': List.unmodifiable([
+              for (final item in snapshot.connectors.values)
+                Map<String, dynamic>.unmodifiable({'name': item.name}),
+            ]),
+          }),
+        Map<String, dynamic> data => data,
+        _ => null,
+      };
+      _observations[entry.key] = AdministrationObservation._retained(
+        data,
+        source.checkedAt,
+        source.error,
+        source.loading,
+      );
+    }
+    // Another route can join or start a read during its first build.
+    // Coalesce simultaneous starts before rebuilding the underlying overview.
+    if (_publishing || !hasListeners) return;
+    _publishing = true;
+    scheduleMicrotask(() {
+      _publishing = false;
+      if (!_disposed) notifyListeners();
+    });
+  }
+
   final ProfileAdministration profile;
   final _observations = <String, AdministrationObservation>{};
   Map<String, AdministrationObservation> get observations =>
@@ -237,17 +285,24 @@ class AdministrationOverview extends ChangeNotifier {
     };
   }
 
-  Future<void> refresh({Set<String>? keys, bool testConnectors = false}) async {
+  Future<void> refresh({
+    Set<String>? keys,
+    bool testConnectors = false,
+    bool reuseFresh = false,
+  }) async {
     if (_disposed) return;
     await Future.wait([
       for (final entry in endpoints.entries)
         if (keys == null || keys.contains(entry.key))
-          _read(
-            entry.key,
-            entry.value,
-            _generations.update(entry.key, (n) => n + 1, ifAbsent: () => 1),
-            testConnectors: testConnectors && entry.key == 'connectors',
-          ),
+          if (_shared[entry.key] case final source?)
+            source.load(force: !reuseFresh)
+          else
+            _read(
+              entry.key,
+              entry.value,
+              _generations.update(entry.key, (n) => n + 1, ifAbsent: () => 1),
+              testConnectors: testConnectors && entry.key == 'connectors',
+            ),
     ]);
   }
 
@@ -344,7 +399,12 @@ class AdministrationOverview extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
-    profile.server.connectorInventory.removeListener(_inventoryChanged);
+    if (_shared.isEmpty) {
+      profile.server.connectorInventory.removeListener(_inventoryChanged);
+    }
+    for (final source in _shared.values) {
+      source.removeListener(_sharedChanged);
+    }
     super.dispose();
   }
 }

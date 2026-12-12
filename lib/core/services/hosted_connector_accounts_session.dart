@@ -48,12 +48,7 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     _poll?.cancel();
     _emit();
     try {
-      final values = await Future.wait([
-        profile.rpc('connectors.catalog'),
-        profile.rpc('connectors.accounts'),
-      ]);
-      final catalog = HostedConnector.decode(values[0]);
-      final accounts = HostedConnectorAccount.decode(values[1]);
+      final (:catalog, :accounts) = await profile.readHostedAccounts();
       if (!_owns(generation)) return;
       _catalog = catalog;
       _accounts = accounts;
@@ -109,6 +104,7 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
         generation,
         () => dispatched = true,
       );
+      profile.inventory.hosted.invalidate();
       if (!_owns(generation)) return false;
       if (result['ok'] == false) throw AdministrationFailure.rejected(result);
       accept(result);
@@ -270,6 +266,7 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     if (result.sequence <= _operation!.sequence) return;
     _operation = result;
     if (result.settled || result.targets.any((target) => target.connected)) {
+      profile.inventory.hosted.invalidate();
       final accounts = HostedConnectorAccount.decode(
         await profile.rpc('connectors.accounts'),
       );

@@ -49,7 +49,9 @@ String formatQuotaCountdownDuration(Duration remaining) {
   if (remaining <= Duration.zero) return '0s';
   if (remaining.inDays >= 1) {
     final hours = remaining.inHours % 24;
-    return hours > 0 ? '${remaining.inDays}d ${hours}h' : '${remaining.inDays}d';
+    return hours > 0
+        ? '${remaining.inDays}d ${hours}h'
+        : '${remaining.inDays}d';
   }
   if (remaining.inHours >= 1) {
     final minutes = remaining.inMinutes % 60;
@@ -483,11 +485,14 @@ final class AppConnectionItem {
       );
     }
 
+    final bySlug = <String, List<HostedConnectorAccount>>{};
+    for (final account in accounts) {
+      (bySlug[account.connector] ??= []).add(account);
+    }
     for (final connector in catalog) {
       seenSlugs.add(connector.slug);
-      final matching = accounts
-          .where((row) => row.connector == connector.slug)
-          .toList();
+      final matching =
+          bySlug[connector.slug] ?? const <HostedConnectorAccount>[];
       items.add(
         buildItem(
           slug: connector.slug,
@@ -499,13 +504,11 @@ final class AppConnectionItem {
     }
 
     // Preserve any active/stored accounts whose connector was omitted from catalog.
-    final orphanSlugs = accounts
-        .map((row) => row.connector)
-        .where((slug) => !seenSlugs.contains(slug))
-        .toSet();
-    for (final slug in orphanSlugs) {
-      final matching = accounts.where((row) => row.connector == slug).toList();
-      items.add(buildItem(slug: slug, name: slug, matching: matching));
+    for (final entry in bySlug.entries) {
+      if (seenSlugs.contains(entry.key)) continue;
+      items.add(
+        buildItem(slug: entry.key, name: entry.key, matching: entry.value),
+      );
     }
 
     return List.unmodifiable(items);
@@ -674,10 +677,11 @@ final class AppConnectionsState {
     required Iterable<AppConnectionItem> items,
     required Iterable<AppConnectionSourceError> sourceErrors,
     required this.loading,
-    required this.hasAnyObservation,
+    required Set<AppConnectionKind> knownSources,
     required this.filter,
     required this.query,
-  }) : items = List.unmodifiable(items),
+  }) : knownSources = Set.unmodifiable(knownSources),
+       items = List.unmodifiable(items),
        sourceErrors = List.unmodifiable(sourceErrors);
 
   AppConnectionsState._filtered(
@@ -687,7 +691,7 @@ final class AppConnectionsState {
   ) : items = source.items,
       sourceErrors = source.sourceErrors,
       loading = source.loading,
-      hasAnyObservation = source.hasAnyObservation;
+      knownSources = source.knownSources;
 
   AppConnectionsState filtered(String query, AppConnectionsFilter filter) =>
       AppConnectionsState._filtered(this, query, filter);
@@ -695,7 +699,31 @@ final class AppConnectionsState {
   final List<AppConnectionItem> items;
   final List<AppConnectionSourceError> sourceErrors;
   final bool loading;
-  final bool hasAnyObservation;
+  final Set<AppConnectionKind> knownSources;
+
+  String countLabel(AppConnectionsFilter filter) {
+    final known = switch (filter) {
+      AppConnectionsFilter.providers => knownSources.contains(
+        AppConnectionKind.provider,
+      ),
+      AppConnectionsFilter.hostedApps => knownSources.contains(
+        AppConnectionKind.hostedApp,
+      ),
+      AppConnectionsFilter.mcpServers => knownSources.contains(
+        AppConnectionKind.mcpServer,
+      ),
+      AppConnectionsFilter.messaging => knownSources.contains(
+        AppConnectionKind.messaging,
+      ),
+      AppConnectionsFilter.all || AppConnectionsFilter.needsAttention =>
+        knownSources.length == AppConnectionKind.values.length,
+    };
+    final count = countFor(filter);
+    if (known) return count.toString();
+    if (count > 0) return '$count+';
+    return loading ? '…' : '—';
+  }
+
   final AppConnectionsFilter filter;
   final String query;
 

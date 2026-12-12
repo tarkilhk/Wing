@@ -16,6 +16,10 @@ Choose Hermes administration from the drawer or open Bot settings for a chosen b
 
 Read failures with an available retry place a single icon-only recovery action inside the notice. Fallback-model reloads show the header Wing until settlement and block repeat reads. The administration fallback suite holds the request through repeated failure and success.
 
+The selected profile’s model, skill, tool, sign-in and MCP summaries reuse
+results up to 30 minutes old when you open Administration. **Refresh profile status**
+requests an update. Health checks remain separate.
+
 ## Driving it with Wing harnesses
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
@@ -23,6 +27,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
+  flutter test --no-pub test/profile_overview_session_test.dart test/profile_overview_access_boundary_test.dart test/app_connections_test.dart
   flutter test --no-pub test/administration_health_test.dart test/server_connection_label_test.dart test/administration_transport_test.dart test/administration_navigation_test.dart test/administration_recovery_test.dart test/chat_overview_sheet_test.dart
   ```
 

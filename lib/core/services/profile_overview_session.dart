@@ -52,7 +52,7 @@ class ProfileOverviewSession extends ChangeNotifier {
     SharedPreferences preferences, {
     required this._refreshWorkspace,
     DateTime Function()? now,
-  }) : overviewOwner = AdministrationOverview(profile),
+  }) : overviewOwner = AdministrationOverview.forProfile(profile),
        taskOwner = ScheduledTasksController.acquire(profile, preferences),
        _now = now ?? DateTime.now {
     overviewOwner.addListener(_changed);
@@ -88,7 +88,7 @@ class ProfileOverviewSession extends ChangeNotifier {
   }
 
   /// Entry observes the captured profile without refreshing the workspace.
-  Future<void> load() => _refresh(keys: null, refreshWorkspace: false);
+  Future<void> load() => _refresh(keys: null, refreshWorkspace: false, reuseFresh: true);
 
   /// Header and pull-to-refresh join the actual reads and workspace refresh.
   /// Targeted owner reads retain independent generations and observations.
@@ -98,6 +98,7 @@ class ProfileOverviewSession extends ChangeNotifier {
   Future<void> _refresh({
     required Set<String>? keys,
     required bool refreshWorkspace,
+    bool reuseFresh = false,
   }) async {
     if (_disposed) return;
     _refreshes++;
@@ -114,7 +115,7 @@ class ProfileOverviewSession extends ChangeNotifier {
       }
       await Future.wait([
         ?workspace,
-        overviewOwner.refresh(keys: keys),
+        overviewOwner.refresh(keys: keys, reuseFresh: reuseFresh),
         if (keys == null || keys.contains('tasks')) _readTasks(),
       ]);
     } catch (error) {
@@ -159,6 +160,7 @@ class ProfileOverviewSession extends ChangeNotifier {
         ? const {'tasks'}
         : _reads[destination] ?? const {},
     refreshWorkspace: false,
+    reuseFresh: destination == ProfileOverviewDestination.access,
   );
 
   List<ProfileOperationalAttention> get operationalAttention {

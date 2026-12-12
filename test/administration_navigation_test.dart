@@ -734,25 +734,6 @@ void main() {
     testWidgets('Connections opens Google AI Ultra directly from $entry', (
       tester,
     ) async {
-      if (fromBot) {
-        final bots = BotsFixture(server: admin.server);
-        final session = BotsSession((_) async => [bots.repository]);
-        addTearDown(session.dispose);
-        await session.refresh();
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: wingTheme(Brightness.light),
-            home: BotSettingsScreen(
-              profile: admin.server.profile('atlas'),
-              bot: session.state.bots.first,
-              session: session,
-            ),
-          ),
-        );
-        await tester.pumpAndSettle();
-      } else {
-        await show(tester, Brightness.dark);
-      }
       final defaults = AdministrationFixture();
       addTearDown(defaults.server.close);
       final detail = Completer<void>();
@@ -788,6 +769,25 @@ void main() {
         'mcp.servers.status' => {'servers': []},
         _ => throw StateError('Unexpected RPC $method'),
       };
+      if (fromBot) {
+        final bots = BotsFixture(server: admin.server);
+        final session = BotsSession((_) async => [bots.repository]);
+        addTearDown(session.dispose);
+        await session.refresh();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: BotSettingsScreen(
+              profile: admin.server.profile('atlas'),
+              bot: session.state.bots.first,
+              session: session,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      } else {
+        await show(tester, Brightness.dark);
+      }
       await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
       if (!fromBot) {
@@ -855,6 +855,15 @@ void main() {
       findsOneWidget,
     );
     await tester.tap(find.text('Connections'));
+    await tester.pumpAndSettle();
+    await screenshot(tester, 'connections-advanced');
+    await tester.scrollUntilVisible(
+      find.text('Provider access'),
+      180,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ).first,
+    );
     await tester.pumpAndSettle();
     await tester.tap(find.text('Provider access'));
     await tester.pumpAndSettle();

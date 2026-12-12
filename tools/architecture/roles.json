@@ -1911,6 +1911,11 @@
       "feature": "profile-identity",
       "library": "lib/core/services/profile_identity_repository.dart"
     },
+    "lib/core/services/profile_inventory.dart": {
+      "role": "data",
+      "feature": "administration",
+      "library": "lib/core/services/administration_repository.dart"
+    },
     "lib/core/services/profile_model_catalog.dart": {
       "role": "application",
       "feature": "model-selection",

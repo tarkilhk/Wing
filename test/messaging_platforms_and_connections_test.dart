@@ -171,6 +171,7 @@ void main() {
         );
         await tester.pumpAndSettle();
 
+        expect(profile.inventory.messaging.value!.byId('telegram')!.envVars, isEmpty);
         // Active messaging channel appears directly in All; unconfigured Slack stays tucked away.
         expect(find.byKey(const ValueKey('connection-messaging:telegram')), findsOneWidget);
         expect(find.text('Telegram'), findsOneWidget);

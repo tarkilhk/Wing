@@ -6985,6 +6985,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/profile_inventory.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/profile_model_catalog.dart",
       "area": "lib",
       "provenance": "intentional-untracked"

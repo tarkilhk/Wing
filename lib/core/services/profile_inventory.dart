@@ -1,0 +1,228 @@
+part of 'administration_repository.dart';
+
+/// One independent read. A failed recheck preserves display data, but cannot
+/// establish readiness. An edit supersedes any earlier read, even if it ends last.
+final class InventoryRead<T extends Object> extends ChangeNotifier {
+  InventoryRead._(this._server, this._read);
+  final AdministrationRepository _server;
+  final Future<T> Function() _read;
+  T? _value;
+  T? get value => _value;
+  DateTime? _checkedAt;
+  DateTime? get checkedAt => _checkedAt;
+  String? _error;
+  String? get error => _error;
+  bool _retryable = false;
+  bool get retryable => _retryable;
+  Future<void>? _pending;
+  bool get loading => _pending != null;
+  bool _invalid = true;
+  bool get verified =>
+      !_invalid && !loading && _error == null && _value != null;
+
+  bool get _fresh {
+    if (!verified) return false;
+    final age = _server._inventoryClock().difference(_checkedAt!);
+    return !age.isNegative && age < const Duration(minutes: 30);
+  }
+
+  void _accept(T value) {
+    _value = value;
+    _checkedAt = _server._inventoryClock();
+    _invalid = false;
+    _error = null;
+    _retryable = false;
+    if (!loading) notifyListeners();
+  }
+
+  void invalidate() {
+    _invalid = true;
+    _pending = null;
+    notifyListeners();
+  }
+
+  Future<void> load({bool force = false}) {
+    if (_pending case final pending?) return pending;
+    if (_server._closed || (!force && _fresh)) return Future.value();
+    final done = Completer<void>();
+    _pending = done.future;
+    _server.retain();
+    _error = null;
+    _retryable = false;
+    notifyListeners();
+    unawaited(_run(done));
+    return done.future;
+  }
+
+  Future<void> _run(Completer<void> done) async {
+    try {
+      final result = await _read();
+      if (_pending != done.future) return;
+      _accept(result);
+    } catch (failure) {
+      if (_pending != done.future) return;
+      _error = administrationError(failure);
+      _retryable = isTemporaryWorkspaceFailure(failure);
+    } finally {
+      if (_pending == done.future) {
+        _pending = null;
+        notifyListeners();
+      }
+      done.complete();
+      _server.release();
+    }
+  }
+}
+
+/// Connection-owned display metadata for one canonical profile. Editors keep
+/// their own authority, configuration reads, drafts and operation lifetimes.
+final class ProfileInventory {
+  ProfileInventory._(this._profile) {
+    _profile.server.connectorInventory.addListener(_syncConnectors);
+  }
+
+  // MCP readbacks also originate in dedicated editors and Health. Reuse the
+  // validated membership and let ConnectorInventory own mutation fencing.
+  void _syncConnectors() {
+    if (connectors.loading) return;
+    final next = _profile.server.connectorInventory.observations[_profile.name];
+    if (identical(next, connectors.value)) return;
+    if (next == null) {
+      if (connectors.verified) connectors.invalidate();
+      return;
+    }
+    connectors._accept(next);
+  }
+
+  final ProfileAdministration _profile;
+  InventoryRead<T> _source<T extends Object>(Future<T> Function() read) =>
+      InventoryRead<T>._(_profile.server, read);
+
+  late final providers = _source(() async {
+    final response = await _profile.read('providers/oauth');
+    final seen = <String>{};
+    final rows = <Map<String, dynamic>>[];
+    for (final row in administrationRows(response['providers'])) {
+      ProviderAccess.validateIdentity(row);
+      final access = ProviderAccess(row);
+      if (!seen.add(access.id)) {
+        throw const FormatException('Duplicate provider');
+      }
+      final status = access.status;
+      rows.add(
+        Map.unmodifiable({
+          'id': access.id,
+          'name': access.name,
+          if (row['flow'] is String) 'flow': row['flow'],
+          'status': Map<String, dynamic>.unmodifiable({
+            if (status['logged_in'] is bool) 'logged_in': status['logged_in'],
+            if (status['error'] != null) 'error': true,
+            if (status['source_label'] is String)
+              'source_label': status['source_label'],
+            if (access.expiresAt case final date?)
+              'expires_at': date.toIso8601String(),
+          }),
+        }),
+      );
+    }
+    return Map<String, dynamic>.unmodifiable({
+      'providers': List.unmodifiable(rows),
+    });
+  });
+
+  late final hosted = _source(() => _profile.readHostedAccounts());
+
+  late final connectors = _source(() async {
+    final inventory = _profile.server.connectorInventory;
+    await inventory.refresh(_profile.name);
+    final result = inventory.observations[_profile.name];
+    if (result == null) throw StateError('Connector inventory changed');
+    return result;
+  });
+
+  late final messaging = _source(() async {
+    final response = await _profile.read('messaging/platforms');
+    if (response['platforms'] is! List) {
+      throw const FormatException('Invalid platforms');
+    }
+    return MessagingPlatformsSnapshot.fromJson(
+      response,
+      includeSettings: false,
+    );
+  });
+
+  late final quota = _source(
+    () async => Map<String, AppConnectionQuotaWindow>.unmodifiable(
+      AppConnectionQuotaWindow.decodeModelOptions(
+        await _profile.read('model/options'),
+      ),
+    ),
+  );
+
+  late final model = _source(() async {
+    final selected = ConfiguredModel.fromInfo(
+      await _profile.read('model/info'),
+    );
+    return Map<String, dynamic>.unmodifiable({
+      'provider': selected.provider,
+      'model': selected.model,
+    });
+  });
+  late final skills = _capabilities('skills');
+  late final tools = _capabilities('tools/toolsets');
+  InventoryRead<Map<String, dynamic>> _capabilities(String path) =>
+      _source(() async {
+        final response = await _profile.read(path);
+        return Map<String, dynamic>.unmodifiable({
+          'data': List.unmodifiable([
+            for (final row in administrationRows(response['data']))
+              Map<String, dynamic>.unmodifiable({
+                for (final key in ['name', 'label'])
+                  if (row[key] is String) key: row[key],
+                for (final key in ['enabled', 'configured'])
+                  if (row[key] is bool) key: row[key],
+              }),
+          ]),
+        });
+      });
+
+  late final overview = Map<String, InventoryRead<Object>>.unmodifiable({
+    'model': model,
+    'skills': skills,
+    'tools': tools,
+    'access': providers,
+    'connectors': connectors,
+  });
+  late final sources =
+      Map<AppConnectionKind, InventoryRead<Object>>.unmodifiable({
+        AppConnectionKind.provider: providers,
+        AppConnectionKind.hostedApp: hosted,
+        AppConnectionKind.mcpServer: connectors,
+        AppConnectionKind.messaging: messaging,
+      });
+
+  Future<void> loadConnections({bool force = false}) async {
+    await Future.wait([
+      for (final source in sources.values) source.load(force: force),
+      quota.load(force: force),
+    ]);
+  }
+
+  Future<void> warmUp({bool Function()? stillActive}) async {
+    final connections = loadConnections();
+    // Give the lightweight provider and MCP reads priority, without queuing
+    // model and tool summaries behind the much slower messaging response.
+    await Future.wait([providers._pending, connectors._pending].nonNulls);
+    if (!_profile.server._closing && (stillActive == null || stillActive())) {
+      await Future.wait([model.load(), skills.load(), tools.load()]);
+    }
+    await connections;
+  }
+
+  void _dispose() {
+    _profile.server.connectorInventory.removeListener(_syncConnectors);
+    for (final source in {...sources.values, ...overview.values, quota}) {
+      source.dispose();
+    }
+  }
+}

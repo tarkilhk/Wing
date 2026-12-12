@@ -65,6 +65,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
 class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   late final AppConnectionsSession _session = widget.createSession();
   MessagingPairingSession? _pairingSession;
+  late final AppLifecycleListener _lifecycle;
   final _searchController = TextEditingController();
   Timer? _countdownTimer;
 
@@ -73,7 +74,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     super.initState();
     _session.addListener(_syncCountdownTimer);
     _syncCountdownTimer();
-    _session.refresh();
+    _lifecycle = AppLifecycleListener(
+      onResume: () {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_session.load());
+        }
+      },
+    );
+    unawaited(_session.load());
     _loadPairingIfVisible();
   }
 
@@ -129,6 +137,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   void dispose() {
     _countdownTimer?.cancel();
     _countdownTimer = null;
+    _lifecycle.dispose();
     _session.removeListener(_syncCountdownTimer);
     _searchController.dispose();
     _pairingSession?.dispose();
@@ -137,17 +146,22 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   }
 
   Future<void> _openMessagingPlatform(String platformId) async {
-    final cb = widget.onOpenMessagingPlatform;
-    if (cb != null) {
-      await cb(context, _session.messagingPlatforms, platformId);
-    } else {
-      await adminPush(
-        context,
-        (_) => AdminMessagingPlatformPage(
-          session: _session.messagingPlatforms,
-          platformId: platformId,
-        ),
-      );
+    final editor = _session.createMessagingEditor();
+    try {
+      final cb = widget.onOpenMessagingPlatform;
+      if (cb != null) {
+        await cb(context, editor, platformId);
+      } else {
+        await adminPush(
+          context,
+          (_) => AdminMessagingPlatformPage(
+            session: editor,
+            platformId: platformId,
+          ),
+        );
+      }
+    } finally {
+      editor.dispose();
     }
     if (mounted) {
       await _session.refreshSource(AppConnectionKind.messaging);
@@ -225,7 +239,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
           shouldRetry: () => _session.canRecover,
           retry: _session.refresh,
           child: StudioPageLoading(
-            active: state.loading,
+            active: _session.showProgress,
             label: 'Refreshing connections',
             child: ListView(
               padding: const EdgeInsets.all(WingSpacing.lg),
@@ -267,8 +281,21 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                       StudioButtonPress(
                         child: ChoiceChip(
                           showCheckmark: false,
-                          label: Text(
-                            '${filter.label} (${state.countFor(filter)})',
+                          label: Stack(
+                            alignment: Alignment.center,
+                            children: [
+                              // Reserve two digits while the first count is unknown.
+                              Visibility(
+                                visible: false,
+                                maintainSize: true,
+                                maintainAnimation: true,
+                                maintainState: true,
+                                child: Text('${filter.label} (88)'),
+                              ),
+                              Text(
+                                '${filter.label} (${state.countLabel(filter)})',
+                              ),
+                            ],
                           ),
                           selected: state.filter == filter,
                           onSelected: (_) {
@@ -298,7 +325,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   ),
                 if (state.filter != AppConnectionsFilter.messaging) ...[
                   if (!state.loading &&
-                      state.hasAnyObservation &&
+                      state.knownSources.length ==
+                          AppConnectionKind.values.length &&
                       state.items.isEmpty)
                     const AdminNotice(
                       'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
@@ -319,12 +347,13 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   const SizedBox(height: WingSpacing.sm),
                 ],
                 if (state.filter == AppConnectionsFilter.messaging) ...[
-                  _MessagingCatalogSection(
-                    query: state.query,
-                    hasActiveChannels: visible.isNotEmpty,
-                    available: _session.availableMessagingPlatforms,
-                    onSelectPlatform: _openMessagingPlatform,
-                  ),
+                  if (state.knownSources.contains(AppConnectionKind.messaging))
+                    _MessagingCatalogSection(
+                      query: state.query,
+                      hasActiveChannels: visible.isNotEmpty,
+                      available: _session.availableMessagingPlatforms,
+                      onSelectPlatform: _openMessagingPlatform,
+                    ),
                   if (_pairingSession case final pairing?) ...[
                     const SizedBox(height: WingSpacing.lg),
                     const Divider(height: 1),

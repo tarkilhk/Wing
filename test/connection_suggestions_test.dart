@@ -112,50 +112,106 @@ class _Fixture {
 
 void main() {
   setUpAll(loadFormFamilyFonts);
+  Future<(ProfileBrowserFixture, ProfileWorkspaceController)> showWorkspace(
+    WidgetTester tester,
+    _Fixture fixture,
+    AppDestination destination,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final preferences = await SharedPreferences.getInstance();
+    final appPreferences = AppPreferences(preferences);
+    final admin = fixture.http.server;
+    final profiles = ProfileBrowserFixture();
+    final controller = ProfileWorkspaceController(
+      access: ConnectionAccess(
+        connection: SavedConnection(
+          id: admin.connectionId,
+          label: 'Server A',
+          host: 'localhost',
+          port: 1,
+          apiKey: '',
+        ),
+        dashboardOAuth: null,
+      ),
+      connectionIdentity: admin.connectionIdentity,
+      preferences: preferences,
+      appPreferences: appPreferences,
+      gatewayFactory: profiles.gateway,
+    );
+    controller.healthSession(repository: admin);
+    addTearDown(() {
+      controller.dispose();
+      appPreferences.dispose();
+      admin.close();
+    });
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: wingTheme(Brightness.dark),
+        home: ProfileWorkspaceScreen(
+          controller: controller,
+          createBotsSession: () => BotsSession((_) async => const []),
+          initialDestination: destination,
+        ),
+      ),
+    );
+    return (profiles, controller);
+  }
+
+  testWidgets('startup warms only the painted profile without blocking chat', (
+    tester,
+  ) async {
+    final fixture = _Fixture()..gate = Completer<void>();
+    final (_, controller) = await showWorkspace(
+      tester,
+      fixture,
+      AppDestination.chats,
+    );
+    await tester.pumpAndSettle();
+    expect(controller.initialized, isTrue);
+    expect(controller.current?.scope.profileName, 'personal');
+    final catalog = fixture.http.rpcRequests.where(
+      (r) => r.$2 == 'connectors.catalog',
+    );
+    expect(catalog.map((r) => r.$1), ['personal']);
+    expect(
+      fixture.http.server.profile('personal').inventory.hosted.loading,
+      isTrue,
+    );
+    expect(find.byType(AdminAppConnectionsPage), findsNothing);
+    await controller.navigateProfile('work');
+    await tester.pumpAndSettle();
+    expect(catalog.map((r) => r.$1), ['personal', 'work']);
+    fixture.gate!.complete();
+    await tester.pumpAndSettle();
+    final work = fixture.create();
+    addTearDown(work.dispose);
+    expect(work.suggestions.first.idea, ConnectionIdea.morningBrief);
+    await work.load();
+    expect(catalog.length, 2);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    await tester.pump();
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+    tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+    await tester.pumpAndSettle();
+    expect(catalog.length, 2);
+    expect(fixture.http.requests.where((r) => r.$1 != 'GET'), isEmpty);
+    expect(fixture.http.requests.where((r) => r.$2 == 'pairing'), isEmpty);
+  });
+
   testWidgets(
     'administration opens a fresh unsent draft for the captured profile',
     (tester) async {
-      SharedPreferences.setMockInitialValues({});
-      final preferences = await SharedPreferences.getInstance();
-      final appPreferences = AppPreferences(preferences);
       final fixture = _Fixture();
-      final admin = fixture.http.server;
-      final profiles = ProfileBrowserFixture();
-      final controller = ProfileWorkspaceController(
-        access: ConnectionAccess(
-          connection: SavedConnection(
-            id: admin.connectionId,
-            label: 'Server A',
-            host: 'localhost',
-            port: 1,
-            apiKey: '',
-          ),
-          dashboardOAuth: null,
-        ),
-        connectionIdentity: admin.connectionIdentity,
-        preferences: preferences,
-        appPreferences: appPreferences,
-        gatewayFactory: profiles.gateway,
-      );
-      await controller.initialize();
-      controller.healthSession(repository: admin);
-      addTearDown(() {
-        controller.dispose();
-        appPreferences.dispose();
-        admin.close();
-      });
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.reset);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: wingTheme(Brightness.dark),
-          home: ProfileWorkspaceScreen(
-            controller: controller,
-            createBotsSession: () => BotsSession((_) async => const []),
-            initialDestination: AppDestination.administration,
-          ),
-        ),
+      final (profiles, _) = await showWorkspace(
+        tester,
+        fixture,
+        AppDestination.administration,
       );
       await tester.pumpAndSettle();
       expect(find.text('Connections').hitTestable(), findsOneWidget);

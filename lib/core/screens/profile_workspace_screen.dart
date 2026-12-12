@@ -1104,6 +1104,33 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       _destination == AppDestination.chats ||
       (_destination == AppDestination.activity && _isTwoPane);
 
+  WorkspaceScope? _preparedInventory;
+  void _scheduleInventory() {
+    if (!mounted ||
+        !_hasWorkspaceFocus ||
+        !controller.initialized ||
+        controller.initialBrowserLoading) {
+      return;
+    }
+    final scope = controller.current?.scope;
+    if (scope == null || scope == _preparedInventory) return;
+    _preparedInventory = scope;
+    // Let the selected workspace paint before starting speculative reads.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || scope != _preparedInventory) return;
+      if (!_hasWorkspaceFocus || controller.current?.scope != scope) {
+        _preparedInventory = null;
+        return;
+      }
+      unawaited(
+        controller.warmProfileInventory(
+          scope,
+          visible: () => mounted && _hasWorkspaceFocus,
+        ),
+      );
+    });
+  }
+
   bool get _hasWorkspaceFocus => _routeIsCurrent && _appIsActive;
 
   bool get _hasChatFocus =>
@@ -1118,6 +1145,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _isTwoPane = WingWindowLayout.of(context).isTwoPane;
     final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
     _routeIsCurrent = isCurrent;
+    _scheduleInventory();
     _syncRouteVisibility();
   }
 
@@ -1149,6 +1177,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _appIsActive =
         WidgetsBinding.instance.lifecycleState == null ||
         WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed;
+    controller.addListener(_scheduleInventory);
     controller.addListener(_syncVoiceTarget);
     controller.addListener(_supervisionWorkspaceChanged);
     WidgetsBinding.instance.addObserver(this);
@@ -1245,6 +1274,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       // A notification handoff can render the answer while inactive. Rebuild
       // on resume so the transcript checks its visibility again.
       setState(() => _appIsActive = active);
+      _preparedInventory = null;
+      _scheduleInventory();
     }
     _syncRouteVisibility();
   }
@@ -1291,6 +1322,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       files.dispose();
     }
     _traceResources.clear();
+    controller.removeListener(_scheduleInventory);
     controller.removeListener(_syncVoiceTarget);
     controller.removeListener(_supervisionWorkspaceChanged);
     _supervision?.dispose();

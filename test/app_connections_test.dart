@@ -1,3 +1,8 @@
+import 'dart:async';
+
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/profile_overview_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/app_connections.dart';
@@ -21,6 +26,7 @@ class _ConnectionsFixture {
 
   _ConnectionsFixture() {
     http.override = (method, path, query, body) async {
+      if (path == 'messaging/platforms') return {'platforms': []};
       if (path == 'profiles') {
         return {
           'profiles': [
@@ -194,6 +200,161 @@ class _ConnectionsFixture {
 }
 
 void main() {
+  testWidgets('warm-up supplies the first frame and reopening makes no reads', (
+    tester,
+  ) async {
+    final f = _ConnectionsFixture();
+    final profile = f.http.server.profile('work');
+    final send = f.http.override!;
+    final defaults = AdministrationFixture();
+    f.http.override = (method, path, query, body) async {
+      if (path == 'model/options') return {'providers': []};
+      if (path == 'model/info' ||
+          path == 'tools/toolsets' ||
+          path == 'skills') {
+        return defaults.send(method, path, query, body);
+      }
+      return send(method, path, query, body);
+    };
+    addTearDown(defaults.server.close);
+    addTearDown(f.http.server.close);
+    await profile.inventory.warmUp();
+    final http = f.http.requests.length;
+    final rpc = f.http.rpcRequests.length;
+    for (var visit = 0; visit < 2; visit++) {
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            onOpenProvider: (_, _) async {},
+            onOpenHostedApp: (_, _) async {},
+          ),
+        ),
+      );
+      expect(find.text('All (7)'), findsOneWidget);
+      expect(find.text('Apps (2)'), findsOneWidget);
+      expect(find.text('Providers (2)'), findsOneWidget);
+      expect(find.text('MCP (3)'), findsOneWidget);
+      expect(find.text('Messaging (0)'), findsOneWidget);
+      expect(find.text('Gmail').hitTestable(), findsOneWidget);
+      expect(f.http.requests, hasLength(http));
+      expect(f.http.rpcRequests, hasLength(rpc));
+      await tester.pumpWidget(const SizedBox());
+    }
+  });
+
+  test(
+    'overview, cold open and warm-up share reads and keep profiles separate',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final f = _ConnectionsFixture();
+      final profile = f.http.server.profile('work');
+      final wait = Completer<void>();
+      final send = f.http.override!;
+      f.http.override = (method, path, query, body) async {
+        if (path == 'providers/oauth') await wait.future;
+        return send(method, path, query, body);
+      };
+      final overview = ProfileOverviewSession(
+        profile,
+        await SharedPreferences.getInstance(),
+        refreshWorkspace: () async {},
+      );
+      final first = AppConnectionsSession(profile);
+      final second = AppConnectionsSession(f.http.server.profile('work'));
+      addTearDown(f.http.server.close);
+      addTearDown(overview.dispose);
+      addTearDown(second.dispose);
+      final loading = [
+        profile.inventory.warmUp(),
+        overview.load(),
+        first.load(),
+        second.load(),
+      ];
+      first.dispose();
+      expect(second.state.countLabel(AppConnectionsFilter.providers), '…');
+      wait.complete();
+      await Future.wait(loading);
+      expect(second.state.countLabel(AppConnectionsFilter.providers), '2');
+      for (final path in ['providers/oauth', 'mcp/servers']) {
+        expect(f.http.requests.where((row) => row.$2 == path), hasLength(1));
+      }
+      expect(
+        f.http.rpcRequests.where((r) => r.$2 == 'connectors.catalog'),
+        hasLength(1),
+      );
+      expect(
+        overview.overviewOwner.observations['access']!.data!['providers'],
+        hasLength(2),
+      );
+      expect(
+        f.http.server.profile('personal').inventory.providers.value,
+        isNull,
+      );
+      final other = _ConnectionsFixture();
+      addTearDown(other.http.server.close);
+      expect(other.http.server.profile('work').inventory.hosted.value, isNull);
+    },
+  );
+
+  test(
+    'stale counts survive a failed read and an edit supersedes old work',
+    () async {
+      final f = _ConnectionsFixture();
+      final server = f.http.server;
+      var time = DateTime.utc(2026, 12, 12);
+      final scoped = AdministrationRepository(
+        inventoryClock: () => time,
+        connectionId: server.connectionId,
+        connectionIdentity: server.connectionIdentity,
+        connectionLabel: server.connectionLabel,
+        request: server.request,
+        settingsWrite: server.settingsWrite,
+        ownedMutation: server.ownedMutation,
+        gateway: server.gateway,
+      );
+      addTearDown(server.close);
+      addTearDown(scoped.close);
+      final profile = scoped.profile('work');
+      final session = AppConnectionsSession(profile);
+      addTearDown(session.dispose);
+      final source = profile.inventory.providers;
+      await source.load();
+      time = time.add(const Duration(minutes: 1));
+      await source.load();
+      expect(f.http.requests, hasLength(1));
+      time = time.add(const Duration(minutes: 28, seconds: 59));
+      await source.load();
+      expect(f.http.requests, hasLength(1));
+      f.failProviders = true;
+      time = time.add(const Duration(seconds: 1));
+      final stale = source.load();
+      expect(source.loading, isTrue);
+      expect(session.state.countLabel(AppConnectionsFilter.providers), '2');
+      expect(session.showProgress, isFalse);
+      await stale;
+      expect(source.error, isNotNull);
+      expect(session.state.countLabel(AppConnectionsFilter.providers), '2');
+      final old = Completer<Map<String, dynamic>>();
+      var calls = 0;
+      f.http.override = (_, _, _, _) async =>
+          ++calls == 1 ? old.future : {'providers': []};
+      final before = source.load();
+      await session.refreshSource(AppConnectionKind.provider);
+      expect(calls, 2);
+      expect(session.state.countLabel(AppConnectionsFilter.providers), '0');
+      old.complete({
+        'providers': [
+          {'id': 'stale'},
+        ],
+      });
+      await before;
+      expect(session.state.countLabel(AppConnectionsFilter.providers), '0');
+      expect(f.http.requests.every((r) => r.$2 == 'providers/oauth'), isTrue);
+    },
+  );
+
   for (final providersOnly in [false, true]) {
     testWidgets(
       'provider access and app ideas load independently (providers only: $providersOnly)',
@@ -244,7 +405,7 @@ void main() {
           ),
         );
         if (providersOnly) {
-          await tester.tap(find.text('Providers (0)'));
+          await tester.tap(find.text('Providers (…)'));
           await tester.pump();
         }
         int? firstProvider, firstIdea;
@@ -406,7 +567,8 @@ void main() {
       await session.refresh();
       final state = session.state;
       expect(state.loading, isFalse);
-      expect(state.hasAnyObservation, isTrue);
+      expect(state.countLabel(AppConnectionsFilter.hostedApps), '—');
+      expect(state.countLabel(AppConnectionsFilter.all), '5+');
       // Providers (2) and MCP servers (3) still render even though Hosted failed!
       expect(state.items.where((i) => i.kind == AppConnectionKind.provider), hasLength(2));
       expect(state.items.where((i) => i.kind == AppConnectionKind.mcpServer), hasLength(3));

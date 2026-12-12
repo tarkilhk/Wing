@@ -9,6 +9,10 @@ Feature ID: `app-shell`.
 - `app-shell.enter` — Open the intended workspace.
   The first workspace frame remains independent of Recents preparation. Once
   initialization completes, its shared catalog warms quietly for later entry.
+  The active profile also prepares [Connections](administration-connectors.md)
+  after the workspace paints. Chat remains usable during a slow read. Returning
+  to the app reuses successful reads for 30 minutes and rechecks older data
+  without polling in the background.
 - `app-shell.return` — Return to its canonical list.
 - `app-shell.restore` — Reopen with the separate draft retained. Passive Recents previews keep refused prompts and their explanations through the shared conversation renderer.
 
@@ -60,6 +64,8 @@ Hardware keyboard shortcuts include `Ctrl+K`, `Ctrl+N`, `Ctrl+B`, `Ctrl+.`,
 `Esc`, `Ctrl+1..9`, and `Enter` = newline / `Ctrl+Enter` = send in the composer.
 
 ## Driving it with Wing harnesses
+
+- Run `flutter test --no-pub test/connection_suggestions_test.dart --plain-name 'startup warms'` to check startup with a held catalog, changing profile and returning to the foreground.
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.
 

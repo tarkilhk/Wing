@@ -2,6 +2,11 @@
 
 Open **Hermes administration → Connections → MCP connectors** for the selected connection and profile.
 
+Wing prepares counts for the selected profile while you use the workspace.
+Reopening Connections within 30 minutes reuses recent results. Use **Refresh
+connections** to check again immediately. Preparing counts does not run
+**Test connection** or start an authorization.
+
 The switch beside a connector saves its enabled state and reloads that
 profile’s MCP tools. The switch becomes available again after the reload and
 readback. To force an existing connection to rebuild its tools, turn the

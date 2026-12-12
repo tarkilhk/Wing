@@ -611,6 +611,20 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Constructing the health owner does not dispatch diagnostics.
   AdministrationRepository administration() => healthSession().server;
 
+  /// A custom gateway must supply its own administration transport. Never
+  /// start speculative reads against a different, implicit dashboard.
+  Future<void> warmProfileInventory(
+    WorkspaceScope scope, {
+    required bool Function() visible,
+  }) async {
+    bool active() => !_closed && _current?.scope == scope && visible();
+    if (!active() || !_initialized || initialBrowserLoading) return;
+    if (!_usesRealGateway && (_healthSession?.ownsServer ?? true)) return;
+    await administration().profile(scope.profileName).inventory.warmUp(
+      stillActive: active,
+    );
+  }
+
   /// One host-data owner per captured connection, shared by all surfaces.
   HostResourcesSession hostResources({AdministrationRepository? repository}) =>
       _hostResources ??= HostResourcesSession(

@@ -66,7 +66,13 @@ Open **Connections** directly below search in Administration. Select **All**,
 Connected items appear first, followed by items that need attention and then
 everything else. An app with both active and expired accounts appears under
 **Needs attention**.
-You can open a provider or an available app while other sources are loading.
+Wing prepares connection counts for the active profile after the workspace
+appears. Reopening within 30 minutes uses the latest results from that server
+and profile. An ellipsis means the first count is pending, a plus after a count
+means some sources are still missing, and a dash means no count was available.
+Older results stay visible while Wing checks for changes. **Refresh connections**
+checks immediately. You can open a provider or an available app while other
+sources are loading.
 Tap a provider in **All** or **Providers** to open its account directly.
 Back returns to the same Connections view. **Provider access** opens the full
 list of accounts and keys.
@@ -128,6 +134,8 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   ```
 
 - **Loading** — Run `flutter test --no-pub test/app_connections_test.dart test/messaging_platforms_and_connections_test.dart`.
+  Check first-frame counts, shared in-flight requests, fresh reopen without
+  network reads, profile isolation, expired data, retry and late pre-edit results.
   The timing tests replay independent response delays and check when the first
   provider and app idea become usable. The messaging test checks that DM pairing
   waits until the filter opens.

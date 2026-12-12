@@ -365,9 +365,8 @@ void main() {
         ),
       );
       await show('personal');
-      expect(f.requests, isEmpty);
-      await tester.tap(find.text('Start sign-in'));
       await tester.pumpAndSettle();
+      expect(f.requests.where((r) => r.$2.endsWith('/start')), hasLength(1));
       await show('work');
       expect(find.text('Server A / personal'), findsOneWidget);
       expect(find.text('Start sign-in'), findsNothing);
@@ -415,8 +414,8 @@ void main() {
         ),
       ),
     );
-    await tester.tap(find.text('Start sign-in'));
     await tester.pumpAndSettle();
+    expect(f.requests.where((r) => r.$2.endsWith('/start')), hasLength(1));
     await tester.tap(find.byTooltip('Cancel sign-in'));
     await tester.pumpAndSettle();
     expect(

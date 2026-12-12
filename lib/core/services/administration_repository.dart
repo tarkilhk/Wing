@@ -1,3 +1,8 @@
+import 'package:flutter/foundation.dart' show ChangeNotifier;
+import '../models/app_connections.dart';
+import '../models/hosted_connector_accounts.dart';
+import '../models/messaging_platforms.dart';
+import '../models/provider_access.dart';
 import 'installed_wing_client_identity.dart';
 import 'profile_model_catalog.dart';
 import 'connector_inventory.dart';
@@ -24,6 +29,8 @@ import 'profile_identity_repository.dart';
 import 'server_connection_status.dart';
 import 'workspace_connection_failure.dart';
 import 'ws_client.dart';
+
+part 'profile_inventory.dart';
 
 typedef AdministrationRequest =
     Future<Map<String, dynamic>> Function(
@@ -91,11 +98,24 @@ class AdministrationRepository {
     Set<ProfileHealthMutation> domains,
   ) {
     if (_closed || domains.isEmpty) return;
+    final inventory = _inventories[profile];
+    if (domains.contains(ProfileHealthMutation.providerAccess)) {
+      inventory?.providers.invalidate();
+      inventory?.quota.invalidate();
+    }
+    if (domains.contains(ProfileHealthMutation.modelSelection)) {
+      inventory?.model.invalidate();
+    }
+    if (domains.contains(ProfileHealthMutation.toolSetup)) {
+      inventory?.tools.invalidate();
+    }
     for (final listener in List.of(_profileMutationListeners)) {
       listener(profile, domains);
     }
   }
 
+  final _inventories = <String, ProfileInventory>{};
+  final DateTime Function() _inventoryClock;
   ConnectorInventory? _connectorInventory;
   ConnectorInventory get connectorInventory =>
       _connectorInventory ??= ConnectorInventory(
@@ -168,6 +188,7 @@ class AdministrationRepository {
 
   AdministrationRepository({
     ApiPricingRead? apiPricing,
+    DateTime Function()? inventoryClock,
     required this.connectionId,
     required this.connectionIdentity,
     required this.connectionLabel,
@@ -181,6 +202,7 @@ class AdministrationRepository {
     this.uploadMultipart,
     void Function()? close,
   }) : // The named dependency is an injectable public seam.
+       _inventoryClock = inventoryClock ?? DateTime.now,
        // ignore: prefer_initializing_formals
        _apiPricing = apiPricing,
        // ignore: prefer_initializing_formals
@@ -395,6 +417,10 @@ class AdministrationRepository {
     if (_leases == 0 && !_closed) {
       _closed = true;
       _profileMutationListeners.clear();
+      for (final inventory in _inventories.values) {
+        inventory._dispose();
+      }
+      _inventories.clear();
       _usageAnalytics?.close();
       _connectorInventory?.dispose();
       _closeModelCatalogs();
@@ -501,12 +527,34 @@ class ProfileAdministration {
     profileName: name,
   );
   ProfileGateway get gateway => server.gateway(name);
+  ProfileInventory get inventory {
+    if (server._closed) throw StateError('Administration connection is closed');
+    return server._inventories.putIfAbsent(
+      name,
+      () => ProfileInventory._(this),
+    );
+  }
+
   ProfileModelCatalog get modelCatalog => server._modelCatalog(name);
 
   Future<Map<String, dynamic>> read(
     String endpoint, [
     Map<String, String> query = const {},
   ]) => server.read(endpoint, {...query, 'profile': name});
+
+  Future<
+    ({List<HostedConnector> catalog, List<HostedConnectorAccount> accounts})
+  >
+  readHostedAccounts() async {
+    final values = await Future.wait([
+      rpc('connectors.catalog'),
+      rpc('connectors.accounts'),
+    ]);
+    return (
+      catalog: HostedConnector.decode(values[0]),
+      accounts: HostedConnectorAccount.decode(values[1]),
+    );
+  }
 
   Future<void> requireProfile() async {
     if ((await server.discover()).named(name) == null) {

@@ -4,7 +4,7 @@ import '../models/provider_inventory.dart';
 import 'administration_repository.dart';
 import 'workspace_connection_failure.dart';
 
-enum ProviderInventoryScope { inventory, catalog, connections }
+enum ProviderInventoryScope { inventory, catalog }
 
 /// One route's observation. Recovery detail remains owned by ProviderRecovery;
 /// this owner contains no renewal command, credential draft or runtime cache.
@@ -80,21 +80,15 @@ class ProviderInventorySession extends ChangeNotifier {
     _changed();
     try {
       final now = DateTime.now();
-      // Connections needs only the provider status rows. Environment fields
-      // and profile selection belong to the credential editor.
-      final environment = scope == ProviderInventoryScope.connections
-          ? null
-          : profile.read('env');
+      final environment = profile.read('env');
       final access = scope == ProviderInventoryScope.catalog
           ? null
           : profile.read('providers/oauth');
       final selections = scope == ProviderInventoryScope.inventory
           ? _selections()
           : null;
-      await Future.wait<Object>([?environment, ?access, ?selections]);
-      final fields = environment == null
-          ? const <ProviderEnvironmentField>[]
-          : ProviderEnvironmentField.fromResponse(await environment);
+      await Future.wait<Object>([environment, ?access, ?selections]);
+      final fields = ProviderEnvironmentField.fromResponse(await environment);
       final providers = <ProviderInventoryEntry>[];
       if (access != null) {
         final ids = <String>{};

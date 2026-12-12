@@ -152,10 +152,13 @@ final class MessagingPlatform {
     return 'Not configured';
   }
 
-  factory MessagingPlatform.fromJson(Map<String, dynamic> json) {
+  factory MessagingPlatform.fromJson(
+    Map<String, dynamic> json, {
+    bool includeSettings = true,
+  }) {
     final id = (json['id'] as String? ?? '').trim();
     final rawName = (json['name'] as String? ?? '').trim();
-    final rawEnv = json['env_vars'];
+    final rawEnv = includeSettings ? json['env_vars'] : null;
     final envVars = <MessagingEnvVar>[
       if (rawEnv is List)
         for (final entry in rawEnv)
@@ -253,13 +256,19 @@ final class MessagingPlatformsSnapshot {
     return null;
   }
 
-  factory MessagingPlatformsSnapshot.fromJson(Map<String, dynamic> json) {
+  factory MessagingPlatformsSnapshot.fromJson(
+    Map<String, dynamic> json, {
+    bool includeSettings = true,
+  }) {
     final raw = json['platforms'];
     final items = <MessagingPlatform>[
       if (raw is List)
         for (final entry in raw)
           if (entry is Map)
-            MessagingPlatform.fromJson(Map<String, dynamic>.from(entry)),
+            MessagingPlatform.fromJson(
+              Map<String, dynamic>.from(entry),
+              includeSettings: includeSettings,
+            ),
     ];
     items.sort((a, b) {
       int rank(MessagingPlatform p) {
@@ -275,8 +284,9 @@ final class MessagingPlatformsSnapshot {
     });
     return MessagingPlatformsSnapshot(
       platforms: List.unmodifiable(items),
-      gatewayStartCommand: (json['gateway_start_command'] as String? ?? '')
-          .trim(),
+      gatewayStartCommand: !includeSettings
+          ? ''
+          : (json['gateway_start_command'] as String? ?? '').trim(),
     );
   }
 }

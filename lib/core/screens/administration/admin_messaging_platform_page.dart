@@ -217,7 +217,7 @@ class _AdminMessagingPlatformPageState
                         busy: widget.session.loading,
                         onRetry: () => unawaited(widget.session.refresh()),
                       )
-                    else
+                    else if (widget.session.hasObservation)
                       const AdminNotice('Platform details are unavailable.'),
                   ],
                 )
