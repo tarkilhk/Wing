@@ -130,7 +130,14 @@ reads, resume, saved-incident recovery and late inventory completions.
 Connector cards share a group only for the same saved connection, profile,
 connector name and configuration or plugin owner. Each card opens that connector.
 A connected, disabled or ready-on-first-use runtime observation can clear a
-runtime finding. A completed connection test clears or updates the test finding.
+runtime finding. When a connector has a cached runtime error, a passing
+**Test connection**, returning from an approved OAuth **Sign in**, or
+**Reconnect MCP tools** triggers a profile-scoped Hermes MCP reconnect and
+refreshes `ConnectorInventory` so confirmed recovery clears the runtime alert
+immediately. Confirmed provider access/credential, model selection and tool
+setup saves likewise trigger targeted profile-health re-reads and clear their
+alerts immediately once Hermes confirms recovery, including when another profile
+is selected. A completed connection test clears or updates the test finding.
 Configured, connecting, missing or unavailable runtime retains the last known
 finding. Confirmed inventory removal, disablement or an owner change retires
 the target, including when another profile is selected.

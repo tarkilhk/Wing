@@ -94,7 +94,9 @@ through the stock event envelope before admitting session requests. Use **Back**
 keeps the shared connection LED and health finding failed even after HTTP success;
 a fresh canonical handshake clears that observation. Webapp password sign-in keeps
 the gateway-scoped session cookies and sign-in binding within the connection’s
-existing origin-bound authentication owner.
+existing origin-bound authentication owner, adopts rotated `Set-Cookie` values
+from `2xx` responses, and re-authenticates once when public `/api/status`
+returns Hermes's signed-out `200` projection behind a gated Webapp.
 
 For deployed chat readiness, also run the [read-only saved-chat recipe](conversation.md).
 Fixture success does not prove the configured deployment can reopen chats.

@@ -189,6 +189,11 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         _schedule();
       } else {
         _deadlineTimer?.cancel();
+        if (observed == ProviderDeviceStatus.approved) {
+          profile.server.notifyProfileMutation(profile.name, const {
+            ProfileHealthMutation.providerAccess,
+          });
+        }
       }
     } catch (failure) {
       if (_owns(generation)) {

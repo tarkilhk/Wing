@@ -14,7 +14,8 @@ import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/connector_inventory.dart';
 import 'package:wing/core/services/health_alert_incident_store.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
-import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/services/ws_client.dart';
+import 'package:wing/core/widgets/health_alerts/health_alerts_scope.dart';
 
 import 'helpers/journey_controls.dart';
 import 'support/administration_fixture.dart';
@@ -705,6 +706,11 @@ void main() {
           find.textContaining('Cached runtime: Sign in again'),
           findsOneWidget,
         );
+        expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+        expect(
+          find.widgetWithText(OutlinedButton, 'Test connection'),
+          findsOneWidget,
+        );
         await captureFormFamily(tester, 'connector-cached-detail-$dark-$scale');
         runtimeStatus = 'connected';
         needsAuth = false;
@@ -715,6 +721,11 @@ void main() {
           findsOneWidget,
         );
         expect(find.text('Not tested'), findsOneWidget);
+        expect(
+          find.widgetWithText(FilledButton, 'Test connection'),
+          findsOneWidget,
+        );
+        expect(find.widgetWithText(OutlinedButton, 'Sign in'), findsOneWidget);
         await captureFormFamily(
           tester,
           'connector-cached-live-recovery-$dark-$scale',
@@ -765,282 +776,540 @@ void main() {
   for (final dark in [false, true]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'passing Test connection clears stale cached runtime failure ($dark, $scale)',
+        'passing Test connection refreshes Hermes runtime cache and clears alert ($dark, $scale)',
         (tester) async {
+          SharedPreferences.setMockInitialValues({});
           final width = scale == 2 ? 320.0 : 390.0;
           tester.view.physicalSize = Size(width, 844);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.resetPhysicalSize);
           addTearDown(tester.view.resetDevicePixelRatio);
           final fixture = AdministrationFixture('Claw');
-          addTearDown(fixture.server.close);
-          var probePass = true;
+          final preferences = await SharedPreferences.getInstance();
+          var runtimeStatus = 'failed';
+          var needsAuth = true;
+          var reloadCount = 0;
           Completer<Map<String, dynamic>>? probeGate;
+          Completer<void>? reloadGate;
           fixture.override = (method, path, query, body) async {
+            if (path == 'system/stats') return hostStatsPayload();
+            if (path == 'status') return hostPressurePayload();
             if (path == 'profiles') {
               return {
                 'profiles': [
-                  {'name': 'butler'},
+                  {'name': 'client-work'},
                 ],
               };
             }
-            if (path == 'profiles/active') return {'current': 'butler'};
+            if (path == 'profiles/active') return {'current': 'client-work'};
             if (path == 'mcp/servers') {
               return {
-                'servers': [_member('airbnb')],
+                'servers': [_member('aspire')],
               };
             }
-            if (path == 'mcp/servers/airbnb/test') {
+            if (path == 'mcp/servers/aspire/test') {
               if (probeGate case final gate?) return gate.future;
-              return probePass
-                  ? {
-                      'ok': true,
-                      'tools': [
-                        {'name': 'search', 'description': 'Search listings'},
-                      ],
-                    }
-                  : {
-                      'ok': false,
-                      'error': 'Connection refused',
-                      'tools': <Object>[],
-                    };
+              return {
+                'ok': true,
+                'tools': [
+                  {'name': 'list_accounts', 'description': 'List accounts'},
+                ],
+              };
             }
             throw StateError('Unexpected $method $path');
           };
           fixture.rpcOverride = (method, params) async {
+            expectSync(params['profile'], 'client-work');
+            if (method == 'reload.mcp') {
+              expectSync(params['confirm'], isTrue);
+              reloadCount++;
+              if (reloadGate case final gate?) await gate.future;
+              runtimeStatus = 'connected';
+              needsAuth = false;
+              return {'status': 'reloaded'};
+            }
             expectSync(method, 'mcp.servers.status');
-            expectSync(params['profile'], 'butler');
-            // Stock Hermes keeps reporting the cached runtime failure after /test.
-            return _status([_runtime('airbnb', 'failed')]);
+            return _status([
+              _runtime('aspire', runtimeStatus, auth: needsAuth),
+            ]);
           };
+          final alerts = HealthAlertsFixture(
+            preferences,
+            repository: fixture.server,
+          );
+          final connections = AppConnectionsSession(
+            fixture.server.profile('client-work'),
+          );
 
-          await tester.pumpWidget(
-            MaterialApp(
-              theme: wingTheme(dark ? Brightness.dark : Brightness.light),
-              builder: (context, child) => MediaQuery(
-                data: MediaQuery.of(
-                  context,
-                ).copyWith(textScaler: TextScaler.linear(scale)),
-                child: child!,
-              ),
-              home: AdminConnectorsPage(
-                createSession: () =>
-                    ProfileConnectorsSession(fixture.server.profile('butler')),
-                pushSetup: (_, _) async => throw StateError('Unexpected setup'),
-                pushDetail: (context, name, createRoute) =>
-                    Navigator.of(context).push<void>(
-                      MaterialPageRoute(
-                        builder: (_) => AdminConnectorDetail(
-                          createRoute: () => createRoute(name),
-                        ),
-                      ),
+          try {
+            await tester.pumpWidget(
+              HealthAlertsScope(
+                alerts: alerts.coordinator,
+                openAlert: (_) async {},
+                child: MaterialApp(
+                  theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(scale)),
+                    child: child!,
+                  ),
+                  home: AdminConnectorsPage(
+                    createSession: () => ProfileConnectorsSession(
+                      fixture.server.profile('client-work'),
                     ),
+                    pushSetup: (_, _) async =>
+                        throw StateError('Unexpected setup'),
+                    pushDetail: (context, name, createRoute) =>
+                        Navigator.of(context).push<void>(
+                          MaterialPageRoute(
+                            builder: (_) => AdminConnectorDetail(
+                              createRoute: () => createRoute(name),
+                            ),
+                          ),
+                        ),
+                  ),
+                ),
               ),
-            ),
-          );
-          await tester.pumpAndSettle();
-          expect(find.text('http · Cached: Connection failed'), findsOneWidget);
+            );
+            await tester.pumpAndSettle();
+            expect(find.text('http · Cached: Sign in again'), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('health-alert-bell')),
+              findsOneWidget,
+            );
+            expect(alerts.coordinator.alerts, hasLength(1));
 
-          await tester.tap(find.text('airbnb'));
-          await tester.pumpAndSettle();
-          expect(
-            find.textContaining('Cached runtime: Connection failed'),
-            findsOneWidget,
-          );
-          expect(find.text('Not tested'), findsOneWidget);
+            await tester.tap(find.text('aspire'));
+            await tester.pumpAndSettle();
+            expect(
+              find.textContaining('Cached runtime: Sign in again'),
+              findsOneWidget,
+            );
+            expect(find.text('Not tested'), findsOneWidget);
+            expect(
+              find.byKey(const ValueKey('health-alert-bell')),
+              findsOneWidget,
+            );
 
-          probeGate = Completer<Map<String, dynamic>>();
-          await tester.scrollUntilVisible(find.text('Test connection'), 200);
-          await tester.tap(find.text('Test connection'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Test'));
-          await tester.pump();
-          expect(find.bySemanticsLabel('Testing connection'), findsOneWidget);
-          expect(
-            tester
-                .widget<FilledButton>(
-                  find.widgetWithText(FilledButton, 'Test connection'),
-                )
-                .onPressed,
-            isNull,
-          );
+            probeGate = Completer<Map<String, dynamic>>();
+            reloadGate = Completer<void>();
+            await tester.scrollUntilVisible(find.text('Test connection'), 200);
+            await dragViewportToControl(
+              tester,
+              find.byType(Scrollable),
+              find.text('Test connection'),
+            );
+            await tester.tap(find.text('Test connection'));
+            await tester.pumpAndSettle();
+            await tester.tap(find.byTooltip('Test'));
+            await tester.pump();
+            expect(find.bySemanticsLabel('Testing connection'), findsOneWidget);
+            expect(
+              tester
+                  .widget<OutlinedButton>(
+                    find.widgetWithText(OutlinedButton, 'Test connection'),
+                  )
+                  .onPressed,
+              isNull,
+            );
+            expect(
+              tester
+                  .widget<FilledButton>(
+                    find.widgetWithText(FilledButton, 'Sign in'),
+                  )
+                  .onPressed,
+              isNull,
+            );
 
-          probeGate.complete({
-            'ok': true,
-            'tools': [
-              {'name': 'search', 'description': 'Search listings'},
-            ],
-          });
-          probeGate = null;
-          await tester.pumpAndSettle();
-          expect(find.text('Connected'), findsOneWidget);
-          expect(
-            find.textContaining('Cached runtime: Connection failed'),
-            findsNothing,
-          );
+            probeGate.complete({
+              'ok': true,
+              'tools': [
+                {'name': 'list_accounts', 'description': 'List accounts'},
+              ],
+            });
+            probeGate = null;
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 300));
+            // Immediate visible progress while Hermes reconciles cached runtime.
+            expect(find.text('Connected'), findsOneWidget);
+            expect(
+              find.descendant(
+                of: find.byType(AppBar),
+                matching: find.byType(StudioLoading),
+              ),
+              findsOneWidget,
+            );
+            expect(
+              tester.widget<StudioLoading>(find.byType(StudioLoading)).label,
+              'Reconnecting MCP tools',
+            );
+            expect(reloadCount, 1);
 
-          // A subsequent background refresh still returning the same pre-test
-          // cached failure must not bring the stale error back.
-          await fixture.server.connectorInventory.refresh('butler');
-          await tester.pumpAndSettle();
-          expect(
-            find.textContaining('Cached runtime: Connection failed'),
-            findsNothing,
-          );
-          expect(find.text('Connected'), findsOneWidget);
+            reloadGate.complete();
+            reloadGate = null;
+            await tester.pumpAndSettle();
+            expect(find.byType(StudioLoading), findsNothing);
+            expect(find.text('Connected'), findsOneWidget);
+            expect(
+              find.textContaining('Cached runtime: Connected · 3 tools'),
+              findsOneWidget,
+            );
+            expect(
+              find.textContaining('Cached runtime: Sign in again'),
+              findsNothing,
+            );
+            expect(alerts.coordinator.alerts, isEmpty);
+            expect(
+              HealthAlertIncidentStore(
+                preferences,
+              ).read(fixture.server.connectionIdentity),
+              isEmpty,
+            );
+            expect(
+              find.byKey(const ValueKey('health-alert-bell')),
+              findsNothing,
+            );
 
-          // Returning to the connectors list refreshes against stock Hermes
-          // and keeps the stale failure cleared on the row as well.
-          await tester.pageBack();
-          await tester.pumpAndSettle();
-          expect(find.text('http · Cached: Connection failed'), findsNothing);
-          expect(find.text('http'), findsOneWidget);
+            // Testing again once Hermes reports Connected does not trigger reload.mcp.
+            await tester.scrollUntilVisible(find.text('Test connection'), 200);
+            await tester.tap(find.text('Test connection'));
+            await tester.pumpAndSettle();
+            await tester.tap(find.byTooltip('Test'));
+            await tester.pumpAndSettle();
+            expect(reloadCount, 1);
 
-          // A later failing test unsupersedes the cached failure so both errors surface.
-          probePass = false;
-          await tester.tap(find.text('airbnb'));
-          await tester.pumpAndSettle();
-          expect(
-            find.textContaining('Cached runtime: Connection failed'),
-            findsNothing,
-          );
-          await tester.scrollUntilVisible(find.text('Test connection'), 200);
-          await tester.tap(find.text('Test connection'));
-          await tester.pumpAndSettle();
-          await tester.tap(find.byTooltip('Test'));
-          await tester.pumpAndSettle();
-          expect(
-            find.widgetWithText(StudioError, 'Connection failed'),
-            findsOneWidget,
-          );
-          expect(
-            find.textContaining('Cached runtime: Connection failed'),
-            findsOneWidget,
-          );
-          expect(tester.takeException(), isNull);
-          await tester.pumpWidget(const SizedBox.shrink());
+            // Returning to the connectors list reflects the refreshed runtime.
+            await tester.pageBack();
+            await tester.pumpAndSettle();
+            expect(find.text('http · Cached: Connected'), findsOneWidget);
+            expect(find.text('http · Cached: Sign in again'), findsNothing);
+            await connections.refresh();
+            expect(
+              connections.state.items.single.statusTone,
+              AppConnectionStatusTone.ready,
+            );
+            expect(tester.takeException(), isNull);
+          } finally {
+            await tester.pumpWidget(const SizedBox.shrink());
+            connections.dispose();
+            alerts.dispose();
+            fixture.server.close();
+          }
         },
       );
     }
   }
 
-  test(
-    'superseded runtime failure resets on recovery, auth escalation, owner change and reconnect',
-    () async {
+  testWidgets(
+    'approved OAuth sign-in triggers Hermes runtime cache refresh and clears alert',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
       final fixture = AdministrationFixture('Claw');
-      addTearDown(fixture.server.close);
-      var status = 'failed';
-      var needsAuth = false;
-      String? plugin;
+      final preferences = await SharedPreferences.getInstance();
+      var runtimeStatus = 'failed';
+      var needsAuth = true;
+      var reloadCount = 0;
+      Completer<void>? reloadGate;
+      fixture.configs['client-work'] = {
+        'mcp_servers': {
+          'aspire': {
+            'url': 'https://mcp.aspire.test',
+            'auth': 'oauth',
+            'oauth': {'redirect_uri': 'https://callback.aspire.test/oauth'},
+          },
+        },
+      };
       fixture.override = (method, path, query, body) async {
+        if (path == 'system/stats') return hostStatsPayload();
+        if (path == 'status') return hostPressurePayload();
         if (path == 'profiles') {
           return {
             'profiles': [
-              {'name': 'butler'},
+              {'name': 'client-work'},
             ],
           };
         }
-        if (path == 'profiles/active') return {'current': 'butler'};
+        if (path == 'profiles/active') return {'current': 'client-work'};
+        if (path == 'config') return fixture.configs['client-work']!;
         if (path == 'mcp/servers') {
           return {
-            'servers': [_member('airbnb', plugin: plugin)],
+            'servers': [_member('aspire')],
           };
         }
-        if (path == 'mcp/servers/airbnb/test') {
+        throw StateError('Unexpected $method $path');
+      };
+      var pollStatus = 'pending';
+      fixture.rpcOverride = (method, params) async {
+        expectSync(params['profile'], 'client-work');
+        if (method == 'mcp.servers.status') {
+          return _status([_runtime('aspire', runtimeStatus, auth: needsAuth)]);
+        }
+        if (method == 'mcp.servers.oauth.start') {
+          return {
+            'ok': true,
+            'session_id': 'oauth-1',
+            'flow': 'pkce',
+            'auth_url':
+                'https://auth.aspire.test/authorize?state=s1&redirect_uri=https%3A%2F%2Fcallback.aspire.test%2Foauth',
+          };
+        }
+        if (method == 'mcp.servers.oauth.callback') {
+          pollStatus = 'approved';
+          return {'ok': true};
+        }
+        if (method == 'mcp.servers.oauth.poll') {
+          return {'ok': true, 'status': pollStatus};
+        }
+        if (method == 'mcp.servers.oauth.cancel') {
+          return {'ok': true, 'status': 'cancelled'};
+        }
+        if (method == 'reload.mcp') {
+          expectSync(params['confirm'], isTrue);
+          reloadCount++;
+          if (reloadGate case final gate?) await gate.future;
+          runtimeStatus = 'connected';
+          needsAuth = false;
+          return {'status': 'reloaded'};
+        }
+        throw StateError('Unexpected RPC $method $params');
+      };
+      final alerts = HealthAlertsFixture(
+        preferences,
+        repository: fixture.server,
+      );
+
+      try {
+        await tester.pumpWidget(
+          HealthAlertsScope(
+            alerts: alerts.coordinator,
+            openAlert: (_) async {},
+            child: MaterialApp(
+              theme: wingTheme(Brightness.dark),
+              home: AdminConnectorDetail(
+                createRoute: () => ProfileConnectorsSession.openStandaloneDetail(
+                  fixture.server.profile('client-work'),
+                  'aspire',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Cached runtime: Sign in again'),
+          findsOneWidget,
+        );
+        expect(find.byKey(const ValueKey('health-alert-bell')), findsOneWidget);
+
+        // Cancelling sign-in does not trigger reload.mcp.
+        await tester.tap(find.text('Sign in'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pumpAndSettle();
+        expect(reloadCount, 0);
+        expect(find.byKey(const ValueKey('health-alert-bell')), findsOneWidget);
+
+        // Completing sign-in triggers reload.mcp on return and clears the alert.
+        reloadGate = Completer<void>();
+        await tester.tap(find.text('Sign in'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Start sign-in'));
+        await tester.pumpAndSettle();
+        await tester.enterText(
+          find.byType(TextField),
+          'https://callback.aspire.test/oauth?code=c1&state=s1',
+        );
+        await tester.tap(find.text('Complete sign-in'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.text('Check status'));
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Signed in.'), findsOneWidget);
+        await tester.tap(find.byTooltip('Close'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(reloadCount, 1);
+        expect(
+          find.descendant(
+            of: find.byType(AppBar),
+            matching: find.byType(StudioLoading),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          tester.widget<StudioLoading>(find.byType(StudioLoading)).label,
+          'Reconnecting MCP tools',
+        );
+
+        reloadGate.complete();
+        reloadGate = null;
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(
+          find.textContaining('Cached runtime: Connected · 3 tools'),
+          findsOneWidget,
+        );
+        expect(alerts.coordinator.alerts, isEmpty);
+        expect(find.byKey(const ValueKey('health-alert-bell')), findsNothing);
+        expect(tester.takeException(), isNull);
+      } finally {
+        await tester.pumpWidget(const SizedBox.shrink());
+        alerts.dispose();
+        fixture.server.close();
+      }
+    },
+  );
+
+  testWidgets(
+    'runtime cache refresh stays truthful on persistent failure, partial reload failure and reconnect',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final fixture = AdministrationFixture('Claw');
+      final preferences = await SharedPreferences.getInstance();
+      var aspireStatus = 'failed';
+      var aspireAuth = true;
+      var otherStatus = 'failed';
+      var failReload = false;
+      var failReadback = false;
+      var failReadbackAfterReload = false;
+      Object reloadError = JsonRpcError(
+        'reload.mcp',
+        'did not connect: other',
+        code: 5015,
+      );
+      fixture.override = (method, path, query, body) async {
+        if (path == 'system/stats') return hostStatsPayload();
+        if (path == 'status') return hostPressurePayload();
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'client-work'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'client-work'};
+        if (path == 'mcp/servers') {
+          if (failReadback) throw StateError('Offline');
+          return {
+            'servers': [_member('aspire'), _member('other')],
+          };
+        }
+        if (path == 'mcp/servers/aspire/test') {
           return {'ok': true, 'tools': <Object>[]};
         }
         throw StateError('Unexpected $method $path');
       };
       fixture.rpcOverride = (method, params) async {
-        if (method == 'reload.mcp') return {'status': 'reloaded'};
-        expect(method, 'mcp.servers.status');
+        expectSync(params['profile'], 'client-work');
+        if (method == 'reload.mcp') {
+          if (failReadbackAfterReload) {
+            failReadbackAfterReload = false;
+            failReadback = true;
+          }
+          if (failReload) throw reloadError;
+          return {'status': 'reloaded'};
+        }
+        expectSync(method, 'mcp.servers.status');
         return _status([
-          _runtime('airbnb', status, auth: needsAuth, plugin: plugin),
+          _runtime('aspire', aspireStatus, auth: aspireAuth),
+          _runtime('other', otherStatus),
         ]);
       };
+      final alerts = HealthAlertsFixture(
+        preferences,
+        repository: fixture.server,
+      );
 
       final session = ProfileConnectorsSession(
-        fixture.server.profile('butler'),
+        fixture.server.profile('client-work'),
       );
-      addTearDown(session.dispose);
-      final connections = AppConnectionsSession(
-        fixture.server.profile('butler'),
-        mcpConnectors: session,
-      );
-      addTearDown(connections.dispose);
-      await session.refresh();
-      final row = session.state.connectors.single;
-      expect(
-        session.state.visibleRuntime(row)?.status,
-        ConnectorRuntimeStatus.failed,
-      );
-      expect(
-        connections.state.items.single.statusTone,
-        AppConnectionStatusTone.error,
-      );
+      try {
+        await session.refresh();
+        expect(
+          alerts.coordinator.alerts
+              .map((alert) => alert.connectorFinding?.target.name)
+              .toSet(),
+          {'aspire', 'other'},
+        );
 
-      // Passing test supersedes the stale cached failure in connector views,
-      // while raw runtimeObservations remains intact for Health/alerts.
-      final route = session.openDetail('airbnb', signInOnOpen: false);
-      addTearDown(route.dispose);
-      await session.test(route, () async => true);
-      expect(session.state.visibleRuntime(row), isNull);
-      expect(
-        fixture.server.connectorInventory.runtimeObservations['butler']!
-            .forConnector(row)!
-            .status,
-        ConnectorRuntimeStatus.failed,
-      );
-      expect(
-        connections.state.items.single.statusTone,
-        AppConnectionStatusTone.muted,
-      );
+        // 1. If Hermes still reports failed after reload.mcp, neither the detail
+        // nor the Health alert hides the truthful runtime error.
+        final route = session.openDetail('aspire', signInOnOpen: false);
+        addTearDown(route.dispose);
+        await session.test(route, () async => true);
+        expect(session.state.probe?.connected, isTrue);
+        expect(
+          session.state.runtime
+              ?.forConnector(session.connector(route))
+              ?.needsAuth,
+          isTrue,
+        );
+        expect(
+          alerts.coordinator.alerts
+              .map((alert) => alert.connectorFinding?.target.name)
+              .toSet(),
+          {'aspire', 'other'},
+        );
 
-      // Escalating from a connection failure to Sign in again surfaces immediately.
-      needsAuth = true;
-      await fixture.server.connectorInventory.refresh('butler');
-      expect(session.state.visibleRuntime(row)?.needsAuth, isTrue);
+        // 2. If reload.mcp fails and aspire did not recover, surface the reload
+        // error while keeping the passing probe result.
+        failReload = true;
+        reloadError = TimeoutException('reload timeout');
+        await session.test(route, () async => true);
+        expect(session.state.probe?.connected, isTrue);
+        expect(session.state.error, contains('timed out'));
 
-      // A passing test after Sign in again supersedes the auth failure too.
-      await session.test(route, () async => true);
-      expect(session.state.visibleRuntime(row), isNull);
+        // 3. If reload.mcp throws mcp_servers_unavailable because another
+        // connector failed while aspire itself reconnected, refresh still clears
+        // aspire's alert without showing a spurious error on aspire.
+        reloadError = JsonRpcError(
+          'reload.mcp',
+          'did not connect: other',
+          code: 5015,
+        );
+        aspireStatus = 'connected';
+        aspireAuth = false;
+        await session.test(route, () async => true);
+        expect(session.state.probe?.connected, isTrue);
+        expect(session.state.error, isNull);
+        expect(
+          session.state.runtime?.forConnector(session.connector(route))?.status,
+          ConnectorRuntimeStatus.connected,
+        );
+        expect(
+          alerts.coordinator.alerts
+              .map((alert) => alert.connectorFinding?.target.name)
+              .toSet(),
+          {'other'},
+        );
 
-      // Recovering to connected clears superseding so a brand-new failure later surfaces.
-      status = 'connected';
-      needsAuth = false;
-      await fixture.server.connectorInventory.refresh('butler');
-      expect(
-        session.state.visibleRuntime(row)?.status,
-        ConnectorRuntimeStatus.connected,
-      );
-      status = 'failed';
-      await fixture.server.connectorInventory.refresh('butler');
-      expect(
-        session.state.visibleRuntime(row)?.status,
-        ConnectorRuntimeStatus.failed,
-      );
+        // 4. Readback failure after a passing probe + reload preserves Connected.
+        aspireStatus = 'failed';
+        await fixture.server.connectorInventory.refresh('client-work');
+        failReload = false;
+        failReadbackAfterReload = true;
+        await session.test(route, () async => true);
+        expect(session.state.probe?.connected, isTrue);
+        expect(
+          session.state.error,
+          'Connected. The current connector status is unavailable; refresh to check it.',
+        );
 
-      // Replacing the connector with a different plugin owner never inherits suppression.
-      await session.test(route, () async => true);
-      expect(session.state.visibleRuntime(row), isNull);
-      plugin = 'other-plugin';
-      await session.refresh();
-      final replaced = session.state.connectors.single;
-      expect(
-        session.state.visibleRuntime(replaced)?.status,
-        ConnectorRuntimeStatus.failed,
-      );
-
-      // Explicit Reconnect MCP tools clears superseded state so post-reconnect failures show.
-      final replacedRoute = session.openDetail('airbnb', signInOnOpen: false);
-      addTearDown(replacedRoute.dispose);
-      await session.test(replacedRoute, () async => true);
-      expect(session.state.visibleRuntime(replaced), isNull);
-      await session.reconnect(() async => true);
-      expect(
-        session.state.visibleRuntime(replaced)?.status,
-        ConnectorRuntimeStatus.failed,
-      );
+        // 5. Explicit Reconnect MCP tools targets client-work and refreshes
+        // cached runtime so recovered connectors clear their Health alerts.
+        failReadback = false;
+        await session.refresh();
+        aspireStatus = 'connected';
+        otherStatus = 'connected';
+        await session.reconnect(() async => true);
+        expect(session.state.error, isNull);
+        expect(session.state.notice, 'MCP tools reconnected.');
+        expect(alerts.coordinator.alerts, isEmpty);
+      } finally {
+        session.dispose();
+        alerts.dispose();
+        fixture.server.close();
+      }
     },
   );
 }

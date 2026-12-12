@@ -300,9 +300,13 @@ class HealthAlertsSession extends ChangeNotifier {
       final findings = [
         for (final entry in health.scheduledTaskFindings.entries)
           (profile: entry.key, finding: entry.value, requiresFresh: true),
-        if (health.profileName case final name?)
-          for (final finding in health.profileAlertFindings)
-            (profile: name, finding: finding, requiresFresh: false),
+        for (final entry in health.profileAlertFindingsByProfile.entries)
+          for (final finding in entry.value)
+            (
+              profile: entry.key,
+              finding: finding,
+              requiresFresh: entry.key != health.profileName,
+            ),
       ];
       for (final (profile: name, :finding, :requiresFresh) in findings) {
         final at = finding.checkedAt;
@@ -330,7 +334,7 @@ class HealthAlertsSession extends ChangeNotifier {
               ? HealthAlertSeverity.critical
               : HealthAlertSeverity.warning,
         );
-        if (!current) {
+        if (!current || name != health.profileName) {
           _evaluator.unknown(
             '${host.connectionIdentity}:profile:$name:${finding.title}',
           );

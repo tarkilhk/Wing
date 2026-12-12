@@ -740,10 +740,7 @@ void main() {
               await tester.tap(find.byTooltip('Reconnect MCP tools'));
               await tester.pumpAndSettle();
               expect(find.byType(AlertDialog), findsOneWidget);
-              expect(
-                find.textContaining('all profiles on this server'),
-                findsWidgets,
-              );
+              expect(find.textContaining('for this profile'), findsWidgets);
               expect(fixture.rpcRequests, [('personal', 'mcp.servers.status')]);
             }
           } else if (reload) {
@@ -852,7 +849,8 @@ void main() {
             expect(find.byType(AlertDialog), findsNothing);
             expect(fixture.rpcRequests, [
               ('personal', 'mcp.servers.status'),
-              ('default', 'reload.mcp'),
+              ('personal', 'reload.mcp'),
+              ('personal', 'mcp.servers.status'),
             ]);
             expect(find.text('MCP tools reconnected.'), findsOneWidget);
           }

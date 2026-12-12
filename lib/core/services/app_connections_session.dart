@@ -154,7 +154,7 @@ class AppConnectionsSession extends ChangeNotifier {
           AppConnectionItem.fromMcpServer(
             connector,
             profileName: profileName,
-            runtime: mcpState.visibleRuntime(connector),
+            runtime: mcpState.runtime?.forConnector(connector),
             runtimeUnavailable: mcpState.runtimeError != null,
           ),
         );

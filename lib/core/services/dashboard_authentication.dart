@@ -65,6 +65,23 @@ class DashboardAuthentication {
     }
   }
 
+  void adopt(
+    String baseUrl,
+    DashboardCredentialKind kind, {
+    required String expected,
+    required String updated,
+  }) {
+    if (updated.isEmpty || updated == expected) return;
+    final state = _credentials[(baseUrl, kind)];
+    // A delayed response must not overwrite a newer sign-in or renewal.
+    if (state != null && state.value == expected) {
+      state.value = updated;
+      if (kind == DashboardCredentialKind.cookie) {
+        onCookieStored?.call(baseUrl, updated);
+      }
+    }
+  }
+
   void reject(String baseUrl, DashboardCredentialKind kind, String? rejected) {
     final state = _credentials[(baseUrl, kind)];
     // A delayed 401 must not discard a newer sign-in or its in-flight renewal.

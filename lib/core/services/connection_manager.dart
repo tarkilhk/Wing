@@ -1302,30 +1302,117 @@ class DashboardClient {
     'Content-Type': 'application/json',
   };
 
+  static final _sessionCookiePattern = RegExp(
+    r'(?:^|,\s*)((?:__Host-|__Secure-)?hermes_(?:session_(?:at|rt|provider)|webapp_signin)(?:_[A-Za-z0-9_-]+)?)=("[^";]*"|[^;,\s]+)',
+  );
+  static final _accessTokenCookiePattern = RegExp(
+    r'^(?:__Host-|__Secure-)?hermes_session_at(?:_|$)',
+  );
+  static final _maxAgeZeroPattern = RegExp(
+    r';\s*max-age\s*=\s*0(?:\s*;|$)',
+    caseSensitive: false,
+  );
+
+  static Map<String, String> _parseSessionCookies(String setCookie) {
+    final matches = _sessionCookiePattern.allMatches(setCookie).toList();
+    final cookies = <String, String>{};
+    for (var i = 0; i < matches.length; i++) {
+      final match = matches[i];
+      final name = match.group(1)!;
+      final value = match.group(2)!;
+      if (value.isEmpty || value == '""') continue;
+      final nextStart = i + 1 < matches.length
+          ? matches[i + 1].start
+          : setCookie.length;
+      final attrs = setCookie.substring(match.end, nextStart);
+      if (_maxAgeZeroPattern.hasMatch(attrs)) continue;
+      cookies[name] = value;
+    }
+    return cookies;
+  }
+
+  static String? _headerValue(Map<String, String> headers, String name) {
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == name) {
+        return entry.value;
+      }
+    }
+    return null;
+  }
+
+  /// Adopts rotated session cookies written by Hermes middleware on 2xx
+  /// responses so subsequent public-path reads (e.g. `/api/status`, which uses
+  /// `peek_session` without server-side refresh) keep sending a fresh access
+  /// token instead of an expired one.
+  void _adoptSessionCookies(
+    http.Response response,
+    Map<String, String> sentHeaders,
+  ) {
+    if (!_usesPasswordAuth) return;
+    final setCookie = response.headers['set-cookie'];
+    if (setCookie == null || setCookie.isEmpty) return;
+    final sentCookie = _headerValue(sentHeaders, 'cookie');
+    if (sentCookie == null || sentCookie.isEmpty) return;
+    final rotated = _parseSessionCookies(setCookie);
+    if (rotated.isEmpty) return;
+    final merged = <String, String>{};
+    for (final part in sentCookie.split(';')) {
+      final trimmed = part.trim();
+      final eq = trimmed.indexOf('=');
+      if (eq <= 0) continue;
+      merged[trimmed.substring(0, eq).trim()] = trimmed.substring(eq + 1).trim();
+    }
+    var changed = false;
+    for (final entry in rotated.entries) {
+      if (merged[entry.key] != entry.value) {
+        merged[entry.key] = entry.value;
+        changed = true;
+      }
+    }
+    if (!changed) return;
+    final updated = merged.entries
+        .map((entry) => '${entry.key}=${entry.value}')
+        .join('; ');
+    _authentication.adopt(
+      _baseUrl,
+      DashboardCredentialKind.cookie,
+      expected: sentCookie,
+      updated: updated,
+    );
+  }
+
+  /// Hermes `/api/status` is a public route: behind a gated Webapp, an expired
+  /// cookie or bearer returns HTTP 200 with only the signed-out keys (omitting
+  /// `memory`, `disk`, `profiles`, `active_sessions`) rather than 401.
+  bool _isSignedOutPublicStatus(
+    String endpoint,
+    Map<String, dynamic> decoded,
+  ) =>
+      (_usesPasswordAuth || _requiresOAuth) &&
+      Uri.parse(endpoint).path == 'status' &&
+      decoded['auth_required'] == true &&
+      !decoded.containsKey('memory') &&
+      !decoded.containsKey('disk') &&
+      !decoded.containsKey('profiles') &&
+      !decoded.containsKey('active_sessions');
+
   /// Invalidates only the credentials rejected by this particular request.
   void _resetAuth(Map<String, String> rejectedHeaders) {
-    String? header(String name) {
-      for (final entry in rejectedHeaders.entries) {
-        if (entry.key.toLowerCase() == name) {
-          return entry.value;
-        }
-      }
-      return null;
-    }
-
     // Parallel profile requests may finish after another request has already
     // renewed the session. Only invalidate the credentials actually rejected;
     // retain any newer credentials and the shared in-flight renewal.
-    _oauth?.invalidateRejectedBearer(header('authorization'));
+    _oauth?.invalidateRejectedBearer(
+      _headerValue(rejectedHeaders, 'authorization'),
+    );
     _authentication.reject(
       _baseUrl,
       DashboardCredentialKind.cookie,
-      header('cookie'),
+      _headerValue(rejectedHeaders, 'cookie'),
     );
     _authentication.reject(
       _baseUrl,
       DashboardCredentialKind.token,
-      header('x-hermes-session-token'),
+      _headerValue(rejectedHeaders, 'x-hermes-session-token'),
     );
   }
 
@@ -1360,18 +1447,12 @@ class DashboardClient {
     // Match cookie boundaries, not expiry-date commas. Current Hermes Webapp
     // scopes cookies to its gateway and requires the sign-in binding as well.
     // Keep only authentication cookies, within this origin's credential owner.
-    final cookies = RegExp(
-      r'(?:^|,\s*)((?:__Host-|__Secure-)?hermes_(?:session_(?:at|rt|provider)|webapp_signin)(?:_[A-Za-z0-9_-]+)?)=("[^";]*"|[^;,\s]+)',
-    ).allMatches(setCookie).toList();
-    if (!cookies.any(
-      (cookie) => RegExp(
-        r'^(?:__Host-|__Secure-)?hermes_session_at(?:_|$)',
-      ).hasMatch(cookie.group(1)!),
-    )) {
+    final cookies = _parseSessionCookies(setCookie);
+    if (!cookies.keys.any(_accessTokenCookiePattern.hasMatch)) {
       throw Exception('Hermes login succeeded but no session cookie found');
     }
-    return cookies
-        .map((cookie) => '${cookie.group(1)}=${cookie.group(2)}')
+    return cookies.entries
+        .map((cookie) => '${cookie.key}=${cookie.value}')
         .join('; ');
   }
 
@@ -1493,6 +1574,7 @@ class DashboardClient {
     if (res.statusCode != 200) {
       throw DashboardHttpException(res.statusCode, 'auth/ws-ticket');
     }
+    _adoptSessionCookies(res, headers);
     final data = _decodeMapResponse(res);
     final ticket = data['ticket'] as String?;
     if (ticket == null || ticket.isEmpty) {
@@ -1564,8 +1646,26 @@ class DashboardClient {
         }
         throw DashboardHttpException.response(res, endpoint);
       }
+      _adoptSessionCookies(res, headers);
       stage = 'decode';
-      return _decodeMapResponse(res);
+      final decoded = _decodeMapResponse(res);
+      if (!retried && _isSignedOutPublicStatus(endpoint, decoded)) {
+        logConnectionDiagnostic(
+          'http.auth_retry',
+          details: {
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'http_status': 200,
+            'reason': 'public_status_signed_out',
+          },
+        );
+        _resetAuth(headers);
+        return await apiGet(
+          endpoint,
+          queryParameters: queryParameters,
+          retried: true,
+        );
+      }
+      return decoded;
     } catch (failure, stack) {
       logConnectionDiagnostic(
         'http.read_failed',
@@ -1617,6 +1717,7 @@ class DashboardClient {
     if (res.statusCode != 200) {
       throw DashboardHttpException.response(res, endpoint);
     }
+    _adoptSessionCookies(res, headers);
     return res;
   }
 
@@ -1650,6 +1751,7 @@ class DashboardClient {
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DashboardHttpException.response(res, endpoint);
     }
+    _adoptSessionCookies(res, headers);
     return _decodeMapResponse(res);
   }
 
@@ -1693,6 +1795,7 @@ class DashboardClient {
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DashboardHttpException.response(res, endpoint);
     }
+    _adoptSessionCookies(res, headers);
     return _decodeMapResponse(res);
   }
 
@@ -1715,6 +1818,7 @@ class DashboardClient {
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DashboardHttpException.response(res, endpoint);
     }
+    _adoptSessionCookies(res, headers);
     return _decodeMapResponse(res);
   }
 
@@ -1737,6 +1841,7 @@ class DashboardClient {
     if (res.statusCode < 200 || res.statusCode >= 300) {
       throw DashboardHttpException.response(res, endpoint);
     }
+    _adoptSessionCookies(res, headers);
     return _decodeMapResponse(res);
   }
 
@@ -1834,6 +1939,7 @@ class DashboardClient {
       );
       throw DashboardHttpException.response(res, endpoint);
     }
+    _adoptSessionCookies(res, headers);
     return _decodeMapResponse(res);
   }
 
@@ -1881,6 +1987,7 @@ class DashboardClient {
       }
       throw CronHttpException(response.statusCode, endpoint, detail);
     }
+    _adoptSessionCookies(response, request.headers);
     return _decodeMapResponse(response);
   }
 

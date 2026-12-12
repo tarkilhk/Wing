@@ -183,11 +183,17 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
                 onTap: _edit.busy
                     ? null
                     : () async {
-                        await showProfileDefaultModelSheet(
+                        final saved = await showProfileDefaultModelSheet(
                           context,
                           gateway: _profile.gateway,
                           connectionLabel: _profile.server.connectionLabel,
                         );
+                        if (saved) {
+                          _profile.server.notifyProfileMutation(
+                            _profile.name,
+                            const {ProfileHealthMutation.modelSelection},
+                          );
+                        }
                         if (mounted) await _edit.load();
                       },
               ),

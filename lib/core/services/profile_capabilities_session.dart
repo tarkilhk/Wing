@@ -10,8 +10,10 @@ import '../models/skill_reader.dart';
 class ProfileCapabilitiesSession extends ChangeNotifier {
   SkillReaderSession reader(SkillReaderTarget document) =>
       _gateway.skillReader(document);
-  ProfileCapabilitiesSession(ProfileGateway gateway) : _gateway = gateway;
+  ProfileCapabilitiesSession(ProfileGateway gateway, {this.onToolsChanged})
+    : _gateway = gateway;
   final ProfileGateway _gateway;
+  final VoidCallback? onToolsChanged;
   String get profileName => _gateway.scope.profileName;
 
   ProfileCapabilitiesState _state = ProfileCapabilitiesState(
@@ -169,6 +171,9 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
             ? 'Saved. Hermes started server setup; refresh to check readiness.'
             : 'Saved on the server for $profileName.',
       );
+      if (kind == ProfileCapabilityKind.tools) {
+        onToolsChanged?.call();
+      }
       if (!_disposed) await load(kind);
     } catch (_) {
       if (!active()) return;

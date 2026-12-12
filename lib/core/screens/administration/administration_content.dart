@@ -1576,7 +1576,13 @@ Widget profileCapabilitiesPage(
   ValueChanged<WingCardsChatRequest>? openCardsChat,
   void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand,
 }) => ProfileCapabilitiesScreen(
-  createSession: () => ProfileCapabilitiesSession(profile.gateway),
+  createSession: () => ProfileCapabilitiesSession(
+    profile.gateway,
+    onToolsChanged: () => profile.server.notifyProfileMutation(
+      profile.name,
+      const {ProfileHealthMutation.toolSetup},
+    ),
+  ),
   connectionLabel: profile.server.connectionLabel,
   onConnectedApps: () => adminPushProfile(
     context,

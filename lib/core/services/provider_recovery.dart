@@ -442,6 +442,9 @@ class ProviderRecovery extends ChangeNotifier {
       'auth refresh ${renewal.pool} ${selected.id}',
       confirm: true,
     );
+    _profile.server.notifyProfileMutation(_profile.name, const {
+      ProfileHealthMutation.providerAccess,
+    });
     try {
       return await observe(before.id);
     } catch (_) {
@@ -477,6 +480,9 @@ class ProviderRecovery extends ChangeNotifier {
         'Credential removal was not confirmed. Check status before retrying.',
       );
     }
+    _profile.server.notifyProfileMutation(_profile.name, const {
+      ProfileHealthMutation.providerAccess,
+    });
     try {
       return await observe(before.id);
     } catch (_) {
@@ -539,6 +545,9 @@ class ProviderRecovery extends ChangeNotifier {
           'File deletion was not confirmed. Check status before retrying.',
         );
       }
+      _profile.server.notifyProfileMutation(_profile.name, const {
+        ProfileHealthMutation.providerAccess,
+      });
     } on DashboardHttpException catch (error) {
       if (error.statusCode == 403) {
         throw const ProviderRecoveryFailure(

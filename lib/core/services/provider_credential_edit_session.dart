@@ -126,6 +126,10 @@ class ProviderCredentialEditSession extends ChangeNotifier {
       _baselineIsSet = saved.isSet;
       _draft = '';
       _reviewRequired = false;
+      profile.server.notifyProfileMutation(profile.name, const {
+        ProfileHealthMutation.providerAccess,
+        ProfileHealthMutation.toolSetup,
+      });
       return remove
           ? ProviderCredentialOutcome.removed
           : ProviderCredentialOutcome.saved;

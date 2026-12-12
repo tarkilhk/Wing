@@ -25,7 +25,7 @@ A configured callback remains authoritative. If the phone's callback port is occ
 
 Cancel closes the sign-in flow. If Hermes lacks the required sign-in support, Wing provides update guidance without upgrading the server automatically. Device-code and other unsupported remote sign-in methods provide instructions to complete login on the same server and profile.
 
-After external login, return to **Test connection**. Use **Reconnect MCP tools** below the list to apply configuration and sign-ins to existing chats. Its confirmation explains that it affects all server profiles and may increase token usage on the next message.
+After external login, close sign-in to reconnect that profile’s MCP tools and refresh its cached runtime status, or return to **Test connection**. Use **Reconnect MCP tools** below the list to apply configuration and sign-ins to existing chats in this profile. Its confirmation explains that it applies to this profile and may increase token usage on the next message.
 
 ## Choose tools for a profile
 
@@ -46,10 +46,12 @@ Connector rows and details also show Hermes' last runtime observation, including
 connection and authentication status. Refresh reads this cache without starting
 a connector or testing it. **Sign in again** identifies a reported authentication
 problem. Cached status and an explicit test have separate check times and results;
-a failed refresh keeps the last known observation labelled as such. A passing
-**Test connection** clears a stale cached runtime failure from the connector
-screens; use **Reconnect MCP tools** to apply recovered connections to existing
-chats.
+a failed refresh keeps the last known observation labelled as such. When a
+cached runtime error is present, a passing **Test connection** triggers a
+profile-scoped MCP reconnect and refreshes cached status from Hermes so
+recovered connectors update across connector views, Health and Alerts.
+Completing browser sign-in and **Reconnect MCP tools** also reconcile and
+refresh this profile’s cached status.
 
 ## Connected apps
 

@@ -30,6 +30,7 @@ class AdministrationHealth extends ChangeNotifier {
   final ServerConnectionStatus? connectionStatus;
   final DateTime Function() _now;
   AdministrationOverview? _overview;
+  final _attachedOverviews = <String, AdministrationOverview>{};
   final _profiles = <String, _ProfileHealthState>{};
   _ProfileHealthState get _profileState =>
       _profiles.putIfAbsent(profileName!, _ProfileHealthState.new);
@@ -263,6 +264,28 @@ class AdministrationHealth extends ChangeNotifier {
   bool isStale(DateTime? at) =>
       at == null || _now().isBefore(at) || !_now().isBefore(at.add(maxAge));
 
+  /// Attach a session-managed profile overview so cross-profile fixes can
+  /// publish fresh alert recovery without changing the selected profile.
+  void attachOverview(AdministrationOverview overview) {
+    if (_disposed) return;
+    if (overview.profile.server.connectionId != server.connectionId ||
+        overview.profile.server.connectionIdentity !=
+            server.connectionIdentity) {
+      throw ArgumentError('Health observations belong to another connection');
+    }
+    final name = overview.profile.name;
+    final previous = _attachedOverviews[name];
+    if (identical(previous, overview)) return;
+    if (previous != null && !identical(previous, _overview)) {
+      previous.removeListener(_changed);
+    }
+    _attachedOverviews[name] = overview;
+    if (!identical(overview, _overview)) {
+      overview.addListener(_changed);
+    }
+    _changed();
+  }
+
   /// Detach immediately during a profile switch. Old overview completions can
   /// no longer notify this controller or recolor the new profile's entry.
   void selectProfile(AdministrationOverview? overview) {
@@ -273,9 +296,15 @@ class AdministrationHealth extends ChangeNotifier {
                 server.connectionIdentity)) {
       throw ArgumentError('Health observations belong to another connection');
     }
-    _overview?.removeListener(_changed);
+    if (_overview != null &&
+        !identical(_overview, _attachedOverviews[_overview!.profile.name])) {
+      _overview!.removeListener(_changed);
+    }
     _overview = overview;
-    overview?.addListener(_changed);
+    if (overview != null &&
+        !identical(overview, _attachedOverviews[overview.profile.name])) {
+      overview.addListener(_changed);
+    }
     _changed();
   }
 
@@ -458,6 +487,122 @@ class AdministrationHealth extends ChangeNotifier {
   List<AdministrationHealthFinding> get profileAlertFindings =>
       _profileFindings(includeDedicatedAlertSources: false);
 
+  /// Alert findings across all attached profile observations so confirmed fixes
+  /// on another profile clear their alerts without changing workspace selection.
+  Map<String, List<AdministrationHealthFinding>>
+  get profileAlertFindingsByProfile {
+    final names = <String>{
+      ?profileName,
+      ..._attachedOverviews.keys,
+      ..._profiles.keys,
+    };
+    return Map.unmodifiable({
+      for (final name in names)
+        name: name == profileName
+            ? profileAlertFindings
+            : _backgroundProfileAlertFindings(name),
+    });
+  }
+
+  List<AdministrationHealthFinding> _backgroundProfileAlertFindings(
+    String name,
+  ) {
+    final overview = _attachedOverviews[name];
+    final state = _profiles[name];
+    if (overview == null && state == null) return const [];
+    final findings = <AdministrationHealthFinding>[];
+    if (state != null) {
+      final readiness = state.readiness;
+      if (readiness.checkedAt != null || readiness.error != null) {
+        final configured = readiness.data?['provider_configured'];
+        findings.add(
+          _finding(
+            'Provider configuration',
+            configured == true
+                ? AdministrationHealthStatus.healthy
+                : configured == false
+                ? AdministrationHealthStatus.warning
+                : AdministrationHealthStatus.unknown,
+            configured == true
+                ? 'Provider configuration detected'
+                : configured == false
+                ? 'No provider configuration detected'
+                : 'Provider configuration has not been established',
+            at: readiness.checkedAt,
+            loading: readiness.loading,
+            error: readiness.error,
+            destination: 'Access and connectors',
+          ),
+        );
+      }
+    }
+    if (overview != null) {
+      for (final key in const ['model', 'access', 'tools']) {
+        final observation = overview.observations[key];
+        if (observation == null) continue;
+        findings.add(_overviewFinding(overview, key, observation));
+      }
+    }
+    if (state?.checks case final checks?) {
+      findings.add(
+        _finding(
+          checks.title,
+          checks.status,
+          checks.detail,
+          at: checks.checkedAt,
+          destination: checks.destination,
+        ),
+      );
+    }
+    return findings;
+  }
+
+  AdministrationHealthFinding _overviewFinding(
+    AdministrationOverview overview,
+    String key,
+    AdministrationObservation? observation,
+  ) {
+    final data = observation?.data;
+    final title = switch (key) {
+      'model' => 'Model selection',
+      'access' => 'Provider access',
+      'tools' => 'Tool setup',
+      _ => 'Connector settings',
+    };
+    final destination = switch (key) {
+      'model' => 'Models and reasoning',
+      'tools' => 'Skills and tools',
+      'connectors' => 'MCP connectors',
+      _ => 'Access and connectors',
+    };
+    var status = AdministrationHealthStatus.unknown;
+    var detail = 'Information unavailable';
+    if (data != null) {
+      try {
+        (status, detail) = switch (key) {
+          'model' => _model(data),
+          'access' => _access(data),
+          'tools' => _tools(data),
+          _ => _connectorsFor(overview, data),
+        };
+      } on Object {
+        detail = 'Incomplete observation; refresh to check again';
+      }
+    }
+    return _finding(
+      title,
+      status,
+      detail,
+      at:
+          key == 'connectors' && overview.connectorRuntimeIssues.isNotEmpty
+          ? overview.connectorRuntime?.receivedAt
+          : observation?.checkedAt,
+      loading: observation?.loading == true,
+      error: observation?.error,
+      destination: destination,
+    );
+  }
+
   List<AdministrationHealthFinding> _profileFindings({
     required bool includeDedicatedAlertSources,
   }) {
@@ -516,48 +661,8 @@ class AdministrationHealth extends ChangeNotifier {
       'tools',
       if (includeDedicatedAlertSources) 'connectors',
     ]) {
-      final observation = _overview!.observations[key];
-      final data = observation?.data;
-      final title = switch (key) {
-        'model' => 'Model selection',
-        'access' => 'Provider access',
-        'tools' => 'Tool setup',
-        _ => 'Connector settings',
-      };
-      final destination = switch (key) {
-        'model' => 'Models and reasoning',
-        'tools' => 'Skills and tools',
-        'connectors' => 'MCP connectors',
-        _ => 'Access and connectors',
-      };
-      var status = AdministrationHealthStatus.unknown;
-      var detail = 'Information unavailable';
-      if (data != null) {
-        try {
-          (status, detail) = switch (key) {
-            'model' => _model(data),
-            'access' => _access(data),
-            'tools' => _tools(data),
-            _ => _connectors(data),
-          };
-        } on Object {
-          detail = 'Incomplete observation; refresh to check again';
-        }
-      }
       findings.add(
-        _finding(
-          title,
-          status,
-          detail,
-          at:
-              key == 'connectors' &&
-                  _overview!.connectorRuntimeIssues.isNotEmpty
-              ? _overview!.connectorRuntime?.receivedAt
-              : observation?.checkedAt,
-          loading: observation?.loading == true,
-          error: observation?.error,
-          destination: destination,
-        ),
+        _overviewFinding(_overview!, key, _overview!.observations[key]),
       );
     }
     if (includeDedicatedAlertSources) {
@@ -662,9 +767,12 @@ class AdministrationHealth extends ChangeNotifier {
     return null;
   }
 
-  (AdministrationHealthStatus, String) _connectors(Map<String, dynamic> data) {
-    final probes = _connectorProbes(data);
-    final issues = _overview!.connectorRuntimeIssues;
+  (AdministrationHealthStatus, String) _connectorsFor(
+    AdministrationOverview overview,
+    Map<String, dynamic> data,
+  ) {
+    final probes = _connectorProbesFor(overview, data);
+    final issues = overview.connectorRuntimeIssues;
     return issues.isEmpty
         ? probes
         : (
@@ -673,7 +781,8 @@ class AdministrationHealth extends ChangeNotifier {
           );
   }
 
-  (AdministrationHealthStatus, String) _connectorProbes(
+  (AdministrationHealthStatus, String) _connectorProbesFor(
+    AdministrationOverview overview,
     Map<String, dynamic> data,
   ) {
     final rows = administrationRows(data['servers']);
@@ -690,7 +799,7 @@ class AdministrationHealth extends ChangeNotifier {
     if (enabled.isEmpty) {
       return (AdministrationHealthStatus.healthy, 'No connectors enabled');
     }
-    final checks = _overview!.connectorChecks;
+    final checks = overview.connectorChecks;
     final failed = enabled.where((r) => checks[r['name']] == false).length;
     final unknown = enabled.where((r) => checks[r['name']] == null).length;
     final passed = enabled.length - failed - unknown;
@@ -882,6 +991,12 @@ class AdministrationHealth extends ChangeNotifier {
     }
     _operations.clear();
     _operationListeners.clear();
+    for (final overview in _attachedOverviews.values) {
+      if (!identical(overview, _overview)) {
+        overview.removeListener(_changed);
+      }
+    }
+    _attachedOverviews.clear();
     _overview?.removeListener(_changed);
     connectionStatus?.removeListener(_changed);
     if (_notificationDepth == 0) super.dispose();

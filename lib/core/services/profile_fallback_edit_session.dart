@@ -220,6 +220,9 @@ class ProfileFallbackEditSession extends ChangeNotifier {
       _baseline = wire;
       _pending = null;
       _conflict = false;
+      profile.server.notifyProfileMutation(profile.name, const {
+        ProfileHealthMutation.modelSelection,
+      });
     } catch (failure) {
       if (_owns(generation)) {
         _error = !dispatched && failure is FormatException

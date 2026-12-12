@@ -180,7 +180,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                           const Divider(height: 1),
                           const SizedBox(height: 16),
                           Text(
-                            'Apply connector changes or retry connections for all profiles on this server.',
+                            'Apply connector changes or retry connections for this profile.',
                             style: Theme.of(context).textTheme.bodyMedium
                                 ?.copyWith(
                                   color: Theme.of(
@@ -212,7 +212,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
         subtitle: Text(
           [
             row.transport,
-            if (state.visibleRuntime(row) case final runtime?)
+            if (state.runtime?.forConnector(row) case final runtime?)
               'Cached: ${runtime.label}',
           ].join(' · '),
         ),
@@ -287,15 +287,21 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
   }
 
   Future<void> _signIn({bool autoStart = false}) async {
+    McpOAuth? flow;
     await adminPush(
       context,
       (_) => AdminMcpSignIn(
-        createFlow: () =>
-            _session.createSignIn(_route, bindLoopback: McpLoopback.bind),
+        createFlow: () => flow = _session.createSignIn(
+          _route,
+          bindLoopback: McpLoopback.bind,
+        ),
         autoStart: autoStart,
       ),
     );
-    _session.returnedFromSignIn(_route);
+    await _session.returnedFromSignIn(
+      _route,
+      approved: flow?.status == 'approved',
+    );
   }
 
   Future<void> _openToolAccess() async {
@@ -370,23 +376,37 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
         );
       }
 
+      final state = _session.state;
       final tokens = WingTokens.of(context);
       final connected = _probe?.connected == true;
+      final cachedRuntime = state.runtime?.forConnector(_configuration);
+      final prioritizeSignIn =
+          _configuration?.canSignIn == true && cachedRuntime?.needsAuth == true;
       return AdminPage(
         title: _name,
         scope: _session.scopeLabel,
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            if (_configuration case final configuration?) ...[
-              if (_session.state.visibleRuntime(configuration)
-                  case final runtime?)
-                AdminNotice(
-                  'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}. This is separate from Test connection.',
-                ),
-              if (_session.state.runtimeError case final error?)
-                AdminNotice.error(error),
-            ],
+        child: StudioPageLoading(
+          active:
+              state.phase == ConnectorPhase.reading ||
+              state.phase == ConnectorPhase.saving ||
+              state.phase == ConnectorPhase.reconnecting,
+          label: switch (state.phase) {
+            ConnectorPhase.saving => 'Removing connector',
+            ConnectorPhase.reconnecting => 'Reconnecting MCP tools',
+            _ => 'Loading connectors',
+          },
+          child: ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              if (_configuration case final configuration?) ...[
+                if (state.runtime?.forConnector(configuration)
+                    case final runtime?)
+                  AdminNotice(
+                    'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}. This is separate from Test connection.',
+                  ),
+                if (state.runtimeError case final error?)
+                  AdminNotice.error(error),
+              ],
             if (_testFailure case final failure?)
               Padding(
                 padding: const EdgeInsets.only(bottom: 16),
@@ -456,19 +476,34 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
               spacing: 8,
               runSpacing: 8,
               children: [
-                StudioButtonPress(
-                  child: FilledButton(
-                    onPressed: _session.state.canMutate ? _test : null,
-                    child: const Text('Test connection'),
-                  ),
-                ),
-                if (_configuration?.canSignIn == true)
+                if (prioritizeSignIn) ...[
                   StudioButtonPress(
-                    child: OutlinedButton(
+                    child: FilledButton(
                       onPressed: _session.canSignIn(_route) ? _signIn : null,
                       child: const Text('Sign in'),
                     ),
                   ),
+                  StudioButtonPress(
+                    child: OutlinedButton(
+                      onPressed: _session.state.canMutate ? _test : null,
+                      child: const Text('Test connection'),
+                    ),
+                  ),
+                ] else ...[
+                  StudioButtonPress(
+                    child: FilledButton(
+                      onPressed: _session.state.canMutate ? _test : null,
+                      child: const Text('Test connection'),
+                    ),
+                  ),
+                  if (_configuration?.canSignIn == true)
+                    StudioButtonPress(
+                      child: OutlinedButton(
+                        onPressed: _session.canSignIn(_route) ? _signIn : null,
+                        child: const Text('Sign in'),
+                      ),
+                    ),
+                ],
               ],
             ),
             Padding(
@@ -497,7 +532,8 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
             ),
           ],
         ),
-      );
+      ),
+    );
     },
   );
 }
@@ -616,7 +652,7 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
           if (_browserError != null) AdminNotice.error(_browserError!),
           if (_flow.status == 'approved')
             const AdminNotice(
-              'Signed in. Test the connection, then reconnect MCP tools to use this sign-in in existing chats.',
+              'Signed in. Close to reconnect MCP tools and refresh connector status.',
             ),
           if (_flow.pending) ...[
             if (_flow.authUrl != null && !_flow.callbackAccepted) ...[
@@ -713,7 +749,7 @@ class AdminReloadConnectorsButton extends StatelessWidget {
             style: Theme.of(context).textTheme.titleLarge,
           ),
           content: const Text(
-            'Reconnect tools for all profiles on this server using the latest settings and sign-ins.\n\nExisting chats may use more tokens on their next message as their history is resent.',
+            'Reconnect tools for this profile using the latest settings and sign-ins.\n\nExisting chats may use more tokens on their next message as their history is resent.',
           ),
           actions: [
             StudioFormActions(

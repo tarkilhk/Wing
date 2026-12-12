@@ -9,13 +9,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/health_alert.dart';
+import 'package:wing/core/models/profile_capabilities.dart';
+import 'package:wing/core/models/provider_access.dart';
+import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/screens/administration/admin_runtime_health.dart';
 import 'package:wing/core/services/administration_health_session.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/operator_tools_session.dart';
+import 'package:wing/core/services/profile_capabilities_session.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/provider_credential_edit_session.dart';
+import 'package:wing/core/services/provider_device_sign_in_session.dart';
 import 'package:wing/core/services/scheduled_tasks_controller.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
+import 'support/administration_fixture.dart';
 
 void main() {
   late SharedPreferences preferences;
@@ -1118,4 +1126,267 @@ void main() {
     expect(session.health.profileCheckIncomplete, isFalse);
     session.dispose();
   });
+
+  testWidgets(
+    'confirmed provider, model and tool fixes immediately refresh and clear alerts across profiles',
+    (tester) async {
+      final admin = AdministrationFixture('Claw');
+      var workConfigured = false;
+      var workOAuthExpired = true;
+      var workRuntimeOk = false;
+      var workModel = '';
+      var workProvider = '';
+      var workToolEnabled = true;
+      var workToolConfigured = false;
+      var envSet = false;
+      admin.override = (method, path, query, body) async {
+        final profile = query['profile'];
+        if (path == 'system/stats') return hostStatsPayload();
+        if (path == 'status') return hostPressurePayload();
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'default'},
+              {'name': 'work'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'default'};
+        if (path == 'config/issues') return {'issues': []};
+        if (path == 'cron/jobs') return {'data': []};
+        if (path == 'mcp/servers') return {'servers': []};
+        if (path == 'model/info') {
+          return profile == 'work'
+              ? {'model': workModel, 'provider': workProvider}
+              : {'model': 'gpt-5', 'provider': 'openai'};
+        }
+        if (path == 'providers/oauth') {
+          return {
+            'providers': [
+              if (profile == 'work')
+                {
+                  'id': 'openai',
+                  'name': 'OpenAI',
+                  'flow': 'device_code',
+                  'status': {
+                    'logged_in': !workOAuthExpired,
+                    'expires_at': workOAuthExpired
+                        ? '2020-01-01T00:00:00Z'
+                        : '2030-01-01T00:00:00Z',
+                  },
+                },
+            ],
+          };
+        }
+        if (path == 'providers/oauth/openai/start' && method == 'POST') {
+          return {
+            'flow': 'device_code',
+            'session_id': 'dev-1',
+            'user_code': 'ABCD-1234',
+            'verification_url': 'https://auth.openai.test/device',
+            'poll_interval': 5,
+            'expires_in': 300,
+          };
+        }
+        if (path == 'providers/oauth/openai/poll/dev-1' && method == 'GET') {
+          workOAuthExpired = false;
+          workConfigured = true;
+          return {'session_id': 'dev-1', 'status': 'approved'};
+        }
+        if (path == 'env' && method == 'GET') {
+          return {
+            'OPENAI_API_KEY': {
+              'is_set': envSet,
+              'channel_managed': false,
+              'category': 'provider',
+              'provider_label': 'OpenAI',
+            },
+          };
+        }
+        if (path == 'env' && method == 'PUT') {
+          envSet = true;
+          return {'ok': true, 'key': body!['key']};
+        }
+        if (path == 'credentials/pool' && method == 'GET') {
+          return {'providers': {}};
+        }
+        if (path == 'credentials/pool' && method == 'POST') {
+          workRuntimeOk = true;
+          return {'ok': true};
+        }
+        if (path == 'tools/toolsets' && method == 'GET') {
+          return {
+            'data': [
+              if (profile == 'work')
+                {
+                  'name': 'web',
+                  'enabled': workToolEnabled,
+                  'configured': workToolConfigured,
+                  'description': 'Web search',
+                  'tools': ['web_search'],
+                },
+            ],
+          };
+        }
+        if (path == 'tools/toolsets/web' && method == 'PUT') {
+          workToolEnabled = body!['enabled'] as bool;
+          return {'ok': true, 'name': 'web', 'enabled': workToolEnabled};
+        }
+        throw StateError('Unexpected $method $path ($query)');
+      };
+      admin.rpcOverride = (method, params) async {
+        final profile = params['profile'] as String?;
+        if (method == 'mcp.servers.status') {
+          return {
+            'checked_at': DateTime.now().millisecondsSinceEpoch,
+            'servers': [],
+          };
+        }
+        if (method == 'setup.status') {
+          return {
+            'profile': profile,
+            'provider_configured': profile == 'work' ? workConfigured : true,
+          };
+        }
+        if (method == 'setup.runtime_check') {
+          if (profile == 'work') {
+            return workRuntimeOk && workModel.isNotEmpty
+                ? {
+                    'profile': 'work',
+                    'ok': true,
+                    'model': workModel,
+                    'provider': workProvider,
+                  }
+                : {'profile': 'work', 'ok': false, 'error': 'Missing key'};
+          }
+          return {
+            'profile': 'default',
+            'ok': true,
+            'model': 'gpt-5',
+            'provider': 'openai',
+          };
+        }
+        throw StateError('Unexpected RPC $method $params');
+      };
+
+      final fixture = HealthAlertsFixture(
+        preferences,
+        repository: admin.server,
+      );
+      final healthSession = fixture.owner.healthSession();
+      final workProfile = admin.server.profile('work');
+      final defaultGateway = admin.server.gateway('default');
+      final workGateway = admin.server.gateway('work');
+      try {
+        healthSession.select(workGateway);
+        await tester.pumpAndSettle();
+        Set<String> workAlertTitles() => fixture.coordinator.alerts
+            .where((a) => a.profileName == 'work')
+            .map((a) => a.title)
+            .toSet();
+        expect(workAlertTitles(), {
+          'Provider configuration',
+          'Model selection',
+          'Provider access',
+          'Tool setup',
+          'Provider credential check',
+        });
+
+        // Switch active workspace to default so every fix below also proves
+        // cross-profile recovery without switching back to work.
+        healthSession.select(defaultGateway);
+        await tester.pumpAndSettle();
+        expect(healthSession.health.profileName, 'default');
+        admin.requests.clear();
+
+        // 1. Saving a secret when Hermes STILL reports broken keeps alerts truthfully active.
+        final credEdit = ProviderCredentialEditSession(
+          workProfile,
+          key: 'OPENAI_API_KEY',
+          isSet: false,
+        );
+        addTearDown(credEdit.dispose);
+        credEdit.setDraft('sk-test-1234');
+        expect(
+          await credEdit.save(remove: false),
+          ProviderCredentialOutcome.saved,
+        );
+        await tester.pumpAndSettle();
+        expect(workAlertTitles(), contains('Provider access'));
+        expect(workAlertTitles(), contains('Provider configuration'));
+        expect(workAlertTitles(), contains('Tool setup'));
+
+        // 2. Completing device OAuth sign-in immediately clears Provider access
+        // and Provider configuration alerts on work while default stays selected.
+        final deviceSignIn = ProviderDeviceSignInSession(
+          workProfile,
+          ProviderSignInTarget.fromAccess(
+            ProviderAccess(const {
+              'id': 'openai',
+              'name': 'OpenAI',
+              'flow': 'device_code',
+              'status': {'logged_in': false},
+            }),
+          ),
+        );
+        addTearDown(deviceSignIn.dispose);
+        await deviceSignIn.start();
+        await deviceSignIn.poll();
+        await tester.pumpAndSettle();
+        expect(workAlertTitles(), isNot(contains('Provider access')));
+        expect(workAlertTitles(), isNot(contains('Provider configuration')));
+        expect(workAlertTitles(), contains('Provider credential check'));
+
+        // 3. Adding a pooled key + choosing a valid model immediately clears
+        // Model selection and Provider credential check alerts.
+        final pool = CredentialPoolSession(workProfile);
+        addTearDown(pool.dispose);
+        expect(
+          await pool.addKey(provider: 'openai', apiKey: 'sk-pool-key'),
+          isTrue,
+        );
+        workModel = 'gpt-5';
+        workProvider = 'openai';
+        admin.server.notifyProfileMutation('work', const {
+          ProfileHealthMutation.modelSelection,
+        });
+        await tester.pumpAndSettle();
+        expect(workAlertTitles(), isNot(contains('Model selection')));
+        expect(workAlertTitles(), isNot(contains('Provider credential check')));
+        expect(workAlertTitles(), {'Tool setup'});
+
+        // 4. Disabling the unconfigured toolset immediately clears Tool setup.
+        final capabilities = ProfileCapabilitiesSession(
+          workGateway,
+          onToolsChanged: () => admin.server.notifyProfileMutation(
+            'work',
+            const {ProfileHealthMutation.toolSetup},
+          ),
+        );
+        addTearDown(capabilities.dispose);
+        await capabilities.load(ProfileCapabilityKind.tools);
+        await capabilities.toggle(
+          ProfileCapabilityKind.tools,
+          'web',
+          false,
+          confirm: (_) async => true,
+        );
+        await tester.pumpAndSettle();
+        expect(workAlertTitles(), isEmpty);
+        expect(healthSession.health.profileName, 'default');
+        expect(
+          admin.requests.any(
+            (r) =>
+                r.$2.startsWith('ops/') ||
+                (r.$2.startsWith('mcp/servers/') && r.$2.endsWith('/test')),
+          ),
+          isFalse,
+        );
+      } finally {
+        fixture.dispose();
+        await healthSession.saved;
+        admin.server.close();
+      }
+    },
+  );
 }

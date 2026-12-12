@@ -619,6 +619,256 @@ void main() {
       });
     }
 
+    test(
+      'adopts rotated session cookies from 2xx responses and persists them',
+      () async {
+        final stored = <String>[];
+        final authentication = DashboardAuthentication(
+          initialCookies: {
+            'http://hermes.local:9120':
+                'hermes_session_at_abc=EXPIRED; hermes_session_rt_abc=RT1; '
+                'hermes_session_provider_abc=basic; hermes_webapp_signin_abc=BIND1',
+          },
+          onCookieStored: (_, cookie) => stored.add(cookie),
+        );
+        var logins = 0;
+        final statusCookies = <String?>[];
+        final client = DashboardClient(
+          host: 'hermes.local',
+          port: 9120,
+          username: 'qa',
+          password: 'secret',
+          authentication: authentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/auth/password-login') {
+              logins++;
+              return http.Response('{"ok":true}', 200);
+            }
+            if (request.url.path == '/api/system/stats') {
+              return http.Response(
+                '{"psutil":true}',
+                200,
+                headers: {
+                  'set-cookie':
+                      'hermes_session_at_abc=FRESH_AT; Path=/; HttpOnly, '
+                      'hermes_session_rt_abc=RT2; Expires=Wed, 21 Oct 2030 07:28:00 GMT; Path=/, '
+                      'hermes_webapp_signin_abc=BIND2; Path=/, '
+                      'hermes_session_at_old=GONE; Max-Age=0; Path=/',
+                },
+              );
+            }
+            if (request.url.path == '/api/status') {
+              statusCookies.add(_header(request, 'cookie'));
+              return http.Response(
+                '{"auth_required":true,"memory":{"pressure":"ok"},"disk":{"pressure":"ok"}}',
+                200,
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+        addTearDown(client.close);
+
+        await client.apiGet('system/stats');
+        final status = await client.apiGet('status');
+
+        expect(logins, 0);
+        expect(status['memory'], {'pressure': 'ok'});
+        expect(stored, [
+          'hermes_session_at_abc=FRESH_AT; hermes_session_rt_abc=RT2; '
+              'hermes_session_provider_abc=basic; hermes_webapp_signin_abc=BIND2',
+        ]);
+        expect(statusCookies, [stored.single]);
+      },
+    );
+
+    test(
+      're-authenticates once when public /api/status returns signed-out 200',
+      () async {
+        var logins = 0;
+        var statusCalls = 0;
+        final authentication = DashboardAuthentication(
+          initialCookies: {
+            'http://hermes.local:9120': 'hermes_session_at_abc=EXPIRED',
+          },
+        );
+        final client = DashboardClient(
+          host: 'hermes.local',
+          port: 9120,
+          username: 'qa',
+          password: 'secret',
+          authentication: authentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/auth/password-login') {
+              logins++;
+              return http.Response(
+                '{"ok":true}',
+                200,
+                headers: {
+                  'set-cookie': 'hermes_session_at_abc=FRESH; Path=/; HttpOnly',
+                },
+              );
+            }
+            if (request.url.path == '/api/status') {
+              statusCalls++;
+              if (_header(request, 'cookie') ==
+                  'hermes_session_at_abc=EXPIRED') {
+                return http.Response(
+                  jsonEncode({
+                    'version': '0.14.0',
+                    'gateway_running': true,
+                    'auth_required': true,
+                    'auth_providers': ['basic'],
+                  }),
+                  200,
+                );
+              }
+              expect(_header(request, 'cookie'), 'hermes_session_at_abc=FRESH');
+              return http.Response(
+                jsonEncode({
+                  'version': '0.14.0',
+                  'gateway_running': true,
+                  'auth_required': true,
+                  'active_sessions': 2,
+                  'profiles': ['default'],
+                  'memory': {'pressure': 'ok'},
+                  'disk': {'pressure': 'ok'},
+                }),
+                200,
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+        addTearDown(client.close);
+
+        final status = await client.apiGet('status');
+        expect(logins, 1);
+        expect(statusCalls, 2);
+        expect(status['memory'], {'pressure': 'ok'});
+        expect(status['disk'], {'pressure': 'ok'});
+      },
+    );
+
+    test(
+      'does not re-authenticate when verified /api/status simply lacks pressure fields',
+      () async {
+        var logins = 0;
+        var statusCalls = 0;
+        final authentication = DashboardAuthentication(
+          initialCookies: {
+            'http://hermes.local:9120': 'hermes_session_at_abc=VALID',
+          },
+        );
+        final client = DashboardClient(
+          host: 'hermes.local',
+          port: 9120,
+          username: 'qa',
+          password: 'secret',
+          authentication: authentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/auth/password-login') {
+              logins++;
+              return http.Response('{"ok":true}', 200);
+            }
+            if (request.url.path == '/api/status') {
+              statusCalls++;
+              return http.Response(
+                jsonEncode({
+                  'version': '0.12.0',
+                  'gateway_running': true,
+                  'auth_required': true,
+                  'active_sessions': 1,
+                }),
+                200,
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+        addTearDown(client.close);
+
+        final status = await client.apiGet('status');
+        expect(logins, 0);
+        expect(statusCalls, 1);
+        expect(status['active_sessions'], 1);
+      },
+    );
+
+    test(
+      'parallel cookie rotation satisfies signed-out /api/status retry without extra login',
+      () async {
+        var logins = 0;
+        final releaseStatus = Completer<void>();
+        final authentication = DashboardAuthentication(
+          initialCookies: {
+            'http://hermes.local:9120':
+                'hermes_session_at_abc=EXPIRED; hermes_session_rt_abc=RT1',
+          },
+        );
+        final client = DashboardClient(
+          host: 'hermes.local',
+          port: 9120,
+          username: 'qa',
+          password: 'secret',
+          authentication: authentication,
+          httpClient: MockClient((request) async {
+            if (request.url.path == '/auth/password-login') {
+              logins++;
+              return http.Response('{"ok":true}', 200);
+            }
+            if (request.url.path == '/api/system/stats') {
+              return http.Response(
+                '{"psutil":true}',
+                200,
+                headers: {
+                  'set-cookie':
+                      'hermes_session_at_abc=ROTATED; Path=/, '
+                      'hermes_session_rt_abc=RT2; Path=/',
+                },
+              );
+            }
+            if (request.url.path == '/api/status') {
+              if (_header(request, 'cookie') ==
+                  'hermes_session_at_abc=EXPIRED; hermes_session_rt_abc=RT1') {
+                await releaseStatus.future;
+                return http.Response(
+                  jsonEncode({
+                    'version': '0.14.0',
+                    'auth_required': true,
+                    'gateway_running': true,
+                  }),
+                  200,
+                );
+              }
+              expect(
+                _header(request, 'cookie'),
+                'hermes_session_at_abc=ROTATED; hermes_session_rt_abc=RT2',
+              );
+              return http.Response(
+                jsonEncode({
+                  'auth_required': true,
+                  'memory': {'pressure': 'ok'},
+                  'disk': {'pressure': 'ok'},
+                }),
+                200,
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+        addTearDown(client.close);
+
+        final statusFuture = client.apiGet('status');
+        await client.apiGet('system/stats');
+        releaseStatus.complete();
+        final status = await statusFuture;
+
+        expect(logins, 0);
+        expect(status['memory'], {'pressure': 'ok'});
+      },
+    );
+
     test('falls back to homepage token scrape when no credentials', () async {
       final client = DashboardClient(
         host: 'hermes.local',

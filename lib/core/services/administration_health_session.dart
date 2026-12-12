@@ -43,6 +43,7 @@ class AdministrationHealthSession extends ChangeNotifier {
     }
     health.addListener(_changed);
     server.connectorInventory.addListener(_connectorsChanged);
+    server.addProfileMutationListener(_profileMutated);
   }
 
   final AdministrationRepository server;
@@ -144,8 +145,56 @@ class AdministrationHealthSession extends ChangeNotifier {
           _checks[name]?.updateModel(overview.observations['model']?.data);
           _changed();
         });
+        health.attachOverview(overview);
         return overview;
       });
+
+  void _profileMutated(
+    String profileName,
+    Set<ProfileHealthMutation> domains,
+  ) {
+    if (_disposed || domains.isEmpty) return;
+    unawaited(_refreshMutatedProfile(profileName, domains));
+  }
+
+  Future<void> _refreshMutatedProfile(
+    String profileName,
+    Set<ProfileHealthMutation> domains,
+  ) async {
+    if (_disposed) return;
+    final overview = _overviewFor(profileName);
+    final profile = overview.profile;
+    final keys = <String>{
+      if (domains.contains(ProfileHealthMutation.providerAccess)) 'access',
+      if (domains.contains(ProfileHealthMutation.modelSelection)) 'model',
+      if (domains.contains(ProfileHealthMutation.toolSetup)) 'tools',
+    };
+    final needsChecks =
+        domains.contains(ProfileHealthMutation.providerAccess) ||
+        domains.contains(ProfileHealthMutation.modelSelection);
+    final checks = needsChecks
+        ? (_checks[profileName] ?? checksFor(profile.gateway))
+        : null;
+    if (needsChecks) {
+      checks?.invalidate();
+    }
+    await Future.wait([
+      if (keys.isNotEmpty)
+        overview.refresh(keys: keys).then((_) {
+          if (!_disposed &&
+              needsChecks &&
+              domains.contains(ProfileHealthMutation.modelSelection)) {
+            checks?.updateModel(overview.observations['model']?.data);
+          }
+        }),
+      if (domains.contains(ProfileHealthMutation.providerAccess))
+        health.refreshReadiness(profile: profile),
+    ]);
+    if (_disposed) return;
+    if (needsChecks) {
+      await checks?.check();
+    }
+  }
 
   void _connectorsChanged() {
     if (_disposed) return;
@@ -288,6 +337,7 @@ class AdministrationHealthSession extends ChangeNotifier {
   void dispose() {
     _persist();
     _disposed = true;
+    server.removeProfileMutationListener(_profileMutated);
     server.connectorInventory.removeListener(_connectorsChanged);
     health.dispose();
     for (final overview in _overviews.values) {

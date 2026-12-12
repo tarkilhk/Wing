@@ -896,6 +896,9 @@ class CredentialPoolSession extends ChangeNotifier {
         throw const AdministrationFailure('Could not add key to pool.');
       }
       _notice = 'Key added to $cleanProvider pool.';
+      _profile.server.notifyProfileMutation(_profile.name, const {
+        ProfileHealthMutation.providerAccess,
+      });
       try {
         final refreshed = await _profile.read('credentials/pool');
         if (active()) {
@@ -952,6 +955,9 @@ class CredentialPoolSession extends ChangeNotifier {
         );
       }
       _notice = 'Removed ${entry.label}.';
+      _profile.server.notifyProfileMutation(_profile.name, const {
+        ProfileHealthMutation.providerAccess,
+      });
       try {
         final refreshed = await _profile.read('credentials/pool');
         if (active()) {

@@ -42,11 +42,6 @@ class ProfileConnectorsSession extends ChangeNotifier {
       failureScope: _failureScope,
       runtime: inventory.runtimeObservations[profileName],
       runtimeError: inventory.runtimeError(profileName),
-      supersededRuntimeFailures: [
-        for (final connector in _connectors)
-          if (inventory.isRuntimeFailureSuperseded(profileName, connector))
-            (connector.name, connector.plugin),
-      ],
     );
   }
 
@@ -218,12 +213,44 @@ class ProfileConnectorsSession extends ChangeNotifier {
     );
   }
 
-  void returnedFromSignIn(ConnectorDetailRoute route) {
+  Future<void> returnedFromSignIn(
+    ConnectorDetailRoute route, {
+    bool approved = false,
+  }) async {
     if (_disposed || !identical(_detail, route)) return;
     _probe = null;
     _error = null;
     _failureScope = null;
-    _emit();
+    final current = connector(route);
+    if (!approved || current == null || !current.enabled || !state.canMutate) {
+      _emit();
+      return;
+    }
+    final generation = ++_generation;
+    bool live() => _live(generation);
+    bool active() => live() && identical(_detail, route);
+    _notice = null;
+    _profile.server.retain();
+    try {
+      await _refreshCachedRuntime(
+        child: route,
+        active: active,
+        live: live,
+        target: current,
+        readFailurePrefix: 'Signed in.',
+        reloadFailurePrefix: 'Signed in.',
+      );
+    } finally {
+      _profile.server.release();
+      if (live()) {
+        _phase = ConnectorPhase.idle;
+        _emit();
+        if (_refreshPending && live()) {
+          _refreshPending = false;
+          await refresh();
+        }
+      }
+    }
   }
 
   Future<void> toggle(ProfileConnector row, bool enabled) async {
@@ -383,13 +410,30 @@ class ProfileConnectorsSession extends ChangeNotifier {
         }
       });
       if (probe) {
+        final tested = preflightRows.firstWhere(child!.matches);
         final observation = ConnectorProbe.decode(
           result,
           (error) => mcpErrorMessage(error, summary: 'Connection test failed.'),
         );
         settleTest?.call(observation.connected);
+        settleTest = null;
         if (!live()) return false;
         _probe = observation;
+        final cached = _profile.server.connectorInventory
+            .runtimeObservations[profileName]
+            ?.forConnector(tested);
+        if (observation.connected &&
+            tested.enabled &&
+            cached?.needsAttention == true &&
+            active()) {
+          await _refreshCachedRuntime(
+            child: child,
+            active: active,
+            live: live,
+            target: tested,
+            readFailurePrefix: 'Connected.',
+          );
+        }
         return observation.connected;
       }
       if (acknowledge?.call(result) != true) {
@@ -472,6 +516,50 @@ class ProfileConnectorsSession extends ChangeNotifier {
     }
   }
 
+  Future<void> _refreshCachedRuntime({
+    required ConnectorDetailRoute child,
+    required bool Function() active,
+    required bool Function() live,
+    required ProfileConnector target,
+    required String readFailurePrefix,
+    String? reloadFailurePrefix,
+  }) async {
+    _phase = ConnectorPhase.reconnecting;
+    _emit();
+    Object? reloadFailure;
+    try {
+      await _reloadMcp(profileName, active);
+    } catch (failure) {
+      reloadFailure = failure;
+    } finally {
+      _profile.server.connectorInventory.invalidate(profileName);
+    }
+    if (!live()) return;
+    try {
+      final rows = await _read();
+      if (!live()) return;
+      _connectors = rows;
+      _checked = true;
+      _verified = true;
+      final refreshed = _profile.server.connectorInventory
+          .runtimeObservations[profileName]
+          ?.forConnector(connector(child) ?? target);
+      if (reloadFailure != null && refreshed?.recovered != true) {
+        _failureScope = ConnectorFailureScope.command;
+        final detail = _reloadError(reloadFailure);
+        _error = reloadFailurePrefix == null
+            ? detail
+            : '$reloadFailurePrefix $detail';
+      }
+    } catch (_) {
+      if (!live()) return;
+      _verified = false;
+      _failureScope = ConnectorFailureScope.read;
+      _error =
+          '$readFailurePrefix The current connector status is unavailable; refresh to check it.';
+    }
+  }
+
   Future<void> _reloadMcp(String profile, bool Function() active) async {
     final result = await _profile.server
         .gateway(profile)
@@ -512,13 +600,38 @@ class ProfileConnectorsSession extends ChangeNotifier {
       _phase = ConnectorPhase.reconnecting;
       _emit();
       if (!active()) return;
-      await _reloadMcp('default', active);
-      _profile.server.connectorInventory.clearSupersededRuntimeFailures();
-      if (active()) _notice = 'MCP tools reconnected.';
-    } catch (failure) {
-      if (active()) {
-        _failureScope = ConnectorFailureScope.command;
-        _error = _reloadError(failure);
+      Object? reloadFailure;
+      try {
+        await _reloadMcp(profileName, active);
+      } catch (failure) {
+        reloadFailure = failure;
+      } finally {
+        _profile.server.connectorInventory.invalidate(profileName);
+      }
+      if (!active()) return;
+      try {
+        final rows = await _read();
+        if (!active()) return;
+        _connectors = rows;
+        _checked = true;
+        _verified = true;
+        if (reloadFailure != null) {
+          _failureScope = ConnectorFailureScope.command;
+          _error = _reloadError(reloadFailure);
+        } else {
+          _notice = 'MCP tools reconnected.';
+        }
+      } catch (_) {
+        if (!active()) return;
+        _verified = false;
+        if (reloadFailure != null) {
+          _failureScope = ConnectorFailureScope.command;
+          _error = _reloadError(reloadFailure);
+        } else {
+          _failureScope = ConnectorFailureScope.read;
+          _error =
+              'MCP tools reconnected. The current connector status is unavailable; refresh to check it.';
+        }
       }
     } finally {
       _profile.server.release();

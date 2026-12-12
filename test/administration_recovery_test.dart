@@ -183,7 +183,8 @@ void main() {
         );
         expect(fixture.rpcRequests, [
           ('personal', 'mcp.servers.status'),
-          ('default', 'reload.mcp'),
+          ('personal', 'reload.mcp'),
+          ('personal', 'mcp.servers.status'),
         ]);
         expect(
           tester
@@ -284,13 +285,13 @@ void main() {
     expect(find.byType(AlertDialog), findsNothing);
     expect(find.byType(StudioLoading), findsNothing);
     expect(requests, [
-      {'confirm': true, 'profile': 'default'},
+      {'confirm': true, 'profile': 'personal'},
     ]);
     expect(find.text('MCP tools reconnected.'), findsOneWidget);
   });
 
   testWidgets(
-    'MCP reconnection belongs to connectors and confirms server-wide scope',
+    'MCP reconnection belongs to connectors and confirms profile scope',
     (tester) async {
       final fixture = AdministrationFixture();
       await tester.pumpWidget(
@@ -305,7 +306,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(AlertDialog),
-          matching: find.textContaining('all profiles on this server'),
+          matching: find.textContaining('for this profile'),
         ),
         findsOneWidget,
       );
@@ -319,7 +320,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(fixture.rpcRequests, [
         ('personal', 'mcp.servers.status'),
-        ('default', 'reload.mcp'),
+        ('personal', 'reload.mcp'),
+        ('personal', 'mcp.servers.status'),
       ]);
       expect(find.text('MCP tools reconnected.'), findsOneWidget);
       expect(

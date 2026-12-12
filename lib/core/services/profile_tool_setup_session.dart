@@ -330,6 +330,9 @@ class ProfileToolSetupSession extends ChangeNotifier {
         throw const FormatException('Provider selection was not acknowledged');
       }
       acknowledged = true;
+      _profile.server.notifyProfileMutation(profileName, const {
+        ProfileHealthMutation.toolSetup,
+      });
       if (!active()) {
         return;
       }
@@ -439,6 +442,9 @@ class ProfileToolSetupSession extends ChangeNotifier {
         throw const FormatException('Model selection was not acknowledged');
       }
       acknowledged = true;
+      _profile.server.notifyProfileMutation(profileName, const {
+        ProfileHealthMutation.toolSetup,
+      });
       if (!observed()) {
         return;
       }
@@ -539,6 +545,9 @@ class ProfileToolSetupSession extends ChangeNotifier {
         throw const FormatException('Setup start was not acknowledged');
       }
       acknowledged = true;
+      _profile.server.notifyProfileMutation(profileName, const {
+        ProfileHealthMutation.toolSetup,
+      });
       if (!active()) {
         return;
       }
@@ -560,6 +569,9 @@ class ProfileToolSetupSession extends ChangeNotifier {
       } finally {
         operation.dispose();
       }
+      _profile.server.notifyProfileMutation(profileName, const {
+        ProfileHealthMutation.toolSetup,
+      });
       if (!active()) {
         return;
       }

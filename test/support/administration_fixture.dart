@@ -131,7 +131,11 @@ class AdministrationFixture {
         },
     gateway: (name) => ProfileGateway(
       loadClientIdentity: loadTestWingClientIdentity,
-      scope: WorkspaceScope(connectionId: id, profileName: name),
+      scope: WorkspaceScope(
+        connectionId: id,
+        connectionIdentity: '$id-endpoint',
+        profileName: name,
+      ),
       get: (path, query) => send('GET', path, query, null),
       ownedPut: (path, body, canDispatch, onDispatched) => server.ownedMutation(
         'PUT',

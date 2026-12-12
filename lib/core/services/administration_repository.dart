@@ -67,9 +67,35 @@ typedef AdministrationMultipartUpload =
       Map<String, String> fields,
     });
 
+/// Confirmed profile-scoped administration writes that can resolve or change
+/// cached profile health observations. Producers publish only after a server
+/// write or sign-in settles; Health decides which observations to re-read.
+enum ProfileHealthMutation { providerAccess, modelSelection, toolSetup }
+
 /// One connection, independent of the currently selected workspace.
 /// Profile views capture an explicit canonical scope.
 class AdministrationRepository {
+  final _profileMutationListeners =
+      <void Function(String profile, Set<ProfileHealthMutation> domains)>[];
+
+  void addProfileMutationListener(
+    void Function(String profile, Set<ProfileHealthMutation> domains) listener,
+  ) => _profileMutationListeners.add(listener);
+
+  void removeProfileMutationListener(
+    void Function(String profile, Set<ProfileHealthMutation> domains) listener,
+  ) => _profileMutationListeners.remove(listener);
+
+  void notifyProfileMutation(
+    String profile,
+    Set<ProfileHealthMutation> domains,
+  ) {
+    if (_closed || domains.isEmpty) return;
+    for (final listener in List.of(_profileMutationListeners)) {
+      listener(profile, domains);
+    }
+  }
+
   ConnectorInventory? _connectorInventory;
   ConnectorInventory get connectorInventory =>
       _connectorInventory ??= ConnectorInventory(
@@ -368,6 +394,7 @@ class AdministrationRepository {
     _closing = true;
     if (_leases == 0 && !_closed) {
       _closed = true;
+      _profileMutationListeners.clear();
       _usageAnalytics?.close();
       _connectorInventory?.dispose();
       _closeModelCatalogs();

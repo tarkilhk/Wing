@@ -607,6 +607,9 @@ class ProfileModelDefaultsSession extends ChangeNotifier {
       if (intent.task == null) await _verifyResetCredentials(intent);
       if (!_owns(generation)) return HelperSaveOutcome.retired;
       _resolve(intent, after);
+      profile.server.notifyProfileMutation(profile.name, const {
+        ProfileHealthMutation.modelSelection,
+      });
       return HelperSaveOutcome.saved;
     } catch (failure) {
       if (_owns(generation)) {

@@ -283,9 +283,7 @@ final class ProfileConnectorsState {
     required this.failureScope,
     required this.runtime,
     required this.runtimeError,
-    Iterable<(String, String?)> supersededRuntimeFailures = const [],
-  }) : connectors = List.unmodifiable(connectors),
-       _supersededRuntimeFailures = Set.unmodifiable(supersededRuntimeFailures);
+  }) : connectors = List.unmodifiable(connectors);
   final List<ProfileConnector> connectors;
   final bool checked, verified, reviewRequired;
   final ConnectorPhase phase;
@@ -294,21 +292,6 @@ final class ProfileConnectorsState {
   final ConnectorFailureScope? failureScope;
   final ConnectorRuntimeObservation? runtime;
   final String? runtimeError;
-  final Set<(String, String?)> _supersededRuntimeFailures;
   bool get busy => phase != ConnectorPhase.idle;
   bool get canMutate => !busy && verified && !reviewRequired;
-
-  ConnectorRuntime? visibleRuntime(ProfileConnector? connector) {
-    if (connector == null) return null;
-    final observed = runtime?.forConnector(connector);
-    if (observed == null) return null;
-    if (observed.needsAttention &&
-        _supersededRuntimeFailures.contains((
-          connector.name,
-          connector.plugin,
-        ))) {
-      return null;
-    }
-    return observed;
-  }
 }
