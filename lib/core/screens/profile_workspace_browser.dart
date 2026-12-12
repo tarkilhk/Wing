@@ -224,7 +224,11 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     );
   }
 
-  Widget _filterControl(String label, Set<String> selected) => Builder(
+  Widget _filterControl(
+    String label,
+    Set<String> selected, {
+    required bool desktopCompact,
+  }) => Builder(
     builder: (anchor) => Semantics(
       button: true,
       label:
@@ -236,7 +240,10 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
+              padding: EdgeInsets.symmetric(
+                horizontal: desktopCompact ? 2 : 4,
+                vertical: 8,
+              ),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: selected.isEmpty
@@ -245,8 +252,8 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                   borderRadius: WingRadius.control,
                 ),
                 child: Padding(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 4,
+                  padding: EdgeInsets.symmetric(
+                    horizontal: desktopCompact ? 4 : 8,
                     vertical: 6,
                   ),
                   child: Center(
@@ -279,15 +286,17 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     ),
   );
 
-  Widget _filterControls() => LayoutBuilder(
+  Widget _filterControls({required bool desktopCompact}) => LayoutBuilder(
     builder: (context, constraints) {
       final controls = [
-        _filterControl('Status', _statuses),
-        _filterControl('Profile', _profiles),
-        _filterControl('Project', _projects),
+        _filterControl('Status', _statuses, desktopCompact: desktopCompact),
+        _filterControl('Profile', _profiles, desktopCompact: desktopCompact),
+        _filterControl('Project', _projects, desktopCompact: desktopCompact),
       ];
-      // Three compact slots fit comfortably inside the 340 dp desktop master pane.
-      if (constraints.maxWidth < 192 ||
+      // Three compact slots fit comfortably inside the 340 dp desktop master
+      // pane; single-pane phone layouts keep 80 dp slots for accent padding.
+      final minRowWidth = desktopCompact ? 192.0 : 240.0;
+      if (constraints.maxWidth < minRowWidth ||
           MediaQuery.textScalerOf(context).scale(16) > 20) {
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -301,78 +310,90 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     },
   );
 
-  Widget _filters() => Padding(
-    padding: const EdgeInsets.symmetric(horizontal: 16),
-    child: SizedBox(
-      width: double.infinity,
-      child: Stack(
-        children: [
-          Positioned(
-            left: 0,
-            right: 0,
-            top: 4,
-            bottom: 4,
-            child: DecoratedBox(
-              decoration: BoxDecoration(
-                border: Border.all(color: WingTokens.of(context).border),
-                borderRadius: WingRadius.control,
+  Widget _filters() {
+    final desktopCompact = WingWindowLayout.of(context).isTwoPane;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: SizedBox(
+        width: double.infinity,
+        child: Stack(
+          children: [
+            Positioned(
+              left: 0,
+              right: 0,
+              top: 4,
+              bottom: 4,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  border: Border.all(color: WingTokens.of(context).border),
+                  borderRadius: WingRadius.control,
+                ),
               ),
             ),
-          ),
-          Row(
-            children: [
-              const SizedBox(
-                width: 34,
-                height: 48,
-                child: Padding(
-                  padding: EdgeInsets.only(left: 4),
-                  child: Icon(Icons.filter_alt_outlined, size: 18),
-                ),
-              ),
-              Expanded(child: _filterControls()),
-              SizedBox(
-                width: 48,
-                height: 48,
-                child: StudioButtonPress(
-                  child: IconButton(
-                    key: const ValueKey('workspace-clear-filters'),
-                    padding: EdgeInsets.zero,
-                    tooltip: 'Clear all filters',
-                    color: WingTokens.of(context).onSurface,
-                    icon: const SizedBox.square(
-                      dimension: 22,
-                      child: Stack(
-                        children: [
-                          Positioned(
-                            left: 0,
-                            top: 0,
-                            child: Icon(Icons.filter_alt_outlined, size: 19),
-                          ),
-                          Positioned(
-                            right: 0,
-                            bottom: 1,
-                            child: Icon(Icons.close, size: 9),
-                          ),
-                        ],
-                      ),
+            Row(
+              children: [
+                if (desktopCompact)
+                  const SizedBox(
+                    width: 34,
+                    height: 48,
+                    child: Padding(
+                      padding: EdgeInsets.only(left: 4),
+                      child: Icon(Icons.filter_alt_outlined, size: 18),
                     ),
-                    onPressed:
-                        _statuses.isEmpty &&
-                            _profiles.isEmpty &&
-                            _projects.isEmpty
-                        ? null
-                        : () => _chooseView(
-                            const BrowserPreferenceIntent.clearFilters(),
-                          ),
+                  )
+                else
+                  const SizedBox(
+                    width: 48,
+                    height: 48,
+                    child: Icon(Icons.filter_alt_outlined, size: 19),
+                  ),
+                Expanded(
+                  child: _filterControls(desktopCompact: desktopCompact),
+                ),
+                SizedBox(
+                  width: 48,
+                  height: 48,
+                  child: StudioButtonPress(
+                    child: IconButton(
+                      key: const ValueKey('workspace-clear-filters'),
+                      padding: EdgeInsets.zero,
+                      tooltip: 'Clear all filters',
+                      color: WingTokens.of(context).onSurface,
+                      icon: const SizedBox.square(
+                        dimension: 22,
+                        child: Stack(
+                          children: [
+                            Positioned(
+                              left: 0,
+                              top: 0,
+                              child: Icon(Icons.filter_alt_outlined, size: 19),
+                            ),
+                            Positioned(
+                              right: 0,
+                              bottom: 1,
+                              child: Icon(Icons.close, size: 9),
+                            ),
+                          ],
+                        ),
+                      ),
+                      onPressed:
+                          _statuses.isEmpty &&
+                              _profiles.isEmpty &&
+                              _projects.isEmpty
+                          ? null
+                          : () => _chooseView(
+                              const BrowserPreferenceIntent.clearFilters(),
+                            ),
+                    ),
                   ),
                 ),
-              ),
-            ],
-          ),
-        ],
+              ],
+            ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
   void _menuAction(String id) {
     switch (id) {
       case 'group-by':
