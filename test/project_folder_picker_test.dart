@@ -526,4 +526,51 @@ void main() {
       'profile': 'work',
     });
   });
+
+  testWidgets(
+    'system Back steps back to previous folder until landing folder, then closes picker while Cancel closes immediately',
+    (tester) async {
+      String? result = 'unset';
+      await showPicker(
+        tester,
+        files: ServerFilesRepository(
+          read: (_, query) async => directory(query['path'] ?? '/srv'),
+          write: null,
+        ),
+        onResult: (value) => result = value,
+      );
+      expect(find.text('/srv'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('project-folder-/srv/Client Work')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/Client Work'), findsOneWidget);
+
+      // System Back returns to landing folder without closing the picker.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Choose folder'), findsOneWidget);
+      expect(find.text('/srv'), findsOneWidget);
+
+      // System Back at landing folder closes the picker.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Choose folder'), findsNothing);
+      expect(result, isNull);
+
+      // Reopen, enter subfolder, and verify Cancel closes immediately.
+      result = 'unset';
+      await tester.tap(find.text('Open'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('project-folder-/srv/Docs')));
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/Docs'), findsOneWidget);
+      await tester.tap(find.byTooltip('Cancel folder selection'));
+      await tester.pumpAndSettle();
+      expect(find.text('Choose folder'), findsNothing);
+      expect(result, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -160,7 +160,11 @@ void main() {
           read: (_, query) async {
             final path = query['path'] ?? '/srv';
             if (path == '/srv/sub') {
-              return {'path': '/srv/sub', 'parent': '/srv', 'entries': const []};
+              return {
+                'path': '/srv/sub',
+                'parent': '/srv',
+                'entries': const [],
+              };
             }
             return {
               'path': '/srv',
@@ -211,6 +215,165 @@ void main() {
 
       await browser.open('/srv/sub');
       expect(browser.changedPaths, isEmpty);
+    },
+  );
+
+  test(
+    'goBack steps through visited folders to landing folder, unwinds revisits and ignores refreshes',
+    () async {
+      final reads = <String?>[];
+      final browser = ServerFilesBrowser(
+        files: ServerFilesRepository(
+          read: (_, query) async {
+            final path = query['path'] ?? '/srv/project';
+            reads.add(path);
+            final parent = switch (path) {
+              '/srv/project/a/b' => '/srv/project/a',
+              '/srv/project/a' => '/srv/project',
+              '/srv/project' => '/srv',
+              '/srv/other' => '/srv',
+              _ => null,
+            };
+            return listing(path, parent: parent);
+          },
+          write: (_, body, active) async {
+            expect(active(), isTrue);
+            final path = body['path'] as String;
+            return {
+              'ok': true,
+              'path': path,
+              'entry': {'path': path, 'is_directory': true},
+            };
+          },
+        ),
+        isCurrent: () => true,
+      );
+      addTearDown(browser.dispose);
+
+      await browser.open('/srv/project');
+      expect(browser.canGoBack, isFalse);
+      expect(await browser.goBack(), isFalse);
+
+      // Drill down a -> b, refresh b (must not duplicate history), then step back.
+      await browser.open('/srv/project/a');
+      await browser.open('/srv/project/a/b');
+      await browser.refresh();
+      expect(browser.canGoBack, isTrue);
+
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project/a');
+      expect(browser.canGoBack, isTrue);
+
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+      expect(await browser.goBack(), isFalse);
+
+      // Going up above landing folder and into a sibling still steps back to landing.
+      await browser.up();
+      expect(browser.directory!.path, '/srv');
+      await browser.open('/srv/other');
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv');
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+
+      // Revisiting an ancestor via up() or root open() unwinds history instead of looping back down.
+      await browser.open('/srv/project/a');
+      await browser.open('/srv/project/a/b');
+      await browser.up();
+      expect(browser.directory!.path, '/srv/project/a');
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+
+      await browser.open('/srv/project/a');
+      await browser.open('/srv/project/a/b');
+      await browser.open('/srv/project');
+      expect(browser.canGoBack, isFalse);
+
+      // Creating a folder opens it and Back returns to the parent folder where we landed.
+      expect(await browser.createFolder('created'), isTrue);
+      expect(browser.directory!.path, '/srv/project/created');
+      expect(browser.canGoBack, isTrue);
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+      expect(reads.last, '/srv/project');
+    },
+  );
+
+  test(
+    'goBack handles failed forward navigation, failed back retry without trapping, and cancels in-flight forward loads',
+    () async {
+      final slow = Completer<Map<String, dynamic>>();
+      var failA = false;
+      var failLanding = false;
+      final browser = ServerFilesBrowser(
+        files: ServerFilesRepository(
+          read: (_, query) {
+            final path = query['path'] ?? '/srv/project';
+            if (path == '/srv/project/slow') return slow.future;
+            if (path == '/srv/project/denied') {
+              return Future.error(StateError('denied'));
+            }
+            if (path == '/srv/project/a' && failA) {
+              return Future.error(StateError('transient'));
+            }
+            if (path == '/srv/project' && failLanding) {
+              return Future.error(StateError('offline'));
+            }
+            return Future.value(listing(path));
+          },
+          write: null,
+        ),
+        isCurrent: () => true,
+      );
+      addTearDown(browser.dispose);
+
+      await browser.open('/srv/project');
+      expect(browser.canGoBack, isFalse);
+
+      // Failed forward open does not pollute back history.
+      await browser.open('/srv/project/denied');
+      expect(browser.directory!.path, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+
+      // In-flight forward open can be cancelled immediately with goBack().
+      final pendingSlow = browser.open('/srv/project/slow');
+      expect(browser.busy, isTrue);
+      expect(browser.displayedPath, '/srv/project/slow');
+      expect(browser.canGoBack, isTrue);
+      expect(await browser.goBack(), isTrue);
+      expect(browser.busy, isFalse);
+      expect(browser.displayedPath, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+      slow.complete(listing('/srv/project/slow'));
+      await pendingSlow;
+      expect(browser.directory!.path, '/srv/project');
+      expect(browser.canGoBack, isFalse);
+
+      // Failed goBack retains current directory, retries cleanly without pushing current back,
+      // and never traps when earlier history is unreachable.
+      await browser.open('/srv/project/a');
+      await browser.open('/srv/project/a/b');
+      failA = true;
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project/a/b');
+      expect(browser.error, isNotNull);
+
+      failA = false;
+      await browser.retry();
+      expect(browser.directory!.path, '/srv/project/a');
+      expect(browser.error, isNull);
+      expect(browser.canGoBack, isTrue);
+
+      failLanding = true;
+      expect(await browser.goBack(), isTrue);
+      expect(browser.directory!.path, '/srv/project/a');
+      expect(browser.error, isNotNull);
+      expect(browser.canGoBack, isFalse);
     },
   );
 }

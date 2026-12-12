@@ -233,7 +233,12 @@ class _ProjectFolderPickerDialogState extends State<ProjectFolderPickerDialog> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _browser,
     builder: (context, _) => PopScope(
-      canPop: !_browser.creating,
+      canPop: !_browser.creating && !_browser.canGoBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && !_browser.creating && _browser.canGoBack) {
+          unawaited(_browser.goBack());
+        }
+      },
       child: Dialog(
         insetPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
         child: StudioLoadingFrame(

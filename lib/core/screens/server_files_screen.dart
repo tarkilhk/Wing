@@ -169,10 +169,9 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
   Widget _entryRow(BuildContext context, ServerReferenceEntry entry) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
-    final updated = !entry.directory && _session.changedPaths.contains(entry.path);
-    final accent = entry.directory
-        ? theme.colorScheme.primary
-        : tokens.muted;
+    final updated =
+        !entry.directory && _session.changedPaths.contains(entry.path);
+    final accent = entry.directory ? theme.colorScheme.primary : tokens.muted;
 
     return StudioButtonPress(
       child: ListTile(
@@ -191,9 +190,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
                   ? theme.colorScheme.primary.withValues(alpha: .14)
                   : tokens.surface,
               borderRadius: WingRadius.control,
-              border: entry.directory
-                  ? null
-                  : Border.all(color: tokens.border),
+              border: entry.directory ? null : Border.all(color: tokens.border),
             ),
             alignment: Alignment.center,
             child: Icon(_entryIcon(entry), size: 20, color: accent),
@@ -252,11 +249,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
               ),
             if (entry.directory)
               ExcludeSemantics(
-                child: Icon(
-                  Icons.chevron_right,
-                  size: 20,
-                  color: tokens.muted,
-                ),
+                child: Icon(Icons.chevron_right, size: 20, color: tokens.muted),
               ),
           ],
         ),
@@ -296,150 +289,160 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
     final directoryLoaded = _session.directory != null;
     final firstLoad = !directoryLoaded && _session.loading;
 
-    return Scaffold(
-      appBar: WingAppBar(
-        context: context,
-        leading: leading,
-        automaticallyImplyLeading: false,
-        title: Text(
-          widget.title,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-        ),
-        contextRow: Tooltip(
-          message: pathLabel,
-          child: Text(
-            pathLabel,
-            key: const ValueKey('server-files-current-path'),
+    return PopScope(
+      canPop: !_session.canGoBack,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _session.canGoBack) {
+          unawaited(_session.goBack());
+        }
+      },
+      child: Scaffold(
+        appBar: WingAppBar(
+          context: context,
+          leading: leading,
+          automaticallyImplyLeading: false,
+          title: Text(
+            widget.title,
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
-            style: tokens.typography.label.copyWith(color: tokens.muted),
           ),
-        ),
-        contextHeight: 36,
-        backgroundColor: tokens.raised,
-        surfaceTintColor: Colors.transparent,
-        shape: Border(bottom: BorderSide(color: tokens.border)),
-        actions: [
-          _iconAction(
-            key: const ValueKey('server-files-up'),
-            tooltip: 'Parent folder',
-            icon: Icons.arrow_upward,
-            onPressed: _session.canGoUp
-                ? () => unawaited(_session.openParent())
-                : null,
+          contextRow: Tooltip(
+            message: pathLabel,
+            child: Text(
+              pathLabel,
+              key: const ValueKey('server-files-current-path'),
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: tokens.typography.label.copyWith(color: tokens.muted),
+            ),
           ),
-          _iconAction(
-            key: const ValueKey('server-files-root'),
-            tooltip: rootTooltip,
-            icon: Icons.home_outlined,
-            onPressed: _session.canGoRoot
-                ? () => unawaited(_session.openRoot())
-                : null,
-          ),
-          if (_session.filePicker != null)
+          contextHeight: 36,
+          backgroundColor: tokens.raised,
+          surfaceTintColor: Colors.transparent,
+          shape: Border(bottom: BorderSide(color: tokens.border)),
+          actions: [
             _iconAction(
-              key: const ValueKey('server-files-upload'),
-              tooltip: 'Upload file',
-              icon: Icons.upload_file_outlined,
-              onPressed: _session.canUpload
-                  ? () => unawaited(_session.uploadPickedFile())
+              key: const ValueKey('server-files-up'),
+              tooltip: 'Parent folder',
+              icon: Icons.arrow_upward,
+              onPressed: _session.canGoUp
+                  ? () => unawaited(_session.openParent())
                   : null,
             ),
-          _iconAction(
-            key: const ValueKey('server-files-new-folder'),
-            tooltip: 'New folder',
-            icon: Icons.create_new_folder_outlined,
-            onPressed: _session.canCreateFolder
-                ? () => unawaited(_openNewFolderDialog())
-                : null,
-          ),
-          _iconAction(
-            key: const ValueKey('server-files-refresh'),
-            tooltip: 'Refresh files',
-            icon: Icons.refresh,
-            onPressed: _session.busy ? null : () => unawaited(_session.refresh()),
-          ),
-        ],
-      ),
-      body: StudioPageLoading(
-        active: _session.showHeaderLoading,
-        label: _session.activeOperationLabel ?? 'Loading files',
-        child: StudioRefresh(
-          available: directoryLoaded,
-          onRefresh: () => _session.refresh(),
-          label: 'Refreshing files',
-          child: CustomScrollView(
-            key: const ValueKey('server-files-scroll'),
-            physics: const AlwaysScrollableScrollPhysics(),
-            slivers: [
-              if (_session.error case final error?)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(
-                    WingSpacing.lg,
-                    WingSpacing.md,
-                    WingSpacing.lg,
-                    WingSpacing.sm,
-                  ),
-                  sliver: SliverToBoxAdapter(
-                    child: StudioRetryNotice(
-                      key: const ValueKey('server-files-error'),
-                      message: error,
-                      onRetry: _session.busy
-                          ? null
-                          : () => unawaited(_session.retry()),
-                      busy: _session.busy,
+            _iconAction(
+              key: const ValueKey('server-files-root'),
+              tooltip: rootTooltip,
+              icon: Icons.home_outlined,
+              onPressed: _session.canGoRoot
+                  ? () => unawaited(_session.openRoot())
+                  : null,
+            ),
+            if (_session.filePicker != null)
+              _iconAction(
+                key: const ValueKey('server-files-upload'),
+                tooltip: 'Upload file',
+                icon: Icons.upload_file_outlined,
+                onPressed: _session.canUpload
+                    ? () => unawaited(_session.uploadPickedFile())
+                    : null,
+              ),
+            _iconAction(
+              key: const ValueKey('server-files-new-folder'),
+              tooltip: 'New folder',
+              icon: Icons.create_new_folder_outlined,
+              onPressed: _session.canCreateFolder
+                  ? () => unawaited(_openNewFolderDialog())
+                  : null,
+            ),
+            _iconAction(
+              key: const ValueKey('server-files-refresh'),
+              tooltip: 'Refresh files',
+              icon: Icons.refresh,
+              onPressed: _session.busy
+                  ? null
+                  : () => unawaited(_session.refresh()),
+            ),
+          ],
+        ),
+        body: StudioPageLoading(
+          active: _session.showHeaderLoading,
+          label: _session.activeOperationLabel ?? 'Loading files',
+          child: StudioRefresh(
+            available: directoryLoaded,
+            onRefresh: () => _session.refresh(),
+            label: 'Refreshing files',
+            child: CustomScrollView(
+              key: const ValueKey('server-files-scroll'),
+              physics: const AlwaysScrollableScrollPhysics(),
+              slivers: [
+                if (_session.error case final error?)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.lg,
+                      WingSpacing.md,
+                      WingSpacing.lg,
+                      WingSpacing.sm,
+                    ),
+                    sliver: SliverToBoxAdapter(
+                      child: StudioRetryNotice(
+                        key: const ValueKey('server-files-error'),
+                        message: error,
+                        onRetry: _session.busy
+                            ? null
+                            : () => unawaited(_session.retry()),
+                        busy: _session.busy,
+                      ),
                     ),
                   ),
-                ),
-              if (firstLoad)
-                const SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: SizedBox.shrink(),
-                )
-              else if (directoryLoaded && entries.isEmpty)
-                SliverFillRemaining(
-                  hasScrollBody: false,
-                  child: Center(
-                    child: Padding(
-                      padding: const EdgeInsets.all(WingSpacing.xl),
-                      child: Text(
-                        'This folder is empty.',
-                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                          color: tokens.muted,
+                if (firstLoad)
+                  const SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: SizedBox.shrink(),
+                  )
+                else if (directoryLoaded && entries.isEmpty)
+                  SliverFillRemaining(
+                    hasScrollBody: false,
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.xl),
+                        child: Text(
+                          'This folder is empty.',
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodyMedium?.copyWith(color: tokens.muted),
                         ),
                       ),
                     ),
-                  ),
-                )
-              else if (directoryLoaded)
-                SliverPadding(
-                  padding: const EdgeInsets.fromLTRB(
-                    WingSpacing.lg,
-                    WingSpacing.md,
-                    WingSpacing.lg,
-                    WingSpacing.xl,
-                  ),
-                  sliver: DecoratedSliver(
-                    decoration: BoxDecoration(
-                      color: tokens.raised,
-                      borderRadius: WingRadius.card,
-                      border: Border.all(color: tokens.border),
+                  )
+                else if (directoryLoaded)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.lg,
+                      WingSpacing.md,
+                      WingSpacing.lg,
+                      WingSpacing.xl,
                     ),
-                    sliver: SliverList.separated(
-                      itemCount: entries.length,
-                      separatorBuilder: (_, _) => Divider(
-                        height: 1,
-                        indent: WingSpacing.md,
-                        endIndent: WingSpacing.md,
-                        color: tokens.border,
+                    sliver: DecoratedSliver(
+                      decoration: BoxDecoration(
+                        color: tokens.raised,
+                        borderRadius: WingRadius.card,
+                        border: Border.all(color: tokens.border),
                       ),
-                      itemBuilder: (context, index) =>
-                          _entryRow(context, entries[index]),
+                      sliver: SliverList.separated(
+                        itemCount: entries.length,
+                        separatorBuilder: (_, _) => Divider(
+                          height: 1,
+                          indent: WingSpacing.md,
+                          endIndent: WingSpacing.md,
+                          color: tokens.border,
+                        ),
+                        itemBuilder: (context, index) =>
+                            _entryRow(context, entries[index]),
+                      ),
                     ),
                   ),
-                ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -603,7 +606,9 @@ class _DeleteItemDialogState extends State<_DeleteItemDialog> {
             confirmIcon: Icons.delete_outline,
             destructive: true,
             busy: _pending,
-            progressLabel: entry.directory ? 'Deleting folder' : 'Deleting file',
+            progressLabel: entry.directory
+                ? 'Deleting folder'
+                : 'Deleting file',
             onCancel: _pending ? null : () => Navigator.of(context).pop(),
             onConfirm: _pending ? null : () => unawaited(_confirm()),
           ),

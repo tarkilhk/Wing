@@ -43,6 +43,14 @@ final class ServerFilesBrowser extends ChangeNotifier {
   bool _disposed = false;
   bool get _active => !_disposed && _isCurrent();
   String? _retryPath;
+  bool _retryRecordsHistory = true;
+  bool _pendingForward = false;
+  final List<String> _history = <String>[];
+
+  bool get canGoBack =>
+      _active &&
+      (_history.isNotEmpty ||
+          (_loading && _pendingForward && _directory != null));
 
   void clearChangedPath(String path) {
     if (_changedPaths.remove(path) && !_disposed) {
@@ -55,29 +63,41 @@ final class ServerFilesBrowser extends ChangeNotifier {
     if (_fingerprintDirectory != null &&
         ServerReferencePath.pathContext.dirname(entry.path) ==
             _fingerprintDirectory) {
-      _fingerprints = {
-        ..._fingerprints,
-        entry.path: (entry.size, entry.mtime),
-      };
+      _fingerprints = {..._fingerprints, entry.path: (entry.size, entry.mtime)};
       if (_changedPaths.remove(entry.path) && !_disposed) {
         notifyListeners();
       }
     }
   }
 
-  Future<void> open([String? path]) => _creating ? Future.value() : _load(path);
+  Future<void> open([String? path]) =>
+      _creating ? Future.value() : _load(path, recordHistory: true);
 
-  Future<void> _load(String? path) async {
+  Future<void> _load(String? path, {required bool recordHistory}) async {
     if (!_active) return;
     final generation = ++_generation;
     _requested = path;
     _retryPath = path;
+    _retryRecordsHistory = recordHistory;
+    _pendingForward =
+        recordHistory && _directory != null && path != _directory!.path;
     _loading = true;
     _error = null;
     notifyListeners();
     try {
       final listing = await _files.directory(path);
       if (!_active || generation != _generation) return;
+      final previousPath = _directory?.path;
+      if (recordHistory &&
+          previousPath != null &&
+          listing.path != previousPath) {
+        final existingIndex = _history.indexOf(listing.path);
+        if (existingIndex >= 0) {
+          _history.removeRange(existingIndex, _history.length);
+        } else {
+          _history.add(previousPath);
+        }
+      }
       final nextFingerprints = <String, (int?, double?)>{
         for (final entry in listing.entries)
           if (!entry.directory) entry.path: (entry.size, entry.mtime),
@@ -102,16 +122,40 @@ final class ServerFilesBrowser extends ChangeNotifier {
     } finally {
       if (!_disposed && generation == _generation) {
         _loading = false;
+        _pendingForward = false;
         notifyListeners();
       }
     }
   }
 
-  Future<void> refresh() => open(_directory?.path);
-  Future<void> retry() => open(_retryPath);
+  Future<void> refresh() => _creating
+      ? Future.value()
+      : _load(_directory?.path, recordHistory: false);
+
+  Future<void> retry() => _creating
+      ? Future.value()
+      : _load(_retryPath, recordHistory: _retryRecordsHistory);
+
   Future<void> up() async {
     final parent = _directory?.parent;
     if (parent != null && !busy) await open(parent);
+  }
+
+  Future<bool> goBack() async {
+    if (!_active || _creating) return false;
+    if (_loading && _pendingForward && _directory != null) {
+      _generation++;
+      _loading = false;
+      _pendingForward = false;
+      _requested = null;
+      _error = null;
+      notifyListeners();
+      return true;
+    }
+    if (_history.isEmpty) return false;
+    final previous = _history.removeLast();
+    await _load(previous, recordHistory: false);
+    return true;
   }
 
   Future<bool> createFolder(String name) async {
@@ -140,7 +184,7 @@ final class ServerFilesBrowser extends ChangeNotifier {
         canDispatch: () => _active,
       );
       if (!_active) return false;
-      await _load(confirmed);
+      await _load(confirmed, recordHistory: true);
       return _active && _error == null;
     } catch (error) {
       if (_active) {

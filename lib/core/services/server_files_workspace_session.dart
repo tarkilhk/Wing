@@ -153,6 +153,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   bool _disposed = false;
   bool _mutating = false;
   bool _quietRefresh = false;
+  int _operationToken = 0;
   String? _operationLabel;
   String? _actionError;
 
@@ -174,6 +175,8 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
       (_browser.creating ? 'Creating folder' : 'Loading files');
   String get profileName => _remoteFiles.profileName;
   String? get storedSessionId => _remoteFiles.storedSessionId;
+
+  bool get canGoBack => _active && _browser.canGoBack;
 
   bool get canGoUp =>
       !busy &&
@@ -215,34 +218,44 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   void clearChangedFlag(String path) => _browser.clearChangedPath(path);
 
-  Future<void> open([String? initialPath]) async {
-    if (!_active || _mutating) return;
+  Future<T> _runNavigation<T>(
+    String label,
+    Future<T> Function() action, {
+    bool quiet = false,
+  }) async {
+    final token = ++_operationToken;
     _actionError = null;
-    _quietRefresh = false;
-    _operationLabel = 'Loading files';
+    _quietRefresh = quiet;
+    if (!quiet) {
+      _operationLabel = label;
+    }
     try {
-      await _browser.open(initialPath ?? rootPath);
+      return await action();
     } finally {
-      if (!_disposed) {
+      if (!_disposed && token == _operationToken) {
+        _quietRefresh = false;
         _operationLabel = null;
         notifyListeners();
       }
     }
   }
 
+  Future<void> open([String? initialPath]) async {
+    if (!_active || _mutating) return;
+    await _runNavigation(
+      'Loading files',
+      () => _browser.open(initialPath ?? rootPath),
+    );
+  }
+
+  Future<bool> goBack() async {
+    if (!_active || _mutating || !_browser.canGoBack) return false;
+    return _runNavigation('Loading folder', _browser.goBack);
+  }
+
   Future<void> openParent() async {
     if (!canGoUp) return;
-    _actionError = null;
-    _quietRefresh = false;
-    _operationLabel = 'Loading folder';
-    try {
-      await _browser.up();
-    } finally {
-      if (!_disposed) {
-        _operationLabel = null;
-        notifyListeners();
-      }
-    }
+    await _runNavigation('Loading folder', _browser.up);
   }
 
   Future<void> openRoot() async {
@@ -253,35 +266,13 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   Future<void> refresh({bool quiet = false}) async {
     if (!_active || _mutating) return;
     if (quiet && (_browser.busy || directory == null)) return;
-    _actionError = null;
-    _quietRefresh = quiet && directory != null;
-    if (!_quietRefresh) {
-      _operationLabel = 'Refreshing files';
-    }
-    try {
-      await _browser.refresh();
-    } finally {
-      if (!_disposed) {
-        _quietRefresh = false;
-        _operationLabel = null;
-        notifyListeners();
-      }
-    }
+    final isQuiet = quiet && directory != null;
+    await _runNavigation('Refreshing files', _browser.refresh, quiet: isQuiet);
   }
 
   Future<void> retry() async {
     if (!_active || _mutating) return;
-    _actionError = null;
-    _quietRefresh = false;
-    _operationLabel = 'Loading files';
-    try {
-      await _browser.retry();
-    } finally {
-      if (!_disposed) {
-        _operationLabel = null;
-        notifyListeners();
-      }
-    }
+    await _runNavigation('Loading files', _browser.retry);
   }
 
   Future<bool> createFolder(String name) async {

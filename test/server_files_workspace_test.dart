@@ -38,6 +38,7 @@ class _FakeServerFilesHost {
       },
     ],
     '/srv/project/docs': [
+      {'name': 'sub', 'path': '/srv/project/docs/sub', 'is_directory': true},
       {
         'name': 'guide.md',
         'path': '/srv/project/docs/guide.md',
@@ -47,8 +48,29 @@ class _FakeServerFilesHost {
         'mime_type': 'text/markdown',
       },
     ],
+    '/srv/project/docs/sub': [
+      {
+        'name': 'deep.txt',
+        'path': '/srv/project/docs/sub/deep.txt',
+        'is_directory': false,
+        'size': 4,
+        'mtime': 103.0,
+        'mime_type': 'text/plain',
+      },
+    ],
     '/srv': [
       {'name': 'project', 'path': '/srv/project', 'is_directory': true},
+      {'name': 'other', 'path': '/srv/other', 'is_directory': true},
+    ],
+    '/srv/other': [
+      {
+        'name': 'notes.txt',
+        'path': '/srv/other/notes.txt',
+        'is_directory': false,
+        'size': 5,
+        'mtime': 104.0,
+        'mime_type': 'text/plain',
+      },
     ],
   };
 
@@ -59,117 +81,120 @@ class _FakeServerFilesHost {
   };
 
   final requests = <(String, Object?)>[];
+  Completer<void>? readDirectoryGate;
   Completer<void>? deleteGate;
   Completer<void>? readTextGate;
   Completer<void>? writeTextGate;
 
-  ServerFilesRepository createRepository({bool allowDelete = true}) =>
-      ServerFilesRepository(
-        read: (endpoint, query) async {
-          requests.add((endpoint, query));
-          if (endpoint == 'files') {
-            final path = query['path'] ?? '/srv/project';
-            final rows = directories[path];
-            if (rows == null) {
-              throw const DashboardHttpException(
-                404,
-                'files',
-                responseDetail: 'Path not found',
-              );
+  ServerFilesRepository createRepository({
+    bool allowDelete = true,
+  }) => ServerFilesRepository(
+    read: (endpoint, query) async {
+      requests.add((endpoint, query));
+      if (endpoint == 'files') {
+        if (readDirectoryGate != null) await readDirectoryGate!.future;
+        final path = query['path'] ?? '/srv/project';
+        final rows = directories[path];
+        if (rows == null) {
+          throw const DashboardHttpException(
+            404,
+            'files',
+            responseDetail: 'Path not found',
+          );
+        }
+        final parent = path == '/srv'
+            ? null
+            : ServerReferencePath.pathContext.dirname(path);
+        return {
+          'path': path,
+          'parent': parent,
+          'locked_root': '/srv',
+          'can_change_path': true,
+          'entries': [for (final row in rows) Map<String, dynamic>.from(row)],
+        };
+      }
+      throw StateError('Unexpected read $endpoint');
+    },
+    write: (endpoint, body, canDispatch) async {
+      if (!canDispatch()) {
+        throw DashboardRequestNotSentException(StateError('Retired'));
+      }
+      requests.add((endpoint, body));
+      if (endpoint == 'files/mkdir') {
+        final path = body['path'] as String;
+        final parent = ServerReferencePath.pathContext.dirname(path);
+        final name = ServerReferencePath.pathContext.basename(path);
+        directories[path] ??= [];
+        directories[parent]?.add({
+          'name': name,
+          'path': path,
+          'is_directory': true,
+        });
+        return {
+          'ok': true,
+          'path': path,
+          'entry': {'name': name, 'path': path, 'is_directory': true},
+        };
+      }
+      if (endpoint == 'files/upload') {
+        final path = body['path'] as String;
+        final parent = ServerReferencePath.pathContext.dirname(path);
+        final name = ServerReferencePath.pathContext.basename(path);
+        final uri = UriData.parse(body['data_url'] as String);
+        final bytes = uri.contentAsBytes();
+        final entry = {
+          'name': name,
+          'path': path,
+          'is_directory': false,
+          'size': bytes.length,
+          'mtime': 500.0,
+          'mime_type': uri.mimeType,
+        };
+        directories[parent]?.removeWhere((row) => row['path'] == path);
+        directories[parent]?.add(entry);
+        fileContents[path] = utf8.decode(bytes, allowMalformed: true);
+        return {'ok': true, 'path': path, 'entry': entry};
+      }
+      throw StateError('Unexpected write $endpoint');
+    },
+    deleteEntry: allowDelete
+        ? (endpoint, body, canDispatch) async {
+            if (deleteGate != null) await deleteGate!.future;
+            if (!canDispatch()) {
+              throw DashboardRequestNotSentException(StateError('Retired'));
             }
-            final parent = path == '/srv'
-                ? null
-                : ServerReferencePath.pathContext.dirname(path);
-            return {
-              'path': path,
-              'parent': parent,
-              'locked_root': '/srv',
-              'can_change_path': true,
-              'entries': [for (final row in rows) Map<String, dynamic>.from(row)],
-            };
-          }
-          throw StateError('Unexpected read $endpoint');
-        },
-        write: (endpoint, body, canDispatch) async {
-          if (!canDispatch()) {
-            throw DashboardRequestNotSentException(StateError('Retired'));
-          }
-          requests.add((endpoint, body));
-          if (endpoint == 'files/mkdir') {
+            requests.add(('DELETE:$endpoint', body));
             final path = body['path'] as String;
             final parent = ServerReferencePath.pathContext.dirname(path);
-            final name = ServerReferencePath.pathContext.basename(path);
-            directories[path] ??= [];
-            directories[parent]?.add({
-              'name': name,
-              'path': path,
-              'is_directory': true,
-            });
-            return {
-              'ok': true,
-              'path': path,
-              'entry': {'name': name, 'path': path, 'is_directory': true},
-            };
-          }
-          if (endpoint == 'files/upload') {
-            final path = body['path'] as String;
-            final parent = ServerReferencePath.pathContext.dirname(path);
-            final name = ServerReferencePath.pathContext.basename(path);
-            final uri = UriData.parse(body['data_url'] as String);
-            final bytes = uri.contentAsBytes();
-            final entry = {
-              'name': name,
-              'path': path,
-              'is_directory': false,
-              'size': bytes.length,
-              'mtime': 500.0,
-              'mime_type': uri.mimeType,
-            };
             directories[parent]?.removeWhere((row) => row['path'] == path);
-            directories[parent]?.add(entry);
-            fileContents[path] = utf8.decode(bytes, allowMalformed: true);
-            return {'ok': true, 'path': path, 'entry': entry};
+            directories.remove(path);
+            fileContents.remove(path);
+            return {'ok': true, 'path': path};
           }
-          throw StateError('Unexpected write $endpoint');
-        },
-        deleteEntry: allowDelete
-            ? (endpoint, body, canDispatch) async {
-                if (deleteGate != null) await deleteGate!.future;
-                if (!canDispatch()) {
-                  throw DashboardRequestNotSentException(StateError('Retired'));
-                }
-                requests.add(('DELETE:$endpoint', body));
-                final path = body['path'] as String;
-                final parent = ServerReferencePath.pathContext.dirname(path);
-                directories[parent]?.removeWhere((row) => row['path'] == path);
-                directories.remove(path);
-                fileContents.remove(path);
-                return {'ok': true, 'path': path};
-              }
-            : null,
-        writeTextEntry: (endpoint, body, canDispatch) async {
-          if (writeTextGate != null) await writeTextGate!.future;
-          if (!canDispatch()) {
-            throw DashboardRequestNotSentException(StateError('Retired'));
+        : null,
+    writeTextEntry: (endpoint, body, canDispatch) async {
+      if (writeTextGate != null) await writeTextGate!.future;
+      if (!canDispatch()) {
+        throw DashboardRequestNotSentException(StateError('Retired'));
+      }
+      requests.add((endpoint, body));
+      final path = body['path'] as String;
+      final content = body['content'] as String;
+      fileContents[path] = content;
+      final parent = ServerReferencePath.pathContext.dirname(path);
+      final encoded = utf8.encode(content);
+      final list = directories[parent];
+      if (list != null) {
+        for (final row in list) {
+          if (row['path'] == path) {
+            row['size'] = encoded.length;
+            row['mtime'] = ((row['mtime'] as num?)?.toDouble() ?? 100.0) + 1;
           }
-          requests.add((endpoint, body));
-          final path = body['path'] as String;
-          final content = body['content'] as String;
-          fileContents[path] = content;
-          final parent = ServerReferencePath.pathContext.dirname(path);
-          final encoded = utf8.encode(content);
-          final list = directories[parent];
-          if (list != null) {
-            for (final row in list) {
-              if (row['path'] == path) {
-                row['size'] = encoded.length;
-                row['mtime'] = ((row['mtime'] as num?)?.toDouble() ?? 100.0) + 1;
-              }
-            }
-          }
-          return {'ok': true, 'path': path, 'byteSize': encoded.length};
-        },
-      );
+        }
+      }
+      return {'ok': true, 'path': path, 'byteSize': encoded.length};
+    },
+  );
 
   ProfileRemoteFilesDataSource createRemoteFilesSource() =>
       _FakeProfileRemoteFilesDataSource(this);
@@ -297,12 +322,18 @@ void main() {
         'path': '/srv/project/README.md',
         'profile': 'work',
       });
-      expect(requests[0].url.queryParameters.containsKey('session_id'), isFalse);
+      expect(
+        requests[0].url.queryParameters.containsKey('session_id'),
+        isFalse,
+      );
       expect(requests[1].url.queryParameters, {
         'path': '/srv/project/README.md',
         'profile': 'work',
       });
-      expect(requests[1].url.queryParameters.containsKey('session_id'), isFalse);
+      expect(
+        requests[1].url.queryParameters.containsKey('session_id'),
+        isFalse,
+      );
     },
   );
 
@@ -328,7 +359,11 @@ void main() {
       expect(doc.baseline, const RemoteFileFingerprint(size: 15, mtime: 100.0));
 
       // Mutate file externally -> saveTextEdit must refuse overwrite.
-      host.mutateFileExternally('/srv/project/README.md', '# Server Edit', 250.0);
+      host.mutateFileExternally(
+        '/srv/project/README.md',
+        '# Server Edit',
+        250.0,
+      );
       await expectLater(
         session.saveTextEdit(
           '/srv/project/README.md',
@@ -430,7 +465,9 @@ void main() {
       tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
       await tester.pumpAndSettle();
       expect(
-        find.byKey(const ValueKey('server-file-updated-/srv/project/README.md')),
+        find.byKey(
+          const ValueKey('server-file-updated-/srv/project/README.md'),
+        ),
         findsOneWidget,
       );
       expect(find.text('Updated'), findsOneWidget);
@@ -549,11 +586,7 @@ void main() {
       expect(find.text('# Hello Project'), findsOneWidget);
 
       // Server updates the file -> manual refresh shows changed-file banner.
-      host.mutateFileExternally(
-        '/srv/project/README.md',
-        '# Server V2',
-        400.0,
-      );
+      host.mutateFileExternally('/srv/project/README.md', '# Server V2', 400.0);
       await tester.tap(find.byKey(const ValueKey('remote-file-refresh')));
       await tester.pumpAndSettle();
       expect(
@@ -686,4 +719,159 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'ServerFilesScreen Back steps through previous folders with immediate loading feedback until landing folder, then returns to previous screen',
+    (tester) async {
+      final host = _FakeServerFilesHost();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: Center(
+                child: ElevatedButton(
+                  onPressed: () {
+                    unawaited(
+                      Navigator.of(context).push<void>(
+                        MaterialPageRoute(
+                          builder: (_) => ServerFilesScreen(
+                            initialPath: '/srv/project',
+                            createSession: () => ServerFilesWorkspaceSession(
+                              repository: host.createRepository(),
+                              remoteFiles: OwnedRemoteFiles(
+                                source: host.createRemoteFilesSource(),
+                                profileName: 'work',
+                                storedSessionId: null,
+                                release: () {},
+                              ),
+                              isCurrent: () => true,
+                              rootPath: '/srv/project',
+                              rootLabel: 'Project root',
+                            ),
+                          ),
+                        ),
+                      ),
+                    );
+                  },
+                  child: const Text('Previous screen'),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      Future<void> openFiles() async {
+        await tester.tap(find.text('Previous screen'));
+        await tester.pumpAndSettle();
+        expect(find.text('/srv/project'), findsOneWidget);
+      }
+
+      // 1. Drill down /srv/project -> docs -> sub, then step back with system Back (held read)
+      //    and app bar Back, then pop to previous screen at landing folder.
+      await openFiles();
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-entry-/srv/project/docs')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-entry-/srv/project/docs/sub')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project/docs/sub'), findsOneWidget);
+
+      // Hold the Back read to verify immediate visible path + header Wing feedback.
+      host.readDirectoryGate = Completer<void>();
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Previous screen'), findsNothing);
+      expect(find.text('/srv/project/docs'), findsOneWidget);
+      expect(find.bySemanticsLabel('Loading folder'), findsOneWidget);
+      host.readDirectoryGate!.complete();
+      host.readDirectoryGate = null;
+      await tester.pumpAndSettle();
+      expect(find.bySemanticsLabel('Loading folder'), findsNothing);
+      expect(find.text('/srv/project/docs'), findsOneWidget);
+      expect(find.text('guide.md'), findsOneWidget);
+
+      // App bar Back arrow also steps back to landing folder.
+      await tester.tap(find.byTooltip('Back'));
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project'), findsOneWidget);
+      expect(find.text('README.md'), findsOneWidget);
+
+      // Back at landing folder pops Files screen back to previous screen.
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Previous screen'), findsOneWidget);
+
+      // 2. Navigating up above landing folder and into sibling steps back to landing, then pops.
+      await openFiles();
+      await tester.tap(find.byKey(const ValueKey('server-files-up')));
+      await tester.pumpAndSettle();
+      expect(find.text('/srv'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-entry-/srv/other')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/other'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('/srv'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Previous screen'), findsOneWidget);
+
+      // 3. Returning to root via Home unwinds history so Back exits cleanly.
+      await openFiles();
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-entry-/srv/project/docs')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('server-files-root')));
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Previous screen'), findsOneWidget);
+
+      // 4. Opening a file viewer pushes on top; Back closes viewer -> subfolder -> landing -> previous screen.
+      await openFiles();
+      await tester.tap(
+        find.byKey(const ValueKey('server-file-entry-/srv/project/docs')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(
+          const ValueKey('server-file-entry-/srv/project/docs/guide.md'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Guide'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project/docs'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('/srv/project'), findsOneWidget);
+
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('Previous screen'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
