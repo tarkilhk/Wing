@@ -22,6 +22,12 @@ the code and an **Open sign-in page** action. The header Wing indicates startup.
 An expired attempt offers **Start again**. An uncertain start reports its state
 without starting a second attempt.
 
+Google's number-matching prompt is completed in Google's sign-in browser tab.
+Use Android **Recent apps** to find the number in that tab and switch back to
+the Google prompt. Wing opens authorization in a browser tab and shows this
+guidance while waiting. Hermes does not expose Google's verification number
+to Wing.
+
 ## Driving it with Wing harnesses
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.

@@ -23,11 +23,13 @@ import 'provider_recovery_test.dart' show claude, pool;
 
 class _ProviderBrowser extends UrlLauncherPlatform {
   final opened = <String>[];
+  final modes = <PreferredLaunchMode>[];
   @override
   LinkDelegate? get linkDelegate => null;
   @override
   Future<bool> launchUrl(String url, LaunchOptions options) async {
     opened.add(url);
+    modes.add(options.mode);
     return true;
   }
 }
@@ -499,6 +501,11 @@ void main() {
       expect(find.text('Sign in to Google AI Ultra plan'), findsOneWidget);
       expect(find.text('Start sign-in'), findsNothing);
       expect(browser.opened, ['https://accounts.google.com/o/oauth2/v2/auth']);
+      expect(browser.modes, [PreferredLaunchMode.inAppBrowserView]);
+      expect(
+        find.textContaining('find it in the Google sign-in tab'),
+        findsOneWidget,
+      );
       final starts = fixture.requests.where((r) => r.$1 == 'POST');
       expect(starts, hasLength(1));
       expect(starts.single.$2, 'providers/oauth/google-ai-ultra/start');
@@ -523,6 +530,8 @@ void main() {
           final startGate = Completer<void>();
           final submitGate = Completer<void>();
           final openedUrls = <Uri>[];
+          final browserGate = Completer<bool>();
+          var holdBrowser = false;
           var loopbackClosed = false;
           fixture.override = (method, path, query, body) async {
             if (path == 'profiles') {
@@ -589,6 +598,7 @@ void main() {
                     OAuthLoopback(close: () async => loopbackClosed = true),
                 openBrowser: (uri) async {
                   openedUrls.add(uri);
+                  if (holdBrowser) return browserGate.future;
                   return true;
                 },
               ),
@@ -603,8 +613,52 @@ void main() {
           await tester.pumpAndSettle();
 
           expect(openedUrls, [Uri.parse(authUrl)]);
+          await tester.scrollUntilVisible(
+            find.textContaining('If Google asks you to match a number'),
+            160,
+            scrollable: scroll,
+          );
+          await tester.pumpAndSettle();
+          await shot(tester, 'google-verification-${brightness.name}-$scale');
           await reveal(tester, 'Open sign-in page');
           expect(find.text('Open sign-in page'), findsOneWidget);
+          holdBrowser = true;
+          await tester.tap(find.text('Open sign-in page'));
+          await tester.pump();
+          final openButton = find.widgetWithText(
+            FilledButton,
+            'Open sign-in page',
+          );
+          expect(tester.widget<FilledButton>(openButton).onPressed, isNull);
+          expect(
+            find.descendant(
+              of: openButton,
+              matching: find.byType(CircularProgressIndicator),
+            ),
+            findsOneWidget,
+          );
+          expect(openedUrls, hasLength(2));
+          browserGate.complete(false);
+          await tester.pumpAndSettle();
+          await tester.scrollUntilVisible(
+            find.text('Could not open the sign-in page. Try again.'),
+            -160,
+            scrollable: scroll,
+          );
+          await tester.pumpAndSettle();
+          expect(
+            find.text('Could not open the sign-in page. Try again.'),
+            findsOneWidget,
+          );
+          holdBrowser = false;
+          await reveal(tester, 'Open sign-in page');
+          await tester.tap(find.text('Open sign-in page'));
+          await tester.pumpAndSettle();
+          expect(openedUrls, hasLength(3));
+          expect(
+            fixture.requests.where((r) => r.$2.endsWith('/start')),
+            hasLength(1),
+          );
           await reveal(tester, 'Callback URL');
           expect(find.text('Callback URL'), findsOneWidget);
 

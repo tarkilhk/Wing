@@ -380,8 +380,11 @@ class _CredentialEditorState extends State<_CredentialEditor> {
   );
 }
 
-Future<bool> _launchProviderBrowser(Uri url) =>
-    launchUrl(url, mode: LaunchMode.externalApplication);
+Future<bool> _launchProviderBrowser(Uri url) => launchUrl(
+  url,
+  mode: LaunchMode.inAppBrowserView,
+  browserConfiguration: const BrowserConfiguration(showTitle: true),
+);
 
 class AdminProviderSignIn extends StatefulWidget {
   const AdminProviderSignIn({
@@ -407,6 +410,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   );
   final _callback = TextEditingController();
   bool _leave = false;
+  bool _openingBrowser = false;
 
   @override
   void initState() {
@@ -460,15 +464,18 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
 
   Future<void> _openBrowser() async {
     final url = session.session?.verificationUrl;
-    if (url == null) {
+    if (url == null || _openingBrowser) {
       return;
     }
+    setState(() => _openingBrowser = true);
     try {
       if (!await widget.openBrowser(url)) {
         session.browserUnavailable();
       }
     } catch (_) {
       session.browserUnavailable();
+    } finally {
+      if (mounted) setState(() => _openingBrowser = false);
     }
   }
 
@@ -521,12 +528,22 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                 if (session.pending && attempt.isPkce) ...[
                   const SizedBox(height: 16),
                   if (!session.callbackAccepted) ...[
+                    if (session.target.id == 'google-ai-ultra')
+                      const AdminNotice(
+                        'If Google asks you to match a number, find it in the Google sign-in tab. Use Recent apps to switch between that tab and the Google prompt.',
+                      ),
                     StudioButtonPress(
                       child: FilledButton(
-                        onPressed: session.submitting || session.cancelling
+                        onPressed:
+                            session.submitting ||
+                                session.cancelling ||
+                                _openingBrowser
                             ? null
                             : _openBrowser,
-                        child: const Text('Open sign-in page'),
+                        child: StudioActionLabel(
+                          'Open sign-in page',
+                          busy: _openingBrowser,
+                        ),
                       ),
                     ),
                     AdminNotice(
@@ -597,8 +614,11 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                     ),
                   StudioButtonPress(
                     child: FilledButton(
-                      onPressed: _openBrowser,
-                      child: const Text('Open sign-in page'),
+                      onPressed: _openingBrowser ? null : _openBrowser,
+                      child: StudioActionLabel(
+                        'Open sign-in page',
+                        busy: _openingBrowser,
+                      ),
                     ),
                   ),
                   StudioButtonPress(
