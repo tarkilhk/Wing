@@ -5,7 +5,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 import xml.etree.ElementTree as ET
 from scripts.test_native_bots import (
     cancel_native_picker, input_view_visible, require_completed_cases)
@@ -516,6 +516,28 @@ class RestoreNotificationReadiness(unittest.TestCase):
                 ['forward', '--no-rebind', 'tcp:0', 'tcp:18766'],
                 ['forward', '--remove', 'tcp:43123'],
             ])
+
+    def test_missed_swipe_relocates_only_the_original_notification(self):
+        from scripts import test_native_notification_restore as restore
+        original = {'head': 'NotificationRecord(0x1: id=42)', 'text': 'sample'}
+        replaced = dict(original, head='NotificationRecord(0x2: id=42)')
+        for after, expected_swipes, error in [
+            ([None], ['751'], None),
+            ([original] * 21 + [None], ['751', '800'], None),
+            ([original] * 20 + [replaced], ['751'], 'changed'),
+            ([original] * 41, ['751', '800'], 'did not remove'),
+        ]:
+            with self.subTest(swipes=expected_swipes, error=error), patch.object(restore.time, 'sleep'):
+                command = Mock(return_value='Physical size: 1080x1920')
+                target = Mock(side_effect=[(252, 699, 996, 803), (252, 748, 996, 852)])
+                current = Mock(side_effect=after)
+                if error:
+                    with self.assertRaisesRegex(AssertionError, error):
+                        restore.swipe_notice(command, target, original, current)
+                else:
+                    restore.swipe_notice(command, target, original, current)
+                self.assertEqual([call.args[4] for call in command.call_args_list
+                                  if call.args[:3] == ('shell', 'input', 'swipe')], expected_swipes)
 
     def test_only_an_exact_durable_swipe_receipt_admits_force_stop(self):
         from scripts import test_native_notification_restore as restore

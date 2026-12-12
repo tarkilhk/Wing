@@ -108,6 +108,27 @@ def dismissal_is_durable(command, chat, revision):
                and receipt.get('revision') == revision for receipt in pending)
 
 
+def swipe_notice(command, shade_target, original, current_slot):
+    """Allow one missed SystemUI gesture, never dismiss a replacement post."""
+    width = int(re.search(r'(\d+)x\d+', command('shell', 'wm', 'size')).group(1))
+    for attempt in range(2):
+        _, y1, _, y2 = shade_target()
+        if attempt:
+            # Reopening the shade can move the card. Match the Android record
+            # and exact sample again after locating it, even for a reused ID.
+            assert current_slot() == original, 'Notification changed before the second swipe'
+            print('Original QA notification still visible; swiping its relocated card once more', flush=True)
+        y = str((y1 + y2) // 2)
+        command('shell', 'input', 'swipe', str(width // 8), y, str(width - 5), y, '300')
+        for _ in range(20):
+            slot = current_slot()
+            if slot is None:
+                return
+            assert slot == original, 'Notification changed after the swipe'
+            time.sleep(.25)
+    raise AssertionError('Swipe did not remove the QA notification')
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
@@ -264,18 +285,8 @@ def main():
             lambda: posted_reply_revision(command, answer),
             'Fresh dismissal sample has no durable scoped revision',
         )
-        x1, y1, x2, y2 = shade_target()
-        width = int(re.search(r'(\d+)x\d+', command('shell', 'wm', 'size')).group(1))
-        command(
-            'shell', 'input', 'swipe', str(width // 8), str((y1 + y2) // 2),
-            str(width - 5), str((y1 + y2) // 2), '300',
-        )
-        for _ in range(20):
-            if identifier not in notices(only_answer=False):
-                break
-            time.sleep(.25)
-        else:
-            raise AssertionError('Swipe did not remove the QA notification')
+        swipe_notice(command, shade_target, dismissal[identifier],
+                     lambda: notices(only_answer=False).get(identifier))
         # SystemUI removes the slot before Android delivers its delete intent.
         # A force-stop before receipt would cancel the action we need to verify.
         native.until(lambda: dismissal_is_durable(command, chat, revision),
