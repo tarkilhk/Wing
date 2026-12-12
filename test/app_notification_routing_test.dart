@@ -1668,7 +1668,7 @@ void main() {
   });
 
   testWidgets(
-    'a cold notification tap defers camera intake until explicitly opened',
+    'a cold notification tap defers camera intake until review is confirmed',
     (tester) async {
       const channel = MethodChannel(AndroidShareIntentService.channelName);
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1730,7 +1730,20 @@ void main() {
       await _expectRemovingWorkspaceReturnsHome(tester);
       await tester.tap(find.text('Review'));
       await _pumpNavigation(tester);
-      expect(find.text('Add shared content'), findsNothing);
+      final review = find.text('Add shared content');
+      expect(review, findsOneWidget);
+      expect(find.text(pending.text!), findsOneWidget);
+      expect(shares.pendingShare.value, same(pending));
+      expect(
+        harness.controller.current!.chat!.composer.observation.text,
+        isEmpty,
+      );
+
+      await tester.tap(find.byKey(const Key('share-add-to-draft')));
+      for (var i = 0; i < 4 && review.evaluate().isNotEmpty; i++) {
+        await _pumpNavigation(tester);
+      }
+      expect(review, findsNothing);
       expect(find.byType(ProfileWorkspaceScreen), findsOneWidget);
       expect(harness.controller.current!.scope.profileName, 'b');
       expect(
