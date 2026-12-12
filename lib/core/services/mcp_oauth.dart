@@ -6,57 +6,12 @@ import 'package:flutter/foundation.dart';
 import '../models/profile_connectors.dart';
 import 'administration_repository.dart';
 import 'mcp_error.dart';
+import 'oauth_loopback.dart';
 import 'ws_client.dart';
 import 'workspace_connection_failure.dart';
 
-typedef McpLoopbackFactory =
-    Future<McpLoopback> Function(
-      Uri redirect,
-      Future<bool> Function(Uri) receive,
-    );
-
-/// A listener on this device only. Callback values never enter logs or storage.
-class McpLoopback {
-  final Future<void> Function() close;
-  McpLoopback({required this.close});
-
-  static Future<McpLoopback> bind(
-    Uri redirect,
-    Future<bool> Function(Uri) receive,
-  ) async {
-    final address = redirect.host == '::1'
-        ? InternetAddress.loopbackIPv6
-        : InternetAddress.loopbackIPv4;
-    final server = await HttpServer.bind(address, redirect.port);
-    server.listen((request) async {
-      try {
-        final accepted =
-            request.method == 'GET' &&
-            request.uri.path == redirect.path &&
-            await receive(redirect.resolveUri(request.uri));
-        request.response
-          ..statusCode = accepted ? 200 : 400
-          ..headers.contentType = ContentType.html
-          ..headers.set('Cache-Control', 'no-store')
-          ..headers.set('Referrer-Policy', 'no-referrer')
-          ..write(
-            accepted
-                ? '<h1>Authorization received</h1><p>Return to Wing to check sign-in.</p>'
-                : '<h1>Callback not accepted</h1><p>Return to Wing and check sign-in.</p>',
-          );
-        await request.response.close();
-      } catch (_) {
-        // Browser disconnects must not expose the callback in exception logs.
-        request.response.close().ignore();
-      }
-    });
-    return McpLoopback(
-      close: () async {
-        await server.close(force: true);
-      },
-    );
-  }
-}
+typedef McpLoopbackFactory = OAuthLoopbackFactory;
+typedef McpLoopback = OAuthLoopback;
 
 /// One profile-owned PKCE flow. Hermes owns state/PKCE validation and tokens;
 /// Wing captures only the browser callback and relays it through the stock RPC.
@@ -477,9 +432,6 @@ bool _validCallback(Uri? uri) =>
     !uri.hasQuery &&
     !uri.hasFragment;
 
-bool _isPhoneCallback(Uri uri) =>
-    uri.scheme == 'http' &&
-    {'127.0.0.1', 'localhost', '::1'}.contains(uri.host) &&
-    uri.hasPort;
+bool _isPhoneCallback(Uri uri) => OAuthLoopback.isPhoneLoopback(uri);
 
 String _shellQuote(String value) => "'${value.replaceAll("'", "'\"'\"'")}'";

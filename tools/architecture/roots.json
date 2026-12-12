@@ -6882,6 +6882,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/oauth_loopback.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/operator_tools_session.dart",
       "area": "lib",
       "provenance": "tracked"

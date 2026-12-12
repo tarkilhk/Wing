@@ -1,7 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/models/provider_device_sign_in.dart';
+import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/oauth_loopback.dart';
 import 'package:wing/core/services/provider_device_sign_in_session.dart';
 import 'support/provider_edit_fixture.dart';
 
@@ -301,4 +305,340 @@ void main() {
       },
     );
   }
+
+  group('PKCE provider sign-in', () {
+    const googleTarget = ProviderSignInTarget(
+      id: 'google-ai-ultra',
+      name: 'Google AI Ultra plan',
+      flow: ProviderSignInFlow.pkce,
+    );
+    const redirectUri = 'http://127.0.0.1:43210/oauth2callback';
+    const stateToken = 'state-token-123';
+    final pkceStartResponse = {
+      'session_id': 'pkce-session-1',
+      'flow': 'pkce',
+      'auth_url':
+          'https://accounts.google.com/o/oauth2/v2/auth?client_id=cid&redirect_uri=${Uri.encodeQueryComponent(redirectUri)}&state=$stateToken&code_challenge=abc&code_challenge_method=S256',
+      'expires_in': 600,
+      'poll_interval': 2,
+    };
+
+    test('ProviderSignInTarget admits device_code and pkce and rejects external', () {
+      final pkce = ProviderSignInTarget.tryFromAccess(
+        ProviderAccess({
+          'id': 'google-ai-ultra',
+          'name': 'Google AI Ultra plan',
+          'flow': 'pkce',
+          'status': {'logged_in': false},
+        }),
+      );
+      expect(pkce?.id, 'google-ai-ultra');
+      expect(pkce?.flow, ProviderSignInFlow.pkce);
+      expect(pkce?.isPkce, true);
+
+      final genericPkce = ProviderSignInTarget.tryFromAccess(
+        ProviderAccess({
+          'id': 'custom-oauth-plugin',
+          'name': 'Custom OAuth',
+          'flow': 'pkce',
+          'status': {'logged_in': false},
+        }),
+      );
+      expect(genericPkce?.flow, ProviderSignInFlow.pkce);
+
+      final external = ProviderSignInTarget.tryFromAccess(
+        ProviderAccess({
+          'id': 'anthropic',
+          'name': 'Anthropic',
+          'flow': 'external',
+          'status': {'logged_in': false},
+        }),
+      );
+      expect(external, isNull);
+    });
+
+    test('loopback capture submits callback, approves, closes socket and notifies profile', () async {
+      final f = ProviderEditFixture()..startResponse = {...pkceStartResponse};
+      Uri? boundRedirect;
+      Future<bool> Function(Uri)? receive;
+      var closed = false;
+      final mutations = <(String, Set<ProfileHealthMutation>)>[];
+      f.server.addProfileMutationListener(
+        (profile, kinds) => mutations.add((profile, kinds)),
+      );
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (redirect, onReceive) async {
+          boundRedirect = redirect;
+          receive = onReceive;
+          return OAuthLoopback(close: () async => closed = true);
+        },
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      expect(edit.pending, true);
+      expect(edit.manualOnly, false);
+      expect(boundRedirect, Uri.parse(redirectUri));
+      expect(closed, false);
+
+      final accepted = await receive!(
+        Uri.parse('$redirectUri?code=auth-code-42&state=$stateToken'),
+      );
+      expect(accepted, true);
+      expect(edit.status, ProviderDeviceStatus.approved);
+      expect(edit.accountEmail, 'owner@example.com');
+      expect(edit.pending, false);
+      expect(closed, true);
+      expect(f.submits, hasLength(1));
+      expect(f.submits.single.$1, 'providers/oauth/google-ai-ultra/submit');
+      expect(f.submits.single.$2, {'profile': 'personal'});
+      expect(f.submits.single.$3, {
+        'session_id': 'pkce-session-1',
+        'code': '$redirectUri?code=auth-code-42&state=$stateToken',
+      });
+      expect(mutations, hasLength(1));
+      expect(mutations.single.$1, 'personal');
+      expect(mutations.single.$2, {ProfileHealthMutation.providerAccess});
+      expect(f.cancelled, isEmpty);
+    });
+
+    test('loopback callback arriving during an in-flight poll is not dropped', () async {
+      final f = ProviderEditFixture()
+        ..startResponse = {...pkceStartResponse}
+        ..pollGate = Completer<Map<String, dynamic>>();
+      Future<bool> Function(Uri)? receive;
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (_, onReceive) async {
+          receive = onReceive;
+          return OAuthLoopback(close: () async {});
+        },
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      final pendingPoll = edit.poll();
+      await f.pollEntered.future;
+      expect(edit.polling, true);
+
+      final accepted = await receive!(
+        Uri.parse('$redirectUri?code=race-code&state=$stateToken'),
+      );
+      expect(accepted, true);
+      expect(edit.status, ProviderDeviceStatus.approved);
+
+      f.pollGate!.complete({
+        'session_id': 'pkce-session-1',
+        'status': 'pending',
+      });
+      await pendingPoll;
+      expect(edit.status, ProviderDeviceStatus.approved);
+    });
+
+    test('loopback bind failure degrades cleanly to manual callback URL paste', () async {
+      final f = ProviderEditFixture()..startResponse = {...pkceStartResponse};
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (_, _) async => throw const SocketException('Address in use'),
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      expect(edit.pending, true);
+      expect(edit.manualOnly, true);
+      expect(edit.error, isNull);
+
+      expect(
+        await edit.submitCallback(
+          '<$redirectUri?code=manual-code&state=$stateToken#>',
+        ),
+        true,
+      );
+      expect(edit.status, ProviderDeviceStatus.approved);
+      expect(f.submits.single.$3!['code'], '$redirectUri?code=manual-code&state=$stateToken');
+    });
+
+    test('non-loopback PKCE provider skips loopback bind and accepts registered callback URL', () async {
+      const remoteRedirect = 'https://portal.example.com/oauth/callback';
+      final f = ProviderEditFixture()
+        ..startResponse = {
+          'session_id': 'remote-pkce-1',
+          'flow': 'pkce',
+          'auth_url':
+              'https://idp.example.com/authorize?redirect_uri=${Uri.encodeQueryComponent(remoteRedirect)}&state=st-99',
+          'expires_in': 600,
+          'poll_interval': 2,
+        };
+      var bindCalls = 0;
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        const ProviderSignInTarget(
+          id: 'acme-pkce',
+          name: 'Acme PKCE',
+          flow: ProviderSignInFlow.pkce,
+        ),
+        bindLoopback: (_, _) async {
+          bindCalls++;
+          return OAuthLoopback(close: () async {});
+        },
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      expect(bindCalls, 0);
+      expect(edit.manualOnly, true);
+      expect(edit.pending, true);
+      expect(
+        await edit.submitCallback('$remoteRedirect?code=xyz&state=st-99'),
+        true,
+      );
+      expect(edit.status, ProviderDeviceStatus.approved);
+    });
+
+    test('invalid callback inputs are rejected locally without burning the server session', () async {
+      final f = ProviderEditFixture()..startResponse = {...pkceStartResponse};
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (_, _) async => OAuthLoopback(close: () async {}),
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      for (final bad in [
+        '',
+        '   ',
+        'not-a-url',
+        'http://127.0.0.1:9999/oauth2callback?code=c&state=$stateToken',
+        'http://127.0.0.1:43210/wrongpath?code=c&state=$stateToken',
+        '$redirectUri?code=c&state=wrong-state',
+        '$redirectUri?state=$stateToken',
+        '$redirectUri?code=c&error=access_denied&state=$stateToken',
+        '$redirectUri?code=c1&code=c2&state=$stateToken',
+        '$redirectUri?code=c&state=$stateToken#frag',
+      ]) {
+        expect(await edit.submitCallback(bad), false, reason: 'input: $bad');
+        expect(edit.pending, true);
+        expect(edit.error, isNotNull);
+      }
+      expect(f.submits, isEmpty);
+
+      expect(
+        await edit.submitCallback('$redirectUri?code=good-code&state=$stateToken'),
+        true,
+      );
+      expect(edit.status, ProviderDeviceStatus.approved);
+    });
+
+    test('mismatched flow on /start cancels server session without binding loopback', () async {
+      final f = ProviderEditFixture(); // returns flow: device_code
+      var bindCalls = 0;
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (_, _) async {
+          bindCalls++;
+          return OAuthLoopback(close: () async {});
+        },
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      expect(bindCalls, 0);
+      expect(edit.session, isNull);
+      expect(edit.unknownStart, true);
+      expect(edit.canStart, false);
+      expect(f.cancelled, ['owned-session']);
+    });
+
+    test('disposal while binding loopback closes listener and cancels server session', () async {
+      final f = ProviderEditFixture()..startResponse = {...pkceStartResponse};
+      final bindEntered = Completer<void>();
+      final bindGate = Completer<void>();
+      var closed = false;
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (_, _) async {
+          bindEntered.complete();
+          await bindGate.future;
+          return OAuthLoopback(close: () async => closed = true);
+        },
+      );
+
+      final work = edit.start();
+      await bindEntered.future;
+      edit.dispose();
+      f.server.close();
+      bindGate.complete();
+      await work;
+      expect(closed, true);
+      expect(f.cancelled, ['pkce-session-1']);
+    });
+
+    test('submit returning error settles session, closes loopback and permits restart', () async {
+      final f = ProviderEditFixture()
+        ..startResponse = {...pkceStartResponse}
+        ..submitResponse = {
+          'ok': false,
+          'status': 'error',
+          'message': 'Google AI Ultra plan sign-in was canceled.',
+        };
+      var closed = false;
+      final edit = ProviderDeviceSignInSession(
+        f.server.profile('personal'),
+        googleTarget,
+        bindLoopback: (_, _) async =>
+            OAuthLoopback(close: () async => closed = true),
+      );
+      addTearDown(edit.dispose);
+
+      await edit.start();
+      expect(
+        await edit.submitCallback(
+          '$redirectUri?error=access_denied&state=$stateToken',
+        ),
+        true,
+      );
+      expect(edit.status, ProviderDeviceStatus.error);
+      expect(edit.error, 'Google AI Ultra plan sign-in was canceled.');
+      expect(closed, true);
+      expect(edit.canStart, true);
+    });
+
+    test('real OAuthLoopback socket captures browser callback and sends no-store HTML', () async {
+      final probe = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final port = probe.port;
+      await probe.close();
+      final target = Uri.parse('http://127.0.0.1:$port/oauth2callback');
+      Uri? received;
+      final loopback = await OAuthLoopback.bind(target, (uri) async {
+        received = uri;
+        return true;
+      });
+      addTearDown(loopback.close);
+
+      final socket = await Socket.connect(InternetAddress.loopbackIPv4, port);
+      addTearDown(socket.destroy);
+      socket.write(
+        'GET /oauth2callback?code=real-1&state=s1 HTTP/1.1\r\n'
+        'Host: 127.0.0.1:$port\r\n'
+        'Connection: close\r\n\r\n',
+      );
+      await socket.flush();
+      final raw = await socket
+          .cast<List<int>>()
+          .transform(const SystemEncoding().decoder)
+          .join();
+      expect(raw, startsWith('HTTP/1.1 200'));
+      expect(raw.toLowerCase(), contains('cache-control: no-store'));
+      expect(raw.toLowerCase(), contains('referrer-policy: no-referrer'));
+      expect(raw, contains('Authorization received'));
+      expect(received?.queryParameters['code'], 'real-1');
+    });
+  });
 }

@@ -1,6 +1,6 @@
 # Configure provider access
 
-Inspect and edit credentials or complete device/OAuth sign-in for the intended profile; retry, cancel or leave without a stale attempt publishing credentials.
+Inspect and edit credentials or complete device-code and PKCE browser sign-in for the intended profile; retry, cancel or leave without a stale attempt publishing credentials.
 
 Feature ID: `administration-providers`.
 
@@ -12,7 +12,7 @@ Feature ID: `administration-providers`.
 
 ## How to get to it (user POV)
 
-Open Hermes administration or Bot settings for the intended profile, then Provider access. Inspect credentials, manage a key, or start the supported sign-in/renewal flow.
+Open Hermes administration or Bot settings for the intended profile, then Provider access. Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
 
 ## Driving it with Wing harnesses
 

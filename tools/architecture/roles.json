@@ -1821,6 +1821,11 @@
       "feature": "notifications",
       "library": "lib/core/services/notification_diagnostics.dart"
     },
+    "lib/core/services/oauth_loopback.dart": {
+      "role": "platform",
+      "feature": "administration",
+      "library": "lib/core/services/oauth_loopback.dart"
+    },
     "lib/core/services/operator_tools_session.dart": {
       "role": "application",
       "feature": "administration-health",

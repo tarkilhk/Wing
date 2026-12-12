@@ -227,10 +227,8 @@ class ProviderRecoveryObservation {
           access.hasCredential &&
           access.state != ProviderAccessState.unknown,
       canReviewFile = ProviderCredentialFile.supports(access),
-      signIn = access.row['flow'] == 'device_code'
-          ? ProviderSignInTarget.fromAccess(access)
-          : null,
-      signInLabel = access.row['flow'] == 'device_code'
+      signIn = ProviderSignInTarget.tryFromAccess(access),
+      signInLabel = ProviderSignInTarget.tryFromAccess(access) != null
           ? access.signInLabel
           : 'Sign-in options';
   final String name, statusLabel, detail, sourceLabel, signInLabel;

@@ -1,5 +1,6 @@
 import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
+import 'package:wing/core/services/oauth_loopback.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -443,4 +444,163 @@ void main() {
     expect(fixture.requests.where((r) => r.$1 == 'POST').length, 2);
     await tester.pumpWidget(const SizedBox());
   });
+
+  testWidgets('PKCE provider detail offers direct Sign in instead of CLI instructions', (
+    tester,
+  ) async {
+    observation = {
+      'id': 'google-ai-ultra',
+      'name': 'Google AI Ultra plan',
+      'flow': 'pkce',
+      'cli_command': 'hermes auth add google-ai-ultra',
+      'disconnectable': true,
+      'status': {'logged_in': false},
+    };
+    await show(tester, detail());
+    expect(find.text('Google AI Ultra plan'), findsOneWidget);
+    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+    expect(find.text('Sign-in options'), findsNothing);
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+    await tester.pumpAndSettle();
+    expect(find.text('Sign in to Google AI Ultra plan'), findsOneWidget);
+    expect(find.text('Start sign-in'), findsOneWidget);
+  });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'PKCE sign-in renders cleanly with held actions and keyboard ${brightness.name} $scale',
+        (tester) async {
+          const redirectUri = 'http://127.0.0.1:43210/oauth2callback';
+          const stateToken = 'ui-state-1';
+          final authUrl =
+              'https://accounts.google.com/o/oauth2/v2/auth?redirect_uri=${Uri.encodeQueryComponent(redirectUri)}&state=$stateToken';
+          final startGate = Completer<void>();
+          final submitGate = Completer<void>();
+          final openedUrls = <Uri>[];
+          var loopbackClosed = false;
+          fixture.override = (method, path, query, body) async {
+            if (path == 'profiles') {
+              return {
+                'profiles': [
+                  {'name': 'personal'},
+                ],
+              };
+            }
+            if (path == 'profiles/active') return {'current': 'personal'};
+            if (path == 'providers/oauth/google-ai-ultra/start' &&
+                method == 'POST') {
+              await startGate.future;
+              return {
+                'session_id': 'pkce-ui-1',
+                'flow': 'pkce',
+                'auth_url': authUrl,
+                'expires_in': 600,
+                'poll_interval': 60,
+              };
+            }
+            if (path == 'providers/oauth/google-ai-ultra/submit' &&
+                method == 'POST') {
+              await submitGate.future;
+              return {
+                'ok': true,
+                'status': 'approved',
+                'account_email': 'owner@example.com',
+              };
+            }
+            if (path.startsWith('providers/oauth/sessions/') &&
+                method == 'DELETE') {
+              return {'ok': true, 'session_id': 'pkce-ui-1'};
+            }
+            throw StateError('Unexpected $method $path');
+          };
+
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  viewInsets: const EdgeInsets.only(bottom: 260),
+                ),
+                child: RepaintBoundary(
+                  key: const ValueKey('capture'),
+                  child: child!,
+                ),
+              ),
+              home: AdminProviderSignIn(
+                profile: fixture.server.profile('personal'),
+                target: const ProviderSignInTarget(
+                  id: 'google-ai-ultra',
+                  name: 'Google AI Ultra plan',
+                  flow: ProviderSignInFlow.pkce,
+                ),
+                bindLoopback: (_, _) async =>
+                    OAuthLoopback(close: () async => loopbackClosed = true),
+                openBrowser: (uri) async {
+                  openedUrls.add(uri);
+                  return true;
+                },
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await reveal(tester, 'Start sign-in');
+          await tester.tap(find.text('Start sign-in'));
+          await tester.pump();
+          expect(
+            find.descendant(
+              of: find.widgetWithText(FilledButton, 'Start sign-in'),
+              matching: find.byType(CircularProgressIndicator),
+            ),
+            findsOneWidget,
+          );
+          startGate.complete();
+          await tester.pumpAndSettle();
+
+          expect(openedUrls, [Uri.parse(authUrl)]);
+          await reveal(tester, 'Open sign-in page');
+          expect(find.text('Open sign-in page'), findsOneWidget);
+          await reveal(tester, 'Callback URL');
+          expect(find.text('Callback URL'), findsOneWidget);
+
+          final field = tester.widget<TextField>(find.byType(TextField));
+          expect(field.obscureText, true);
+
+          await tester.enterText(
+            find.byType(TextField),
+            '$redirectUri?code=ui-code&state=$stateToken',
+          );
+          await reveal(tester, 'Complete sign-in');
+          await tester.tap(find.text('Complete sign-in'));
+          await tester.pump();
+          expect(
+            find.descendant(
+              of: find.widgetWithText(OutlinedButton, 'Complete sign-in'),
+              matching: find.byType(CircularProgressIndicator),
+            ),
+            findsOneWidget,
+          );
+          submitGate.complete();
+          await tester.pumpAndSettle();
+
+          expect(loopbackClosed, true);
+          expect(
+            find.text(
+              'Sign-in saved for owner@example.com. Return to check credential status.',
+            ),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
 }

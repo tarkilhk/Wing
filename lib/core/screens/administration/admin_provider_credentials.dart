@@ -8,6 +8,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../models/provider_inventory.dart';
 import '../../models/provider_device_sign_in.dart';
 import '../../services/administration_repository.dart';
+import '../../services/oauth_loopback.dart';
 import '../../services/provider_inventory_session.dart';
 import '../../services/provider_credential_edit_session.dart';
 import '../../services/provider_device_sign_in_session.dart';
@@ -377,14 +378,21 @@ class _CredentialEditorState extends State<_CredentialEditor> {
   );
 }
 
+Future<bool> _launchProviderBrowser(Uri url) =>
+    launchUrl(url, mode: LaunchMode.externalApplication);
+
 class AdminProviderSignIn extends StatefulWidget {
   const AdminProviderSignIn({
     super.key,
     required this.profile,
     required this.target,
+    this.bindLoopback = OAuthLoopback.bind,
+    this.openBrowser = _launchProviderBrowser,
   });
   final ProfileAdministration profile;
   final ProviderSignInTarget target;
+  final OAuthLoopbackFactory bindLoopback;
+  final Future<bool> Function(Uri) openBrowser;
   @override
   State<AdminProviderSignIn> createState() => _AdminProviderSignInState();
 }
@@ -393,12 +401,51 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   late final session = ProviderDeviceSignInSession(
     widget.profile,
     widget.target,
+    bindLoopback: widget.bindLoopback,
   );
+  final _callback = TextEditingController();
   bool _leave = false;
+
+  @override
+  void initState() {
+    super.initState();
+    session.addListener(_onSessionChanged);
+  }
+
+  void _onSessionChanged() {
+    if (!mounted) {
+      return;
+    }
+    if (session.callbackAccepted || !session.pending) {
+      _callback.clear();
+    }
+  }
+
   @override
   void dispose() {
+    session.removeListener(_onSessionChanged);
+    _callback.dispose();
     session.dispose();
     super.dispose();
+  }
+
+  Future<void> _start() async {
+    await session.start();
+    if (mounted &&
+        session.isPkce &&
+        session.pending &&
+        session.session?.authUrl != null) {
+      await _openBrowser();
+    }
+  }
+
+  Future<void> _submit() async {
+    final callback = _callback.text;
+    FocusScope.of(context).unfocus();
+    final accepted = await session.submitCallback(callback);
+    if (mounted && accepted) {
+      _callback.clear();
+    }
   }
 
   Future<void> _close() async {
@@ -414,7 +461,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
       return;
     }
     try {
-      if (!await launchUrl(url, mode: LaunchMode.externalApplication)) {
+      if (!await widget.openBrowser(url)) {
         session.browserUnavailable();
       }
     } catch (_) {
@@ -448,27 +495,85 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
               if (session.showStart)
                 StudioButtonPress(
                   child: FilledButton(
-                    onPressed: session.canStart ? session.start : null,
+                    onPressed: session.canStart ? _start : null,
                     child: StudioActionLabel(
                       session.session == null ? 'Start sign-in' : 'Start again',
-                      busy: session.busy,
+                      busy: session.starting,
                     ),
                   ),
                 ),
               if (session.session case final attempt?) ...[
                 if (session.statusIsError)
                   StudioError('Status: ${session.statusLabel}')
+                else if (session.status == ProviderDeviceStatus.approved)
+                  AdminNotice(
+                    session.accountEmail != null
+                        ? 'Sign-in saved for ${session.accountEmail}. Return to check credential status.'
+                        : 'Sign-in saved. Return to check credential status.',
+                  )
                 else
-                  Text(
-                    session.status == ProviderDeviceStatus.approved
-                        ? 'Sign-in saved. Return to check credential status.'
-                        : 'Status: ${session.statusLabel}',
+                  Text('Status: ${session.statusLabel}'),
+                if (session.pending && attempt.isPkce) ...[
+                  const SizedBox(height: 16),
+                  if (!session.callbackAccepted) ...[
+                    StudioButtonPress(
+                      child: FilledButton(
+                        onPressed: session.submitting || session.cancelling
+                            ? null
+                            : _openBrowser,
+                        child: const Text('Open sign-in page'),
+                      ),
+                    ),
+                    AdminNotice(
+                      session.manualOnly
+                          ? 'After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
+                          : 'Return to Wing after approval. If your browser stops on a localhost page, paste its full address below.',
+                    ),
+                    viewportSelection(
+                      TextField(
+                        controller: _callback,
+                        enabled: session.canSubmit,
+                        obscureText: true,
+                        autocorrect: false,
+                        enableSuggestions: false,
+                        keyboardType: TextInputType.url,
+                        textInputAction: TextInputAction.done,
+                        decoration: InputDecoration(
+                          labelText: attempt.callbackUri != null
+                              ? 'Callback URL'
+                              : 'Authorization code or callback URL',
+                        ),
+                        onSubmitted: (_) => _submit(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    StudioButtonPress(
+                      child: OutlinedButton(
+                        onPressed: session.canSubmit ? _submit : null,
+                        child: StudioActionLabel(
+                          'Complete sign-in',
+                          busy: session.submitting,
+                        ),
+                      ),
+                    ),
+                  ] else
+                    const AdminNotice(
+                      'Authorization received. Waiting for Hermes to finish sign-in.',
+                    ),
+                  StudioButtonPress(
+                    child: TextButton(
+                      onPressed: session.busy ? null : session.poll,
+                      child: StudioActionLabel(
+                        'Check status',
+                        busy: session.polling,
+                      ),
+                    ),
                   ),
-                if (session.pending) ...[
+                ] else if (session.pending) ...[
                   const SizedBox(height: 16),
                   viewportSelection(
                     SelectableText(
-                      attempt.userCode,
+                      attempt.userCode!,
                       style: Theme.of(context).textTheme.headlineMedium,
                     ),
                   ),
@@ -476,7 +581,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                     child: IconButton(
                       tooltip: 'Copy code',
                       onPressed: () => Clipboard.setData(
-                        ClipboardData(text: attempt.userCode),
+                        ClipboardData(text: attempt.userCode!),
                       ),
                       icon: const Icon(Icons.copy, size: 18),
                     ),
@@ -494,7 +599,10 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                   StudioButtonPress(
                     child: TextButton(
                       onPressed: session.busy ? null : session.poll,
-                      child: const Text('Check status'),
+                      child: StudioActionLabel(
+                        'Check status',
+                        busy: session.polling,
+                      ),
                     ),
                   ),
                 ],
@@ -503,7 +611,12 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                 child: IconButton(
                   tooltip: session.pending ? 'Cancel sign-in' : 'Close',
                   onPressed: session.canClose ? _close : null,
-                  icon: const Icon(Icons.close),
+                  icon: session.cancelling
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.close),
                 ),
               ),
             ],

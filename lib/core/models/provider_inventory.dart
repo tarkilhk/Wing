@@ -9,15 +9,41 @@ enum ProviderInventoryFilter {
   final String label;
 }
 
-/// Passive identity for the current stock device-code route, never a credential.
+enum ProviderSignInFlow { deviceCode, pkce }
+
+/// Passive identity for stock in-app provider sign-in routes, never a credential.
 class ProviderSignInTarget {
-  const ProviderSignInTarget({required this.id, required this.name});
+  const ProviderSignInTarget({
+    required this.id,
+    required this.name,
+    this.flow = ProviderSignInFlow.deviceCode,
+  });
   final String id, name;
+  final ProviderSignInFlow flow;
+
+  bool get isPkce => flow == ProviderSignInFlow.pkce;
+
+  static ProviderSignInTarget? tryFromAccess(ProviderAccess access) {
+    if (access.id.isEmpty) {
+      return null;
+    }
+    final flow = switch (access.row['flow']) {
+      'device_code' => ProviderSignInFlow.deviceCode,
+      'pkce' => ProviderSignInFlow.pkce,
+      _ => null,
+    };
+    if (flow == null) {
+      return null;
+    }
+    return ProviderSignInTarget(id: access.id, name: access.name, flow: flow);
+  }
+
   factory ProviderSignInTarget.fromAccess(ProviderAccess access) {
-    if (access.row['flow'] != 'device_code' || access.id.isEmpty) {
+    final target = tryFromAccess(access);
+    if (target == null) {
       throw const FormatException('Unsupported provider sign-in');
     }
-    return ProviderSignInTarget(id: access.id, name: access.name);
+    return target;
   }
 }
 
@@ -43,9 +69,7 @@ class ProviderInventoryEntry {
       expiresAt = access.expiresAt,
       hasCredential = access.hasCredential,
       sortOrder = access.sortOrder,
-      signIn = access.row['flow'] == 'device_code'
-          ? ProviderSignInTarget.fromAccess(access)
-          : null;
+      signIn = ProviderSignInTarget.tryFromAccess(access);
   final String id, name, statusLabel, sourceLabel;
   final ProviderAccessState state;
   final DateTime? expiresAt;

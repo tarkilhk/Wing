@@ -3,13 +3,19 @@ import 'package:flutter/foundation.dart';
 import '../models/provider_inventory.dart';
 import '../models/provider_device_sign_in.dart';
 import 'administration_repository.dart';
+import 'oauth_loopback.dart';
 import 'workspace_connection_failure.dart';
 
-/// Owns one captured device-code attempt, its timers and exact cleanup identity.
+/// Owns one captured provider OAuth attempt (device-code or PKCE), its timers,
+/// optional phone loopback listener, and exact cleanup identity.
 /// A start with unknown delivery has no recoverable session ID in stock and
 /// cannot be repeated automatically. No credential/runtime cache is introduced.
 class ProviderDeviceSignInSession extends ChangeNotifier {
-  ProviderDeviceSignInSession(this.profile, this.target) {
+  ProviderDeviceSignInSession(
+    this.profile,
+    this.target, {
+    this.bindLoopback = OAuthLoopback.bind,
+  }) {
     if (target.id.isEmpty || target.name.isEmpty) {
       throw ArgumentError.value(target);
     }
@@ -19,19 +25,35 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
   ProviderDeviceSession? get session => _session;
   ProviderDeviceStatus? get status => _status;
   String? get error => _error;
-  bool get busy => _busy;
+  String? get accountEmail => _accountEmail;
+  bool get isPkce => target.isPkce;
+  bool get manualOnly => _manualOnly;
+  bool get callbackAccepted => _callbackAccepted;
+  bool get starting => _starting;
+  bool get polling => _polling;
+  bool get submitting => _submitting;
+  bool get cancelling => _cancelling;
+  bool get busy => _starting || _polling || _submitting || _cancelling;
   bool get unknownStart => _unknownStart;
   final ProfileAdministration profile;
   final ProviderSignInTarget target;
+  final OAuthLoopbackFactory bindLoopback;
   ProviderDeviceSession? _session;
   ProviderDeviceStatus? _status;
   String? _error;
-  bool _busy = false,
+  String? _accountEmail;
+  OAuthLoopback? _listener;
+  bool _starting = false,
+      _polling = false,
+      _submitting = false,
+      _cancelling = false,
+      _manualOnly = false,
+      _callbackAccepted = false,
       _unknownStart = false,
       _pollBlocked = false,
-      _disposed = false;
-  bool _cancelling = false, _cleanupPending = false;
-  Object? _pollOperation, _cancelOperation;
+      _disposed = false,
+      _cleanupPending = false;
+  Object? _pollOperation, _submitOperation, _cancelOperation;
   int _generation = 0;
   Timer? _timer, _deadlineTimer;
   Future<void> _cleanup = Future.value();
@@ -42,13 +64,21 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       !pending && !_unknownStart && _status != ProviderDeviceStatus.approved;
   bool get canStart =>
       !_disposed &&
-      !_busy &&
+      !busy &&
       !pending &&
       !_unknownStart &&
       !_cleanupPending &&
       _status != ProviderDeviceStatus.approved;
-  bool get canRecover => !_disposed && pending && !_busy && !_pollBlocked;
-  bool get canClose => !_disposed && !_busy;
+  bool get canRecover => !_disposed && pending && !busy && !_pollBlocked;
+  bool get canSubmit =>
+      !_disposed &&
+      pending &&
+      isPkce &&
+      !_starting &&
+      !_submitting &&
+      !_cancelling &&
+      !_callbackAccepted;
+  bool get canClose => !_disposed && !busy;
   bool get statusIsError => {
     ProviderDeviceStatus.error,
     ProviderDeviceStatus.denied,
@@ -66,17 +96,33 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
   String get _providerPath =>
       'providers/oauth/${Uri.encodeComponent(target.id)}';
 
+  Future<void> _closeListener() async {
+    final listener = _listener;
+    _listener = null;
+    if (listener != null) {
+      try {
+        await listener.close();
+      } catch (_) {
+        // Closing an expired/already-closed socket never blocks settlement.
+      }
+    }
+  }
+
   Future<void> start() async {
     if (!canStart) {
       return;
     }
     final generation = ++_generation;
     var dispatchActive = true, dispatched = false;
-    _busy = true;
+    _starting = true;
     _error = null;
+    _accountEmail = null;
+    _callbackAccepted = false;
+    _manualOnly = false;
     _changed();
     profile.server.retain();
     try {
+      await _closeListener();
       await profile.requireProfile();
       if (!_owns(generation)) {
         return;
@@ -94,7 +140,11 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       final identity = ProviderDeviceSession.returnedIdentity(response);
       final ProviderDeviceSession returned;
       try {
-        returned = ProviderDeviceSession.fromStart(response, DateTime.now());
+        returned = ProviderDeviceSession.fromStart(
+          response,
+          DateTime.now(),
+          expectedFlow: target.flow,
+        );
       } catch (_) {
         if (identity != null) {
           try {
@@ -110,6 +160,34 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         await _cancelIdentity(returned.id);
         return;
       }
+      OAuthLoopback? listener;
+      var manualOnly = false;
+      if (returned.isPkce) {
+        final callback = returned.callbackUri;
+        if (OAuthLoopback.isPhoneLoopback(callback)) {
+          try {
+            listener = await bindLoopback(
+              callback!,
+              (uri) => submitCallback(uri.toString()),
+            );
+          } catch (_) {
+            // Port collision or same-host Hermes listener: keep the session
+            // usable via manual callback URL paste and server polling.
+            manualOnly = true;
+          }
+        } else {
+          manualOnly = true;
+        }
+        if (!_owns(generation)) {
+          if (listener != null) {
+            await listener.close();
+          }
+          await _cancelIdentity(returned.id);
+          return;
+        }
+      }
+      _listener = listener;
+      _manualOnly = manualOnly;
       _session = returned;
       _status = ProviderDeviceStatus.pending;
       _unknownStart = false;
@@ -131,8 +209,101 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       dispatchActive = false;
       profile.server.release();
       if (_owns(generation)) {
-        _busy = false;
+        _starting = false;
         _changed();
+      }
+    }
+  }
+
+  /// Validates and relays a PKCE callback URL (from the phone loopback listener
+  /// or manual paste) to stock `POST /api/providers/oauth/{id}/submit`.
+  Future<bool> submitCallback(String input) async {
+    if (!canSubmit) {
+      return false;
+    }
+    final owned = _session!;
+    if (!DateTime.now().isBefore(owned.deadline)) {
+      _expire();
+      return false;
+    }
+    final validated = owned.validateCallbackInput(input);
+    if (validated == null) {
+      _error = owned.callbackUri != null
+          ? 'Paste the complete callback URL from this sign-in attempt.'
+          : 'Enter the authorization code or callback URL from this sign-in attempt.';
+      _changed();
+      return false;
+    }
+    final generation = _generation;
+    final operation = _submitOperation = Object();
+    var dispatchActive = true;
+    var dispatched = false;
+    _timer?.cancel();
+    _submitting = true;
+    _error = null;
+    _changed();
+    profile.server.retain();
+    try {
+      await profile.requireProfile();
+      if (!_owns(generation) || !identical(owned, _session)) {
+        return false;
+      }
+      final response = await profile.server.ownedMutation(
+        'POST',
+        '$_providerPath/submit',
+        {'profile': profile.name},
+        {'session_id': owned.id, 'code': validated},
+        () => dispatchActive && _owns(generation) && identical(owned, _session),
+        () => dispatched = true,
+      );
+      final outcome = owned.outcomeFromSubmit(response);
+      if (outcome.status == ProviderDeviceStatus.approved) {
+        profile.server.notifyProfileMutation(profile.name, const {
+          ProfileHealthMutation.providerAccess,
+        });
+      }
+      if (!_owns(generation) || !identical(owned, _session)) {
+        return false;
+      }
+      _status = outcome.status;
+      if (outcome.accountEmail != null) {
+        _accountEmail = outcome.accountEmail;
+      }
+      _pollBlocked = false;
+      if (outcome.status == ProviderDeviceStatus.approved) {
+        _generation++;
+        _callbackAccepted = true;
+        _error = null;
+        _deadlineTimer?.cancel();
+        await _closeListener();
+      } else if (outcome.status == ProviderDeviceStatus.pending) {
+        _error = null;
+        _schedule();
+      } else {
+        _generation++;
+        _callbackAccepted = true;
+        _error = outcome.message;
+        _deadlineTimer?.cancel();
+        await _closeListener();
+      }
+      return true;
+    } catch (failure) {
+      if (_owns(generation) && identical(owned, _session)) {
+        _error = administrationError(failure, writing: true);
+        if (dispatched && pending) {
+          _schedule();
+        }
+      }
+      return false;
+    } finally {
+      dispatchActive = false;
+      profile.server.release();
+      if (identical(_submitOperation, operation)) {
+        _submitOperation = null;
+        if (!_disposed) {
+          _submitting = false;
+          _changed();
+        }
       }
     }
   }
@@ -145,6 +316,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     _timer?.cancel();
     _timer = null;
     _status = ProviderDeviceStatus.expired;
+    unawaited(_closeListener());
     // An accepted manual cancellation already owns this exact cleanup. Expiry
     // retires publication, but neither duplicates its DELETE nor its lease.
     if (!_cancelling) {
@@ -155,13 +327,13 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
 
   void _schedule() {
     _timer?.cancel();
-    if (!_disposed && pending) {
+    if (!_disposed && pending && !_submitting) {
       _timer = Timer(_session!.pollInterval, poll);
     }
   }
 
   Future<void> poll() async {
-    if (_disposed || !pending || _busy) {
+    if (_disposed || !pending || busy) {
       return;
     }
     final owned = _session!;
@@ -172,31 +344,40 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     final generation = _generation;
     final operation = _pollOperation = Object();
     _timer?.cancel();
-    _busy = true;
+    _polling = true;
     _changed();
     try {
       final response = await profile.read(
         '$_providerPath/poll/${Uri.encodeComponent(owned.id)}',
       );
-      final observed = owned.statusFromPoll(response);
-      if (!_owns(generation) || !identical(owned, _session)) {
+      final outcome = owned.outcomeFromPoll(response);
+      if (!_owns(generation) || !identical(owned, _session) || !pending) {
         return;
       }
-      _status = observed;
+      if (_submitting && outcome.status == ProviderDeviceStatus.pending) {
+        return;
+      }
+      _status = outcome.status;
+      if (outcome.accountEmail != null) {
+        _accountEmail = outcome.accountEmail;
+      }
       _pollBlocked = false;
-      _error = null;
+      _error = outcome.status == ProviderDeviceStatus.error
+          ? outcome.message
+          : null;
       if (pending) {
         _schedule();
       } else {
         _deadlineTimer?.cancel();
-        if (observed == ProviderDeviceStatus.approved) {
+        unawaited(_closeListener());
+        if (outcome.status == ProviderDeviceStatus.approved) {
           profile.server.notifyProfileMutation(profile.name, const {
             ProfileHealthMutation.providerAccess,
           });
         }
       }
     } catch (failure) {
-      if (_owns(generation)) {
+      if (_owns(generation) && !_submitting) {
         _error = administrationError(failure);
         _pollBlocked = !isTemporaryWorkspaceFailure(failure);
       }
@@ -204,7 +385,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       if (identical(_pollOperation, operation)) {
         _pollOperation = null;
         if (!_disposed) {
-          _busy = false;
+          _polling = false;
           _changed();
         }
       }
@@ -245,7 +426,6 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     final owned = _session!, generation = _generation;
     final operation = _cancelOperation = Object();
     _timer?.cancel();
-    _busy = true;
     _cancelling = true;
     _cleanupPending = true;
     _error = null;
@@ -261,6 +441,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         }
         _status = ProviderDeviceStatus.cancelled;
         _deadlineTimer?.cancel();
+        await _closeListener();
         return true;
       } catch (_) {
         if (_owns(generation)) {
@@ -281,7 +462,6 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
           _cancelling = false;
           _cleanupPending = false;
           if (!_disposed) {
-            _busy = false;
             _changed();
           }
         }
@@ -295,8 +475,9 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     if (_disposed) {
       return;
     }
-    _error =
-        'Could not open the browser. Try opening the sign-in address below.';
+    _error = isPkce
+        ? 'Could not open the sign-in page. Try again.'
+        : 'Could not open the browser. Try opening the sign-in address below.';
     _changed();
   }
 
@@ -332,6 +513,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     _generation++;
     _timer?.cancel();
     _deadlineTimer?.cancel();
+    unawaited(_closeListener());
     if (owned != null) {
       _releaseKnown(owned);
     }

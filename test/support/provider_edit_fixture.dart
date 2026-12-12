@@ -63,9 +63,15 @@ class ProviderEditFixture extends AdministrationFixture {
     'session_id': 'owned-session',
     'status': 'pending',
   };
+  Map<String, dynamic> submitResponse = {
+    'ok': true,
+    'status': 'approved',
+    'account_email': 'owner@example.com',
+  };
   Completer<void>? mutationGate,
       membershipGate,
       startGate,
+      submitGate,
       envWriteGate,
       heldMutationEntered;
   Completer<Map<String, dynamic>>? pollGate;
@@ -73,6 +79,7 @@ class ProviderEditFixture extends AdministrationFixture {
   final mutationExited = Completer<void>();
   final membershipEntered = Completer<void>();
   final startEntered = Completer<void>();
+  final submitEntered = Completer<void>();
   final writeEntered = Completer<void>();
   final pollEntered = Completer<void>();
   bool timeoutMutation = false,
@@ -81,6 +88,7 @@ class ProviderEditFixture extends AdministrationFixture {
       wrongKey = false,
       failSelections = false;
   int envWrites = 0, starts = 0, polls = 0;
+  final submits = <(String, Map<String, String>, Map<String, dynamic>?)>[];
   final cancelled = <String>[];
   Object? copy(Object? value) => jsonDecode(jsonEncode(value));
   @override
@@ -135,6 +143,14 @@ class ProviderEditFixture extends AdministrationFixture {
       }
       await startGate?.future;
       return copy(startResponse) as Map<String, dynamic>;
+    }
+    if (path.endsWith('/submit') && method == 'POST') {
+      submits.add((path, {...query}, body == null ? null : {...body}));
+      if (!submitEntered.isCompleted) {
+        submitEntered.complete();
+      }
+      await submitGate?.future;
+      return copy(submitResponse) as Map<String, dynamic>;
     }
     if (path.contains('/poll/')) {
       polls++;
