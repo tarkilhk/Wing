@@ -564,6 +564,7 @@ class _AdminMemoryProviderConfigPageState
                 errorText: error,
               ),
               onChanged: (text) => _updateValue(field, index, text),
+              selectionWidthStyle: .tight,
             ),
           ),
         ],
@@ -593,6 +594,7 @@ class _AdminMemoryProviderConfigPageState
           errorText: error,
         ),
         onChanged: (text) => _updateValue(field, index, text),
+        selectionWidthStyle: .tight,
       ),
     );
   }

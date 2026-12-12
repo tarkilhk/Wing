@@ -89,6 +89,7 @@ class _AdminSkillLibraryPageState extends State<AdminSkillLibraryPage> {
                 ),
                 onChanged: (value) =>
                     setState(() => _query = value.toLowerCase()),
+                selectionWidthStyle: .tight,
               ),
             ),
             CompactSwitchListTile(
@@ -420,6 +421,7 @@ class _AdminSkillEditorState extends State<AdminSkillEditor> {
                         labelText: 'Instructions',
                       ),
                       onChanged: (value) => _session.edit(_route, value),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                 ),
@@ -519,6 +521,7 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                         helperText: 'Submit to search configured sources.',
                       ),
                       onSubmitted: (value) => _session.refresh(query: value),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                 ),

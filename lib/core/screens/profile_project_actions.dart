@@ -473,6 +473,7 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
                         labelText: 'Project name',
                         counterText: '',
                       ),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                 ),
@@ -500,6 +501,7 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
                             decoration: const InputDecoration(
                               labelText: 'Folder location',
                             ),
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                 ),

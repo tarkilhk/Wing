@@ -91,6 +91,7 @@ class _ChatFindSheetState extends State<ChatFindSheet> {
                                     borderRadius: WingRadius.control,
                                   ),
                                 ),
+                                selectionWidthStyle: .tight,
                               ),
                             ),
                           ),
@@ -188,7 +189,7 @@ class _ChatFindSheetState extends State<ChatFindSheet> {
                                       child: Align(
                                         alignment: Alignment.centerLeft,
                                         child: viewportSelection(
-                                          SelectableText(entry.text),
+                                          SelectableText(entry.text, selectionWidthStyle: .tight),
                                         ),
                                       ),
                                     ),

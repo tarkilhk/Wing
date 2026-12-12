@@ -180,6 +180,7 @@ class ProfileMessage extends StatelessWidget {
                                 height: 1.45,
                                 color: colors.onPrimaryContainer,
                               ),
+                              selectionWidthStyle: .tight,
                             ),
                           ),
                         ),
@@ -715,6 +716,7 @@ class ProfileMessage extends StatelessWidget {
                                   ? 'monospace'
                                   : null,
                             ),
+                            selectionWidthStyle: .tight,
                           ),
                         )
                       : MarkdownMessageContent(
@@ -773,7 +775,7 @@ class ProfileMessage extends StatelessWidget {
                   Text(' · ', style: style),
                   Flexible(
                     child: viewportSelection(
-                      SelectableText(message.text, style: style),
+                      SelectableText(message.text, style: style, selectionWidthStyle: .tight),
                     ),
                   ),
                 ],
@@ -797,6 +799,7 @@ class ProfileMessage extends StatelessWidget {
               style: theme.textTheme.bodySmall?.copyWith(
                 color: theme.colorScheme.onSurfaceVariant,
               ),
+              selectionWidthStyle: .tight,
             ),
           ),
         ),

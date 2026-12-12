@@ -405,6 +405,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                             minHeight: 34,
                           ),
                         ),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                   ],

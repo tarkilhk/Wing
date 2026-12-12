@@ -213,6 +213,7 @@ class _AdminActionPageState extends State<AdminActionPage> {
                                 ? 'No output yet.'
                                 : observation.lines.join('\n'),
                             style: WingTokens.of(context).typography.mono,
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                       ),

@@ -1177,6 +1177,7 @@ class _ActivityDetailSectionState extends State<ActivityDetailSection> {
                     ],
                   ),
                   style: style,
+                  selectionWidthStyle: .tight,
                 ),
               );
         body = wrap || block.format == ToolDetailFormat.source

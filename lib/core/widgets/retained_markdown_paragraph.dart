@@ -161,6 +161,7 @@ class _ParagraphTextState extends State<_ParagraphText> {
         text.textSpan!,
         textScaler: text.textScaler,
         textAlign: text.textAlign,
+        selectionWidthStyle: .tight,
         onSelectionChanged: _selectionChanged,
         onTap: text.onTap,
       ),

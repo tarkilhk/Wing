@@ -440,6 +440,7 @@ class _EnvVarField extends StatelessWidget {
                   : null,
             ),
             onChanged: (_) => onChanged(),
+            selectionWidthStyle: .tight,
           ),
         ),
         if (helperLines.isNotEmpty)

@@ -119,6 +119,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                   labelText: 'Prompt',
                   alignLabelWithHint: true,
                 ),
+                selectionWidthStyle: .tight,
               ),
             ),
           ),
@@ -245,6 +246,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
             );
           }
         },
+        selectionWidthStyle: .tight,
       ),
     );
     final picture = Stack(
@@ -488,6 +490,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                               ),
                       ),
                       onChanged: draft.search,
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                   const SizedBox(height: WingSpacing.sm),
@@ -743,6 +746,7 @@ class _BotsCreateScreenState extends State<BotsCreateScreen> {
                         helperMaxLines: 4,
                       ),
                       textCapitalization: TextCapitalization.none,
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                   const SizedBox(height: 20),

@@ -471,6 +471,7 @@ class _BotsContentState extends State<BotsContent> {
                                 ),
                               ),
                       ),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                   for (final error in state.errors)
@@ -1135,7 +1136,7 @@ class _BotsContentState extends State<BotsContent> {
                 border: Border.all(color: tokens.border),
               ),
               child: viewportSelection(
-                SelectableText(bot.profile.description!.trim()),
+                SelectableText(bot.profile.description!.trim(), selectionWidthStyle: .tight),
               ),
             ),
           ],
@@ -1150,7 +1151,7 @@ class _BotsContentState extends State<BotsContent> {
                 borderRadius: WingRadius.card,
                 border: Border.all(color: tokens.border),
               ),
-              child: viewportSelection(SelectableText(bot.preview.trim())),
+              child: viewportSelection(SelectableText(bot.preview.trim(), selectionWidthStyle: .tight)),
             ),
           ],
         ],

@@ -259,6 +259,7 @@ class _HostedConnectionRequestPanelState
             SelectableText(
               launch.target,
               style: WingTokens.of(context).typography.mono,
+              selectionWidthStyle: .tight,
             ),
           ),
           if (launch.environmentNames.isNotEmpty)
@@ -271,6 +272,7 @@ class _HostedConnectionRequestPanelState
               SelectableText(
                 'Working directory: ${launch.cwd}',
                 style: theme.textTheme.bodySmall,
+                selectionWidthStyle: .tight,
               ),
             ),
         ],
@@ -482,6 +484,7 @@ class _ConnectionCredentialsState extends State<_ConnectionCredentials> {
                 ),
                 onChanged: (value) =>
                     setState(() => _edited[field.name] = value),
+                selectionWidthStyle: .tight,
               ),
             ),
           ),

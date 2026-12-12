@@ -109,6 +109,7 @@ class AdminSecurityDiagnosis extends StatelessWidget {
                                 SelectableText(
                                   '${findings[i].package} ${findings[i].version}',
                                   style: theme.textTheme.titleMedium,
+                                  selectionWidthStyle: .tight,
                                 ),
                               ),
                               const SizedBox(height: WingSpacing.xs),
@@ -116,6 +117,7 @@ class AdminSecurityDiagnosis extends StatelessWidget {
                                 SelectableText(
                                   '${findings[i].component} · ${findings[i].advisory}',
                                   style: theme.textTheme.bodySmall,
+                                  selectionWidthStyle: .tight,
                                 ),
                               ),
                               if (findings[i].description
@@ -125,6 +127,7 @@ class AdminSecurityDiagnosis extends StatelessWidget {
                                   SelectableText(
                                     description,
                                     style: theme.textTheme.bodyMedium,
+                                    selectionWidthStyle: .tight,
                                   ),
                                 ),
                               ],
@@ -136,6 +139,7 @@ class AdminSecurityDiagnosis extends StatelessWidget {
                                     style: theme.textTheme.bodyMedium?.copyWith(
                                       color: tokens.muted,
                                     ),
+                                    selectionWidthStyle: .tight,
                                   ),
                                 ),
                               ],
@@ -166,7 +170,7 @@ class AdminSecurityDiagnosis extends StatelessWidget {
                 children: [
                   Align(
                     alignment: Alignment.centerLeft,
-                    child: viewportSelection(SelectableText(report.notices)),
+                    child: viewportSelection(SelectableText(report.notices, selectionWidthStyle: .tight)),
                   ),
                 ],
               ),

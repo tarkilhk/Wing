@@ -212,6 +212,7 @@ Future<bool> confirmAndRunPluginTerminalAction({
                   SelectableText(
                     action.command,
                     style: WingTokens.of(context).typography.mono,
+                    selectionWidthStyle: .tight,
                   ),
                 ),
               ),
@@ -966,6 +967,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                 _dirty = _recomputeDirty(plugin);
               });
             },
+            selectionWidthStyle: .tight,
           ),
         );
     }
@@ -1028,6 +1030,7 @@ class _ProvenanceSection extends StatelessWidget {
                 SelectableText(
                   plugin.installDir,
                   style: tokens.typography.mono.copyWith(color: tokens.muted),
+                  selectionWidthStyle: .tight,
                 ),
               ),
             ],

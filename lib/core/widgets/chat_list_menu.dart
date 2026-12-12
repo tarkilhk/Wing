@@ -198,6 +198,7 @@ Future<void> showChatListMenu(
                                                             .trim()
                                                             .toLowerCase();
                                                       }),
+                                                  selectionWidthStyle: .tight,
                                                 ),
                                               )
                                             : Text(

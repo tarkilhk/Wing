@@ -509,6 +509,7 @@ class _NewFolderDialogState extends State<_NewFolderDialog> {
                 onChanged: (_) => setState(() {}),
                 onSubmitted: (_) => unawaited(_submit()),
                 decoration: const InputDecoration(labelText: 'Folder name'),
+                selectionWidthStyle: .tight,
               ),
             ),
             if (_error case final error?) ...[

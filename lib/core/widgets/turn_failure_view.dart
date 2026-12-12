@@ -301,6 +301,7 @@ class _TurnFailureViewState extends State<TurnFailureView> {
                     if (failure.retryable case final retryable?)
                       'Retryable: ${retryable ? 'yes' : 'no'}',
                   ].join('\n'),
+                  selectionWidthStyle: .tight,
                 ),
               ),
             ),

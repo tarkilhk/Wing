@@ -322,6 +322,7 @@ class _ClarifyQuestionState extends State<_ClarifyQuestion> {
                 });
                 _publish();
               },
+              selectionWidthStyle: .tight,
             ),
           ),
           if (request.questionId != null)

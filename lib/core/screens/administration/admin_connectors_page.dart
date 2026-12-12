@@ -678,6 +678,7 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
                   textInputAction: TextInputAction.done,
                   decoration: const InputDecoration(labelText: 'Callback URL'),
                   onSubmitted: (_) => _submit(),
+                  selectionWidthStyle: .tight,
                 ),
               ),
               const SizedBox(height: 12),
@@ -725,7 +726,7 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
                 const AdminNotice(
                   'Device-code sign-in and providers requiring a client metadata document need a terminal on your Hermes server. Run the command for this profile, then return here to test the connector.',
                 ),
-                viewportSelection(SelectableText(_flow.terminalCommand)),
+                viewportSelection(SelectableText(_flow.terminalCommand, selectionWidthStyle: .tight)),
                 const SizedBox(height: 12),
                 const AdminNotice(
                   'For device-code sign-in, add --flow device. The provider must support it.',

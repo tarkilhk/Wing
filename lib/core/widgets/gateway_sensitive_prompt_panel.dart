@@ -171,6 +171,7 @@ class _GatewaySensitivePromptPanelState
                   );
                 }
               },
+              selectionWidthStyle: .tight,
             ),
           ),
           if (savesLogin) ...[
@@ -206,6 +207,7 @@ class _GatewaySensitivePromptPanelState
                     );
                   }
                 },
+                selectionWidthStyle: .tight,
               ),
             ),
           ],

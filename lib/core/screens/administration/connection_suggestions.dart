@@ -475,7 +475,7 @@ class _SuggestionDetail extends StatelessWidget {
                     const SizedBox(height: 20),
                     Text('Chat draft', style: theme.titleMedium),
                     const SizedBox(height: 8),
-                    viewportSelection(SelectableText(idea.prompt)),
+                    viewportSelection(SelectableText(idea.prompt, selectionWidthStyle: .tight)),
                     const SizedBox(height: 20),
                     if (row.ready)
                       StudioButtonPress(

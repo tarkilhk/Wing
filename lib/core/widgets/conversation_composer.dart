@@ -178,6 +178,7 @@ class ConversationComposerField extends StatelessWidget {
             : 5,
         keyboardType: TextInputType.multiline,
         textInputAction: TextInputAction.newline,
+        selectionWidthStyle: .tight,
         onChanged: onChanged,
         contentInsertionConfiguration: contentInsertionConfiguration,
         contextMenuBuilder:

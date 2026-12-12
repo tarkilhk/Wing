@@ -61,6 +61,7 @@ class ResourceFilename extends StatelessWidget {
               SelectableText(
                 target,
                 style: tokens.typography.mono.copyWith(color: tokens.onSurface),
+                selectionWidthStyle: .tight,
               ),
             ),
           ),

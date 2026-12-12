@@ -103,6 +103,7 @@ class _AdminLogsPageState extends State<AdminLogsPage> {
                       ),
                       textInputAction: TextInputAction.search,
                       onSubmitted: _session.search,
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                 ],
@@ -152,6 +153,7 @@ class _AdminLogsPageState extends State<AdminLogsPage> {
                                         style: WingTokens.of(
                                           context,
                                         ).typography.mono,
+                                        selectionWidthStyle: .tight,
                                       ),
                                     ),
                                   ),

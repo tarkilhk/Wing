@@ -310,6 +310,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                                   style: Theme.of(
                                     context,
                                   ).textTheme.titleMedium,
+                                  selectionWidthStyle: .tight,
                                 ),
                               ),
                               const SizedBox(height: 8),
@@ -461,7 +462,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                   child: Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: viewportSelection(
-                      SelectableText(line.text, style: mono),
+                      SelectableText(line.text, style: mono, selectionWidthStyle: .tight),
                     ),
                   ),
                 ),

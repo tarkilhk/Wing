@@ -551,7 +551,7 @@ class _AdminScheduledTaskDetailPageState
               TaskSection(
                 'Task',
                 child: viewportSelection(
-                  SelectableText(task.instructionsDisplay),
+                  SelectableText(task.instructionsDisplay, selectionWidthStyle: .tight),
                 ),
               ),
               TaskSection(
@@ -937,6 +937,7 @@ class _AdminScheduledTaskDetailPageState
                 style: theme.textTheme.bodySmall?.copyWith(
                   color: tokens.onSurface,
                 ),
+                selectionWidthStyle: .tight,
               ),
             ),
           ),
@@ -979,6 +980,7 @@ class _AdminScheduledTaskDetailPageState
                 height: 1.35,
                 color: tokens.onSurface,
               ),
+              selectionWidthStyle: .tight,
             ),
           ),
         ],
@@ -1035,6 +1037,7 @@ class _AdminScheduledTaskDetailPageState
                 height: 1.4,
                 color: tokens.onSurface,
               ),
+              selectionWidthStyle: .tight,
             ),
           ),
         ],
@@ -1111,6 +1114,7 @@ class _AdminScheduledTaskDetailPageState
                 color: tokens.onSurface,
                 height: 1.4,
               ),
+              selectionWidthStyle: .tight,
             ),
           ),
         ],
@@ -1168,6 +1172,7 @@ class _AdminScheduledTaskDetailPageState
                         height: 1.4,
                         color: tokens.onSurface,
                       ),
+                selectionWidthStyle: .tight,
               ),
             ),
           ],
@@ -1218,7 +1223,7 @@ class _AdminScheduledTaskDetailPageState
             ),
             if (run.preview.isNotEmpty && !run.title.contains(run.preview)) ...[
               const SizedBox(height: 4),
-              viewportSelection(SelectableText(run.preview)),
+              viewportSelection(SelectableText(run.preview, selectionWidthStyle: .tight)),
             ],
           ],
         ),
@@ -1248,7 +1253,7 @@ class _AdminScheduledTaskDetailPageState
       children: [
         Text(label, style: Theme.of(context).textTheme.bodySmall),
         const SizedBox(height: 4),
-        viewportSelection(SelectableText(value)),
+        viewportSelection(SelectableText(value, selectionWidthStyle: .tight)),
       ],
     ),
   );

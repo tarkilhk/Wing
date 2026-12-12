@@ -23,7 +23,7 @@ class ApprovalRequestDetails extends StatelessWidget {
           'This request does not name a valid target. Access cannot be allowed.',
           framed: false,
         ),
-      viewportSelection(SelectableText(request.displaySubject)),
+      viewportSelection(SelectableText(request.displaySubject, selectionWidthStyle: .tight)),
       if (request.isSandbox) ...[
         if (request.accessLabel case final access?) Text(access),
         if (request.label case final label? when label.isNotEmpty)
@@ -149,6 +149,7 @@ class _ApprovalPanelState extends State<GatewayApprovalPanel> {
                         _reason.text,
                       )
                     : null,
+                selectionWidthStyle: .tight,
               ),
             ),
             StudioFormActions(

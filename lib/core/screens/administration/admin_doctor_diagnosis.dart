@@ -82,6 +82,7 @@ class AdminDoctorDiagnosis extends StatelessWidget {
                           SelectableText(
                             finding.title,
                             style: theme.textTheme.titleMedium,
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                         if (finding.detail != null) ...[
@@ -92,6 +93,7 @@ class AdminDoctorDiagnosis extends StatelessWidget {
                               style: theme.textTheme.bodyMedium?.copyWith(
                                 color: tokens.muted,
                               ),
+                              selectionWidthStyle: .tight,
                             ),
                           ),
                         ],

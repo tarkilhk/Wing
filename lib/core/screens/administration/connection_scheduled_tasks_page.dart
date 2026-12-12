@@ -379,6 +379,7 @@ class _ConnectionScheduledTasksPageState
                         hintText: 'Search routines',
                         prefixIcon: Icon(Icons.search),
                       ),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                   if (_session.profiles.isNotEmpty) ...[

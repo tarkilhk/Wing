@@ -166,6 +166,7 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
                 style: theme.textTheme.bodyLarge,
                 decoration: InputDecoration(fillColor: tokens.surface),
                 onChanged: (_) => setState(() => _inlineError = null),
+                selectionWidthStyle: .tight,
               ),
             ),
           ),

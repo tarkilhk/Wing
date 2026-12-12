@@ -135,6 +135,7 @@ class _VoicePreferencesCardState extends State<VoicePreferencesCard>
                   'Language tag, e.g. en-US. Empty uses the device language.',
               helperMaxLines: 3,
             ),
+            selectionWidthStyle: .tight,
           ),
         ),
         const Text(

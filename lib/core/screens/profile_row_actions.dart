@@ -244,6 +244,7 @@ class _ChatRenameDialogState extends State<_ChatRenameDialog> {
                       ),
                     ),
                   ),
+                  selectionWidthStyle: .tight,
                 ),
               ),
               if (state.error case final error?) ...[
@@ -517,6 +518,7 @@ class _ChatProjectSheetState extends State<_ChatProjectSheet> {
                                           ),
                                         ),
                                 ),
+                                selectionWidthStyle: .tight,
                               ),
                             ),
                             const SizedBox(height: 12),

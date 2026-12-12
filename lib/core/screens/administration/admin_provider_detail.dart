@@ -354,6 +354,7 @@ class AdminProviderInstructions extends StatelessWidget {
               SelectableText(
                 command,
                 style: WingTokens.of(context).typography.mono,
+                selectionWidthStyle: .tight,
               ),
             ),
             if (claude && !removal)
@@ -463,6 +464,7 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
                   labelText: 'Credential file on server',
                 ),
                 onChanged: _recovery.changeFilePath,
+                selectionWidthStyle: .tight,
               ),
             ),
             const SizedBox(height: 12),
@@ -505,6 +507,7 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
                 SelectableText(
                   _reviewedFile!.path,
                   style: WingTokens.of(context).typography.mono,
+                  selectionWidthStyle: .tight,
                 ),
               ),
               const SizedBox(height: 8),

@@ -692,6 +692,7 @@ class _ManualModelDialogState extends State<_ManualModelDialog> {
                     : null,
               ),
               onChanged: (_) => setState(() {}),
+              selectionWidthStyle: .tight,
             ),
           ),
         ],

@@ -89,7 +89,7 @@ class _SharedDraftReviewState extends State<_SharedDraftReview> {
                             children: [
                               if (state.text case final String text
                                   when text.isNotEmpty) ...[
-                                viewportSelection(SelectableText(text)),
+                                viewportSelection(SelectableText(text, selectionWidthStyle: .tight)),
                                 if (state.files.isNotEmpty)
                                   const Divider(height: 24),
                               ],

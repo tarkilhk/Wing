@@ -416,6 +416,7 @@ class _AddCriterionDialogState extends State<_AddCriterionDialog> {
                 widget.onDraftChanged(value);
                 setState(() {});
               },
+              selectionWidthStyle: .tight,
             ),
           ),
           actions: [

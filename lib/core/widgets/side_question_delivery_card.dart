@@ -52,7 +52,7 @@ class SideQuestionDeliveryCard extends StatelessWidget {
               ),
             if (delivery.question.isNotEmpty) ...[
               const SizedBox(height: 8),
-              viewportSelection(SelectableText(delivery.question)),
+              viewportSelection(SelectableText(delivery.question, selectionWidthStyle: .tight)),
               if (delivery.questionTruncated)
                 const Text('Prompt shortened by Hermes.'),
             ],
@@ -60,6 +60,7 @@ class SideQuestionDeliveryCard extends StatelessWidget {
             viewportSelection(
               SelectableText(
                 pending ? 'Waiting for the Hermes host.' : delivery.result,
+                selectionWidthStyle: .tight,
               ),
             ),
             if (!pending && delivery.resultTruncated)

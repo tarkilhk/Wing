@@ -437,6 +437,7 @@ class _RuleEditorState extends State<_RuleEditor> {
                 textAlign: TextAlign.end,
                 onChanged: _edit,
                 onSubmitted: _edit,
+                selectionWidthStyle: .tight,
               ),
             ),
           ),

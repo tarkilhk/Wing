@@ -175,6 +175,7 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                     prefixIcon: Icon(Icons.search),
                   ),
                   onChanged: (value) => setState(() => _query = value),
+                  selectionWidthStyle: .tight,
                 ),
               ),
             ] else if (!_session.loading &&
@@ -430,6 +431,7 @@ class _HostedAccountNameFormState extends State<_HostedAccountNameForm> {
                       helperMaxLines: 3,
                     ),
                     onChanged: (_) => update(() {}),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 if (widget.session.error != null)

@@ -169,11 +169,12 @@ class _EmailDraftCardState extends State<EmailDraftCard> {
                 SelectableText(
                   draft.subject.isEmpty ? '(No subject)' : draft.subject,
                   style: theme.textTheme.titleMedium,
+                  selectionWidthStyle: .tight,
                 ),
               ),
               const SizedBox(height: 12),
               viewportSelection(
-                SelectableText(draft.body, style: theme.textTheme.bodyMedium),
+                SelectableText(draft.body, style: theme.textTheme.bodyMedium, selectionWidthStyle: .tight),
               ),
             ],
             if (_error != null)

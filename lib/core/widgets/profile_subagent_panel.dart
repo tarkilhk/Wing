@@ -429,6 +429,7 @@ class _SubagentDetailSheetState extends State<_SubagentDetailSheet>
                       labelText: 'Steer subagent',
                       hintText: 'Add guidance for the current task',
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
               ),

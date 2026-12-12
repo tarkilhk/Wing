@@ -267,6 +267,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                             ),
                             onChanged: (value) =>
                                 setState(() => _query = value),
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                         if (!_skills) ...[
@@ -410,7 +411,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                           ),
                         if (!_skills && row.hasTools) ...[
                           const SizedBox(height: 8),
-                          viewportSelection(SelectableText(tools.join(', '))),
+                          viewportSelection(SelectableText(tools.join(', '), selectionWidthStyle: .tight)),
                         ],
                       ],
                     ),

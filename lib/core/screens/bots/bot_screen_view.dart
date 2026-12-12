@@ -451,7 +451,7 @@ class _BotScreenViewState extends State<BotScreenView>
                                       ).textTheme.labelMedium,
                                     ),
                                     viewportSelection(
-                                      SelectableText(message.text),
+                                      SelectableText(message.text, selectionWidthStyle: .tight),
                                     ),
                                   ],
                                 ),
@@ -484,6 +484,7 @@ class _BotScreenViewState extends State<BotScreenView>
                                       decoration: const InputDecoration(
                                         hintText: 'Message agent',
                                       ),
+                                      selectionWidthStyle: .tight,
                                     ),
                                   ),
                                 ),
@@ -571,6 +572,7 @@ class _BotScreenViewState extends State<BotScreenView>
                           decoration: const InputDecoration(
                             hintText: 'Note (optional)',
                           ),
+                          selectionWidthStyle: .tight,
                         ),
                       ),
                       CheckboxListTile(
@@ -896,7 +898,7 @@ class _BotScreenViewState extends State<BotScreenView>
                     if (_session.status?.installed == false &&
                         _session.status?.installCommand != null)
                       viewportSelection(
-                        SelectableText(_session.status!.installCommand!),
+                        SelectableText(_session.status!.installCommand!, selectionWidthStyle: .tight),
                       ),
                     if (_notice != null)
                       Padding(
@@ -1207,6 +1209,7 @@ class _BotScreenViewState extends State<BotScreenView>
                                   _key(0xff0d);
                                   _focus.requestFocus();
                                 },
+                                selectionWidthStyle: .tight,
                               ),
                             ),
                           ),

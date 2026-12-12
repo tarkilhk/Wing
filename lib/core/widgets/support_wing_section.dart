@@ -146,7 +146,7 @@ class _SupportWingSectionState extends State<SupportWingSection> {
               'Could not open your browser. Please try again or open this link in a browser:',
             ),
             const SizedBox(height: WingSpacing.sm),
-            viewportSelection(SelectableText(_failed.toString())),
+            viewportSelection(SelectableText(_failed.toString(), selectionWidthStyle: .tight)),
           ],
         ],
       ),

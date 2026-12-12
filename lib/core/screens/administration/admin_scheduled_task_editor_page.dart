@@ -284,6 +284,7 @@ class _AdminScheduledTaskEditorPageState
                           labelText: 'Name (optional)',
                           hintText: 'Morning briefing',
                         ),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                     const SizedBox(height: 16),
@@ -305,6 +306,7 @@ class _AdminScheduledTaskEditorPageState
                           alignLabelWithHint: true,
                           hintText: 'What should your agent do?',
                         ),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                   ],
@@ -416,6 +418,7 @@ class _AdminScheduledTaskEditorPageState
                                 ? 'Run once after (minutes)'
                                 : 'Repeat every (minutes)',
                           ),
+                          selectionWidthStyle: .tight,
                         ),
                       ),
                     if (kind == TaskScheduleKind.once)
@@ -446,6 +449,7 @@ class _AdminScheduledTaskEditorPageState
                                 'Cron, “every 30m”, or “in 30m” for a single run.',
                             helperMaxLines: 3,
                           ),
+                          selectionWidthStyle: .tight,
                         ),
                       ),
                     if (kind != TaskScheduleKind.custom)
@@ -496,6 +500,7 @@ class _AdminScheduledTaskEditorPageState
                               labelText: 'Schedule timezone',
                               hintText: 'Asia/Singapore',
                             ),
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                         const SizedBox(height: 12),
@@ -537,6 +542,7 @@ class _AdminScheduledTaskEditorPageState
                             decoration: const InputDecoration(
                               labelText: 'Late window (min)',
                             ),
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                         const SizedBox(height: 8),
@@ -1023,6 +1029,7 @@ class _AdminScheduledTaskEditorPageState
               : null,
         ),
         onChanged: (value) => session.setTemplateValue(field.name, value),
+        selectionWidthStyle: .tight,
       ),
     );
   }

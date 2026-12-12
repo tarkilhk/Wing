@@ -156,6 +156,7 @@ class _AdminScheduledTasksPageState extends State<AdminScheduledTasksPage>
                       hintText: 'Search tasks',
                       prefixIcon: Icon(Icons.search),
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 const SizedBox(height: 8),

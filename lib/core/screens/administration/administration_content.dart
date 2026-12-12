@@ -1202,6 +1202,7 @@ class _HermesAdministrationContentState
               ),
       ),
       onChanged: (value) => setState(() => _search = value),
+      selectionWidthStyle: .tight,
     ),
   );
 

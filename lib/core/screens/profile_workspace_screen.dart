@@ -1729,6 +1729,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                                   border: InputBorder.none,
                                   isDense: true,
                                 ),
+                                selectionWidthStyle: .tight,
                               ),
                             ),
                           ),
@@ -4832,7 +4833,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                                 ),
                               if (selected.text.isNotEmpty)
                                 viewportSelection(
-                                  SelectableText(selected.text),
+                                  SelectableText(selected.text, selectionWidthStyle: .tight),
                                 ),
                               if (selected.attachments.isNotEmpty)
                                 Text(

@@ -88,6 +88,7 @@ class _ExportPassphraseSheetState extends State<ExportPassphraseSheet> {
                 ),
               ),
             ),
+            selectionWidthStyle: .tight,
           ),
         ),
         const SizedBox(height: 12),
@@ -102,6 +103,7 @@ class _ExportPassphraseSheetState extends State<ExportPassphraseSheet> {
               border: OutlineInputBorder(borderRadius: WingRadius.control),
             ),
             onSubmitted: (_) => _submit(),
+            selectionWidthStyle: .tight,
           ),
         ),
         if (_error != null) ...[
@@ -178,6 +180,7 @@ class _ImportOptionsSheetState extends State<ImportOptionsSheet> {
               ),
             ),
             onSubmitted: (_) => _submit(),
+            selectionWidthStyle: .tight,
           ),
         ),
         const SizedBox(height: 16),

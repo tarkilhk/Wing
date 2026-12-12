@@ -468,6 +468,7 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
                                     style: WingTokens.of(
                                       previewContext,
                                     ).typography.mono,
+                                    selectionWidthStyle: .tight,
                                   ),
                                 ),
                             ],

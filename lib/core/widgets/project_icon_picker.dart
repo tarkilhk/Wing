@@ -161,6 +161,7 @@ class _ProjectIconPickerState extends State<ProjectIconPicker> {
                               ),
                             ),
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
               ),

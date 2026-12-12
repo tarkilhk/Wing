@@ -166,6 +166,7 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
                           prefixIcon: Icon(Icons.search),
                         ),
                         onChanged: session.searchFor,
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -806,7 +807,7 @@ class _AdminMemoryDetailState extends State<AdminMemoryDetail> {
       builder: (data) => ListView(
         padding: const EdgeInsets.all(16),
         children: [
-          viewportSelection(SelectableText(data.content)),
+          viewportSelection(SelectableText(data.content, selectionWidthStyle: .tight)),
           const SizedBox(height: 24),
           const AdminNotice(
             'Read only. Editing and deleting are unavailable in this Wing view.',

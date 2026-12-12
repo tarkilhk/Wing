@@ -256,6 +256,7 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
                           errorText: _state.description.issue,
                           errorMaxLines: 4,
                         ),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                     if (_state.description.conflicted)
@@ -278,6 +279,7 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
                           errorText: _state.soul.issue,
                           errorMaxLines: 4,
                         ),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                     if (_state.soul.conflicted)

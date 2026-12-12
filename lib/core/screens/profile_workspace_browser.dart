@@ -1346,6 +1346,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                         hintText: 'Search chats',
                         prefixIcon: Icon(Icons.search, size: 20),
                       ),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                 ),

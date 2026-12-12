@@ -274,6 +274,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                             ),
                     ),
                     onChanged: _session.search,
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 const SizedBox(height: WingSpacing.md),

@@ -105,6 +105,7 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
               prefixIcon: Icon(Icons.search),
             ),
             onChanged: (value) => setState(() => _search = value),
+            selectionWidthStyle: .tight,
           ),
         ),
       ),

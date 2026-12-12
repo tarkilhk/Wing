@@ -68,6 +68,7 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
                 prefixIcon: Icon(Icons.search),
               ),
               onChanged: session.search,
+              selectionWidthStyle: .tight,
             ),
           ),
           const SizedBox(height: 16),
@@ -361,6 +362,7 @@ class _CredentialEditorState extends State<_CredentialEditor> {
                 autofillHints: const [AutofillHints.password],
                 decoration: const InputDecoration(labelText: 'New credential'),
                 onChanged: session.setDraft,
+                selectionWidthStyle: .tight,
               ),
             ),
             const SizedBox(height: 16),
@@ -566,6 +568,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                               : 'Authorization code or callback URL',
                         ),
                         onSubmitted: (_) => _submit(),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                     const SizedBox(height: 12),
@@ -616,6 +619,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                     SelectableText(
                       attempt.userCode!,
                       style: Theme.of(context).textTheme.headlineMedium,
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                   StudioButtonPress(
@@ -629,7 +633,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                   ),
                   if (session.error != null)
                     viewportSelection(
-                      SelectableText(attempt.verificationUrl.toString()),
+                      SelectableText(attempt.verificationUrl.toString(), selectionWidthStyle: .tight),
                     ),
                   StudioButtonPress(
                     child: FilledButton(

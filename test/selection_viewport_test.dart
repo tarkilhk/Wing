@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:analyzer/dart/analysis/analysis_context_collection.dart';
 import 'package:analyzer/dart/analysis/results.dart';
@@ -9,6 +10,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:re_editor/re_editor.dart';
+import 'package:wing/core/widgets/conversation_composer.dart';
+import 'package:wing/core/widgets/conversation_reading_scope.dart';
+import 'package:wing/core/widgets/slash_command_suggestions.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
@@ -200,10 +204,13 @@ void main() {
         ..createSync(recursive: true);
       final fixture = File('${directory.path}/coverage.dart');
       fixture.writeAsStringSync("""
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart' as m;
 import 'package:wing/core/widgets/selection_viewport.dart' as scope;
 typedef Alias = m.SelectableText;
-class HiddenInput extends m.TextField { const HiddenInput() : super(); }
+class HiddenInput extends m.TextField {
+  const HiddenInput({super.selectionWidthStyle});
+}
 class SelectableText extends m.StatelessWidget {
   const SelectableText();
   @override m.Widget build(m.BuildContext context) => const m.SizedBox();
@@ -213,10 +220,27 @@ m.Widget badAlias() => Alias('bad alias');
 m.Widget badSubclass() => const HiddenInput();
 final constructor = m.SelectableText.new;
 m.Widget badTearOff() => constructor('bad tear-off');
-m.Widget good() => scope.viewportSelection(m.SelectableText('good'));
-m.Widget goodAlias() => scope.viewportSelection(Alias('good alias'));
-m.Widget goodSubclass() => scope.viewportSelection(const HiddenInput());
-m.Widget goodTearOff() => scope.viewportSelection(constructor('good tear-off'));
+m.Widget badMax() => scope.viewportSelection(
+  m.TextField(selectionWidthStyle: ui.BoxWidthStyle.max),
+);
+m.Widget badComment() => scope.viewportSelection(
+  m.SelectableText('comment' /* , selectionWidthStyle: .tight */),
+);
+m.Widget good() => scope.viewportSelection(
+  m.SelectableText('good', selectionWidthStyle: .tight),
+);
+m.Widget goodUi() => scope.viewportSelection(
+  m.TextField(selectionWidthStyle: ui.BoxWidthStyle.tight),
+);
+m.Widget goodAlias() => scope.viewportSelection(
+  Alias('good alias', selectionWidthStyle: .tight),
+);
+m.Widget goodSubclass() => scope.viewportSelection(
+  const HiddenInput(selectionWidthStyle: .tight),
+);
+m.Widget goodTearOff() => scope.viewportSelection(
+  constructor('good tear-off', selectionWidthStyle: .tight),
+);
 m.Widget unrelated() => const SelectableText();
 """);
       final contexts = AnalysisContextCollection(
@@ -242,6 +266,19 @@ m.Widget unrelated() => const SelectableText();
           ],
           reason:
               'Reject raw, aliased, inherited and torn-off native constructors while accepting the shared owner and unrelated types',
+        );
+        expect(
+          proof.missingTightWidth,
+          [
+            "m.SelectableText('bad')",
+            "Alias('bad alias')",
+            'const HiddenInput()',
+            "constructor('bad tear-off')",
+            'm.TextField(selectionWidthStyle: ui.BoxWidthStyle.max)',
+            "m.SelectableText('comment')",
+          ],
+          reason:
+              'Reject omitted, max, and commented selectionWidthStyle while accepting .tight and BoxWidthStyle.tight',
         );
         var count = 0;
         final files =
@@ -270,6 +307,12 @@ m.Widget unrelated() => const SelectableText();
             isEmpty,
             reason:
                 '${file.path}: native selection must enter the shared owner',
+          );
+          expect(
+            coverage.missingTightWidth,
+            isEmpty,
+            reason:
+                '${file.path}: native text selection must use tight selection boxes',
           );
           count += coverage.count;
         }
@@ -781,7 +824,205 @@ Paragraph with **bold** and a [link](https://example.com).
         reason:
             'Stock Markdown must not bypass viewport-aware text selection: ${text.textSpan?.toPlainText()}',
       );
+      expect(
+        text.selectionWidthStyle,
+        ui.BoxWidthStyle.tight,
+        reason:
+            'Stock Markdown text must use tight selection boxes: ${text.textSpan?.toPlainText()}',
+      );
     }
+    for (final editable in tester.stateList<EditableTextState>(
+      find.byType(EditableText),
+    )) {
+      expect(
+        editable.renderEditable.selectionWidthStyle,
+        ui.BoxWidthStyle.tight,
+      );
+    }
+    await tester.pumpWidget(const SizedBox());
+  });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'composer end-of-line selection stays tight to selected text: $brightness/$scale',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          const hardBreakDraft =
+              'sizes? how about the cables?\n'
+              'maybe check the longer adapter length too\n'
+              "let's hold on and not draft\n"
+              'messages for now';
+          const softWrapDraft =
+              'sizes? how about the cables?\n'
+              'maybe check the longer adapter length too\n'
+              "let's hold on and not draft messages for now";
+
+          final controller = SkillComposerController(text: hardBreakDraft);
+          final focusNode = FocusNode();
+          addTearDown(() {
+            controller.dispose();
+            focusNode.dispose();
+          });
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: ConversationReadingScope(
+                builder: (context) => Scaffold(
+                  body: Center(
+                    child: SizedBox(
+                      width: scale == 1 ? 360 : 300,
+                      child: ConversationComposerField(
+                        controller: controller,
+                        focusNode: focusNode,
+                        hintText: 'Message',
+                        microphone: StudioButtonPress(
+                          child: IconButton(
+                            tooltip: 'Dictate',
+                            onPressed: () {},
+                            icon: const Icon(Icons.mic_none),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final state = tester.state<EditableTextState>(
+            find.byType(EditableText),
+          );
+          final render = state.renderEditable;
+          expect(render.selectionWidthStyle, ui.BoxWidthStyle.tight);
+
+          Future<void> verifyEndOfLineSelection(String text) async {
+            controller.text = text;
+            await tester.pumpAndSettle();
+            final start = text.indexOf('draft');
+            final selection = TextSelection(
+              baseOffset: start,
+              extentOffset: start + 'draft'.length,
+            );
+            controller.selection = selection;
+            await tester.pumpAndSettle();
+
+            final tightBoxes = render.getBoxesForSelection(selection);
+            final endpoints = render.getEndpointsForSelection(selection);
+            expect(
+              tightBoxes,
+              hasLength(1),
+              reason:
+                  'Selecting a word at the end of a line must not add a trailing max-width box',
+            );
+            expect(endpoints, hasLength(2));
+            expect(
+              endpoints.last.point.dx,
+              closeTo(tightBoxes.single.right, 1.0),
+              reason:
+                  'End selection handle must align with the selected word, not the widest paragraph line',
+            );
+
+            // Contrast against BoxWidthStyle.max to prove this input reproduces
+            // the end-of-line phantom-box defect without tight width styling.
+            render.selectionWidthStyle = ui.BoxWidthStyle.max;
+            final maxBoxes = render.getBoxesForSelection(selection);
+            final maxEndpoints = render.getEndpointsForSelection(selection);
+            render.selectionWidthStyle = ui.BoxWidthStyle.tight;
+            expect(
+              maxBoxes.length,
+              greaterThan(1),
+              reason:
+                  'Fixture must exercise an end-of-line shorter than a wider line in the paragraph',
+            );
+            expect(
+              maxEndpoints.last.point.dx,
+              greaterThan(endpoints.last.point.dx + 8),
+            );
+
+            final anchors = state.contextMenuAnchors;
+            final wordLeftGlobal = render.localToGlobal(
+              Offset(tightBoxes.single.left, tightBoxes.single.top),
+            );
+            final wordRightGlobal = render.localToGlobal(
+              Offset(tightBoxes.single.right, tightBoxes.single.top),
+            );
+            expect(
+              anchors.primaryAnchor.dx,
+              inInclusiveRange(wordLeftGlobal.dx - 1, wordRightGlobal.dx + 1),
+            );
+
+            // Multiline selection across the line break stays tight per line:
+            // at most one box per visual line (no phantom trailing max-width box).
+            final multiline = TextSelection(
+              baseOffset: text.indexOf('not'),
+              extentOffset: text.indexOf('messages') + 'messages'.length,
+            );
+            controller.selection = multiline;
+            await tester.pumpAndSettle();
+            final multiBoxes = render.getBoxesForSelection(multiline);
+            expect(multiBoxes.length, greaterThanOrEqualTo(2));
+            expect(
+              multiBoxes.map((box) => box.top.round()).toSet().length,
+              multiBoxes.length,
+              reason: 'Each visual line must have one tight box, no extra trailing box',
+            );
+            expect(
+              controller.selection.textInside(controller.text),
+              text.substring(multiline.start, multiline.end),
+            );
+          }
+
+          await verifyEndOfLineSelection(hardBreakDraft);
+          await verifyEndOfLineSelection(softWrapDraft);
+          await tester.pumpWidget(const SizedBox());
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets('Markdown end-of-line selection stays tight to selected text', (
+    tester,
+  ) async {
+    const paragraph =
+        'A much wider first line that defines the paragraph max width\n'
+        'short end';
+    await tester.pumpMarkdownWidget(
+      _host(
+        const SizedBox(
+          width: 320,
+          child: SingleChildScrollView(
+            child: MarkdownMessageContent(data: paragraph),
+          ),
+        ),
+      ),
+    );
+    final editable = tester.state<EditableTextState>(find.byType(EditableText));
+    final render = editable.renderEditable;
+    expect(render.selectionWidthStyle, ui.BoxWidthStyle.tight);
+    final text = editable.widget.controller.text;
+    final start = text.indexOf('end');
+    final selection = TextSelection(
+      baseOffset: start,
+      extentOffset: start + 'end'.length,
+    );
+    final boxes = render.getBoxesForSelection(selection);
+    final endpoints = render.getEndpointsForSelection(selection);
+    expect(boxes, hasLength(1));
+    expect(endpoints.last.point.dx, closeTo(boxes.single.right, 1.0));
     await tester.pumpWidget(const SizedBox());
   });
 }
@@ -791,6 +1032,7 @@ class _ViewportCoverage extends RecursiveAstVisitor<void> {
   final String owner;
   final bool codeOwner;
   final missing = <String>[];
+  final missingTightWidth = <String>[];
   var count = 0;
   static const native = {
     'SelectableText',
@@ -801,8 +1043,31 @@ class _ViewportCoverage extends RecursiveAstVisitor<void> {
     'CupertinoTextField',
     'SearchBar',
   };
+  static const tightWidthNative = {
+    'SelectableText',
+    'TextField',
+    'TextFormField',
+    'EditableText',
+    'CupertinoTextField',
+  };
 
-  void check(Expression node) {
+  static bool _isTightBoxWidthStyle(Expression expression) {
+    final type = expression.staticType;
+    if (type is! InterfaceType ||
+        type.element.name != 'BoxWidthStyle' ||
+        type.element.library.uri.toString() != 'dart:ui') {
+      return false;
+    }
+    return switch (expression) {
+      DotShorthandPropertyAccess(:final propertyName) =>
+        propertyName.name == 'tight',
+      PrefixedIdentifier(:final identifier) => identifier.name == 'tight',
+      PropertyAccess(:final propertyName) => propertyName.name == 'tight',
+      _ => false,
+    };
+  }
+
+  void check(Expression node, ArgumentList argumentList) {
     final type = node.staticType;
     if (type is! InterfaceType) return;
     final kinds = [type, ...type.element.allSupertypes];
@@ -819,6 +1084,15 @@ class _ViewportCoverage extends RecursiveAstVisitor<void> {
     final kind = candidates.first.element.name;
     if (codeOwner && kind == 'CodeEditor') return;
     count++;
+    if (tightWidthNative.contains(kind)) {
+      final supplied = argumentList.arguments
+          .whereType<NamedExpression>()
+          .where((entry) => entry.name.label.name == 'selectionWidthStyle');
+      if (supplied.isEmpty ||
+          !_isTightBoxWidthStyle(supplied.single.expression)) {
+        missingTightWidth.add(node.toSource());
+      }
+    }
     AstNode expression = node;
     while (expression.parent is ParenthesizedExpression ||
         expression.parent is ConditionalExpression) {
@@ -838,19 +1112,19 @@ class _ViewportCoverage extends RecursiveAstVisitor<void> {
 
   @override
   void visitInstanceCreationExpression(InstanceCreationExpression node) {
-    check(node);
+    check(node, node.argumentList);
     super.visitInstanceCreationExpression(node);
   }
 
   @override
   void visitFunctionExpressionInvocation(FunctionExpressionInvocation node) {
-    check(node);
+    check(node, node.argumentList);
     super.visitFunctionExpressionInvocation(node);
   }
 
   @override
   void visitMethodInvocation(MethodInvocation node) {
-    check(node);
+    check(node, node.argumentList);
     super.visitMethodInvocation(node);
   }
 }

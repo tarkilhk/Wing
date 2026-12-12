@@ -788,6 +788,7 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
                                 SelectableText(
                                   preview.text,
                                   style: tokens.typography.mono,
+                                  selectionWidthStyle: .tight,
                                 ),
                               ),
                           ],
@@ -999,6 +1000,7 @@ class _RemoteTextEditorScreenState extends State<RemoteTextEditorScreen> {
                           ),
                           contentPadding: const EdgeInsets.all(WingSpacing.md),
                         ),
+                        selectionWidthStyle: .tight,
                       ),
                     ),
                   ),

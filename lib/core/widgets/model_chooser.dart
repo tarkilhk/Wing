@@ -597,6 +597,7 @@ class _ModelChooserState extends State<ModelChooser> {
                         }
                         _query = value;
                       }),
+                      selectionWidthStyle: .tight,
                     ),
                   ),
                 ),

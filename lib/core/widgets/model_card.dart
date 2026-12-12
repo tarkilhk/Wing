@@ -97,6 +97,7 @@ class ModelCard extends StatelessWidget {
                 SelectableText(
                   choice.model,
                   style: tokens.typography.mono.copyWith(color: tokens.muted),
+                  selectionWidthStyle: .tight,
                 ),
               ),
               if (provider?.warning != null)

@@ -167,6 +167,7 @@ class _ProjectFolderPickerDialogState extends State<ProjectFolderPickerDialog> {
                           decoration: const InputDecoration(
                             labelText: 'Folder name',
                           ),
+                          selectionWidthStyle: .tight,
                         ),
                       ),
                     ),

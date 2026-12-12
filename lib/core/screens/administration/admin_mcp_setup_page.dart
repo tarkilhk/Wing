@@ -135,6 +135,7 @@ class _AdminMcpSetupPageState extends State<AdminMcpSetupPage> {
                   labelText: largeText ? null : label,
                   hintText: example,
                 ),
+                selectionWidthStyle: .tight,
               ),
             ),
           ),

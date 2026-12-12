@@ -951,6 +951,7 @@ class _PairingApproveCodeDialogState extends State<_PairingApproveCodeDialog> {
                       labelText: 'Platform',
                       hintText: 'telegram, discord, whatsapp…',
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 const SizedBox(height: WingSpacing.md),
@@ -965,6 +966,7 @@ class _PairingApproveCodeDialogState extends State<_PairingApproveCodeDialog> {
                     decoration: const InputDecoration(
                       labelText: 'Pairing code',
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 if (error != null) ...[
@@ -1327,6 +1329,7 @@ class _AddCredentialPoolKeyDialogState
                       labelText: 'Provider',
                       hintText: 'openai, anthropic, openrouter…',
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 const SizedBox(height: WingSpacing.md),
@@ -1359,6 +1362,7 @@ class _AddCredentialPoolKeyDialogState
                         ),
                       ),
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 const SizedBox(height: WingSpacing.md),
@@ -1370,6 +1374,7 @@ class _AddCredentialPoolKeyDialogState
                     decoration: const InputDecoration(
                       labelText: 'Label (optional)',
                     ),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 if (error != null) ...[

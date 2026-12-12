@@ -386,6 +386,7 @@ class _CustomStyleEditorSheetState extends State<_CustomStyleEditorSheet> {
                     helperMaxLines: 3,
                   ),
                   onChanged: _onNameChanged,
+                  selectionWidthStyle: .tight,
                 ),
               ),
               const SizedBox(height: 12),
@@ -402,6 +403,7 @@ class _CustomStyleEditorSheetState extends State<_CustomStyleEditorSheet> {
                     errorText: _promptError,
                   ),
                   onChanged: _onPromptChanged,
+                  selectionWidthStyle: .tight,
                 ),
               ),
               if (widget.editing?.isStructured == true) ...[

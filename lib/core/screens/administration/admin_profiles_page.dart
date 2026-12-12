@@ -130,7 +130,7 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
             if (state.error != null) AdminNotice.error(state.error!),
             for (final settlement in state.settlements) ...[
               AdminNotice(settlement.message),
-              viewportSelection(SelectableText(settlement.manualGuidance!)),
+              viewportSelection(SelectableText(settlement.manualGuidance!, selectionWidthStyle: .tight)),
               const SizedBox(height: 12),
             ],
             if (!state.busy &&
@@ -311,6 +311,7 @@ class _ProfileNameDialogState extends State<_ProfileNameDialog> {
                     ),
                     onChanged: (value) =>
                         widget.session.updateName(widget.intent, value),
+                    selectionWidthStyle: .tight,
                   ),
                 ),
                 if (state.error case final error?) ...[

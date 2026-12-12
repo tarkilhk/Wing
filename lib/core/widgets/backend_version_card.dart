@@ -435,6 +435,7 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                                         ? 'No update output received.'
                                         : lines.reversed.join('\n'),
                                     style: logStyle,
+                                    selectionWidthStyle: .tight,
                                   ),
                                 ),
                               ),

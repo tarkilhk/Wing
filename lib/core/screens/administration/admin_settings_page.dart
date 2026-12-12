@@ -266,6 +266,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
         autovalidateMode: AutovalidateMode.always,
         validator: (_) => item.error,
         onChanged: (text) => session.setText(field.key, text),
+        selectionWidthStyle: .tight,
       ),
     );
     if (!largeText) {

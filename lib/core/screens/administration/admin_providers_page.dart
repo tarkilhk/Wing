@@ -80,6 +80,7 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
                 prefixIcon: Icon(Icons.search),
               ),
               onChanged: session.search,
+              selectionWidthStyle: .tight,
             ),
           ),
           const SizedBox(height: 12),

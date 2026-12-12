@@ -381,6 +381,7 @@ class _SkillDocumentViewerState extends State<SkillDocumentViewer> {
                             SelectableText(
                               document.rawContent,
                               style: colors.typography.mono,
+                              selectionWidthStyle: .tight,
                             ),
                           )
                         : MarkdownMessageContent(

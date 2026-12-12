@@ -1406,6 +1406,7 @@ class _GroupMemberActivityRow extends StatelessWidget {
                 SelectableText(
                   'Member: ${activity.memberId}\nThread: ${activity.threadId}\nRound: ${activity.roundIndex ?? 'unknown'}',
                   style: theme.textTheme.bodySmall,
+                  selectionWidthStyle: .tight,
                 ),
               ),
             ),

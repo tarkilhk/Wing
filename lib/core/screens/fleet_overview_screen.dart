@@ -819,6 +819,7 @@ class FleetMachineInspector extends StatelessWidget {
                             style: tokens.typography.mono.copyWith(
                               color: tokens.muted,
                             ),
+                            selectionWidthStyle: .tight,
                           ),
                         ),
                       ],
@@ -941,6 +942,7 @@ class FleetMachineInspector extends StatelessWidget {
                           style: theme.textTheme.bodyMedium?.copyWith(
                             color: tokens.onSurface,
                           ),
+                          selectionWidthStyle: .tight,
                         ),
                       ),
                       if (snapshot.checkedAt != null) ...[
@@ -1837,7 +1839,7 @@ class _InspectorFactRow extends StatelessWidget {
       color: valueColor,
     );
     final valueWidget = selectable
-        ? viewportSelection(SelectableText(value, style: valueStyle))
+        ? viewportSelection(SelectableText(value, style: valueStyle, selectionWidthStyle: .tight))
         : Text(value, style: valueStyle);
 
     return Padding(

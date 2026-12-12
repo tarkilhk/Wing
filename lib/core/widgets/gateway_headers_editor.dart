@@ -123,6 +123,7 @@ class _GatewayHeadersEditorState extends State<GatewayHeadersEditor> {
                   onChanged: (_) => _publishEdit(),
                   decoration: const InputDecoration(labelText: 'Header name'),
                   autocorrect: false,
+                  selectionWidthStyle: .tight,
                 ),
               ),
               viewportSelection(
@@ -142,6 +143,7 @@ class _GatewayHeadersEditorState extends State<GatewayHeadersEditor> {
                         : 'Keep saved value',
                   ),
                   autocorrect: false,
+                  selectionWidthStyle: .tight,
                 ),
               ),
               Align(
