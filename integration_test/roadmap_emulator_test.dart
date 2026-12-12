@@ -1936,9 +1936,12 @@ void main() {
                 tester.widget<TextField>(reason).enabled == true &&
                 !tester.widget<EditableText>(reasonEditor).readOnly,
           );
-          // Reopen once through the real field after the failure is rendered,
-          // then recover the retry footer through visible input navigation.
+          // The tap must restore focus. Android can leave the IME hidden after
+          // the disabled field reconnects, so request it without retyping.
           await tapJourneyControl(tester, reason);
+          final editor = tester.state<EditableTextState>(reasonEditor);
+          await _pumpUntil(tester, () => editor.widget.focusNode.hasFocus);
+          if (tester.view.viewInsets.bottom == 0) editor.requestKeyboard();
           await _pumpUntil(
             tester,
             () =>
