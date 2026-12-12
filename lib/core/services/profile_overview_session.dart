@@ -336,6 +336,9 @@ class ProfileOverviewSession extends ChangeNotifier {
       _describe('access', (data) {
         final providers = _providers(data);
         final stored = providers.where((row) => row.hasCredential).length;
+        if (stored == 0) {
+          return OverviewText('Apps, providers, MCP and messaging');
+        }
         final access = providers
             .where((row) => row.id == model?.provider)
             .firstOrNull;

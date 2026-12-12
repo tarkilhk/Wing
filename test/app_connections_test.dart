@@ -194,6 +194,109 @@ class _ConnectionsFixture {
 }
 
 void main() {
+  for (final providersOnly in [false, true]) {
+    testWidgets(
+      'provider access and app ideas load independently (providers only: $providersOnly)',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final fixture = _ConnectionsFixture();
+        final send = fixture.http.override!;
+        final rpc = fixture.http.rpcOverride!;
+        // Replay measured parallel HTTP and gateway response times (including
+        // ticket acquisition). The test clock samples the screen every 10 ms.
+        const times = {
+          'env': 158,
+          'providers/oauth': 85,
+          'profiles': 163,
+          'mcp/servers': 53,
+          'model/options': 2079,
+          'messaging/platforms': 2696,
+          'mcp.servers.status': 97,
+          'connectors.catalog': 410,
+          'connectors.accounts': 729,
+        };
+        fixture.http.override = (method, path, query, body) async {
+          await Future<void>.delayed(Duration(milliseconds: times[path] ?? 0));
+          if (path == 'model/options') return {'providers': []};
+          if (path == 'messaging/platforms') return {'platforms': []};
+          return send(method, path, query, body);
+        };
+        fixture.http.rpcOverride = (method, params) async {
+          await Future<void>.delayed(
+            Duration(milliseconds: times[method] ?? 0),
+          );
+          return rpc(method, params);
+        };
+        late AppConnectionsSession session;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: AdminAppConnectionsPage(
+              createSession: () => session = AppConnectionsSession(
+                fixture.http.server.profile('work'),
+              ),
+              onOpenDraft: (_) {},
+              onOpenProvider: (_, _) async {},
+              onOpenHostedApp: (_, _) async {},
+            ),
+          ),
+        );
+        if (providersOnly) {
+          await tester.tap(find.text('Providers (0)'));
+          await tester.pump();
+        }
+        int? firstProvider, firstIdea;
+        Rect? settledTarget;
+        for (var elapsed = 0; elapsed <= 2700; elapsed += 10) {
+          if (firstProvider == null &&
+              find.text('Claude Code').hitTestable().evaluate().isNotEmpty) {
+            firstProvider = elapsed;
+          }
+          if (firstIdea == null &&
+              find.byType(PageView).hitTestable().evaluate().isNotEmpty &&
+              session.suggestions.any(
+                (row) => session.draftFor(row.idea) != null,
+              )) {
+            firstIdea = elapsed;
+          }
+          if (elapsed == 800) {
+            expect(session.loading, isTrue);
+            settledTarget = tester.getRect(
+              providersOnly ? find.text('Claude Code') : find.byType(PageView),
+            );
+          }
+          if (!session.loading) break;
+          await tester.pump(const Duration(milliseconds: 10));
+        }
+        expect(session.loading, isFalse);
+        expect(
+          tester.getRect(
+            providersOnly ? find.text('Claude Code') : find.byType(PageView),
+          ),
+          settledTarget,
+        );
+        if (providersOnly) {
+          debugPrint(
+            'Providers replay: tappable provider at ${firstProvider}ms',
+          );
+          expect(firstProvider, lessThanOrEqualTo(260));
+          expect(firstIdea, isNull);
+        } else {
+          debugPrint('All replay: actionable idea at ${firstIdea}ms');
+          expect(firstIdea, lessThanOrEqualTo(760));
+          expect(firstProvider, lessThanOrEqualTo(260));
+        }
+        expect(fixture.http.requests.map((r) => r.$2), isNot(contains('env')));
+        expect(
+          fixture.http.requests.map((r) => r.$2),
+          isNot(contains('profiles')),
+        );
+      },
+    );
+  }
+
   test('AppConnectionItem preserves three separate facts across all sources', () {
     final now = DateTime.utc(2026, 12, 10, 12);
     final provider = AppConnectionItem.fromProvider(

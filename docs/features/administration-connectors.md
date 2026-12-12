@@ -61,8 +61,11 @@ an empty allowlist. Save checks the target and its current filter. If either has
 changed, review the latest settings with your draft still in place. Use
 **Reconnect MCP tools** to apply a saved policy to existing chats.
 
-Open **Access and connectors** from Hermes administration to land directly in
-the unified **Connections** hub (`All`, `Apps`, `Providers`, `MCP`, `Messaging`).
+Open **Connections** directly below search in Administration. Select **All**,
+**Needs attention**, **Apps**, **Providers**, **MCP** or **Messaging**.
+You can open a provider or an available app while other sources are loading.
+Quota details and channels appear as they arrive. DM pairing loads when you
+open **Messaging**. Returning from an editor updates the affected list.
 Hosted app accounts live under **Apps** (and **Manage capabilities** in Skills
 and tools), AI model providers under **Providers** (with **Provider access** at
 the bottom for OAuth accounts, key pools, and service keys), MCP servers under
@@ -119,6 +122,10 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/hosted_connector_accounts_session_test.dart test/upstream_capabilities_ui_test.dart test/hosted_connection_request_test.dart
   ```
 
+- **Loading** — Run `flutter test --no-pub test/app_connections_test.dart test/messaging_platforms_and_connections_test.dart`.
+  The timing tests replay independent response delays and check when the first
+  provider and app idea become usable. The messaging test checks that DM pairing
+  waits until the filter opens.
 - **Ideas** — The host tests exercise search, setup and return at normal and
   double text size in both themes. They check that a fresh chat contains the
   exact draft on the captured profile without submitting it. They also cover

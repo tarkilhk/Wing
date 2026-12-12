@@ -171,7 +171,7 @@ catch_up: false''',
   ),
   AdminHermesGuideEntry(
     id: 'access',
-    title: 'Access and connectors',
+    title: 'Connections',
     configKey: 'providers, mcp_servers, platforms',
     fileScope: 'config.yaml & ~/.hermes/.env (profile)',
     summary:

@@ -111,7 +111,7 @@ class ConnectionSuggestions extends StatefulWidget {
             title: 'Things to try',
             scope: session.scopeLabel,
             child: StudioPageLoading(
-              active: session.loading,
+              active: session.ideasLoading,
               label: 'Refreshing connections',
               child: choices.isEmpty
                   ? const _Unavailable()
@@ -392,7 +392,7 @@ class _SuggestionDetail extends StatelessWidget {
         title: idea.title,
         scope: session.scopeLabel,
         child: StudioPageLoading(
-          active: session.loading,
+          active: session.ideaLoading(idea),
           label: 'Updating connections',
           child: row == null
               ? Center(
@@ -443,7 +443,7 @@ class _SuggestionDetail extends StatelessWidget {
                                     ? Icons.chevron_right
                                     : Icons.add_link,
                               ),
-                              enabled: !session.loading,
+                              enabled: !session.ideaLoading(idea),
                               onTap: () => onOpen(app),
                             ),
                           ),
@@ -457,7 +457,7 @@ class _SuggestionDetail extends StatelessWidget {
                     if (row.ready)
                       StudioButtonPress(
                         child: FilledButton(
-                          onPressed: session.loading
+                          onPressed: session.ideaLoading(idea)
                               ? null
                               : () {
                                   if (ModalRoute.isCurrentOf(context) != true) {

@@ -71,15 +71,19 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   @override
   void initState() {
     super.initState();
-    _pairingSession = widget.createPairingSession?.call();
     _session.addListener(_syncCountdownTimer);
     _syncCountdownTimer();
     _session.refresh();
-    if (_pairingSession != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted) unawaited(_pairingSession?.refresh());
-      });
+    _loadPairingIfVisible();
+  }
+
+  void _loadPairingIfVisible() {
+    if (_session.state.filter != AppConnectionsFilter.messaging ||
+        _pairingSession != null) {
+      return;
     }
+    _pairingSession = widget.createPairingSession?.call();
+    unawaited(_pairingSession?.refresh());
   }
 
   @override
@@ -146,7 +150,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       );
     }
     if (mounted) {
-      await _session.refresh();
+      await _session.refreshSource(AppConnectionKind.messaging);
     }
   }
 
@@ -169,15 +173,18 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
         return;
     }
     if (mounted) {
-      await _session.refresh();
+      await _session.refreshSource(item.kind);
     }
   }
 
-  Future<void> _openRoute(Future<void> Function(BuildContext)? callback) async {
+  Future<void> _openRoute(
+    AppConnectionKind kind,
+    Future<void> Function(BuildContext)? callback,
+  ) async {
     if (callback == null) return;
     await callback(context);
     if (mounted) {
-      await _session.refresh();
+      await _session.refreshSource(kind);
     }
   }
 
@@ -205,7 +212,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   ? null
                   : () {
                       unawaited(_session.refresh());
-                      if (_pairingSession case final pairing?) {
+                      if (_pairingSession case final pairing?
+                          when state.filter == AppConnectionsFilter.messaging) {
                         unawaited(pairing.refresh());
                       }
                     },
@@ -263,7 +271,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                             '${filter.label} (${state.countFor(filter)})',
                           ),
                           selected: state.filter == filter,
-                          onSelected: (_) => _session.selectFilter(filter),
+                          onSelected: (_) {
+                            _session.selectFilter(filter);
+                            _loadPairingIfVisible();
+                          },
                         ),
                       ),
                   ],
@@ -292,7 +303,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     const AdminNotice(
                       'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
                     )
-                  else if (state.items.isNotEmpty &&
+                  else if (!state.loading &&
+                      state.items.isNotEmpty &&
                       visible.isEmpty &&
                       (widget.onOpenDraft == null ||
                           _session.suggestions.isEmpty))
@@ -339,7 +351,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                           subtitle:
                               'Key pool, OAuth sign-ins and service keys for this profile',
                           icon: Icons.key_outlined,
-                          onTap: () => _openRoute(widget.onOpenAllProviders),
+                          onTap: () => _openRoute(
+                            AppConnectionKind.provider,
+                            widget.onOpenAllProviders,
+                          ),
                         ),
                       if (widget.onOpenAllMcp != null)
                         AdminRow(
@@ -347,7 +362,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                           subtitle:
                               'Add servers, configure tool access, and reconnect MCP tools',
                           icon: Icons.hub_outlined,
-                          onTap: () => _openRoute(widget.onOpenAllMcp),
+                          onTap: () => _openRoute(
+                            AppConnectionKind.mcpServer,
+                            widget.onOpenAllMcp,
+                          ),
                         ),
                     ],
                   ),
@@ -426,10 +444,7 @@ class _AppConnectionCard extends StatelessWidget {
                         runSpacing: WingSpacing.xs,
                         crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Text(
-                            item.name,
-                            style: theme.textTheme.titleMedium,
-                          ),
+                          Text(item.name, style: theme.textTheme.titleMedium),
                           _Badge(
                             label: item.kind.label,
                             color: tokens.muted,
@@ -444,23 +459,13 @@ class _AppConnectionCard extends StatelessWidget {
                       ),
                     ),
                     if (onTap != null)
-                      Icon(
-                        Icons.chevron_right,
-                        size: 20,
-                        color: tokens.muted,
-                      ),
+                      Icon(Icons.chevron_right, size: 20, color: tokens.muted),
                   ],
                 ),
                 const SizedBox(height: WingSpacing.sm),
-                _FactRow(
-                  label: 'Account',
-                  value: item.accountSummary,
-                ),
+                _FactRow(label: 'Account', value: item.accountSummary),
                 const SizedBox(height: WingSpacing.xs),
-                _FactRow(
-                  label: 'Agent access',
-                  value: item.agentAccessSummary,
-                ),
+                _FactRow(label: 'Agent access', value: item.agentAccessSummary),
                 if (item.quotaWindow case final quota?) ...[
                   const SizedBox(height: WingSpacing.xs),
                   _QuotaRow(
@@ -498,9 +503,7 @@ class _Badge extends StatelessWidget {
     decoration: BoxDecoration(
       color: filled ? color.withValues(alpha: 0.14) : Colors.transparent,
       borderRadius: WingRadius.control,
-      border: Border.all(
-        color: color.withValues(alpha: filled ? 0.35 : 0.4),
-      ),
+      border: Border.all(color: color.withValues(alpha: filled ? 0.35 : 0.4)),
     ),
     child: Text(
       label,

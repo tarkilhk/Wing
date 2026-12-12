@@ -158,14 +158,8 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.enterText(
-        find.byWidgetPredicate(
-          (widget) => widget is TextField && !widget.readOnly,
-        ),
-        'providers',
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Access and connectors'));
+      expect(find.text('Connections').hitTestable(), findsOneWidget);
+      await tester.tap(find.text('Connections'));
       await tester.pumpAndSettle();
       final rail = find.descendant(
         of: find.byType(ConnectionSuggestions),

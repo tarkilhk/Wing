@@ -373,7 +373,10 @@ void main() {
         expect(find.text('Hermes guide'), findsOneWidget);
 
         // Open Behavior -> Column 2 is fixed 288dp (never stretched flex:1) and Column 3 opens Execution editor.
-        await tester.tap(find.byKey(const ValueKey('Behavior')));
+        final behavior = find.byKey(const ValueKey('Behavior'));
+        await tester.ensureVisible(behavior);
+        await tester.pumpAndSettle();
+        await tester.tap(behavior);
         await tester.pumpAndSettle();
 
         final submenuFinder = find.byKey(

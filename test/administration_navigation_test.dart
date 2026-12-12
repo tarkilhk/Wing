@@ -496,7 +496,18 @@ void main() {
       expect(find.text('Describe this agent'), findsNothing);
       await screenshot(tester, '$mode-profile-brief');
       await tester.scrollUntilVisible(
-        find.text('Access and connectors'),
+        find.text('Connections'),
+        200,
+        scrollable: find
+            .byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            )
+            .first,
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Sign-in expired'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Skills and tools'),
         200,
         scrollable: find
             .byWidgetPredicate(
@@ -506,7 +517,6 @@ void main() {
       );
       await tester.pumpAndSettle();
       expect(find.text('Setup needed'), findsOneWidget);
-      expect(find.text('Sign-in expired'), findsOneWidget);
       await screenshot(tester, '$mode-profile-attention');
       expect(tester.takeException(), isNull);
     });
@@ -618,6 +628,12 @@ void main() {
         await show(tester, brightness);
         expect(find.text('Models and reasoning'), findsOneWidget);
         expect(find.text('Identity'), findsOneWidget);
+        final connections = find.text('Connections');
+        expect(connections.hitTestable(), findsOneWidget);
+        expect(
+          tester.getTopLeft(connections).dy,
+          lessThan(tester.getTopLeft(find.text('Models and reasoning')).dy),
+        );
         await screenshot(tester, '${brightness.name}-profile');
         expect(find.byType(TabBar), findsNothing);
         expect(find.text('Profiles'), findsNothing);
@@ -717,10 +733,10 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Providers'), findsNothing);
     expect(
-      find.text('Profile › Access and connectors\nServer A / personal'),
+      find.text('Profile › Connections\nServer A / personal'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Access and connectors'));
+    await tester.tap(find.text('Connections'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Provider access'));
     await tester.pumpAndSettle();
@@ -799,6 +815,14 @@ void main() {
           expect(find.byTooltip('Create profile'), findsOneWidget);
           await tester.tap(find.text('personal').first);
           await tester.pumpAndSettle();
+          expect(find.text('Connections').hitTestable(), findsOneWidget);
+          await tester.scrollUntilVisible(
+            find.text('Models and reasoning'),
+            200,
+            scrollable: find.byWidgetPredicate(
+              (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+            ).first,
+          );
           expect(find.text('Models and reasoning'), findsOneWidget);
           expect(find.byTooltip('Create profile'), findsNothing);
         },

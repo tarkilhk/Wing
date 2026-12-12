@@ -26,7 +26,7 @@ class AppConnectionsSession extends ChangeNotifier {
            providers ??
            ProviderInventorySession(
              _profile,
-             scope: ProviderInventoryScope.inventory,
+             scope: ProviderInventoryScope.connections,
            ),
        _hostedApps = hostedApps ?? HostedConnectorAccountsSession(_profile),
        _mcpConnectors = mcpConnectors ?? ProfileConnectorsSession(_profile),
@@ -61,6 +61,7 @@ class AppConnectionsSession extends ChangeNotifier {
   AppConnectionsState get state => _state;
 
   bool _refreshing = false;
+  bool _starting = false;
   bool _disposed = false;
   int _generation = 0;
   int _notificationDepth = 0;
@@ -95,16 +96,9 @@ class AppConnectionsSession extends ChangeNotifier {
   }
 
   void _recompute() {
-    if (_disposed) return;
-    // Keep the list anchored while the four independent reads settle.
-    if (_refreshing &&
-        _state.loading &&
-        _state.filter == _filter &&
-        _state.query == _query) {
-      return;
-    }
+    if (_disposed || _starting) return;
     _state = _buildState();
-    if (!loading) _suggestions = _selectSuggestions();
+    if (!ideasLoading) _suggestions = _selectSuggestions();
     _emit();
   }
 
@@ -208,8 +202,11 @@ class AppConnectionsSession extends ChangeNotifier {
     );
   }
 
-  // Publish a complete set after a coordinated refresh. An intermediate
-  // provider/connector read must not shuffle the cards under the user's finger.
+  // Quota and messaging may take seconds. Neither authorizes a draft.
+  bool get ideasLoading => _hostedApps.loading;
+  bool ideaLoading(ConnectionIdea idea) =>
+      ideasLoading || (idea.requiresWorkouts && _mcpConnectors.state.busy);
+
   List<ConnectionSuggestion> _suggestions = const [];
   List<ConnectionSuggestion> get suggestions {
     if (_filter != AppConnectionsFilter.all &&
@@ -225,7 +222,9 @@ class AppConnectionsSession extends ChangeNotifier {
       _suggestions.where((row) => row.idea == idea).firstOrNull;
 
   String? draftFor(ConnectionIdea idea) {
-    if (_disposed || loading || _hostedApps.error != null) return null;
+    if (_disposed || ideaLoading(idea) || _hostedApps.error != null) {
+      return null;
+    }
     return _selectSuggestions().any((row) => row.idea == idea && row.ready)
         ? idea.prompt
         : null;
@@ -256,14 +255,23 @@ class AppConnectionsSession extends ChangeNotifier {
 
   void search(String value) {
     if (_disposed) return;
+    if (_query == value) return;
     _query = value;
-    _recompute();
+    _filterChanged();
   }
 
   void selectFilter(AppConnectionsFilter value) {
     if (_disposed) return;
+    if (_filter == value) return;
     _filter = value;
-    _recompute();
+    _filterChanged();
+  }
+
+  // Typing and selecting a filter only change visibility. Preserve the
+  // account projections, ordering and curated ideas until a source changes.
+  void _filterChanged() {
+    _state = _state.filtered(_query, _filter);
+    _emit();
   }
 
   Future<void> _refreshQuotaWindows(int generation) async {
@@ -275,9 +283,26 @@ class AppConnectionsSession extends ChangeNotifier {
             );
       if (!_disposed && generation == _generation) {
         _quotaWindows = Map.unmodifiable(windows);
+        _recompute();
       }
     } catch (_) {
       // Best-effort: subscription quota windows must never fail Connections.
+    }
+  }
+
+  // A return from an editor can precede completion of the initial load.
+  // Re-read the changed inventory even while other sources are in flight.
+  Future<void> refreshSource(AppConnectionKind kind) async {
+    if (_disposed) return;
+    switch (kind) {
+      case AppConnectionKind.hostedApp:
+        await _hostedApps.refresh();
+      case AppConnectionKind.provider:
+        await _providers.refresh();
+      case AppConnectionKind.mcpServer:
+        await _mcpConnectors.refresh();
+      case AppConnectionKind.messaging:
+        await _messagingPlatforms.refresh(bestEffort: true);
     }
   }
 
@@ -286,16 +311,22 @@ class AppConnectionsSession extends ChangeNotifier {
     final generation = ++_generation;
     _refreshing = true;
     _profile.server.retain();
-    _recompute();
     try {
-      await Future.wait<void>([
+      // All reads start synchronously. Publish one busy state, then expose
+      // each completed inventory without waiting for the slowest request.
+      _starting = true;
+      final pending = Future.wait<void>([
         _providers.refresh(),
         _hostedApps.refresh(),
         _mcpConnectors.refresh(),
         _messagingPlatforms.refresh(bestEffort: true),
         _refreshQuotaWindows(generation),
       ]);
+      _starting = false;
+      _recompute();
+      await pending;
     } finally {
+      _starting = false;
       _profile.server.release();
       if (!_disposed && generation == _generation) {
         _refreshing = false;

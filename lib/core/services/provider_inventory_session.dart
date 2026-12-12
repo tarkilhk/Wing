@@ -4,7 +4,7 @@ import '../models/provider_inventory.dart';
 import 'administration_repository.dart';
 import 'workspace_connection_failure.dart';
 
-enum ProviderInventoryScope { inventory, catalog }
+enum ProviderInventoryScope { inventory, catalog, connections }
 
 /// One route's observation. Recovery detail remains owned by ProviderRecovery;
 /// this owner contains no renewal command, credential draft or runtime cache.
@@ -80,19 +80,25 @@ class ProviderInventorySession extends ChangeNotifier {
     _changed();
     try {
       final now = DateTime.now();
-      final reads = await Future.wait<Object>([
-        profile.read('env'),
-        if (scope == ProviderInventoryScope.inventory)
-          profile.read('providers/oauth'),
-        if (scope == ProviderInventoryScope.inventory) _selections(),
-      ]);
-      final fields = ProviderEnvironmentField.fromResponse(
-        reads[0] as Map<String, dynamic>,
-      );
+      // Connections needs only the provider status rows. Environment fields
+      // and profile selection belong to the credential editor.
+      final environment = scope == ProviderInventoryScope.connections
+          ? null
+          : profile.read('env');
+      final access = scope == ProviderInventoryScope.catalog
+          ? null
+          : profile.read('providers/oauth');
+      final selections = scope == ProviderInventoryScope.inventory
+          ? _selections()
+          : null;
+      await Future.wait<Object>([?environment, ?access, ?selections]);
+      final fields = environment == null
+          ? const <ProviderEnvironmentField>[]
+          : ProviderEnvironmentField.fromResponse(await environment);
       final providers = <ProviderInventoryEntry>[];
-      if (scope == ProviderInventoryScope.inventory) {
+      if (access != null) {
         final ids = <String>{};
-        for (final row in administrationRows((reads[1] as Map)['providers'])) {
+        for (final row in administrationRows((await access)['providers'])) {
           if (row['id'] is! String ||
               (row['id'] as String).isEmpty ||
               row['name'] is! String ||
@@ -109,14 +115,16 @@ class ProviderInventorySession extends ChangeNotifier {
           return order != 0 ? order : a.name.compareTo(b.name);
         });
       }
+      final selectionsAvailable =
+          scope == ProviderInventoryScope.catalog ||
+          (selections != null && await selections);
       if (_disposed || generation != _generation) {
         return;
       }
       _observation = ProviderInventory(
         providers: providers,
         keys: fields,
-        selectionsAvailable:
-            scope == ProviderInventoryScope.catalog || reads[2] == true,
+        selectionsAvailable: selectionsAvailable,
         checkedAt: DateTime.now(),
       );
     } catch (failure) {

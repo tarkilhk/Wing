@@ -769,6 +769,20 @@ class _HermesAdministrationContentState
   List<_Destination> _destinations(ProfileAdministration? p) => [
     _Destination(
       'Profile',
+      'Connections',
+      'Providers, apps, MCP servers and messaging channels',
+      Icons.hub_outlined,
+      p == null
+          ? null
+          : () => _openAdminSection(
+              p,
+              'access',
+              (context, profile) => _appConnectionsPage(profile),
+            ),
+      overviewDestination: ProfileOverviewDestination.access,
+    ),
+    _Destination(
+      'Profile',
       'Models and reasoning',
       'Model, reasoning, helper models and fallbacks',
       Icons.tune,
@@ -935,20 +949,6 @@ class _HermesAdministrationContentState
               );
             },
       overviewDestination: ProfileOverviewDestination.scheduledTasks,
-    ),
-    _Destination(
-      'Profile',
-      'Access and connectors',
-      'Providers, apps, MCP servers and messaging channels',
-      Icons.hub_outlined,
-      p == null
-          ? null
-          : () => _openAdminSection(
-              p,
-              'access',
-              (context, profile) => _appConnectionsPage(profile),
-            ),
-      overviewDestination: ProfileOverviewDestination.access,
     ),
     _Destination(
       'Profile',
@@ -1127,20 +1127,6 @@ class _HermesAdministrationContentState
                     (context, profile) => profileConnectorsPage(profile),
                   ),
       overviewDestination: ProfileOverviewDestination.connectors,
-    ),
-    _Destination(
-      'Profile',
-      'Connections',
-      'Apps, providers and MCP in one view',
-      Icons.hub_outlined,
-      p == null
-          ? null
-          : () => _openAdminSection(
-              p,
-              'connections',
-              (context, profile) => _appConnectionsPage(profile),
-            ),
-      overviewDestination: ProfileOverviewDestination.access,
     ),
     _Destination(
       'Profile',
@@ -1529,7 +1515,7 @@ class _Destination {
       return switch (title) {
         'Helper models' => 'Profile › Models and reasoning › Helper models',
         'Skill Hub' => 'Profile › Skills and tools › Skill Hub',
-        'MCP connectors' => 'Profile › Access and connectors › MCP connectors',
+        'MCP connectors' => 'Profile › Connections › MCP connectors',
         _ => 'Profile › $title',
       };
     }
@@ -1540,8 +1526,8 @@ class _Destination {
 
   bool matches(String query) {
     final vocabulary = switch (title) {
-      'Access and connectors' =>
-        'providers API key credentials login sign-in account',
+      'Connections' =>
+        'access connectors providers API key credentials login sign-in account',
       'Agent plugins' =>
         'plugin plugins install market catalog git repository extension extensions wing companion',
       'Behavior' => 'timeout voice approvals compression limits',

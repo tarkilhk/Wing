@@ -675,6 +675,18 @@ final class AppConnectionsState {
   }) : items = List.unmodifiable(items),
        sourceErrors = List.unmodifiable(sourceErrors);
 
+  AppConnectionsState._filtered(
+    AppConnectionsState source,
+    this.query,
+    this.filter,
+  ) : items = source.items,
+      sourceErrors = source.sourceErrors,
+      loading = source.loading,
+      hasAnyObservation = source.hasAnyObservation;
+
+  AppConnectionsState filtered(String query, AppConnectionsFilter filter) =>
+      AppConnectionsState._filtered(this, query, filter);
+
   final List<AppConnectionItem> items;
   final List<AppConnectionSourceError> sourceErrors;
   final bool loading;
@@ -682,7 +694,7 @@ final class AppConnectionsState {
   final AppConnectionsFilter filter;
   final String query;
 
-  List<AppConnectionItem> get visibleItems => List.unmodifiable(
+  late final List<AppConnectionItem> visibleItems = List.unmodifiable(
     items.where((item) => item.matches(query, filter)),
   );
 

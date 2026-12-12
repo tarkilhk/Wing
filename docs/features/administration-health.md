@@ -30,9 +30,9 @@ icon-only actions to check restart status, keep waiting in the background, or op
 a linked chat session. Findings can offer Ask Hermes.
 
 Profile-level operator tools live in **Hermes administration**:
-- **Access and connectors → Messaging pairing** (`/api/pairing/*`) to approve or
+- **Connections → Messaging → DM pairing** (`/api/pairing/*`) to approve or
   revoke messaging platform pairings.
-- **Access and connectors → Provider access → Credential key pool**
+- **Connections → Provider access → Credential key pool**
   (`/api/credentials/pool`) to manage API key pool entries per provider.
 - **Manage profiles → Profile archive (`.zip`)** (`/api/ops/backup*` and
   `/api/ops/import-upload`) to export or restore profile archives.

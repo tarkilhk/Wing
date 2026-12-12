@@ -1,6 +1,6 @@
 # MCP connector setup and sign-in
 
-Open **Hermes administration → Access and connectors → MCP connectors** for the selected connection and profile.
+Open **Hermes administration → Connections → MCP connectors** for the selected connection and profile.
 
 The switch beside a connector saves its enabled state and reloads that
 profile’s MCP tools. The switch becomes available again after the reload and
@@ -55,7 +55,7 @@ refresh this profile’s cached status.
 
 ## Connected apps
 
-Open **Administration → Access and connectors → Apps** to see the apps available
+Open **Administration → Connections → Apps** to see the apps available
 to your profile. Tap an illustrated idea to review the task, its prompt and the
 apps it needs. You can connect a missing app from there. Once the connections
 are ready, **Open in chat** puts the prompt in a new chat for you to review.

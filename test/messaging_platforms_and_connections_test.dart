@@ -176,10 +176,12 @@ void main() {
         expect(find.text('Telegram'), findsOneWidget);
         expect(find.text('Slack'), findsNothing);
 
+        expect(fixture.http.requests.where((r) => r.$2 == 'pairing'), isEmpty);
         // Switch to Messaging filter: shows active Telegram, expandable Slack catalog, and contextualised DM Pairing.
         await tester.tap(find.text('Messaging (1)'));
         await tester.pumpAndSettle();
 
+        expect(fixture.http.requests.where((r) => r.$2 == 'pairing'), hasLength(1));
         expect(find.byKey(const ValueKey('messaging-available-platforms')), findsOneWidget);
         expect(find.byKey(const ValueKey('messaging-pairing-section')), findsOneWidget);
         expect(find.textContaining('one-time pairing code'), findsOneWidget);

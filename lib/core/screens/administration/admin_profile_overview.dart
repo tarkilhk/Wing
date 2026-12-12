@@ -300,6 +300,9 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
   Widget _row(ProfileOverviewRow row) => _ProfileOverviewRow(
     key: ValueKey(row.destination.label),
     attention: row.attention,
+    icon: row.destination == ProfileOverviewDestination.access
+        ? Icons.hub_outlined
+        : null,
     detail: row.detail,
     title: row.destination.label,
     subtitle: _text(row.summary),
@@ -338,7 +341,9 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
             if (widget.searchResults case final results?)
               results
             else ...[
-              const SizedBox(height: 20),
+              const SizedBox(height: 12),
+              _group([_row(summary.rows[ProfileOverviewDestination.access]!)]),
+              const SizedBox(height: 12),
               if (summary.operationalAttention.isNotEmpty) ...[
                 _operationalBanner(context, summary.operationalAttention),
                 const SizedBox(height: 16),
@@ -385,7 +390,6 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
               _group([
                 _row(summary.rows[ProfileOverviewDestination.skills]!),
                 _row(summary.rows[ProfileOverviewDestination.plugins]!),
-                _row(summary.rows[ProfileOverviewDestination.access]!),
                 _row(summary.rows[ProfileOverviewDestination.scheduledTasks]!),
               ]),
             ],
@@ -405,6 +409,7 @@ class _ProfileOverviewRow extends StatefulWidget {
     required this.subtitle,
     this.attention,
     this.detail,
+    this.icon,
     this.onTap,
   });
 
@@ -412,6 +417,7 @@ class _ProfileOverviewRow extends StatefulWidget {
   final String subtitle;
   final String? attention;
   final String? detail;
+  final IconData? icon;
   final VoidCallback? onTap;
 
   @override
@@ -456,7 +462,15 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
           contentPadding: const EdgeInsets.symmetric(horizontal: 12),
           minTileHeight: 56,
           minVerticalPadding: 8,
-          title: Text(widget.title, style: theme.textTheme.titleSmall),
+          leading: widget.icon == null
+              ? null
+              : Icon(widget.icon, color: theme.colorScheme.primary),
+          title: Text(
+            widget.title,
+            style: widget.icon == null
+                ? theme.textTheme.titleSmall
+                : theme.textTheme.titleMedium,
+          ),
           subtitle: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
