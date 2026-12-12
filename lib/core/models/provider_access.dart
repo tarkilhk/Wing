@@ -25,13 +25,23 @@ class ProviderAccess {
     _ => row['name'] as String? ?? id,
   };
   bool get external => row['flow'] == 'external';
-  DateTime? get expiresAt => providerStatusDate(status['expires_at']);
+  DateTime? get accessExpiresAt => providerStatusDate(status['expires_at']);
+  DateTime? get refreshExpiresAt =>
+      providerStatusDate(status['refresh_token_expires_at']);
+  DateTime? get expiresAt =>
+      canRefresh && refreshExpiresAt != null ? refreshExpiresAt : accessExpiresAt;
   bool get canRefresh => status['has_refresh_token'] == true;
-  bool get hasCredential => status['logged_in'] == true || expiresAt != null;
+  bool get hasCredential =>
+      status['logged_in'] == true ||
+      expiresAt != null ||
+      status['expired'] == true;
 
   ProviderAccessState get state {
     if (status['error'] != null || status['logged_in'] is! bool) {
       return ProviderAccessState.unknown;
+    }
+    if (status['expired'] == true) {
+      return ProviderAccessState.expired;
     }
     if (expiresAt != null && !expiresAt!.isAfter(checkedAt)) {
       return ProviderAccessState.expired;

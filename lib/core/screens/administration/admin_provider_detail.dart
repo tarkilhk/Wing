@@ -32,6 +32,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
   ProviderRecoveryObservation? get _observation => _recovery.state.observation;
   bool get _isBusy => _recovery.state.busy;
   bool get _isRenewing => _recovery.state.renewing;
+  bool get _isChecking => _recovery.state.checking;
   String? get _noticeError => _recovery.state.error;
   String? get _notice => _recovery.state.message;
   @override
@@ -201,7 +202,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
               StudioButtonPress(
                 child: TextButton(
                   onPressed: _isBusy ? null : _check,
-                  child: const Text('Check status'),
+                  child: StudioActionLabel('Check status', busy: _isChecking),
                 ),
               ),
               const SizedBox(height: 16),
@@ -272,7 +273,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
               StudioButtonPress(
                 child: TextButton(
                   onPressed: _check,
-                  child: const Text('Check status'),
+                  child: StudioActionLabel('Check status', busy: _isChecking),
                 ),
               ),
           ],

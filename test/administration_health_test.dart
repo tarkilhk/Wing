@@ -211,6 +211,44 @@ void main() {
         finding('Provider access').status,
         AdministrationHealthStatus.unknown,
       );
+      // Unsigned-in external CLI providers (Anthropic, Claude Code, Qwen)
+      // must not trap Provider access in unknown and block alert recovery.
+      overviewRead = (_) async => {
+        'providers': [
+          {
+            'id': 'google-ai-ultra',
+            'name': 'Google AI Ultra plan',
+            'flow': 'pkce',
+            'status': {
+              'logged_in': true,
+              'has_refresh_token': true,
+              'expires_at': observedAt
+                  .subtract(const Duration(minutes: 10))
+                  .toIso8601String(),
+              'refresh_token_expires_at': observedAt
+                  .add(const Duration(days: 6))
+                  .toIso8601String(),
+            },
+          },
+          {
+            'id': 'anthropic',
+            'name': 'Anthropic',
+            'flow': 'external',
+            'status': {'logged_in': false},
+          },
+          {
+            'id': 'claude-code',
+            'name': 'Claude Code',
+            'flow': 'external',
+            'status': {'logged_in': false},
+          },
+        ],
+      };
+      await source.refresh(keys: {'access'});
+      expect(
+        finding('Provider access').status,
+        AdministrationHealthStatus.healthy,
+      );
     },
   );
 

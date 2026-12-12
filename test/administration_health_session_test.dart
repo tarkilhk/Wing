@@ -20,6 +20,8 @@ import 'package:wing/core/services/profile_capabilities_session.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/provider_credential_edit_session.dart';
 import 'package:wing/core/services/provider_device_sign_in_session.dart';
+import 'package:wing/core/services/provider_inventory_session.dart';
+import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/services/scheduled_tasks_controller.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
@@ -1381,6 +1383,145 @@ void main() {
                 (r.$2.startsWith('mcp/servers/') && r.$2.endsWith('/test')),
           ),
           isFalse,
+        );
+      } finally {
+        fixture.dispose();
+        await healthSession.saved;
+        admin.server.close();
+      }
+    },
+  );
+
+  testWidgets(
+    'Check status on provider detail and Profile access clears Provider access alert even with unsigned external CLIs',
+    (tester) async {
+      var googleExpired = true;
+      final admin = AdministrationFixture();
+      admin.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'default'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') return {'current': 'default'};
+        if (path == 'env') return <String, dynamic>{};
+        if (path == 'model/info') {
+          return {'provider': 'google-ai-ultra', 'model': 'gemini-4-neon'};
+        }
+        if (path == 'tools/toolsets') return {'data': []};
+        if (path == 'mcp/servers') return {'servers': []};
+        if (path == 'cron/jobs') return {'jobs': []};
+        if (path == 'config/issues') return {'issues': []};
+        if (path == 'providers/oauth') {
+          final current = DateTime.now().toUtc();
+          return {
+            'providers': [
+              {
+                'id': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'flow': 'pkce',
+                'status': googleExpired
+                    ? {'logged_in': false, 'expired': true}
+                    : {
+                        'logged_in': true,
+                        'has_refresh_token': true,
+                        'expires_at': current
+                            .subtract(const Duration(minutes: 5))
+                            .toIso8601String(),
+                        'refresh_token_expires_at': current
+                            .add(const Duration(days: 6))
+                            .toIso8601String(),
+                      },
+              },
+              {
+                'id': 'anthropic',
+                'name': 'Anthropic',
+                'flow': 'external',
+                'status': {'logged_in': false},
+              },
+              {
+                'id': 'claude-code',
+                'name': 'Claude Code',
+                'flow': 'external',
+                'status': {'logged_in': false},
+              },
+              {
+                'id': 'qwen-oauth',
+                'name': 'Qwen',
+                'flow': 'external',
+                'status': {'logged_in': false},
+              },
+            ],
+          };
+        }
+        return <String, dynamic>{};
+      };
+      admin.rpcOverride = (method, params) async {
+        if (method == 'setup.status') {
+          return {
+            'ok': true,
+            'profile': 'default',
+            'provider_configured': true,
+          };
+        }
+        if (method == 'setup.runtime_check') {
+          return {'ok': true, 'model': 'gemini-4-neon', 'provider': 'google-ai-ultra'};
+        }
+        if (method == 'mcp.servers.status') return {'servers': []};
+        return {'ok': true};
+      };
+
+      final fixture = HealthAlertsFixture(
+        preferences,
+        repository: admin.server,
+      );
+      final healthSession = fixture.owner.healthSession();
+      final defaultProfile = admin.server.profile('default');
+      final defaultGateway = admin.server.gateway('default');
+      try {
+        healthSession.select(defaultGateway);
+        await tester.pumpAndSettle();
+        expect(
+          fixture.coordinator.alerts.map((a) => a.title),
+          contains('Provider access'),
+        );
+
+        // 1. Provider recovers externally; tapping Check status on Provider detail clears alert immediately.
+        googleExpired = false;
+        final recovery = ProviderRecovery(
+          defaultProfile,
+          providerId: 'google-ai-ultra',
+        );
+        addTearDown(recovery.dispose);
+        await recovery.refresh();
+        await tester.pumpAndSettle();
+        expect(
+          fixture.coordinator.alerts.map((a) => a.title),
+          isNot(contains('Provider access')),
+        );
+
+        // 2. Provider expires again, then recovers; Check status on Profile access clears alert immediately.
+        googleExpired = true;
+        await recovery.refresh();
+        await tester.pumpAndSettle();
+        expect(
+          fixture.coordinator.alerts.map((a) => a.title),
+          contains('Provider access'),
+        );
+
+        googleExpired = false;
+        final inventory = ProviderInventorySession(
+          defaultProfile,
+          scope: ProviderInventoryScope.inventory,
+        );
+        addTearDown(inventory.dispose);
+        await inventory.refresh();
+        await tester.pumpAndSettle();
+        expect(
+          fixture.coordinator.alerts.map((a) => a.title),
+          isNot(contains('Provider access')),
         );
       } finally {
         fixture.dispose();

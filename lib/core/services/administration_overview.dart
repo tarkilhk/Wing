@@ -282,13 +282,38 @@ class AdministrationOverview extends ChangeNotifier {
               if (row.containsKey(field)) field: row[field],
             if (key == 'access' && row['status'] is Map)
               'status': {
-                for (final field in ['logged_in', 'expires_at'])
-                  field: row['status'][field],
+                for (final field in [
+                  'logged_in',
+                  'expired',
+                  'has_refresh_token',
+                  'expires_at',
+                  'refresh_token_expires_at',
+                ])
+                  if ((row['status'] as Map).containsKey(field))
+                    field: row['status'][field],
                 if (row['status']['error'] != null) 'error': true,
               },
           },
       ],
     };
+  }
+
+  /// Accepts a fresh validated observation read on the same connection
+  /// without starting a duplicate request or resetting unrelated endpoints.
+  void acceptObservation(
+    String key,
+    Map<String, dynamic> data,
+    DateTime checkedAt,
+  ) {
+    if (_disposed || _shared.isNotEmpty) return;
+    final previous = _observations[key];
+    _observations[key] = AdministrationObservation._retained(
+      data,
+      checkedAt,
+      null,
+      previous?.loading ?? false,
+    );
+    notifyListeners();
   }
 
   Future<void> refresh({

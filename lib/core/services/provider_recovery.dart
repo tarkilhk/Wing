@@ -31,6 +31,7 @@ class ProviderRecovery extends ChangeNotifier {
   final ProviderAccess? _fileBefore;
   bool _busy = false,
       _renewing = false,
+      _checking = false,
       _inspectingFile = false,
       _disposed = false;
   bool _admitted = false, _released = false, _notifierDisposed = false;
@@ -44,6 +45,7 @@ class ProviderRecovery extends ChangeNotifier {
     observation: _access == null ? null : ProviderRecoveryObservation(_access!),
     busy: _busy,
     renewing: _renewing,
+    checking: _checking,
     inspectingFile: _inspectingFile,
     error: _error,
     message: _message,
@@ -121,6 +123,7 @@ class ProviderRecovery extends ChangeNotifier {
     _pending++;
     _busy = true;
     _renewing = renewing;
+    _checking = checking;
     _inspectingFile = inspectingFile;
     _error = null;
     _message = null;
@@ -143,6 +146,7 @@ class ProviderRecovery extends ChangeNotifier {
       _admitted = false;
       _busy = false;
       _renewing = false;
+      _checking = false;
       _inspectingFile = false;
       _pending--;
       _changed();
@@ -374,6 +378,11 @@ class ProviderRecovery extends ChangeNotifier {
       );
     }
     ProviderAccess.validateIdentity(rows.single);
+    try {
+      _profile.inventory.acceptProviders(data);
+    } on FormatException {
+      // Malformed sibling rows must not block inspecting the requested provider.
+    }
     return ProviderAccess(_freezeProviderRow(rows.single));
   }
 

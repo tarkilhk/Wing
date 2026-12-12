@@ -3,9 +3,10 @@ part of 'administration_repository.dart';
 /// One independent read. A failed recheck preserves display data, but cannot
 /// establish readiness. An edit supersedes any earlier read, even if it ends last.
 final class InventoryRead<T extends Object> extends ChangeNotifier {
-  InventoryRead._(this._server, this._read);
+  InventoryRead._(this._server, this._read, [this._onAccepted]);
   final AdministrationRepository _server;
   final Future<T> Function() _read;
+  final void Function(T, DateTime)? _onAccepted;
   T? _value;
   T? get value => _value;
   DateTime? _checkedAt;
@@ -27,11 +28,13 @@ final class InventoryRead<T extends Object> extends ChangeNotifier {
   }
 
   void _accept(T value) {
+    final at = _server._inventoryClock();
     _value = value;
-    _checkedAt = _server._inventoryClock();
+    _checkedAt = at;
     _invalid = false;
     _error = null;
     _retryable = false;
+    _onAccepted?.call(value, at);
     if (!loading) notifyListeners();
   }
 
@@ -97,11 +100,14 @@ final class ProfileInventory {
   }
 
   final ProfileAdministration _profile;
-  InventoryRead<T> _source<T extends Object>(Future<T> Function() read) =>
-      InventoryRead<T>._(_profile.server, read);
+  InventoryRead<T> _source<T extends Object>(
+    Future<T> Function() read, {
+    void Function(T, DateTime)? onAccepted,
+  }) => InventoryRead<T>._(_profile.server, read, onAccepted);
 
-  late final providers = _source(() async {
-    final response = await _profile.read('providers/oauth');
+  static Map<String, dynamic> _sanitizeProviders(
+    Map<String, dynamic> response,
+  ) {
     final seen = <String>{};
     final rows = <Map<String, dynamic>>[];
     for (final row in administrationRows(response['providers'])) {
@@ -118,11 +124,16 @@ final class ProfileInventory {
           if (row['flow'] is String) 'flow': row['flow'],
           'status': Map<String, dynamic>.unmodifiable({
             if (status['logged_in'] is bool) 'logged_in': status['logged_in'],
+            if (status['expired'] is bool) 'expired': status['expired'],
+            if (status['has_refresh_token'] is bool)
+              'has_refresh_token': status['has_refresh_token'],
             if (status['error'] != null) 'error': true,
             if (status['source_label'] is String)
               'source_label': status['source_label'],
-            if (access.expiresAt case final date?)
+            if (access.accessExpiresAt case final date?)
               'expires_at': date.toIso8601String(),
+            if (access.refreshExpiresAt case final date?)
+              'refresh_token_expires_at': date.toIso8601String(),
           }),
         }),
       );
@@ -130,7 +141,22 @@ final class ProfileInventory {
     return Map<String, dynamic>.unmodifiable({
       'providers': List.unmodifiable(rows),
     });
-  });
+  }
+
+  /// Accepts a fresh validated `providers/oauth` response read by another
+  /// route (such as Profile access or Provider detail) so Health and shared
+  /// connection summaries see recovery without issuing a duplicate request.
+  void acceptProviders(Map<String, dynamic> response) {
+    if (_profile.server._closed) return;
+    final sanitized = _sanitizeProviders(response);
+    providers._accept(sanitized);
+  }
+
+  late final providers = _source(
+    () async => _sanitizeProviders(await _profile.read('providers/oauth')),
+    onAccepted: (data, at) =>
+        _profile.server._notifyProviderAccess(_profile.name, data, at),
+  );
 
   late final hosted = _source(() => _profile.readHostedAccounts());
 

@@ -84,6 +84,8 @@ enum ProfileHealthMutation { providerAccess, modelSelection, toolSetup }
 class AdministrationRepository {
   final _profileMutationListeners =
       <void Function(String profile, Set<ProfileHealthMutation> domains)>[];
+  final _providerAccessListeners =
+      <void Function(String profile, Map<String, dynamic> data, DateTime at)>[];
 
   void addProfileMutationListener(
     void Function(String profile, Set<ProfileHealthMutation> domains) listener,
@@ -92,6 +94,27 @@ class AdministrationRepository {
   void removeProfileMutationListener(
     void Function(String profile, Set<ProfileHealthMutation> domains) listener,
   ) => _profileMutationListeners.remove(listener);
+
+  void addProviderAccessListener(
+    void Function(String profile, Map<String, dynamic> data, DateTime at)
+    listener,
+  ) => _providerAccessListeners.add(listener);
+
+  void removeProviderAccessListener(
+    void Function(String profile, Map<String, dynamic> data, DateTime at)
+    listener,
+  ) => _providerAccessListeners.remove(listener);
+
+  void _notifyProviderAccess(
+    String profile,
+    Map<String, dynamic> data,
+    DateTime at,
+  ) {
+    if (_closed) return;
+    for (final listener in List.of(_providerAccessListeners)) {
+      listener(profile, data, at);
+    }
+  }
 
   void notifyProfileMutation(
     String profile,
@@ -417,6 +440,7 @@ class AdministrationRepository {
     if (_leases == 0 && !_closed) {
       _closed = true;
       _profileMutationListeners.clear();
+      _providerAccessListeners.clear();
       for (final inventory in _inventories.values) {
         inventory._dispose();
       }

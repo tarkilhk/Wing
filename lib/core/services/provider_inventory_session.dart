@@ -90,9 +90,11 @@ class ProviderInventorySession extends ChangeNotifier {
       await Future.wait<Object>([environment, ?access, ?selections]);
       final fields = ProviderEnvironmentField.fromResponse(await environment);
       final providers = <ProviderInventoryEntry>[];
+      Map<String, dynamic>? rawAccess;
       if (access != null) {
+        rawAccess = await access;
         final ids = <String>{};
-        for (final row in administrationRows((await access)['providers'])) {
+        for (final row in administrationRows(rawAccess['providers'])) {
           if (row['id'] is! String ||
               (row['id'] as String).isEmpty ||
               row['name'] is! String ||
@@ -114,6 +116,9 @@ class ProviderInventorySession extends ChangeNotifier {
           (selections != null && await selections);
       if (_disposed || generation != _generation) {
         return;
+      }
+      if (rawAccess != null) {
+        profile.inventory.acceptProviders(rawAccess);
       }
       _observation = ProviderInventory(
         providers: providers,

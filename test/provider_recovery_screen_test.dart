@@ -264,8 +264,34 @@ void main() {
     expect(find.text('Access token expired'), findsOneWidget);
     await shot(tester, 'status-failed');
     offline = false;
+    final checkGate = Completer<void>();
+    final original = fixture.override!;
+    var holding = true;
+    fixture.override = (method, path, query, body) async {
+      if (holding && path == 'providers/oauth') {
+        holding = false;
+        await checkGate.future;
+      }
+      return original(method, path, query, body);
+    };
     await tester.tap(find.text('Check status'));
+    await tester.pump();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(TextButton, 'Check status'),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsOneWidget,
+    );
+    checkGate.complete();
     await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(TextButton, 'Check status'),
+        matching: find.byType(CircularProgressIndicator),
+      ),
+      findsNothing,
+    );
     expect(find.textContaining('The last observation is shown.'), findsNothing);
   });
   testWidgets(

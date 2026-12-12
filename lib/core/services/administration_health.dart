@@ -720,8 +720,9 @@ class AdministrationHealth extends ChangeNotifier {
     if (providers.any(
       (p) =>
           p.state == ProviderAccessState.unknown ||
-          p.state == ProviderAccessState.external ||
-          p.status['expires_at'] != null && p.expiresAt == null,
+          (p.status['expires_at'] != null && p.accessExpiresAt == null) ||
+          (p.status['refresh_token_expires_at'] != null &&
+              p.refreshExpiresAt == null),
     )) {
       return (
         AdministrationHealthStatus.unknown,

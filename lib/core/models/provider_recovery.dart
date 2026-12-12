@@ -265,6 +265,7 @@ class ProviderRecoveryState {
     this.observation,
     this.busy = false,
     this.renewing = false,
+    this.checking = false,
     this.error,
     this.message,
     this.filePath = '~/.claude/.credentials.json',
@@ -273,7 +274,7 @@ class ProviderRecoveryState {
     this.deleted = false,
   });
   final ProviderRecoveryObservation? observation;
-  final bool busy, renewing, inspectingFile, fileConfirmed, deleted;
+  final bool busy, renewing, checking, inspectingFile, fileConfirmed, deleted;
   final String? error, message;
   final String filePath;
   final ProviderCredentialFile? file;

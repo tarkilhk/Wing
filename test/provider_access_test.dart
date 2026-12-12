@@ -94,4 +94,53 @@ void main() {
     expect(connected.state, ProviderAccessState.connected);
     expect(connected.expiresAt, isNull);
   });
+
+  test(
+    'active refresh_token_expires_at keeps auto-refreshable sign-in connected past 1h access expiry',
+    () {
+      final grantExpiry = DateTime.utc(2026, 9, 21);
+      final value = ProviderAccess({
+        'id': 'google-ai-ultra',
+        'name': 'Google AI Ultra plan',
+        'flow': 'pkce',
+        'status': {
+          'logged_in': true,
+          'has_refresh_token': true,
+          'expires_at': '2026-09-13T23:00:00Z',
+          'refresh_token_expires_at': grantExpiry.toIso8601String(),
+        },
+      }, now: now);
+      expect(value.state, ProviderAccessState.connected);
+      expect(value.expiresAt, grantExpiry);
+      expect(value.needsAttention, isFalse);
+    },
+  );
+
+  test(
+    'explicit expired status or past refresh_token_expires_at marks provider expired',
+    () {
+      final explicit = ProviderAccess({
+        'id': 'google-ai-ultra',
+        'name': 'Google AI Ultra plan',
+        'flow': 'pkce',
+        'status': {'logged_in': false, 'expired': true},
+      }, now: now);
+      expect(explicit.state, ProviderAccessState.expired);
+      expect(explicit.needsAttention, isTrue);
+      expect(explicit.signInLabel, 'Sign in again');
+
+      final pastGrant = ProviderAccess({
+        'id': 'google-ai-ultra',
+        'name': 'Google AI Ultra plan',
+        'flow': 'pkce',
+        'status': {
+          'logged_in': true,
+          'has_refresh_token': true,
+          'expires_at': '2026-09-14T01:00:00Z',
+          'refresh_token_expires_at': '2026-09-13T23:00:00Z',
+        },
+      }, now: now);
+      expect(pastGrant.state, ProviderAccessState.expired);
+    },
+  );
 }

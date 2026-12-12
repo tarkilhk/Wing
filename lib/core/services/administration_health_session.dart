@@ -44,6 +44,7 @@ class AdministrationHealthSession extends ChangeNotifier {
     health.addListener(_changed);
     server.connectorInventory.addListener(_connectorsChanged);
     server.addProfileMutationListener(_profileMutated);
+    server.addProviderAccessListener(_providersObserved);
   }
 
   final AdministrationRepository server;
@@ -148,6 +149,15 @@ class AdministrationHealthSession extends ChangeNotifier {
         health.attachOverview(overview);
         return overview;
       });
+
+  void _providersObserved(
+    String profileName,
+    Map<String, dynamic> data,
+    DateTime checkedAt,
+  ) {
+    if (_disposed) return;
+    _overviewFor(profileName).acceptObservation('access', data, checkedAt);
+  }
 
   void _profileMutated(
     String profileName,
@@ -338,6 +348,7 @@ class AdministrationHealthSession extends ChangeNotifier {
     _persist();
     _disposed = true;
     server.removeProfileMutationListener(_profileMutated);
+    server.removeProviderAccessListener(_providersObserved);
     server.connectorInventory.removeListener(_connectorsChanged);
     health.dispose();
     for (final overview in _overviews.values) {
