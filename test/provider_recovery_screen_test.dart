@@ -9,6 +9,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_recovery.dart';
 import 'package:wing/core/services/provider_recovery.dart';
@@ -17,6 +20,17 @@ import 'package:wing/core/screens/administration/provider_recovery_routes.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'support/administration_fixture.dart';
 import 'provider_recovery_test.dart' show claude, pool;
+
+class _ProviderBrowser extends UrlLauncherPlatform {
+  final opened = <String>[];
+  @override
+  LinkDelegate? get linkDelegate => null;
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    opened.add(url);
+    return true;
+  }
+}
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_PROVIDER_RECOVERY');
@@ -429,8 +443,8 @@ void main() {
         target: const ProviderSignInTarget(id: 'nous', name: 'Nous'),
       ),
     );
-    await tester.tap(find.text('Start sign-in'));
-    await tester.pumpAndSettle();
+    expect(find.text('Start sign-in'), findsNothing);
+    expect(fixture.requests.where((r) => r.$1 == 'POST'), hasLength(1));
     expect(find.text('Copy code'), findsNothing);
     await tester.tap(find.byTooltip('Copy code'));
     await tester.pump();
@@ -445,26 +459,57 @@ void main() {
     await tester.pumpWidget(const SizedBox());
   });
 
-  testWidgets('PKCE provider detail offers direct Sign in instead of CLI instructions', (
-    tester,
-  ) async {
-    observation = {
-      'id': 'google-ai-ultra',
-      'name': 'Google AI Ultra plan',
-      'flow': 'pkce',
-      'cli_command': 'hermes auth add google-ai-ultra',
-      'disconnectable': true,
-      'status': {'logged_in': false},
-    };
-    await show(tester, detail());
-    expect(find.text('Google AI Ultra plan'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
-    expect(find.text('Sign-in options'), findsNothing);
-    await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
-    await tester.pumpAndSettle();
-    expect(find.text('Sign in to Google AI Ultra plan'), findsOneWidget);
-    expect(find.text('Start sign-in'), findsOneWidget);
-  });
+  testWidgets(
+    'one Sign in tap starts PKCE and opens the browser exactly once',
+    (tester) async {
+      observation = {
+        'id': 'google-ai-ultra',
+        'name': 'Google AI Ultra plan',
+        'flow': 'pkce',
+        'cli_command': 'hermes auth add google-ai-ultra',
+        'disconnectable': true,
+        'status': {'logged_in': false},
+      };
+      final browser = _ProviderBrowser();
+      final originalBrowser = UrlLauncherPlatform.instance;
+      UrlLauncherPlatform.instance = browser;
+      addTearDown(() => UrlLauncherPlatform.instance = originalBrowser);
+      final read = fixture.override!;
+      fixture.override = (method, path, query, body) async {
+        if (path == 'providers/oauth/google-ai-ultra/start') {
+          return {
+            'session_id': 'google-attempt',
+            'flow': 'pkce',
+            'auth_url': 'https://accounts.google.com/o/oauth2/v2/auth',
+            'expires_in': 600,
+            'poll_interval': 60,
+          };
+        }
+        if (path == 'providers/oauth/sessions/google-attempt') {
+          return {'ok': true, 'session_id': 'google-attempt'};
+        }
+        return read(method, path, query, body);
+      };
+      await show(tester, detail());
+      expect(find.text('Google AI Ultra plan'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Sign in'), findsOneWidget);
+      expect(find.text('Sign-in options'), findsNothing);
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Sign in to Google AI Ultra plan'), findsOneWidget);
+      expect(find.text('Start sign-in'), findsNothing);
+      expect(browser.opened, ['https://accounts.google.com/o/oauth2/v2/auth']);
+      final starts = fixture.requests.where((r) => r.$1 == 'POST');
+      expect(starts, hasLength(1));
+      expect(starts.single.$2, 'providers/oauth/google-ai-ultra/start');
+      expect(starts.single.$3['profile'], 'personal');
+      await tester.pump();
+      expect(browser.opened, hasLength(1));
+      await tester.tap(find.byTooltip('Cancel sign-in'));
+      await tester.pumpAndSettle();
+      expect(find.text('Google AI Ultra plan'), findsOneWidget);
+    },
+  );
 
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
@@ -549,18 +594,11 @@ void main() {
               ),
             ),
           );
-          await tester.pumpAndSettle();
-
-          await reveal(tester, 'Start sign-in');
-          await tester.tap(find.text('Start sign-in'));
+          await tester.pump(const Duration(milliseconds: 500));
           await tester.pump();
-          expect(
-            find.descendant(
-              of: find.widgetWithText(FilledButton, 'Start sign-in'),
-              matching: find.byType(CircularProgressIndicator),
-            ),
-            findsOneWidget,
-          );
+          expect(find.text('Start sign-in'), findsNothing);
+          expect(find.byType(StudioLoading), findsOneWidget);
+          await shot(tester, 'pkce-starting-${brightness.name}-$scale');
           startGate.complete();
           await tester.pumpAndSettle();
 

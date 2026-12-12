@@ -227,14 +227,7 @@ void main() {
           ),
         );
         await tester.pumpAndSettle();
-        await tester.scrollUntilVisible(
-          find.text('Start sign-in'),
-          120,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text('Start sign-in'));
-        await tester.pumpAndSettle();
+        expect(find.text('Start sign-in'), findsNothing);
         await tester.scrollUntilVisible(
           find.text('Open sign-in page'),
           120,

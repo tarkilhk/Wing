@@ -16,6 +16,12 @@ Open **Connections** from Hermes administration or Bot settings for the intended
 
 Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
 
+**Sign in** and **Sign in again** start one attempt immediately. PKCE opens the
+browser after Hermes returns the authorization URL. Device-code providers show
+the code and an **Open sign-in page** action. The header Wing indicates startup.
+An expired attempt offers **Start again**. An uncertain start reports its state
+without starting a second attempt.
+
 ## Driving it with Wing harnesses
 
 Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-preconditions). Use the [verification workflow](../../.agents/skills/verify-wing/SKILL.md) for launch, readiness, evidence and cleanup.

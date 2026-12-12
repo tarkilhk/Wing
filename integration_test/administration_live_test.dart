@@ -1138,7 +1138,7 @@ void main() {
         ),
       );
       await idle(tester);
-      await tap(tester, 'Start sign-in');
+      expect(find.text('Start sign-in'), findsNothing);
       await until(
         tester,
         () =>

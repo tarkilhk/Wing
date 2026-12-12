@@ -17,6 +17,7 @@ import 'package:wing/core/screens/administration/admin_widgets.dart';
 import 'package:wing/core/screens/profile_capabilities_screen.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import '../test/support/administration_design_fixture.dart';
+import '../test/support/administration_fixture.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import '../test/support/upstream_capabilities_scenarios.dart';
@@ -264,7 +265,26 @@ void main() {
     'Android provider ownership and separate capability actions at large text',
     (tester) async {
       final fixture = AdministrationDesignFixture();
-      final profile = fixture.server.profile('personal');
+      final signInFixture = AdministrationFixture('Home server');
+      addTearDown(signInFixture.server.close);
+      signInFixture.override = (method, path, query, body) async {
+        if (method == 'POST' && path == 'providers/oauth/research/start') {
+          return {
+            'session_id': 'research-attempt',
+            'flow': 'device_code',
+            'user_code': 'TEST-CODE',
+            'verification_url': 'https://example.invalid/sign-in',
+            'expires_in': 600,
+            'poll_interval': 60,
+          };
+        }
+        if (method == 'DELETE' &&
+            path == 'providers/oauth/sessions/research-attempt') {
+          return {'ok': true, 'session_id': 'research-attempt'};
+        }
+        return fixture.send(method, path, query, body);
+      };
+      final profile = signInFixture.server.profile('personal');
       var setup = false;
       await tester.pumpWidget(
         MaterialApp(
@@ -292,16 +312,18 @@ void main() {
         find.text('Save this sign-in for personal on Home server.'),
         findsOneWidget,
       );
-      expect(find.text('Start sign-in'), findsOneWidget);
-      // Credential provenance does not redirect a profile-owned account to
-      // default. Opening its sign-in options must not start OAuth implicitly.
-      final oauthReads = fixture.requests.where(
+      expect(find.text('Start sign-in'), findsNothing);
+      expect(find.text('TEST-CODE'), findsOneWidget);
+      final starts = signInFixture.requests.where((r) => r.$1 == 'POST');
+      expect(starts, hasLength(1));
+      expect(starts.single.$3['profile'], 'personal');
+      expect(starts.single.$4?['profile'], 'personal');
+      final oauthReads = signInFixture.requests.where(
         (r) => r.$2 == 'providers/oauth',
       );
       expect(oauthReads, isNotEmpty);
       expect(oauthReads.every((r) => r.$3['profile'] == 'personal'), isTrue);
-      expect(fixture.requests.where((r) => r.$1 != 'GET'), isEmpty);
-      await tester.pageBack();
+      await tester.tap(find.byTooltip('Cancel sign-in'));
       await tester.pumpAndSettle();
       await tester.pumpWidget(
         MaterialApp(
@@ -313,7 +335,9 @@ void main() {
             child: child!,
           ),
           home: ProfileCapabilitiesScreen(
-            createSession: () => ProfileCapabilitiesSession(profile.gateway),
+            createSession: () => ProfileCapabilitiesSession(
+              fixture.server.profile('personal').gateway,
+            ),
             connectionLabel: 'Home server',
             onToolSetup: (_) async {
               setup = true;

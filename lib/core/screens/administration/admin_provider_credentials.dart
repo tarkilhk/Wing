@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -410,6 +412,7 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   void initState() {
     super.initState();
     session.addListener(_onSessionChanged);
+    unawaited(_start());
   }
 
   void _onSessionChanged() {
@@ -492,12 +495,14 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                 'Save this sign-in for ${session.profile.name} on ${session.profile.server.connectionLabel}.',
               ),
               if (session.error case final error?) AdminNotice.error(error),
-              if (session.showStart)
+              if (session.starting)
+                StudioPageLoading.waiting(label: 'Starting sign-in'),
+              if (session.showStart && !session.starting)
                 StudioButtonPress(
                   child: FilledButton(
                     onPressed: session.canStart ? _start : null,
                     child: StudioActionLabel(
-                      session.session == null ? 'Start sign-in' : 'Start again',
+                      session.session == null ? 'Try again' : 'Start again',
                       busy: session.starting,
                     ),
                   ),
