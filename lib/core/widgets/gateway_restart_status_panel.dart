@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../models/gateway_restart_status.dart';
 import '../models/profile_session_key.dart';
 import '../theme/wing_theme.dart';
+import 'studio_action_label.dart';
 import 'studio_error.dart';
 
 /// Shared status panel shown when Hermes accepts a gateway restart request
@@ -13,6 +16,7 @@ class GatewayRestartStatusPanel extends StatelessWidget {
     required this.observation,
     required this.checking,
     required this.onCheckStatus,
+    this.checkSucceeded,
     required this.onDismiss,
     this.connectionId,
     this.connectionIdentity,
@@ -21,7 +25,8 @@ class GatewayRestartStatusPanel extends StatelessWidget {
 
   final GatewayRestartObservation observation;
   final bool checking;
-  final VoidCallback onCheckStatus;
+  final FutureOr<void> Function() onCheckStatus;
+  final bool Function()? checkSucceeded;
   final VoidCallback onDismiss;
   final String? connectionId;
   final String? connectionIdentity;
@@ -82,25 +87,35 @@ class GatewayRestartStatusPanel extends StatelessWidget {
               runSpacing: WingSpacing.xs,
               alignment: WrapAlignment.end,
               children: [
-                StudioButtonPress(
-                  child: IconButton(
-                    key: const ValueKey('gateway-restart-check-button'),
-                    tooltip: 'Check restart status',
-                    style: buttonStyle,
-                    onPressed: checking ? null : onCheckStatus,
-                    icon: checking
-                        ? SizedBox.square(
-                            dimension: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              value: MediaQuery.disableAnimationsOf(context)
-                                  ? 0.75
-                                  : null,
-                              semanticsLabel: 'Checking restart status',
-                            ),
-                          )
-                        : const Icon(Icons.refresh, size: 20),
-                  ),
+                StudioCheckAction(
+                  key: const ValueKey('gateway-restart-check-action'),
+                  busy: checking,
+                  onCheck: () async {
+                    await onCheckStatus();
+                    return checkSucceeded?.call() ?? true;
+                  },
+                  builder:
+                      (
+                        context, {
+                        required busy,
+                        required confirmed,
+                        required onPressed,
+                      }) => StudioButtonPress(
+                        child: IconButton(
+                          key: const ValueKey('gateway-restart-check-button'),
+                          tooltip: 'Check restart status',
+                          style: buttonStyle,
+                          onPressed: onPressed,
+                          icon: StudioCheckIcon(
+                            icon: Icons.refresh,
+                            size: 20,
+                            busy: busy,
+                            confirmed: confirmed,
+                            busySemanticsLabel: 'Checking restart status',
+                            confirmedSemanticsLabel: 'Restart status checked',
+                          ),
+                        ),
+                      ),
                 ),
                 StudioButtonPress(
                   child: IconButton(

@@ -1948,7 +1948,8 @@ class _FleetGatewayFeedback extends StatelessWidget {
           GatewayRestartStatusPanel(
             observation: restart,
             checking: tools.checkingRestartStatus,
-            onCheckStatus: () => unawaited(tools.checkRestartStatus()),
+            onCheckStatus: tools.checkRestartStatus,
+            checkSucceeded: () => tools.gatewayError == null,
             onDismiss: tools.dismissRestartObservation,
             connectionId: tools.connectionId,
             connectionIdentity: tools.connectionIdentity,

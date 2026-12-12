@@ -367,7 +367,8 @@ class _WingPluginPageState extends State<WingPluginPage> {
           child: GatewayRestartStatusPanel(
             observation: restart,
             checking: session.checkingRestartStatus,
-            onCheckStatus: () => unawaited(session.checkRestartStatus()),
+            onCheckStatus: session.checkRestartStatus,
+            checkSucceeded: () => session.error == null,
             onDismiss: session.dismissRestartObservation,
           ),
         ),
@@ -502,7 +503,8 @@ class _WingPluginPageState extends State<WingPluginPage> {
         child: GatewayRestartStatusPanel(
           observation: restart,
           checking: session.checkingRestartStatus,
-          onCheckStatus: () => unawaited(session.checkRestartStatus()),
+          onCheckStatus: session.checkRestartStatus,
+          checkSucceeded: () => session.error == null,
           onDismiss: session.dismissRestartObservation,
         ),
       ),

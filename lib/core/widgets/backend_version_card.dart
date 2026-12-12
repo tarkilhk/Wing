@@ -1,4 +1,5 @@
 import 'selection_viewport.dart';
+import 'studio_action_label.dart';
 import 'studio_form_actions.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
@@ -502,26 +503,56 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                               icon: const Icon(Icons.close_rounded, size: 18),
                             ),
                           ),
-                        StudioButtonPress(
-                          child: IconButton(
-                            tooltip:
+                        StudioCheckAction(
+                          key: const ValueKey('backend-version-check'),
+                          busy: busy,
+                          onCheck: () async {
+                            final checkingProgress =
                                 controller.requestOutstanding ||
-                                    controller.trackingLoading
-                                ? 'Check update progress'
-                                : controller.cloudManaged
-                                ? 'Refresh server version'
-                                : 'Check for updates',
-                            onPressed: busy
-                                ? null
-                                : controller.requestOutstanding ||
-                                      controller.trackingLoading
-                                ? controller.refreshStatus
-                                : controller.checkForUpdate,
-                            icon: RotationTransition(
-                              turns: _refreshRotation,
-                              child: const Icon(Icons.sync, size: 18),
-                            ),
-                          ),
+                                controller.trackingLoading;
+                            if (checkingProgress) {
+                              await controller.refreshStatus();
+                              return controller.phase !=
+                                      BackendUpdatePhase.unknown &&
+                                  controller.message == null;
+                            }
+                            await controller.checkForUpdate();
+                            if (controller.cloudManaged) {
+                              return !controller.versionStale &&
+                                  controller.installedVersion != null;
+                            }
+                            return controller.check != null &&
+                                !controller.check!.failed &&
+                                controller.phase != BackendUpdatePhase.unknown;
+                          },
+                          builder:
+                              (
+                                context, {
+                                required busy,
+                                required confirmed,
+                                required onPressed,
+                              }) => StudioButtonPress(
+                                child: IconButton(
+                                  tooltip:
+                                      controller.requestOutstanding ||
+                                          controller.trackingLoading
+                                      ? 'Check update progress'
+                                      : controller.cloudManaged
+                                      ? 'Refresh server version'
+                                      : 'Check for updates',
+                                  onPressed: onPressed,
+                                  icon: StudioCheckIcon(
+                                    icon: Icons.sync,
+                                    size: 18,
+                                    busy: busy,
+                                    confirmed: confirmed,
+                                    busyWidget: RotationTransition(
+                                      turns: _refreshRotation,
+                                      child: const Icon(Icons.sync, size: 18),
+                                    ),
+                                  ),
+                                ),
+                              ),
                         ),
                       ],
                     ),

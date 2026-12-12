@@ -1,5 +1,6 @@
 import 'dart:async';
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_action_label.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:flutter/material.dart';
 import '../../models/provider_inventory.dart';
@@ -101,19 +102,34 @@ class _AdminProvidersPageState extends State<AdminProvidersPage> {
             crossAxisAlignment: WrapCrossAlignment.center,
             spacing: 8,
             children: [
-              StudioButtonPress(
-                child: TextButton.icon(
-                  onPressed: () {
-                    unawaited(session.refresh());
-                    unawaited(_poolSession.refresh());
-                  },
-                  icon: const Icon(Icons.refresh, size: 18),
-                  label: const Text('Check status'),
-                ),
+              StudioCheckAction(
+                key: const ValueKey('profile-access-check-status'),
+                busy: session.loading,
+                onCheck: () async {
+                  await Future.wait([
+                    session.refresh(),
+                    _poolSession.refresh(),
+                  ]);
+                  return session.error == null;
+                },
+                builder: (context, {required busy, required confirmed, required onPressed}) =>
+                    StudioButtonPress(
+                      child: TextButton(
+                        onPressed: onPressed,
+                        child: StudioActionLabel.check(
+                          'Check status',
+                          busy: busy,
+                          confirmed: confirmed,
+                          icon: Icons.refresh,
+                        ),
+                      ),
+                    ),
               ),
               Text(
-                'Checked ${TimeOfDay.fromDateTime(data.checkedAt).format(context)}',
-                style: Theme.of(context).textTheme.bodySmall,
+                'Checked ${formatCheckedTime(context, data.checkedAt)}',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
               ),
             ],
           ),

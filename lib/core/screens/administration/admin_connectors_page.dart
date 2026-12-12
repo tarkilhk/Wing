@@ -695,11 +695,24 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
               const AdminNotice(
                 'Authorization received. Waiting for Hermes to finish sign-in.',
               ),
-            StudioButtonPress(
-              child: TextButton(
-                onPressed: _flow.busy ? null : _flow.poll,
-                child: const Text('Check status'),
-              ),
+            StudioCheckAction(
+              key: const ValueKey('mcp-oauth-check-status'),
+              enabled: !_flow.busy,
+              onCheck: () async {
+                await _flow.poll();
+                return _flow.error == null;
+              },
+              builder: (context, {required busy, required confirmed, required onPressed}) =>
+                  StudioButtonPress(
+                    child: TextButton(
+                      onPressed: onPressed,
+                      child: StudioActionLabel.check(
+                        'Check status',
+                        busy: busy,
+                        confirmed: confirmed,
+                      ),
+                    ),
+                  ),
             ),
           ],
           if (!_flow.pending && _flow.status != 'approved')

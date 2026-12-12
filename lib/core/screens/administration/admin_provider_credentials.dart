@@ -587,14 +587,25 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: 8,
                     children: [
-                      StudioButtonPress(
-                        child: TextButton(
-                          onPressed: session.busy ? null : session.poll,
-                          child: StudioActionLabel(
-                            'Check status',
-                            busy: session.polling,
-                          ),
-                        ),
+                      StudioCheckAction(
+                        key: const ValueKey('provider-sign-in-check-status'),
+                        busy: session.polling,
+                        enabled: !session.busy,
+                        onCheck: () async {
+                          await session.poll();
+                          return session.error == null;
+                        },
+                        builder: (context, {required busy, required confirmed, required onPressed}) =>
+                            StudioButtonPress(
+                              child: TextButton(
+                                onPressed: onPressed,
+                                child: StudioActionLabel.check(
+                                  'Check status',
+                                  busy: busy,
+                                  confirmed: confirmed,
+                                ),
+                              ),
+                            ),
                       ),
                       _closeButton(),
                     ],
@@ -634,14 +645,25 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                     crossAxisAlignment: WrapCrossAlignment.center,
                     spacing: 8,
                     children: [
-                      StudioButtonPress(
-                        child: TextButton(
-                          onPressed: session.busy ? null : session.poll,
-                          child: StudioActionLabel(
-                            'Check status',
-                            busy: session.polling,
-                          ),
-                        ),
+                      StudioCheckAction(
+                        key: const ValueKey('provider-sign-in-check-status'),
+                        busy: session.polling,
+                        enabled: !session.busy,
+                        onCheck: () async {
+                          await session.poll();
+                          return session.error == null;
+                        },
+                        builder: (context, {required busy, required confirmed, required onPressed}) =>
+                            StudioButtonPress(
+                              child: TextButton(
+                                onPressed: onPressed,
+                                child: StudioActionLabel.check(
+                                  'Check status',
+                                  busy: busy,
+                                  confirmed: confirmed,
+                                ),
+                              ),
+                            ),
                       ),
                       _closeButton(),
                     ],

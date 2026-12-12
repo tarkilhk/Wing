@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -227,4 +228,205 @@ void main() {
       );
     }
   }
+
+  for (final reducedMotion in [false, true]) {
+    testWidgets(
+      'StudioCheckAction shows pending ring, 2s OK check, and no layout jump (reducedMotion=$reducedMotion)',
+      (tester) async {
+        Completer<bool>? gate;
+        var externalBusy = false;
+        late StateSetter rebuild;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(disableAnimations: reducedMotion),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: StatefulBuilder(
+                builder: (context, setState) {
+                  rebuild = setState;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      StudioCheckAction(
+                        busy: externalBusy,
+                        onCheck: () {
+                          gate = Completer<bool>();
+                          return gate!.future;
+                        },
+                        builder:
+                            (
+                              context, {
+                              required busy,
+                              required confirmed,
+                              required onPressed,
+                            }) => TextButton(
+                              key: const Key('check-labeled'),
+                              onPressed: onPressed,
+                              child: StudioActionLabel.check(
+                                'Check status',
+                                busy: busy,
+                                confirmed: confirmed,
+                                icon: Icons.refresh,
+                              ),
+                            ),
+                      ),
+                      StudioCheckAction(
+                        busy: externalBusy,
+                        onCheck: () async => true,
+                        builder:
+                            (
+                              context, {
+                              required busy,
+                              required confirmed,
+                              required onPressed,
+                            }) => IconButton(
+                              key: const Key('check-icon'),
+                              tooltip: 'Check authorization',
+                              onPressed: onPressed,
+                              icon: StudioCheckIcon(
+                                icon: Icons.refresh,
+                                busy: busy,
+                                confirmed: confirmed,
+                              ),
+                            ),
+                      ),
+                    ],
+                  );
+                },
+              ),
+            ),
+          ),
+        );
+
+        final labeled = find.byKey(const Key('check-labeled'));
+        final initialRect = tester.getRect(labeled);
+        expect(
+          find.descendant(of: labeled, matching: find.byIcon(Icons.refresh)),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(of: labeled, matching: find.byIcon(Icons.check)),
+          findsNothing,
+        );
+
+        // Automatic / external busy transitions stay quiet on completion.
+        rebuild(() => externalBusy = true);
+        await tester.pump();
+        rebuild(() => externalBusy = false);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: labeled, matching: find.byIcon(Icons.check)),
+          findsNothing,
+        );
+
+        // Manual check shows spinner while held and retains fixed bounds.
+        await tester.tap(labeled);
+        await tester.pump();
+        final spinnerFinder = find.descendant(
+          of: labeled,
+          matching: find.byType(CircularProgressIndicator),
+        );
+        expect(spinnerFinder, findsOneWidget);
+        expect(
+          tester.widget<CircularProgressIndicator>(spinnerFinder).value,
+          reducedMotion ? 0.75 : isNull,
+        );
+        expect(tester.getRect(labeled), initialRect);
+
+        // Failure never shows a green check.
+        gate!.complete(false);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: labeled, matching: find.byIcon(Icons.check)),
+          findsNothing,
+        );
+        expect(
+          find.descendant(of: labeled, matching: find.byIcon(Icons.refresh)),
+          findsOneWidget,
+        );
+
+        // Success shows semantic green check for 2s with unchanged bounds.
+        await tester.tap(labeled);
+        await tester.pump();
+        gate!.complete(true);
+        await tester.pumpAndSettle();
+        final checkIconFinder = find.descendant(
+          of: labeled,
+          matching: find.byIcon(Icons.check),
+        );
+        expect(checkIconFinder, findsOneWidget);
+        expect(
+          tester.widget<Icon>(checkIconFinder).color,
+          WingTokens.dark().success,
+        );
+        expect(tester.getRect(labeled), initialRect);
+
+        // Settles cleanly back to resting icon after 2 seconds.
+        await tester.pump(studioCheckConfirmationDuration);
+        await tester.pumpAndSettle();
+        expect(checkIconFinder, findsNothing);
+        expect(
+          find.descendant(of: labeled, matching: find.byIcon(Icons.refresh)),
+          findsOneWidget,
+        );
+
+        // Icon-only check button shows green check then disposes cleanly.
+        final iconBtn = find.byKey(const Key('check-icon'));
+        await tester.tap(iconBtn);
+        await tester.pumpAndSettle();
+        expect(
+          find.descendant(of: iconBtn, matching: find.byIcon(Icons.check)),
+          findsOneWidget,
+        );
+        // Unmount while 2s timer is active — must cancel timer cleanly.
+        await tester.pumpWidget(const SizedBox.shrink());
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets('formatCheckedTime renders second precision for 12h and 24h', (
+    tester,
+  ) async {
+    late String time24;
+    late String time12;
+    final sample = DateTime(2026, 12, 12, 22, 5, 9);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => Column(
+            children: [
+              MediaQuery(
+                data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true),
+                child: Builder(
+                  builder: (ctx) {
+                    time24 = formatCheckedTime(ctx, sample);
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+              MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(alwaysUse24HourFormat: false),
+                child: Builder(
+                  builder: (ctx) {
+                    time12 = formatCheckedTime(ctx, sample);
+                    return const SizedBox.shrink();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    expect(time24, '22:05:09');
+    expect(time12, '10:05:09 PM');
+  });
 }

@@ -715,8 +715,17 @@ void main() {
             host.checkResponse = _available;
             await tester.tap(find.byTooltip('Check for updates'));
             await tester.pumpAndSettle();
+            expect(
+              find.descendant(
+                of: find.byTooltip('Check for updates'),
+                matching: find.byIcon(Icons.check),
+              ),
+              findsOneWidget,
+            );
             await tester.ensureVisible(find.byTooltip('Update backend'));
-            final refreshX = tester.getCenter(find.byIcon(Icons.sync)).dx;
+            final refreshX = tester
+                .getCenter(find.byTooltip('Check for updates'))
+                .dx;
             await tester.tap(find.byTooltip('Update backend'));
             await tester.pumpAndSettle();
             final startCheck = Completer<Map<String, dynamic>>();

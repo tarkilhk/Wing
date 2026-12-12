@@ -56,6 +56,10 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
   }
 
   Future<void> _check() => _recovery.refresh();
+  Future<bool> _checkManually() async {
+    await _recovery.refresh();
+    return _recovery.state.error == null;
+  }
   Future<void> _renew() => _recovery.renewAccess(
     choose: (entries) => showDialog<ProviderCredential>(
       context: context,
@@ -165,6 +169,16 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
+              Padding(
+                padding: const EdgeInsets.only(top: 4),
+                child: Text(
+                  'Checked ${formatCheckedTime(context, access.checkedAt)}',
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.muted,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ),
               const SizedBox(height: 12),
               Text(access.detail, style: TextStyle(color: tokens.muted)),
               const SizedBox(height: 24),
@@ -199,11 +213,22 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                   ),
                 ),
               const SizedBox(height: 8),
-              StudioButtonPress(
-                child: TextButton(
-                  onPressed: _isBusy ? null : _check,
-                  child: StudioActionLabel('Check status', busy: _isChecking),
-                ),
+              StudioCheckAction(
+                key: const ValueKey('provider-detail-check-status'),
+                busy: _isChecking,
+                enabled: !_isBusy,
+                onCheck: _checkManually,
+                builder: (context, {required busy, required confirmed, required onPressed}) =>
+                    StudioButtonPress(
+                      child: TextButton(
+                        onPressed: onPressed,
+                        child: StudioActionLabel.check(
+                          'Check status',
+                          busy: busy,
+                          confirmed: confirmed,
+                        ),
+                      ),
+                    ),
               ),
               const SizedBox(height: 16),
               const Divider(),
@@ -262,7 +287,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                       'A refresh token is stored. Renewal may still require signing in again.',
                     ),
                   Text(
-                    'Checked ${TimeOfDay.fromDateTime(access.checkedAt).format(context)}',
+                    'Checked ${formatCheckedTime(context, access.checkedAt)}',
                   ),
                   if (access.reportedName != access.name)
                     Text('${access.reportedName}'),
@@ -270,11 +295,22 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                 ],
               ),
             ] else if (!_isBusy)
-              StudioButtonPress(
-                child: TextButton(
-                  onPressed: _check,
-                  child: StudioActionLabel('Check status', busy: _isChecking),
-                ),
+              StudioCheckAction(
+                key: const ValueKey('provider-detail-check-status'),
+                busy: _isChecking,
+                enabled: !_isBusy,
+                onCheck: _checkManually,
+                builder: (context, {required busy, required confirmed, required onPressed}) =>
+                    StudioButtonPress(
+                      child: TextButton(
+                        onPressed: onPressed,
+                        child: StudioActionLabel.check(
+                          'Check status',
+                          busy: busy,
+                          confirmed: confirmed,
+                        ),
+                      ),
+                    ),
               ),
           ],
         ),
@@ -442,14 +478,26 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
               'If the sign-in uses a system keychain, remove it using Claude Code on the server instead.',
             ),
             const SizedBox(height: 16),
-            StudioButtonPress(
-              child: OutlinedButton(
-                onPressed: !_state.canInspectFile ? null : _inspect,
-                child: StudioActionLabel(
-                  'Check file',
-                  busy: _state.inspectingFile,
-                ),
-              ),
+            StudioCheckAction(
+              key: const ValueKey('provider-file-check'),
+              busy: _state.inspectingFile,
+              enabled: _state.canInspectFile,
+              onCheck: () async {
+                await _inspect();
+                return _recovery.state.error == null &&
+                    _recovery.state.file != null;
+              },
+              builder: (context, {required busy, required confirmed, required onPressed}) =>
+                  StudioButtonPress(
+                    child: OutlinedButton(
+                      onPressed: onPressed,
+                      child: StudioActionLabel.check(
+                        'Check file',
+                        busy: busy,
+                        confirmed: confirmed,
+                      ),
+                    ),
+                  ),
             ),
             if (_reviewedFile != null) ...[
               const SizedBox(height: 16),

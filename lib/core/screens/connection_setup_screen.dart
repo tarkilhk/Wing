@@ -156,14 +156,19 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
     return false;
   }
 
-  Future<void> _check() async {
+  Future<bool> _checkManually() async {
     if (!_cloudRoute &&
         _step == ConnectionSetupStep.signIn &&
         !_signInForm.currentState!.validate()) {
-      return;
+      return false;
     }
     FocusManager.instance.primaryFocus?.unfocus();
     await _session.check();
+    return _probe.error == null && !_probe.checking;
+  }
+
+  Future<void> _check() async {
+    await _checkManually();
   }
 
   Future<void> _save() async {
@@ -850,11 +855,26 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           const SizedBox(height: 8),
-          StudioButtonPress(
-            child: OutlinedButton(
-              onPressed: _probe.checking ? null : _check,
-              child: const Text('Check connection'),
-            ),
+          StudioCheckAction(
+            key: const ValueKey('connection-setup-check'),
+            busy: _probe.checking,
+            onCheck: _checkManually,
+            builder:
+                (
+                  context, {
+                  required busy,
+                  required confirmed,
+                  required onPressed,
+                }) => StudioButtonPress(
+                  child: OutlinedButton(
+                    onPressed: onPressed,
+                    child: StudioActionLabel.check(
+                      'Check connection',
+                      busy: busy,
+                      confirmed: confirmed,
+                    ),
+                  ),
+                ),
           ),
           const SizedBox(height: 8),
           _checkResultsPanel(),
@@ -1068,13 +1088,30 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (_step == ConnectionSetupStep.check)
-          StudioButtonPress(
-            child: TextButton(
-              onPressed: _probe.checking ? _session.editSignIn : _check,
-              child: Text(
-                _probe.checking ? 'Cancel check' : 'Check connection',
-              ),
-            ),
+          StudioCheckAction(
+            key: const ValueKey('connection-step-check'),
+            busy: _probe.checking,
+            onCheck: _checkManually,
+            builder:
+                (
+                  context, {
+                  required busy,
+                  required confirmed,
+                  required onPressed,
+                }) => StudioButtonPress(
+                  child: TextButton(
+                    onPressed: _probe.checking
+                        ? _session.editSignIn
+                        : onPressed,
+                    child: _probe.checking
+                        ? const Text('Cancel check')
+                        : StudioActionLabel.check(
+                            'Check connection',
+                            busy: false,
+                            confirmed: confirmed,
+                          ),
+                  ),
+                ),
           ),
         StudioButtonPress(
           child: FilledButton(

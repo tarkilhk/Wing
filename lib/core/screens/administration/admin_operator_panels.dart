@@ -264,7 +264,8 @@ class AdminGatewayControlsRow extends StatelessWidget {
               GatewayRestartStatusPanel(
                 observation: restart,
                 checking: session.checkingRestartStatus,
-                onCheckStatus: () => unawaited(session.checkRestartStatus()),
+                onCheckStatus: session.checkRestartStatus,
+                checkSucceeded: () => session.gatewayError == null,
                 onDismiss: session.dismissRestartObservation,
                 connectionId: session.connectionId,
                 connectionIdentity: session.connectionIdentity,

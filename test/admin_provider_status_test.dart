@@ -177,6 +177,13 @@ void main() {
           await tester.tap(refresh);
           await tester.pumpAndSettle();
           expect(error, findsNothing);
+          expect(
+            find.descendant(
+              of: find.widgetWithText(TextButton, 'Check status'),
+              matching: find.byIcon(Icons.check),
+            ),
+            findsOneWidget,
+          );
           await tester.scrollUntilVisible(
             find.text('External provider with a long display name'),
             200,

@@ -254,12 +254,20 @@ void main() {
     tester,
   ) async {
     await show(tester, detail());
+    expect(find.textContaining('Checked '), findsOneWidget);
     offline = true;
     await tester.tap(find.text('Check status'));
     await tester.pumpAndSettle();
     expect(
       find.textContaining('The last observation is shown.'),
       findsOneWidget,
+    );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(TextButton, 'Check status'),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsNothing,
     );
     expect(find.text('Access token expired'), findsOneWidget);
     await shot(tester, 'status-failed');
@@ -292,7 +300,23 @@ void main() {
       ),
       findsNothing,
     );
+    expect(
+      find.descendant(
+        of: find.widgetWithText(TextButton, 'Check status'),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsOneWidget,
+    );
     expect(find.textContaining('The last observation is shown.'), findsNothing);
+    await tester.pump(const Duration(seconds: 2));
+    await tester.pumpAndSettle();
+    expect(
+      find.descendant(
+        of: find.widgetWithText(TextButton, 'Check status'),
+        matching: find.byIcon(Icons.check),
+      ),
+      findsNothing,
+    );
   });
   testWidgets(
     'renewal loading disables other actions without duplicate submission',
