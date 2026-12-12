@@ -13,12 +13,14 @@ import '../models/transcript_timeline_rail.dart';
 import '../widgets/studio_error.dart' show StudioError;
 import '../widgets/transcript_timeline_rail.dart';
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/foundation.dart' show listEquals;
 import '../models/chat_runtime.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent, ScrollDirection;
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
 import '../models/transcript_presentation.dart';
 import '../models/transcript_position.dart';
 import '../models/transcript_message.dart';
@@ -31,6 +33,17 @@ import '../widgets/profile_tool_activity.dart';
 import '../widgets/profile_activity_tabs.dart';
 import '../widgets/playful_portrait.dart';
 import '../widgets/transcript_latest_button.dart';
+
+/// Comfortable desktop reading column width, clamped to the window layout's
+/// maximum reading width.
+const double _kDesktopReadingWidth = 760;
+
+double _desktopHorizontalInset(BuildContext context, double availableWidth) {
+  final layout = WingWindowLayout.of(context);
+  if (!layout.isTwoPane) return 0;
+  final readingWidth = math.min(_kDesktopReadingWidth, layout.maxReadingWidth);
+  return math.max(0.0, (availableWidth - readingWidth) / 2);
+}
 
 /// Presentation commands stay with the shared viewport, independently of I/O.
 final class ConversationTranscriptController {
@@ -1330,13 +1343,17 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
             return false;
           },
           child: LayoutBuilder(
-            builder: (_, constraints) {
-              if (_viewportWidth != null &&
-                  _viewportWidth != constraints.maxWidth) {
+            builder: (context, constraints) {
+              final extraHorizontal = _desktopHorizontalInset(
+                context,
+                constraints.maxWidth,
+              );
+              final contentWidth = constraints.maxWidth - extraHorizontal * 2;
+              if (_viewportWidth != null && _viewportWidth != contentWidth) {
                 _preserveReaderAnchor(null);
                 _scroll.prepareForReflow();
               }
-              _viewportWidth = constraints.maxWidth;
+              _viewportWidth = contentWidth;
               Widget itemBuilder(BuildContext context, int index) {
                 if (index < tail.length) return tail[index];
                 final contentIndex = index - tail.length;
@@ -1512,9 +1529,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
               final cache = ScrollCacheExtent.pixels(
                 (constraints.maxHeight / 2).clamp(0.0, 250.0),
               );
-              final padding = BotConversationScope.maybeOf(context) == null
+              final verticalPadding = BotConversationScope.maybeOf(context) == null
                   ? const EdgeInsets.symmetric(vertical: WingSpacing.sm)
                   : const EdgeInsets.only(top: 28, bottom: 8);
+              final padding =
+                  verticalPadding +
+                  EdgeInsets.symmetric(horizontal: extraHorizontal);
               if (centerRow < 0) {
                 return ListView.builder(
                   key: const ValueKey('profile-transcript'),
@@ -1553,7 +1573,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                     ScrollViewKeyboardDismissBehavior.onDrag,
                 slivers: [
                   SliverPadding(
-                    padding: EdgeInsets.only(bottom: padding.bottom),
+                    padding: EdgeInsets.fromLTRB(
+                      padding.left,
+                      0,
+                      padding.right,
+                      padding.bottom,
+                    ),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(
                         (context, index) =>
@@ -1570,7 +1595,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                   ),
                   SliverPadding(
                     key: _centerSliver,
-                    padding: EdgeInsets.only(top: padding.top),
+                    padding: EdgeInsets.fromLTRB(
+                      padding.left,
+                      padding.top,
+                      padding.right,
+                      0,
+                    ),
                     sliver: SliverList(
                       delegate: SliverChildBuilderDelegate(
                         (context, index) => itemBuilder(context, pivot + index),
@@ -1630,6 +1660,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       label: 'Loading history',
       child: LayoutBuilder(
         builder: (context, constraints) {
+          final extraHorizontal = _desktopHorizontalInset(
+            context,
+            constraints.maxWidth,
+          );
           final sideNavigation =
               needsInput &&
               constraints.maxHeight < ConversationLayout.inputMinimumHeight;
@@ -1681,7 +1715,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                         child: Material(
                           color: Theme.of(context).colorScheme.surface,
                           child: Padding(
-                            padding: const EdgeInsets.all(WingSpacing.lg),
+                            padding: EdgeInsets.fromLTRB(
+                              WingSpacing.lg + extraHorizontal,
+                              WingSpacing.lg,
+                              WingSpacing.lg + extraHorizontal,
+                              WingSpacing.lg,
+                            ),
                             child: _historyEdge(),
                           ),
                         ),
@@ -1735,7 +1774,12 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
           return Column(
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                padding: EdgeInsets.fromLTRB(
+                  16 + extraHorizontal,
+                  8,
+                  16 + extraHorizontal,
+                  0,
+                ),
                 child: Card(
                   child: Padding(
                     padding: const EdgeInsets.only(left: 16, right: 8),
@@ -1775,96 +1819,111 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     if (timeline == null) return _missingSearchResult();
     final sections = timeline.sections;
     return LayoutBuilder(
-      builder: (context, constraints) => Column(
-        children: [
-          ConstrainedBox(
-            constraints: BoxConstraints(maxHeight: constraints.maxHeight),
-            child: SingleChildScrollView(
-              primary: false,
-              child: Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-                child: Card(
-                  child: Padding(
-                    padding: const EdgeInsets.only(left: 16, right: 8),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            widget.focusLabel,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: Theme.of(context).textTheme.titleSmall,
+      builder: (context, constraints) {
+        final extraHorizontal = _desktopHorizontalInset(
+          context,
+          constraints.maxWidth,
+        );
+        return Column(
+          children: [
+            ConstrainedBox(
+              constraints: BoxConstraints(maxHeight: constraints.maxHeight),
+              child: SingleChildScrollView(
+                primary: false,
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(
+                    16 + extraHorizontal,
+                    8,
+                    16 + extraHorizontal,
+                    0,
+                  ),
+                  child: Card(
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 16, right: 8),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              widget.focusLabel,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.titleSmall,
+                            ),
                           ),
-                        ),
-                        StudioButtonPress(
-                          child: IconButton(
-                            tooltip: 'Back to latest',
-                            onPressed: widget.onBackToLatest,
-                            icon: const Icon(Icons.arrow_downward_rounded),
+                          StudioButtonPress(
+                            child: IconButton(
+                              tooltip: 'Back to latest',
+                              onPressed: widget.onBackToLatest,
+                              icon: const Icon(Icons.arrow_downward_rounded),
+                            ),
                           ),
-                        ),
-                      ],
+                        ],
+                      ),
                     ),
                   ),
                 ),
               ),
             ),
-          ),
-          Expanded(
-            child: SingleChildScrollView(
-              key: const ValueKey('profile-transcript-search-result'),
-              controller: _scroll,
-              keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-              padding: const EdgeInsets.symmetric(vertical: WingSpacing.sm),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final section in sections)
-                    Padding(
-                      padding: EdgeInsets.only(
-                        left: WingSpacing.lg,
-                        right: WingSpacing.xs,
+            Expanded(
+              child: SingleChildScrollView(
+                key: const ValueKey('profile-transcript-search-result'),
+                controller: _scroll,
+                keyboardDismissBehavior:
+                    ScrollViewKeyboardDismissBehavior.onDrag,
+                padding: EdgeInsets.symmetric(
+                  vertical: WingSpacing.sm,
+                  horizontal: extraHorizontal,
+                ),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (final section in sections)
+                      Padding(
+                        padding: EdgeInsets.only(
+                          left: WingSpacing.lg,
+                          right: WingSpacing.xs,
+                        ),
+                        child: section.isActivity
+                            ? ProfileToolActivitySection(
+                                section: section,
+                                noticeBuilder: widget.messageBuilder,
+                                trailing: widget.activityTrailingBuilder?.call(
+                                  section,
+                                ),
+                                loadImage: widget.loadImage,
+                                loadFullToolOutput: widget.loadFullToolOutput,
+                                onOpenResource: widget.onOpenResource,
+                                onShareResource: widget.onShareResource,
+                                expandedMessageId: targetId,
+                                focusedMessageKey: _focusedRow,
+                              )
+                            : Container(
+                                key: section.containsMessage(targetId)
+                                    ? _focusedRow
+                                    : null,
+                                decoration: section.containsMessage(targetId)
+                                    ? BoxDecoration(
+                                        border: Border.all(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.primary,
+                                          width: 2,
+                                        ),
+                                        borderRadius: WingRadius.card,
+                                      )
+                                    : null,
+                                child: widget.messageBuilder(
+                                  section.messages.last,
+                                ),
+                              ),
                       ),
-                      child: section.isActivity
-                          ? ProfileToolActivitySection(
-                              section: section,
-                              noticeBuilder: widget.messageBuilder,
-                              trailing: widget.activityTrailingBuilder?.call(
-                                section,
-                              ),
-                              loadImage: widget.loadImage,
-                              loadFullToolOutput: widget.loadFullToolOutput,
-                              onOpenResource: widget.onOpenResource,
-                              onShareResource: widget.onShareResource,
-                              expandedMessageId: targetId,
-                              focusedMessageKey: _focusedRow,
-                            )
-                          : Container(
-                              key: section.containsMessage(targetId)
-                                  ? _focusedRow
-                                  : null,
-                              decoration: section.containsMessage(targetId)
-                                  ? BoxDecoration(
-                                      border: Border.all(
-                                        color: Theme.of(
-                                          context,
-                                        ).colorScheme.primary,
-                                        width: 2,
-                                      ),
-                                      borderRadius: WingRadius.card,
-                                    )
-                                  : null,
-                              child: widget.messageBuilder(
-                                section.messages.last,
-                              ),
-                            ),
-                    ),
-                ],
+                  ],
+                ),
               ),
             ),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 

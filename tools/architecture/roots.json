@@ -3372,6 +3372,11 @@
       "provenance": "tracked"
     },
     {
+      "path": ".gitattributes",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
       "path": ".githooks/pre-commit",
       "area": ".githooks",
       "provenance": "intentional-untracked"
@@ -3444,6 +3449,61 @@
     {
       "path": ".github/workflows/release.yml",
       "area": ".github",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".gitignore",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": ".metadata",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "AGENTS.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "CHANGELOG.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "CONTRIBUTING.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "LICENSE",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "NOTICE.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "PRIVACY.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "README.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "SECURITY.md",
+      "area": "root",
+      "provenance": "tracked"
+    },
+    {
+      "path": "analysis_options.yaml",
+      "area": "root",
       "provenance": "tracked"
     },
     {
@@ -5015,6 +5075,11 @@
       "path": "lib/core/controllers/voice_output_controller.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/models/admin_hermes_guide.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/models/administration_logs.dart",
@@ -7307,6 +7372,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/widgets/adaptive_inspector_pane.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/widgets/adaptive_markdown_table.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7315,6 +7385,11 @@
       "path": "lib/core/widgets/adaptive_workspace_shell.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/admin_hermes_guide_pane.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/admin_model_picker.dart",
@@ -8049,66 +8124,6 @@
     {
       "path": "lib/main.dart",
       "area": "lib",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".gitattributes",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".gitignore",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": ".metadata",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "AGENTS.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "CHANGELOG.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "CONTRIBUTING.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "LICENSE",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "NOTICE.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "PRIVACY.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "README.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "SECURITY.md",
-      "area": "root",
-      "provenance": "tracked"
-    },
-    {
-      "path": "analysis_options.yaml",
-      "area": "root",
       "provenance": "tracked"
     },
     {
@@ -9387,6 +9402,21 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/dex_analytics_and_settings_three_pane_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/dex_bots_and_admin_three_pane_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/dex_routines_and_library_three_pane_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/diagnostic_export_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -9480,6 +9510,11 @@
       "path": "test/fixtures/stock_reasoning_history.json",
       "area": "test",
       "provenance": "tracked"
+    },
+    {
+      "path": "test/fleet_and_health_phase2_dex_test.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "test/fleet_overview_test.dart",
@@ -12982,13 +13017,13 @@
       "provenance": "tracked"
     },
     {
-      "path": "tools/website/review.cjs",
-      "area": "tools",
+      "path": "tools/website/capture_release_media_test.dart",
+      "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "tools/website/capture_release_media_test.dart",
-      "area": "website",
+      "path": "tools/website/review.cjs",
+      "area": "tools",
       "provenance": "tracked"
     },
     {

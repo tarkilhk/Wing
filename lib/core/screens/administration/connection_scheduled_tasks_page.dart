@@ -11,6 +11,7 @@ import '../../services/server_connection_status.dart';
 import '../../theme/profile_colors.dart';
 import '../../theme/wing_theme.dart';
 import '../../theme/wing_window_class.dart';
+import '../../widgets/adaptive_inspector_pane.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_error.dart';
@@ -48,7 +49,12 @@ class _ConnectionScheduledTasksPageState
     extends State<ConnectionScheduledTasksPage> {
   late final ConnectionScheduledTasksSession _session = widget.createSession();
   final TextEditingController _search = TextEditingController();
+  final ValueNotifier<bool> _inspectorOpen = ValueNotifier<bool>(true);
   String? _selectedRoutineKey;
+
+  void _toggleInspector() {
+    _inspectorOpen.value = !_inspectorOpen.value;
+  }
 
   @override
   void initState() {
@@ -60,6 +66,7 @@ class _ConnectionScheduledTasksPageState
 
   @override
   void dispose() {
+    _inspectorOpen.dispose();
     _search.dispose();
     _session.dispose();
     super.dispose();
@@ -467,6 +474,11 @@ class _ConnectionScheduledTasksPageState
                             _RoutineRow(
                               entry: group.entries[index],
                               showAgentBadge: showAgentBadge,
+                              selected:
+                                  twoPane &&
+                                  selectedEntry != null &&
+                                  '${group.entries[index].profileName}:${group.entries[index].task.id}' ==
+                                      '${selectedEntry.profileName}:${selectedEntry.task.id}',
                               onTap: () => _openDetail(group.entries[index]),
                               onEdit: () => _openEditor(
                                 group.entries[index].profile,
@@ -489,7 +501,7 @@ class _ConnectionScheduledTasksPageState
               ),
             );
                 if (!twoPane) return masterList;
-                return Row(
+                final twoPaneBody = Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     SizedBox(
@@ -535,12 +547,19 @@ class _ConnectionScheduledTasksPageState
                                         initial: selectedTask!,
                                         onOpenSession: widget.onOpenSession,
                                         onInvestigate: widget.onInvestigate,
+                                        inspectorOpenListenable: _inspectorOpen,
+                                        onToggleInspector: _toggleInspector,
                                       ),
                                 ),
                               ),
                             ),
                     ),
                   ],
+                );
+                if (!windowLayout.supportsInspector) return twoPaneBody;
+                return AdaptiveInspectorShortcutScope(
+                  onToggle: _toggleInspector,
+                  child: twoPaneBody,
                 );
               },
             ),
@@ -636,12 +655,14 @@ class _RoutineRow extends StatelessWidget {
   const _RoutineRow({
     required this.entry,
     required this.showAgentBadge,
+    this.selected = false,
     required this.onTap,
     required this.onEdit,
   });
 
   final ConnectionScheduledTaskEntry entry;
   final bool showAgentBadge;
+  final bool selected;
   final VoidCallback onTap;
   final VoidCallback onEdit;
 
@@ -675,107 +696,110 @@ class _RoutineRow extends StatelessWidget {
         : tokens.muted;
     final dotColor = _dotColor(tokens, task);
 
-    return StudioButtonPress(
-      child: InkWell(
-        key: ValueKey('routine-row-${entry.profileName}-${task.id}'),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.center,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(right: 12),
-                child: Semantics(
-                  label: task.statusLabel,
-                  child: ExcludeSemantics(
-                    child: Container(
-                      width: 8,
-                      height: 8,
-                      decoration: BoxDecoration(
-                        color: dotColor,
-                        shape: BoxShape.circle,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      task.title,
-                      maxLines: large ? 3 : 2,
-                      overflow: TextOverflow.ellipsis,
-                      style: tokens.typography.section.copyWith(
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
-                        color: tokens.onSurface,
-                      ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      meta,
-                      maxLines: large ? 3 : 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontSize: 13,
-                        height: 1.3,
-                        color: metaColor,
-                        fontWeight: task.needsAttention || task.running
-                            ? FontWeight.w500
-                            : FontWeight.w400,
-                      ),
-                    ),
-                    if (entry.controller.updating(task.id))
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          'Request in progress…',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                    if (entry.controller.pendingNotice(task.id) != null)
-                      Padding(
-                        padding: const EdgeInsets.only(top: 4),
-                        child: Text(
-                          'Request outcome unknown',
-                          style: Theme.of(
-                            context,
-                          ).textTheme.bodySmall?.copyWith(color: tokens.danger),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              if (showAgentBadge)
+    return Material(
+      color: selected ? tokens.accent.withValues(alpha: 0.10) : Colors.transparent,
+      child: StudioButtonPress(
+        child: InkWell(
+          key: ValueKey('routine-row-${entry.profileName}-${task.id}'),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(14, 12, 4, 12),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.center,
+              children: [
                 Padding(
-                  padding: const EdgeInsets.only(left: 8),
-                  child: Tooltip(
-                    message: 'Agent: ${entry.profileLabel}',
-                    child: Semantics(
-                      label: 'Agent: ${entry.profileLabel}',
-                      child: ExcludeSemantics(
-                        child: _ProfileSquare(
-                          key: ValueKey(
-                            'routine-badge-${entry.profileName}-${task.id}',
-                          ),
-                          profileName: entry.profileName,
-                          profileLabel: entry.profileLabel,
-                          isDefault: entry.isDefaultProfile,
+                  padding: const EdgeInsets.only(right: 12),
+                  child: Semantics(
+                    label: task.statusLabel,
+                    child: ExcludeSemantics(
+                      child: Container(
+                        width: 8,
+                        height: 8,
+                        decoration: BoxDecoration(
+                          color: dotColor,
+                          shape: BoxShape.circle,
                         ),
                       ),
                     ),
                   ),
                 ),
-              TaskMenu(
-                task: task,
-                controller: entry.controller,
-                onEdit: onEdit,
-              ),
-            ],
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        task.title,
+                        maxLines: large ? 3 : 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: tokens.typography.section.copyWith(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: tokens.onSurface,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        meta,
+                        maxLines: large ? 3 : 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          height: 1.3,
+                          color: metaColor,
+                          fontWeight: task.needsAttention || task.running
+                              ? FontWeight.w500
+                              : FontWeight.w400,
+                        ),
+                      ),
+                      if (entry.controller.updating(task.id))
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Request in progress…',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ),
+                      if (entry.controller.pendingNotice(task.id) != null)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 4),
+                          child: Text(
+                            'Request outcome unknown',
+                            style: Theme.of(
+                              context,
+                            ).textTheme.bodySmall?.copyWith(color: tokens.danger),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                if (showAgentBadge)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 8),
+                    child: Tooltip(
+                      message: 'Agent: ${entry.profileLabel}',
+                      child: Semantics(
+                        label: 'Agent: ${entry.profileLabel}',
+                        child: ExcludeSemantics(
+                          child: _ProfileSquare(
+                            key: ValueKey(
+                              'routine-badge-${entry.profileName}-${task.id}',
+                            ),
+                            profileName: entry.profileName,
+                            profileLabel: entry.profileLabel,
+                            isDefault: entry.isDefaultProfile,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                TaskMenu(
+                  task: task,
+                  controller: entry.controller,
+                  onEdit: onEdit,
+                ),
+              ],
+            ),
           ),
         ),
       ),

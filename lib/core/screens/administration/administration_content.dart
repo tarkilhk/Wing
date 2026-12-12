@@ -1,3 +1,6 @@
+import '../../widgets/adaptive_inspector_pane.dart';
+import '../../widgets/admin_hermes_guide_pane.dart';
+import '../../models/admin_hermes_guide.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../models/hermes_profile.dart';
 import '../../models/scheduled_task.dart';
@@ -101,10 +104,40 @@ class _HermesAdministrationContentState
   String _search = '';
   String? _wideDetailKey;
   Widget Function(BuildContext, ProfileAdministration)? _wideDetailBuilder;
+  String _behaviorSubKey = 'execution';
+  String? _behaviorInitialField;
+  String? _guideOverrideKey;
+  bool _guideOpen = true;
   ProfileOverviewSession? _overviewSession;
   String? _healthProfileName;
   bool _refreshingHealth = false;
   bool get _checkingProfile => _healthSession.checking(_profile?.name);
+
+  String get _activeGuideKey {
+    if (_guideOverrideKey != null) return _guideOverrideKey!;
+    final detail = _wideDetailKey ?? 'models';
+    if (detail == 'behavior') return _behaviorSubKey;
+    return detail;
+  }
+
+  void _toggleGuide() {
+    setState(() => _guideOpen = !_guideOpen);
+  }
+
+  Future<void> _pushWithGuide(
+    String guideKey,
+    Future<void> Function() push,
+  ) async {
+    final previous = _guideOverrideKey;
+    if (mounted) setState(() => _guideOverrideKey = guideKey);
+    try {
+      await push();
+    } finally {
+      if (mounted && _guideOverrideKey == guideKey) {
+        setState(() => _guideOverrideKey = previous);
+      }
+    }
+  }
 
   void _selectOverviewProfile() {
     if (widget.healthOnly) return;
@@ -198,6 +231,8 @@ class _HermesAdministrationContentState
       _selectHealthProfile();
     }
     _selectOverviewProfile();
+    _guideOverrideKey = null;
+    _behaviorInitialField = null;
     setState(() {});
   }
 
@@ -286,10 +321,285 @@ class _HermesAdministrationContentState
       setState(() {
         _wideDetailKey = key;
         _wideDetailBuilder = builder;
+        _guideOverrideKey = null;
+        if (key != 'behavior') _behaviorInitialField = null;
       });
       return Future.value();
     }
     return adminPushProfile(context, profile, builder);
+  }
+
+  Future<void> _openBehaviorSubSection(
+    ProfileAdministration profile,
+    String subKey, {
+    String? initialField,
+  }) {
+    if (!widget.healthOnly && WingWindowLayout.of(context).supportsInspector) {
+      setState(() {
+        _wideDetailKey = 'behavior';
+        _behaviorSubKey = subKey;
+        _behaviorInitialField = initialField;
+        _guideOverrideKey = null;
+      });
+      return Future.value();
+    }
+    return switch (subKey) {
+      'execution' => _settings(
+        profile,
+        'Execution',
+        executionFields,
+        initialField: initialField,
+      ),
+      'approval' => _settings(
+        profile,
+        'Approval policy',
+        approvalFields,
+        initialField: initialField,
+      ),
+      'compression' => _settings(
+        profile,
+        'Compression',
+        compressionFields,
+        initialField: initialField,
+      ),
+      'reach' => _settings(
+        profile,
+        'Reach and recovery',
+        reachFields,
+        initialField: initialField,
+      ),
+      'voice' => adminPushProfile(
+        context,
+        profile,
+        (context, profile) =>
+            profileVoicePage(profile, device: AndroidVoice.instance),
+      ),
+      _ => _settings(
+        profile,
+        'Execution',
+        executionFields,
+        initialField: initialField,
+      ),
+    };
+  }
+
+  Widget _buildBehaviorSubSectionEditor(
+    ProfileAdministration profile,
+    String subKey, {
+    String? initialField,
+  }) => switch (subKey) {
+    'execution' => AdminSettingsPage(
+      profile: profile,
+      title: 'Execution',
+      fields: executionFields,
+      initialField: initialField,
+    ),
+    'approval' => AdminSettingsPage(
+      profile: profile,
+      title: 'Approval policy',
+      fields: approvalFields,
+      initialField: initialField,
+    ),
+    'compression' => AdminSettingsPage(
+      profile: profile,
+      title: 'Compression',
+      fields: compressionFields,
+      initialField: initialField,
+    ),
+    'reach' => AdminSettingsPage(
+      profile: profile,
+      title: 'Reach and recovery',
+      fields: reachFields,
+      initialField: initialField,
+    ),
+    'voice' => profileVoicePage(profile, device: AndroidVoice.instance),
+    _ => AdminSettingsPage(
+      profile: profile,
+      title: 'Execution',
+      fields: executionFields,
+      initialField: initialField,
+    ),
+  };
+
+  Widget _buildWideBehaviorSubmenu(
+    BuildContext context,
+    ProfileAdministration profile,
+  ) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    const items = <({String key, String title, String subtitle, IconData icon})>[
+      (
+        key: 'execution',
+        title: 'Execution',
+        subtitle: 'Agent and subagent limits',
+        icon: Icons.rule,
+      ),
+      (
+        key: 'approval',
+        title: 'Approval policy',
+        subtitle: 'Approvals and command allowlist',
+        icon: Icons.shield_outlined,
+      ),
+      (
+        key: 'compression',
+        title: 'Compression',
+        subtitle: 'Context thresholds and protected messages',
+        icon: Icons.compress,
+      ),
+      (
+        key: 'reach',
+        title: 'Reach and recovery',
+        subtitle: 'Private URLs, redaction and checkpoints',
+        icon: Icons.restore,
+      ),
+      (
+        key: 'voice',
+        title: 'Voice',
+        subtitle: 'Backend speech defaults',
+        icon: Icons.mic_none,
+      ),
+    ];
+
+    return SizedBox(
+      key: const ValueKey('admin-wide-behavior-submenu'),
+      width: 288,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          border: BorderDirectional(
+            end: BorderSide(color: tokens.border),
+          ),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              decoration: BoxDecoration(
+                color: tokens.raised,
+                border: Border(
+                  bottom: BorderSide(
+                    color: tokens.border.withValues(alpha: 0.65),
+                  ),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      'Behavior',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: tokens.onSurface,
+                      ),
+                    ),
+                  ),
+                  Text(
+                    profile.name,
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      fontFamily: 'monospace',
+                      color: tokens.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(10),
+                children: [
+                  for (final item in items) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Material(
+                        color: _behaviorSubKey == item.key
+                            ? scheme.primaryContainer.withValues(alpha: 0.45)
+                            : Colors.transparent,
+                        shape: RoundedRectangleBorder(
+                          borderRadius: WingRadius.control,
+                          side: _behaviorSubKey == item.key
+                              ? BorderSide(
+                                  color: tokens.accent.withValues(alpha: 0.55),
+                                )
+                              : BorderSide.none,
+                        ),
+                        clipBehavior: Clip.antiAlias,
+                        child: StudioButtonPress(
+                          child: InkWell(
+                            key: ValueKey('admin-behavior-sub-${item.key}'),
+                            onTap: () => setState(() {
+                              _behaviorSubKey = item.key;
+                              _behaviorInitialField = null;
+                              _guideOverrideKey = null;
+                            }),
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 10,
+                              ),
+                              child: Row(
+                                children: [
+                                  Icon(
+                                    item.icon,
+                                    size: 20,
+                                    color: _behaviorSubKey == item.key
+                                        ? tokens.accent
+                                        : tokens.muted,
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          item.title,
+                                          style: TextStyle(
+                                            fontSize: 14,
+                                            fontWeight: FontWeight.w600,
+                                            color: _behaviorSubKey == item.key
+                                                ? tokens.onSurface
+                                                : tokens.onSurface,
+                                          ),
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          item.subtitle,
+                                          style: TextStyle(
+                                            fontSize: 12,
+                                            color: tokens.muted,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  Icon(
+                                    Icons.chevron_right,
+                                    size: 18,
+                                    color: _behaviorSubKey == item.key
+                                        ? tokens.accent
+                                        : tokens.muted,
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _selector({bool manage = false}) {
@@ -382,37 +692,55 @@ class _HermesAdministrationContentState
     createSession: () =>
         AppConnectionsSession(profile, initialFilter: initialFilter),
     createPairingSession: () => MessagingPairingSession(profile),
-    onOpenProvider: (context, providerId) => adminPushProfile(
-      context,
-      profile,
-      (_, profile) => AdminProvidersPage(profile: profile),
-    ),
-    onOpenHostedApp: (context, connectorSlug) => adminPushProfile(
-      context,
-      profile,
-      (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
-    ),
-    onOpenMcpServer: (context, serverName, pluginName) => adminPushProfile(
-      context,
-      profile,
-      (_, profile) => profileConnectorsPage(profile),
-    ),
-    onOpenMessagingPlatform: (context, session, platformId) => adminPush(
-      context,
-      (_) => AdminMessagingPlatformPage(
-        session: session,
-        platformId: platformId,
+    onOpenProvider: (context, providerId) => _pushWithGuide(
+      'providers',
+      () => adminPushProfile(
+        context,
+        profile,
+        (_, profile) => AdminProvidersPage(profile: profile),
       ),
     ),
-    onOpenAllProviders: (context) => adminPushProfile(
-      context,
-      profile,
-      (_, profile) => AdminProvidersPage(profile: profile),
+    onOpenHostedApp: (context, connectorSlug) => _pushWithGuide(
+      'access',
+      () => adminPushProfile(
+        context,
+        profile,
+        (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
+      ),
     ),
-    onOpenAllMcp: (context) => adminPushProfile(
-      context,
-      profile,
-      (_, profile) => profileConnectorsPage(profile),
+    onOpenMcpServer: (context, serverName, pluginName) => _pushWithGuide(
+      'connectors',
+      () => adminPushProfile(
+        context,
+        profile,
+        (_, profile) => profileConnectorsPage(profile),
+      ),
+    ),
+    onOpenMessagingPlatform: (context, session, platformId) => _pushWithGuide(
+      'messaging',
+      () => adminPush(
+        context,
+        (_) => AdminMessagingPlatformPage(
+          session: session,
+          platformId: platformId,
+        ),
+      ),
+    ),
+    onOpenAllProviders: (context) => _pushWithGuide(
+      'providers',
+      () => adminPushProfile(
+        context,
+        profile,
+        (_, profile) => AdminProvidersPage(profile: profile),
+      ),
+    ),
+    onOpenAllMcp: (context) => _pushWithGuide(
+      'connectors',
+      () => adminPushProfile(
+        context,
+        profile,
+        (_, profile) => profileConnectorsPage(profile),
+      ),
     ),
   );
 
@@ -445,7 +773,18 @@ class _HermesAdministrationContentState
       'Identity',
       'Description and SOUL',
       Icons.person_outline,
-      p == null ? null : () => _identity(p),
+      p == null
+          ? null
+          : () => !widget.healthOnly &&
+                    WingWindowLayout.of(context).supportsInspector
+                ? _openAdminSection(
+                    p,
+                    'identity',
+                    (context, profile) => AdminIdentityPage(
+                      createSession: () => ProfileIdentityEditSession(profile),
+                    ),
+                  )
+                : _identity(p),
       overviewDestination: ProfileOverviewDestination.identity,
     ),
     _Destination(
@@ -672,12 +1011,41 @@ class _HermesAdministrationContentState
           Icons.tune,
           p == null
               ? null
-              : () => _settings(
-                  p,
-                  group.key,
-                  group.value,
-                  initialField: field.key,
-                ),
+              : () {
+                  final behaviorKey = switch (group.key) {
+                    'Execution' => 'execution',
+                    'Approval policy' => 'approval',
+                    'Compression' => 'compression',
+                    'Reach and recovery' => 'reach',
+                    _ => null,
+                  };
+                  if (behaviorKey != null) {
+                    return _openBehaviorSubSection(
+                      p,
+                      behaviorKey,
+                      initialField: field.key,
+                    );
+                  }
+                  if (!widget.healthOnly &&
+                      WingWindowLayout.of(context).supportsInspector) {
+                    return _openAdminSection(
+                      p,
+                      'memory',
+                      (context, profile) => AdminSettingsPage(
+                        profile: profile,
+                        title: group.key,
+                        fields: group.value,
+                        initialField: field.key,
+                      ),
+                    );
+                  }
+                  return _settings(
+                    p,
+                    group.key,
+                    group.value,
+                    initialField: field.key,
+                  );
+                },
           overviewDestination: ProfileOverviewDestination.behavior,
         ),
     _Destination(
@@ -687,11 +1055,18 @@ class _HermesAdministrationContentState
       Icons.auto_awesome_outlined,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
-              p,
-              (context, profile) => AdminDefaultsPage(profile: profile),
-            ),
+          : () => !widget.healthOnly &&
+                    WingWindowLayout.of(context).supportsInspector
+                ? _openAdminSection(
+                    p,
+                    'helper-models',
+                    (context, profile) => AdminDefaultsPage(profile: profile),
+                  )
+                : adminPushProfile(
+                    context,
+                    p,
+                    (context, profile) => AdminDefaultsPage(profile: profile),
+                  ),
       overviewDestination: ProfileOverviewDestination.models,
     ),
     _Destination(
@@ -701,13 +1076,22 @@ class _HermesAdministrationContentState
       Icons.download_outlined,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
-              p,
-              (context, profile) => AdminSkillHubPage(
-                createSession: () => ProfileSkillsSession.hub(profile),
-              ),
-            ),
+          : () => !widget.healthOnly &&
+                    WingWindowLayout.of(context).supportsInspector
+                ? _openAdminSection(
+                    p,
+                    'skills',
+                    (context, profile) => AdminSkillHubPage(
+                      createSession: () => ProfileSkillsSession.hub(profile),
+                    ),
+                  )
+                : adminPushProfile(
+                    context,
+                    p,
+                    (context, profile) => AdminSkillHubPage(
+                      createSession: () => ProfileSkillsSession.hub(profile),
+                    ),
+                  ),
       overviewDestination: ProfileOverviewDestination.skillHub,
     ),
     _Destination(
@@ -717,11 +1101,18 @@ class _HermesAdministrationContentState
       Icons.link,
       p == null
           ? null
-          : () => adminPushProfile(
-              context,
-              p,
-              (context, profile) => profileConnectorsPage(profile),
-            ),
+          : () => !widget.healthOnly &&
+                    WingWindowLayout.of(context).supportsInspector
+                ? _openAdminSection(
+                    p,
+                    'connectors',
+                    (context, profile) => profileConnectorsPage(profile),
+                  )
+                : adminPushProfile(
+                    context,
+                    p,
+                    (context, profile) => profileConnectorsPage(profile),
+                  ),
       overviewDestination: ProfileOverviewDestination.connectors,
     ),
     _Destination(
@@ -923,7 +1314,10 @@ class _HermesAdministrationContentState
                 ? null
                 : () => widget.onOpenLibrary!(profile.name),
           );
-    return Scaffold(
+    final supportsInspector = windowLayout.supportsInspector;
+    final isWideBehavior = supportsInspector && _wideDetailKey == 'behavior';
+
+    final scaffold = Scaffold(
       appBar: WingAppBar(
         context: context,
         leading: windowLayout.isTwoPane
@@ -955,6 +1349,12 @@ class _HermesAdministrationContentState
                   : _refresh,
             ),
           ),
+          if (supportsInspector && profile != null)
+            AdaptiveInspectorToggleButton(
+              open: _guideOpen,
+              onToggle: _toggleGuide,
+              tooltip: _guideOpen ? 'Hide Hermes guide' : 'Show Hermes guide',
+            ),
           const SizedBox(width: 8),
         ],
       ),
@@ -984,7 +1384,10 @@ class _HermesAdministrationContentState
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
                         SizedBox(
-                          width: windowLayout.masterPaneWidth,
+                          key: const ValueKey('admin-wide-master-column'),
+                          width: supportsInspector
+                              ? 264
+                              : windowLayout.masterPaneWidth,
                           child: DecoratedBox(
                             decoration: BoxDecoration(
                               border: BorderDirectional(
@@ -994,23 +1397,66 @@ class _HermesAdministrationContentState
                             child: overviewPane,
                           ),
                         ),
-                        Expanded(
-                          child: Navigator(
-                            key: ValueKey((
-                              'admin-wide-detail',
-                              profile.scope.storageNamespace,
-                              _wideDetailKey ?? 'models',
-                            )),
-                            onGenerateRoute: (_) => MaterialPageRoute<void>(
-                              builder: (detailContext) =>
-                                  (_wideDetailBuilder ??
-                                  (ctx, p) => AdminDefaultsPage(profile: p))(
-                                    detailContext,
-                                    profile,
+                        if (isWideBehavior) ...[
+                          _buildWideBehaviorSubmenu(context, profile),
+                          Expanded(
+                            child: ColoredBox(
+                              key: const ValueKey('admin-wide-behavior-editor'),
+                              color: tokens.surface,
+                              child: Align(
+                                alignment: Alignment.topCenter,
+                                child: ConstrainedBox(
+                                  constraints: BoxConstraints(
+                                    maxWidth: windowLayout.maxReadingWidth,
                                   ),
+                                  child: Navigator(
+                                    key: ValueKey((
+                                      'admin-wide-behavior-editor',
+                                      profile.scope.storageNamespace,
+                                      _behaviorSubKey,
+                                      _behaviorInitialField,
+                                    )),
+                                    onGenerateRoute: (_) =>
+                                        MaterialPageRoute<void>(
+                                          builder: (_) =>
+                                              _buildBehaviorSubSectionEditor(
+                                                profile,
+                                                _behaviorSubKey,
+                                                initialField:
+                                                    _behaviorInitialField,
+                                              ),
+                                        ),
+                                  ),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
+                        ] else
+                          Expanded(
+                            child: Navigator(
+                              key: ValueKey((
+                                'admin-wide-detail',
+                                profile.scope.storageNamespace,
+                                _wideDetailKey ?? 'models',
+                              )),
+                              onGenerateRoute: (_) => MaterialPageRoute<void>(
+                                builder: (detailContext) =>
+                                    (_wideDetailBuilder ??
+                                    (ctx, p) => AdminDefaultsPage(profile: p))(
+                                      detailContext,
+                                      profile,
+                                    ),
+                              ),
+                            ),
+                          ),
+                        if (supportsInspector && _guideOpen)
+                          AdminHermesGuidePane(
+                            entry: adminHermesGuideFor(_activeGuideKey),
+                            onClose: () => setState(() => _guideOpen = false),
+                            onAskHermes: widget.onOpenBotChat == null
+                                ? null
+                                : () => widget.onOpenBotChat!(profile.name),
+                          ),
                       ],
                     )
                   : overviewPane,
@@ -1018,6 +1464,11 @@ class _HermesAdministrationContentState
           ],
         ),
       ),
+    );
+    if (!supportsInspector) return scaffold;
+    return AdaptiveInspectorShortcutScope(
+      onToggle: _toggleGuide,
+      child: Focus(autofocus: true, child: scaffold),
     );
   }
 }

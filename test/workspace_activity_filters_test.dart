@@ -7,15 +7,21 @@ import 'support/bots_fixture.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/profile_live_activity.dart';
+import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/screens/workspace_overview_content.dart';
+import 'package:wing/core/widgets/recent_identity_card.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/ws_client.dart';
@@ -32,6 +38,8 @@ class _ActivityHost {
   List<Map<String, dynamic>> inbox = [];
   final failed = <String>{};
   bool includeHistory = false;
+  Completer<void>? heldRefresh;
+  Completer<void>? refreshStarted;
 
   Future<ProfileDiscovery> discover() async => ProfileDiscovery(
     profiles: [const HermesProfile(name: 'main')],
@@ -135,6 +143,10 @@ class _ActivityHost {
       }
       if (method == 'subagent.roster') return {'sessions': <Object>[]};
       if (method == 'session.active_list') {
+        if (heldRefresh != null) {
+          if (refreshStarted?.isCompleted == false) refreshStarted!.complete();
+          await heldRefresh!.future;
+        }
         if (failed.contains(scope.profileName)) throw StateError('offline');
         return {'sessions': live[scope.profileName] ?? []};
       }
@@ -675,4 +687,432 @@ void main() {
     expect(find.text('Draft the setup guide'), findsOneWidget);
     await tester.pumpWidget(const SizedBox());
   });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'RecentIdentityCard compactDesktop renders inline age, omits Read footer, highlights selection in ${brightness.name} at $scale',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 380 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final fixedNow = DateTime(2026, 12, 11, 12, 0);
+          final nowSec = fixedNow.millisecondsSinceEpoch / 1000;
+          final scope = WorkspaceScope(
+            connectionId: 'host',
+            connectionIdentity: 'activity-filter-test',
+            profileName: 'main',
+          );
+          final idleRead = WorkspaceRecentItem.chat(
+            ProfileRecentChat(
+              key: ProfileSessionKey(scope, 'idle-read'),
+              title: 'Architecture notes',
+              source: 'desktop',
+              lastActive: nowSec - 7200,
+              messagePreview: 'Everything settled cleanly after the review.',
+            ),
+            null,
+          );
+          final selectedIdle = WorkspaceRecentItem.chat(
+            ProfileRecentChat(
+              key: ProfileSessionKey(scope, 'selected-idle'),
+              title: 'Selected thread',
+              source: 'desktop',
+              lastActive: nowSec - 600,
+              messagePreview: 'Ready for the next step.',
+            ),
+            null,
+          );
+          final runningUnread = WorkspaceRecentItem.chat(
+            ProfileRecentChat(
+              key: ProfileSessionKey(scope, 'running-unread'),
+              title: 'Release verification',
+              source: 'desktop',
+              lastActive: nowSec - 10,
+              unread: true,
+              messagePreview: 'Running integration checks across profiles.',
+              activity: ProfileLiveActivity(
+                workspace: scope,
+                runtimeId: 'rt-1',
+                sessionId: 'running-unread',
+                title: 'Release verification',
+                source: 'desktop',
+                lastActive: nowSec - 10,
+                state: ProfileLiveActivityState.running,
+              ),
+            ),
+            null,
+          );
+          final unreadInbox = WorkspaceRecentItem.chat(
+            ProfileRecentChat(
+              key: ProfileSessionKey(scope, 'inbox-result'),
+              title: 'Nightly digest',
+              source: 'cron',
+              lastActive: nowSec - 180,
+              unread: true,
+              messagePreview: 'Three summaries filed to Hermes Inbox.',
+              inbox: (
+                sessionId: 'inbox-result',
+                title: 'Nightly digest',
+                deliveredAt: nowSec - 180,
+                preview: 'Three summaries filed to Hermes Inbox.',
+                unread: true,
+                running: false,
+              ),
+            ),
+            null,
+          );
+
+          Offset? secondaryTapPos;
+          final theme = wingTheme(brightness);
+          final tokens = theme.extension<WingTokens>()!;
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  disableAnimations: true,
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  padding: const EdgeInsets.all(12),
+                  child: Column(
+                    children: [
+                      RecentIdentityCard(
+                        item: idleRead,
+                        bots: const [],
+                        now: fixedNow,
+                        profileChoice: null,
+                        isDefault: false,
+                        compactDesktop: true,
+                        onTap: () {},
+                        onSecondaryTapDown: (details) =>
+                            secondaryTapPos = details.globalPosition,
+                      ),
+                      RecentIdentityCard(
+                        item: selectedIdle,
+                        bots: const [],
+                        now: fixedNow,
+                        profileChoice: null,
+                        isDefault: true,
+                        compactDesktop: true,
+                        selected: true,
+                        onTap: () {},
+                      ),
+                      RecentIdentityCard(
+                        item: runningUnread,
+                        bots: const [],
+                        now: fixedNow,
+                        profileChoice: null,
+                        isDefault: false,
+                        compactDesktop: true,
+                        onTap: () {},
+                      ),
+                      RecentIdentityCard(
+                        item: unreadInbox,
+                        bots: const [],
+                        now: fixedNow,
+                        profileChoice: null,
+                        isDefault: false,
+                        compactDesktop: true,
+                        onTap: () {},
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final idleFinder = find.byKey(const ValueKey('activity-main-idle-read'));
+          final selectedFinder = find.byKey(
+            const ValueKey('activity-main-selected-idle'),
+          );
+          final runningFinder = find.byKey(
+            const ValueKey('activity-main-running-unread'),
+          );
+          final inboxFinder = find.byKey(
+            const ValueKey('activity-main-inbox-result'),
+          );
+
+          // Idle read row omits Read footer and places age inline on top row.
+          expect(
+            find.descendant(of: idleFinder, matching: find.text('Read')),
+            findsNothing,
+          );
+          final idleTitle = find.descendant(
+            of: idleFinder,
+            matching: find.text('Architecture notes'),
+          );
+          final idleAge = find.descendant(
+            of: idleFinder,
+            matching: find.text('2h'),
+          );
+          expect(idleTitle, findsOneWidget);
+          expect(idleAge, findsOneWidget);
+          expect(
+            tester.widget<Text>(idleAge).style?.fontFeatures,
+            contains(const ui.FontFeature.tabularFigures()),
+          );
+          expect(
+            tester.getTopLeft(idleTitle).dy,
+            closeTo(tester.getTopLeft(idleAge).dy, 6),
+          );
+          expect(
+            tester.getRect(idleAge).left,
+            greaterThanOrEqualTo(tester.getRect(idleTitle).right),
+          );
+
+          // Selected row uses primaryContainer fill and 1dp accent-blended border.
+          final selectedMaterial = tester.widget<Material>(selectedFinder);
+          expect(selectedMaterial.color, theme.colorScheme.primaryContainer);
+          final selectedShape = selectedMaterial.shape! as RoundedRectangleBorder;
+          expect(
+            selectedShape.side.color,
+            Color.lerp(tokens.border, tokens.accent, 0.55),
+          );
+          expect(selectedShape.side.width, 1.0);
+          expect(
+            find.descendant(of: selectedFinder, matching: find.text('Read')),
+            findsNothing,
+          );
+
+          // Running + unread row shows green unread dot and status footer.
+          expect(
+            find.byKey(ValueKey('recent-unread-dot-${runningUnread.identity}')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: runningFinder, matching: find.text('Running')),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(
+              of: runningFinder,
+              matching: find.text('New answer'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: runningFinder, matching: find.text('now')),
+            findsOneWidget,
+          );
+
+          // Unread Inbox row shows Hermes Inbox metadata and New result footer.
+          expect(
+            find.descendant(
+              of: inboxFinder,
+              matching: find.text('Hermes Inbox'),
+            ),
+            findsOneWidget,
+          );
+          expect(
+            find.descendant(of: inboxFinder, matching: find.text('New result')),
+            findsOneWidget,
+          );
+
+          // Secondary tap reports global pointer position.
+          final idleCenter = tester.getCenter(idleFinder);
+          await tester.tapAt(idleCenter, buttons: kSecondaryMouseButton);
+          await tester.pump();
+          expect(secondaryTapPos, idleCenter);
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'WorkspaceActivityContent desktopSplit header, held refresh, filter, inbox, new chat and secondary tap in ${brightness.name} at $scale',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 380 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          host.inbox = [
+            {
+              'session_id': 'daily-run',
+              'job_id': 'daily',
+              'job_name': 'Daily report',
+              'delivered_at': DateTime.now().millisecondsSinceEpoch / 1000 + 1,
+              'preview': 'Two reports are ready to review.',
+              'unread': true,
+              'running': false,
+            },
+          ];
+          await recents.refresh(force: true);
+          final selectedItem = recents.items().firstWhere(
+            (item) => item.chat?.key.sessionId == 'needs-input',
+          );
+
+          ProfileRecentChat? opened;
+          var newChatClicks = 0;
+          WorkspaceRecentItem? secondaryItem;
+          Offset? secondaryPos;
+          final theme = wingTheme(brightness);
+          final tokens = theme.extension<WingTokens>()!;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: theme,
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  disableAnimations: true,
+                ),
+                child: child!,
+              ),
+              home: WorkspaceActivityContent(
+                recents: recents,
+                visible: false,
+                desktopSplit: true,
+                selectedIdentity: selectedItem.identity,
+                onNewChat: () => newChatClicks++,
+                onItemSecondaryTap: (item, pos) {
+                  secondaryItem = item;
+                  secondaryPos = pos;
+                },
+                onOpen: (chat, _) => opened = chat,
+                onOpenGroup: (_) async {},
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Slim header renders Recents, reserved loading slot, icon-only Refresh and New chat.
+          expect(find.text('Recents'), findsOneWidget);
+          expect(find.byType(StudioLoadingSlot), findsOneWidget);
+          final refreshBtn = find.byKey(
+            const ValueKey('recents-desktop-refresh'),
+          );
+          final newChatBtn = find.byKey(
+            const ValueKey('recents-desktop-new-chat'),
+          );
+          expect(refreshBtn, findsOneWidget);
+          expect(newChatBtn, findsOneWidget);
+          expect(
+            tester.widget<IconButton>(refreshBtn).tooltip,
+            'Refresh recent chats',
+          );
+          expect(tester.widget<IconButton>(newChatBtn).tooltip, 'New chat');
+
+          // New chat button works.
+          await tester.tap(newChatBtn);
+          await tester.pump();
+          expect(newChatClicks, 1);
+
+          // Selected identity card is highlighted.
+          final selectedCard = find.byKey(
+            const ValueKey('activity-main-needs-input'),
+          );
+          expect(
+            tester.widget<Material>(selectedCard).color,
+            theme.colorScheme.primaryContainer,
+          );
+          expect(
+            (tester.widget<Material>(selectedCard).shape!
+                    as RoundedRectangleBorder)
+                .side
+                .color,
+            Color.lerp(tokens.border, tokens.accent, 0.55),
+          );
+
+          // Held refresh shows immediate Wing loading feedback, disables repeat Refresh,
+          // keeps cards usable, and settles on completion.
+          host.heldRefresh = Completer<void>();
+          host.refreshStarted = Completer<void>();
+          addTearDown(() {
+            if (host.heldRefresh?.isCompleted == false) {
+              host.heldRefresh!.complete();
+            }
+          });
+          await tester.tap(refreshBtn);
+          await tester.pump();
+          await tester.pump();
+          await host.refreshStarted!.future;
+          await tester.pump();
+
+          final loadingFinder = find.descendant(
+            of: find.byType(StudioLoadingSlot),
+            matching: find.byType(StudioLoading),
+          );
+          expect(loadingFinder, findsOneWidget);
+          expect(
+            tester.widget<StudioLoading>(loadingFinder).label,
+            'Refreshing recent chats',
+          );
+          expect(tester.widget<IconButton>(refreshBtn).onPressed, isNull);
+
+          // Cards remain visible and tappable during held refresh.
+          final inboxCard = find.byKey(
+            const ValueKey('activity-main-daily-run'),
+          );
+          await tester.tap(inboxCard);
+          await tester.pump();
+          expect(opened?.key.sessionId, 'daily-run');
+
+          // Settling refresh clears Wing loading feedback and re-enables Refresh.
+          host.heldRefresh!.complete();
+          host.heldRefresh = null;
+          await tester.pumpAndSettle();
+          expect(loadingFinder, findsNothing);
+          expect(tester.widget<IconButton>(refreshBtn).onPressed, isNotNull);
+
+          // Right-click callback reports item and global position.
+          final targetPos = tester.getCenter(inboxCard);
+          await tester.tapAt(targetPos, buttons: kSecondaryMouseButton);
+          await tester.pump();
+          expect(secondaryItem?.chat?.key.sessionId, 'daily-run');
+          expect(secondaryPos, targetPos);
+
+          // Local text filter matches by title, project, and message preview.
+          final filterField = find.byKey(
+            const ValueKey('recents-desktop-filter'),
+          );
+          await tester.enterText(filterField, 'Sync');
+          await tester.pumpAndSettle();
+          expect(selectedCard, findsOneWidget);
+          expect(inboxCard, findsNothing);
+
+          await tester.enterText(filterField, 'Room discussion');
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(
+              const ValueKey('recent-group-activity-filter-test/room-1'),
+            ),
+            findsOneWidget,
+          );
+          expect(selectedCard, findsNothing);
+
+          // Unmatched filter shows distinct filtered-empty state with clear action.
+          await tester.enterText(filterField, 'zzzz-no-match');
+          await tester.pumpAndSettle();
+          expect(find.text('No matching recent chats'), findsOneWidget);
+          expect(find.text('No recent chats'), findsNothing);
+          await tester.tap(
+            find.byKey(const ValueKey('recents-desktop-clear-filter-empty')),
+          );
+          await tester.pumpAndSettle();
+          expect(inboxCard, findsOneWidget);
+
+          // Inbox tab filters to Inbox deliveries only.
+          await tester.tap(find.byKey(const ValueKey('recents-tab-inbox')));
+          await tester.pumpAndSettle();
+          expect(inboxCard, findsOneWidget);
+          expect(selectedCard, findsNothing);
+
+          await tester.tap(find.byKey(const ValueKey('recents-tab-all')));
+          await tester.pumpAndSettle();
+          expect(selectedCard, findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
 }

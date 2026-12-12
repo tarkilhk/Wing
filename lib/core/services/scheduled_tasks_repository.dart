@@ -196,6 +196,20 @@ class ScheduledTasksRepository {
   Future<List<TaskTemplate>> templates() async => administrationRows(
     (await profile.read('cron/blueprints'))['blueprints'],
   ).map(TaskTemplate.fromJson).toList();
+
+  /// Reads recent saved session messages for a conversation-backed routine run.
+  Future<Map<String, dynamic>> readRunMessages(String sessionId) =>
+      profile.read(
+        'sessions/${Uri.encodeComponent(sessionId)}/messages',
+        const {
+          'limit': '24',
+          'offset': '0',
+          'order': 'latest',
+          'include_compacted': 'true',
+          'inline_images': 'false',
+        },
+      );
+
   Future<ScheduledTask> instantiate(
     TaskTemplate template,
     Map<String, String> values,

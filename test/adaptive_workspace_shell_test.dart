@@ -1,20 +1,14 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:shared_preferences/shared_preferences.dart';
-import 'package:wing/core/services/scheduled_tasks_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/wing_window_class.dart';
 import 'package:wing/core/widgets/adaptive_workspace_shell.dart';
 import 'package:wing/core/widgets/app_drawer.dart';
 import 'package:wing/core/widgets/chat_overview_inspector.dart';
 import 'package:wing/core/widgets/chat_overview_sheet.dart';
-import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
-
-import 'support/scheduled_tasks_fixture.dart';
+import 'package:wing/core/widgets/wing_wordmark.dart';
 
 class _DraftTracker {
   int initCount = 0;
@@ -93,16 +87,20 @@ void main() {
       expect(compact.showsRail, isFalse);
       expect(compact.isTwoPane, isFalse);
       expect(compact.supportsInspector, isFalse);
+      expect(compact.supportsExpandedRail, isFalse);
       expect(compact.railWidth, 72);
+      expect(compact.expandedRailWidth, 220);
       expect(compact.masterPaneWidth, 320);
       expect(compact.inspectorPaneWidth, 320);
       expect(compact.maxReadingWidth, 840);
+      expect(compact.readingColumnWidth, 760);
 
       final medium = WingWindowLayout.fromWidth(720);
       expect(medium.isCompact, isFalse);
       expect(medium.showsRail, isTrue);
       expect(medium.isTwoPane, isFalse);
       expect(medium.supportsInspector, isFalse);
+      expect(medium.supportsExpandedRail, isFalse);
       expect(medium.masterPaneWidth, 320);
 
       final expanded = WingWindowLayout.fromWidth(900);
@@ -110,6 +108,7 @@ void main() {
       expect(expanded.showsRail, isTrue);
       expect(expanded.isTwoPane, isTrue);
       expect(expanded.supportsInspector, isFalse);
+      expect(expanded.supportsExpandedRail, isFalse);
       expect(expanded.masterPaneWidth, 320);
 
       final wide = WingWindowLayout.fromWidth(1440);
@@ -117,9 +116,14 @@ void main() {
       expect(wide.showsRail, isTrue);
       expect(wide.isTwoPane, isTrue);
       expect(wide.supportsInspector, isTrue);
+      expect(wide.supportsExpandedRail, isTrue);
+      expect(wide.railWidth, 72);
+      expect(wide.expandedRailWidth, 220);
       expect(wide.masterPaneWidth, 340);
       expect(wide.inspectorPaneWidth, 320);
       expect(wide.maxReadingWidth, 840);
+      expect(wide.readingColumnWidth, 760);
+      expect(wide.readingColumnWidth, lessThanOrEqualTo(wide.maxReadingWidth));
     });
 
     testWidgets('WingWindowLayout.of reads current MediaQuery width', (
@@ -196,6 +200,301 @@ void main() {
         expect(tester.takeException(), isNull);
       },
     );
+
+    testWidgets(
+      'expanded rail shows brand header, labels, numeric/alert badges, bottom-pinned utilities, and header actions',
+      (tester) async {
+        tester.view.physicalSize = const Size(1280, 900);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        AppDestination? tapped;
+        var toggleCalls = 0;
+        var searchCalls = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Scaffold(
+              body: AdaptiveNavigationRail(
+                items: AdaptiveNavigationRail.defaultItems(
+                  badgeCounts: const {
+                    AppDestination.activity: 12,
+                    AppDestination.health: 120,
+                  },
+                ),
+                selected: AppDestination.chats,
+                onSelected: (destination) => tapped = destination,
+                expanded: true,
+                showBrandHeader: true,
+                bottomPinUtilities: true,
+                onToggleExpanded: () => toggleCalls++,
+                onSearch: () => searchCalls++,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSize(find.byType(AdaptiveNavigationRail)).width,
+          220,
+        );
+        expect(find.byType(WingWordmark), findsOneWidget);
+        expect(find.text('Chats'), findsOneWidget);
+        expect(find.text('Recents'), findsOneWidget);
+        expect(find.text('Hermes health'), findsOneWidget);
+        expect(find.text('App settings'), findsOneWidget);
+        expect(find.text('12'), findsOneWidget);
+        expect(find.text('99+'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('rail-badge-activity')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('rail-badge-health')),
+          findsOneWidget,
+        );
+        // Single hairline divider between primary list and bottom-pinned utility group.
+        expect(find.byType(Divider), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('rail-settings'))).dy,
+          greaterThan(
+            tester.getBottomLeft(find.byKey(const ValueKey('rail-bots'))).dy,
+          ),
+        );
+        expect(
+          tester.getSize(find.byKey(const ValueKey('rail-chats'))).height,
+          greaterThanOrEqualTo(44),
+        );
+
+        await tester.tap(find.byTooltip('Collapse navigation'));
+        await tester.tap(find.byTooltip('Search workspace'));
+        await tester.tap(find.byKey(const ValueKey('rail-library')));
+        await tester.pumpAndSettle();
+
+        expect(toggleCalls, 1);
+        expect(searchCalls, 1);
+        expect(tapped, AppDestination.library);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'collapsed rail with showBrandHeader and onToggleExpanded shows Expand navigation tooltip',
+      (tester) async {
+        tester.view.physicalSize = const Size(900, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        var toggleCalls = 0;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: Scaffold(
+              body: AdaptiveNavigationRail(
+                items: AdaptiveNavigationRail.defaultItems(
+                  badgeCounts: const {AppDestination.health: 2},
+                ),
+                selected: AppDestination.chats,
+                onSelected: (_) {},
+                expanded: false,
+                showBrandHeader: true,
+                bottomPinUtilities: true,
+                onToggleExpanded: () => toggleCalls++,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(
+          tester.getSize(find.byType(AdaptiveNavigationRail)).width,
+          72,
+        );
+        expect(find.byType(WingFeathers), findsOneWidget);
+        expect(find.byTooltip('Expand navigation'), findsOneWidget);
+        expect(find.byKey(const ValueKey('rail-badge-health')), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Expand navigation'));
+        await tester.pumpAndSettle();
+        expect(toggleCalls, 1);
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    for (final brightness in Brightness.values) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          'expanded rail renders cleanly in ${brightness.name} theme at ${scale}x text scale',
+          (tester) async {
+            tester.view.physicalSize = const Size(1280, 900);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: AdaptiveNavigationRail(
+                    items: AdaptiveNavigationRail.defaultItems(
+                      badgeCounts: const {
+                        AppDestination.activity: 5,
+                        AppDestination.health: 2,
+                      },
+                    ),
+                    selected: AppDestination.chats,
+                    onSelected: (_) {},
+                    expanded: true,
+                    showBrandHeader: true,
+                    bottomPinUtilities: true,
+                    onToggleExpanded: () {},
+                    onSearch: () {},
+                    showRightBorder: false,
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            expect(find.text('Chats'), findsOneWidget);
+            expect(find.text('Hermes health'), findsOneWidget);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+  });
+
+  group('AdaptiveDesktopFrame & AdaptiveDesktopStatusStrip', () {
+    testWidgets('passes child through directly on compact viewports', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Builder(
+            builder: (context) => AdaptiveDesktopFrame(
+              layout: WingWindowLayout.of(context),
+              rail: AdaptiveNavigationRail(
+                items: AdaptiveNavigationRail.defaultItems(),
+                selected: AppDestination.chats,
+                onSelected: (_) {},
+              ),
+              statusStrip: const AdaptiveDesktopStatusStrip(
+                statusLabel: 'Connected',
+                scopeLabel: 'Home server',
+                metadataTags: ['v1.4.2', 'cached'],
+              ),
+              child: const Scaffold(body: Center(child: Text('Phone screen'))),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Phone screen'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('adaptive-desktop-chassis')),
+        findsNothing,
+      );
+      expect(find.byType(AdaptiveNavigationRail), findsNothing);
+      expect(find.byType(AdaptiveDesktopStatusStrip), findsNothing);
+      expect(tester.takeException(), isNull);
+    });
+
+    for (final brightness in Brightness.values) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          'renders framed canvas and status strip on wide viewports in ${brightness.name} at ${scale}x',
+          (tester) async {
+            tester.view.physicalSize = const Size(1440, 900);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+
+            var statusTaps = 0;
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Builder(
+                  builder: (context) {
+                    final layout = WingWindowLayout.of(context);
+                    return AdaptiveDesktopFrame(
+                      layout: layout,
+                      railWidth: layout.expandedRailWidth,
+                      rail: AdaptiveNavigationRail(
+                        items: AdaptiveNavigationRail.defaultItems(),
+                        selected: AppDestination.library,
+                        onSelected: (_) {},
+                        expanded: true,
+                        showBrandHeader: true,
+                        bottomPinUtilities: true,
+                        backgroundColor: Colors.transparent,
+                        showRightBorder: false,
+                      ),
+                      statusStrip: AdaptiveDesktopStatusStrip(
+                        statusLabel: 'Connected',
+                        scopeLabel: 'Home server',
+                        metadataTags: const ['Hermes 0.9.4', 'Cache fresh'],
+                        onTapStatus: () => statusTaps++,
+                      ),
+                      child: const Scaffold(
+                        body: Center(child: Text('Library canvas')),
+                      ),
+                    );
+                  },
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            expect(
+              find.byKey(const ValueKey('adaptive-desktop-chassis')),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('adaptive-desktop-canvas')),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('adaptive-desktop-status-strip')),
+              findsOneWidget,
+            );
+            expect(find.text('Library canvas'), findsOneWidget);
+            expect(find.text('Connected'), findsOneWidget);
+            expect(find.text('Home server'), findsOneWidget);
+            expect(find.text('Hermes 0.9.4 · Cache fresh'), findsOneWidget);
+            expect(
+              tester.getTopLeft(
+                find.byKey(const ValueKey('adaptive-desktop-canvas')),
+              ).dx,
+              220,
+            );
+
+            await tester.tap(find.text('Connected'));
+            await tester.pump();
+            expect(statusTaps, 1);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
   });
 
   group('AdaptiveSplitWorkspace', () {
@@ -300,6 +599,111 @@ void main() {
     );
 
     testWidgets(
+      'supports expanded railWidth (220dp) + framed canvas + statusStrip while preserving draft state across resizes',
+      (tester) async {
+        tester.view.devicePixelRatio = 1;
+        tester.view.physicalSize = const Size(1440, 900);
+        addTearDown(tester.view.reset);
+
+        final tracker = _DraftTracker();
+        final detail = _StatefulComposerDetail(tracker: tracker);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Builder(
+              builder: (context) {
+                final layout = WingWindowLayout.of(context);
+                final expandedRail = layout.supportsExpandedRail;
+                return AdaptiveSplitWorkspace(
+                  layout: layout,
+                  railWidth: expandedRail
+                      ? layout.expandedRailWidth
+                      : layout.railWidth,
+                  framed: true,
+                  statusStrip: const AdaptiveDesktopStatusStrip(
+                    statusLabel: 'Online',
+                    scopeLabel: 'default',
+                    metadataTags: ['Wing 2.0'],
+                  ),
+                  rail: AdaptiveNavigationRail(
+                    items: AdaptiveNavigationRail.defaultItems(),
+                    selected: AppDestination.chats,
+                    onSelected: (_) {},
+                    expanded: expandedRail,
+                    showBrandHeader: true,
+                    bottomPinUtilities: true,
+                    backgroundColor: Colors.transparent,
+                    showRightBorder: false,
+                  ),
+                  masterPane: const Scaffold(
+                    key: ValueKey('framed-master'),
+                    body: Center(child: Text('Master chats')),
+                  ),
+                  detailPane: detail,
+                  inspectorPane: const Scaffold(
+                    body: Center(child: Text('Docked inspector')),
+                  ),
+                  showingDetail: true,
+                  showInspector: true,
+                );
+              },
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Wide (1440dp): 220dp expanded rail, master begins after rail without overlap.
+        expect(
+          tester.getSize(find.byKey(const ValueKey('adaptive-rail-slot'))).width,
+          220,
+        );
+        expect(
+          tester.getTopLeft(find.byKey(const ValueKey('framed-master'))).dx,
+          greaterThanOrEqualTo(220),
+        );
+        expect(
+          find.byKey(const ValueKey('adaptive-desktop-status-strip')),
+          findsOneWidget,
+        );
+
+        const draft = 'Framed desktop draft survives every resize';
+        await tester.enterText(
+          find.byKey(const ValueKey('detail-composer-field')),
+          draft,
+        );
+        await tester.pump();
+        final originalController = tracker.controller;
+
+        // Resize 1440 -> 900 -> 390 -> 1280.
+        for (final size in const [
+          Size(900, 800),
+          Size(390, 844),
+          Size(1280, 800),
+        ]) {
+          tester.view.physicalSize = size;
+          await tester.pumpAndSettle();
+          expect(tracker.initCount, 1);
+          expect(tracker.disposeCount, 0);
+          expect(identical(tracker.controller, originalController), isTrue);
+          expect(tracker.controller?.text, draft);
+        }
+
+        // Back at 1280dp wide: rail + status strip + inspector are restored.
+        expect(
+          tester.getSize(find.byKey(const ValueKey('adaptive-rail-slot'))).width,
+          220,
+        );
+        expect(find.text('Docked inspector'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('adaptive-desktop-status-strip')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
       'keeps detailPane draft alive even when compact width temporarily shows masterPane',
       (tester) async {
         tester.view.devicePixelRatio = 1;
@@ -383,11 +787,12 @@ void main() {
 
   group('WingWorkspaceShortcuts & isHardwareSendShortcut', () {
     testWidgets(
-      'dispatches Ctrl+K, Ctrl+N, Ctrl+., Esc, and Ctrl+2 hardware shortcuts',
+      'dispatches Ctrl+K, Ctrl+N, Ctrl+., Ctrl+B/Cmd+B, Esc, and Ctrl+2 hardware shortcuts',
       (tester) async {
         var searchCalls = 0;
         var newChatCalls = 0;
         var inspectorCalls = 0;
+        var railToggleCalls = 0;
         var escapeCalls = 0;
         final selectedIndices = <int>[];
 
@@ -399,6 +804,7 @@ void main() {
               onSearch: () => searchCalls++,
               onNewChat: () => newChatCalls++,
               onToggleInspector: () => inspectorCalls++,
+              onToggleRail: () => railToggleCalls++,
               onEscape: () => escapeCalls++,
               onSelectDestinationIndex: selectedIndices.add,
               child: const Scaffold(body: Center(child: Text('Workspace'))),
@@ -407,23 +813,47 @@ void main() {
         );
         await tester.pump();
 
-        Future<void> pressWithCtrl(LogicalKeyboardKey key) async {
-          await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+        Future<void> pressWithModifier(
+          LogicalKeyboardKey modifier,
+          LogicalKeyboardKey key,
+        ) async {
+          await tester.sendKeyDownEvent(modifier);
           await tester.sendKeyEvent(key);
-          await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+          await tester.sendKeyUpEvent(modifier);
           await tester.pump();
         }
 
-        await pressWithCtrl(LogicalKeyboardKey.keyK);
-        await pressWithCtrl(LogicalKeyboardKey.keyN);
-        await pressWithCtrl(LogicalKeyboardKey.period);
+        await pressWithModifier(
+          LogicalKeyboardKey.controlLeft,
+          LogicalKeyboardKey.keyK,
+        );
+        await pressWithModifier(
+          LogicalKeyboardKey.controlLeft,
+          LogicalKeyboardKey.keyN,
+        );
+        await pressWithModifier(
+          LogicalKeyboardKey.controlLeft,
+          LogicalKeyboardKey.period,
+        );
+        await pressWithModifier(
+          LogicalKeyboardKey.controlLeft,
+          LogicalKeyboardKey.keyB,
+        );
+        await pressWithModifier(
+          LogicalKeyboardKey.metaLeft,
+          LogicalKeyboardKey.keyB,
+        );
         await tester.sendKeyEvent(LogicalKeyboardKey.escape);
         await tester.pump();
-        await pressWithCtrl(LogicalKeyboardKey.digit2);
+        await pressWithModifier(
+          LogicalKeyboardKey.controlLeft,
+          LogicalKeyboardKey.digit2,
+        );
 
         expect(searchCalls, 1);
         expect(newChatCalls, 1);
         expect(inspectorCalls, 1);
+        expect(railToggleCalls, 2);
         expect(escapeCalls, 1);
         expect(selectedIndices, [1]);
       },
@@ -498,13 +928,6 @@ void main() {
   });
 
   group('ChatOverviewInspector', () {
-    late SharedPreferences preferences;
-
-    setUp(() async {
-      SharedPreferences.setMockInitialValues({});
-      preferences = await SharedPreferences.getInstance();
-    });
-
     ChatOverviewSnapshot sampleSnapshot({
       bool isDefaultProfile = false,
       List<ChatOverviewNeed> needs = const [],
@@ -521,20 +944,16 @@ void main() {
     );
 
     testWidgets(
-      'invokes all docked callbacks without popping route and leases/releases routines cleanly',
+      'is strictly chat-scoped (no Routines) and invokes all docked callbacks without popping route',
       (tester) async {
         tester.view.physicalSize = const Size(1280, 900);
         tester.view.devicePixelRatio = 1;
         addTearDown(tester.view.reset);
 
-        final fixture = ScheduledTasksFixture(serverId: 'Inspector routines');
-        ScheduledTasksController? leasedController;
-
         var reviewCalls = 0;
         var chatItemsCalls = 0;
         var filesCalls = 0;
         var screenCalls = 0;
-        var routinesCalls = 0;
         var botOverviewCalls = 0;
         var closeCalls = 0;
 
@@ -554,19 +973,11 @@ void main() {
                       ),
                     ],
                   ),
-                  acquireTasks: () {
-                    leasedController = ScheduledTasksController.acquire(
-                      fixture.profile,
-                      preferences,
-                    );
-                    return leasedController;
-                  },
                   onReviewNeed: () => reviewCalls++,
                   onOpenChatItems: () => chatItemsCalls++,
                   onOpenFiles: () => filesCalls++,
                   filesSubtitle: '/srv/project',
                   onOpenScreen: () => screenCalls++,
-                  onOpenRoutines: () => routinesCalls++,
                   onOpenBotOverview: () => botOverviewCalls++,
                   onCloseInspector: () => closeCalls++,
                 ),
@@ -589,6 +1000,24 @@ void main() {
           greaterThanOrEqualTo(48),
         );
 
+        // Strictly chat-scoped: no agent-wide Routines UI.
+        expect(find.text('Agent routines'), findsNothing);
+        expect(find.text('Routines'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('chat-inspector-routines')),
+          findsNothing,
+        );
+
+        // Session summary card shows Instance, Model, and Context.
+        expect(
+          find.byKey(const ValueKey('chat-inspector-session-card')),
+          findsOneWidget,
+        );
+        expect(find.text('Session'), findsOneWidget);
+        expect(find.text('Home server'), findsOneWidget);
+        expect(find.text('claude-sonnet-4-5'), findsOneWidget);
+        expect(find.text('38% context'), findsOneWidget);
+
         await tester.tap(find.byKey(const ValueKey('chat-inspector-need-0')));
         await tester.tap(
           find.byKey(const ValueKey('chat-inspector-chat-items')),
@@ -597,7 +1026,6 @@ void main() {
         await tester.tap(
           find.byKey(const ValueKey('chat-inspector-view-screen')),
         );
-        await tester.tap(find.byKey(const ValueKey('chat-inspector-routines')));
         await tester.tap(find.byTooltip('Bot overview'));
         await tester.tap(find.byTooltip('Close inspector'));
         await tester.pumpAndSettle();
@@ -606,50 +1034,10 @@ void main() {
         expect(chatItemsCalls, 1);
         expect(filesCalls, 1);
         expect(screenCalls, 1);
-        expect(routinesCalls, 1);
         expect(botOverviewCalls, 1);
         expect(closeCalls, 1);
         // Inspector remains mounted until parent toggles showInspector.
         expect(find.byType(ChatOverviewInspector), findsOneWidget);
-
-        // Hold routine toggle and verify immediate pending feedback.
-        final pauseGate = Completer<void>();
-        fixture.gate = pauseGate;
-        final morningSwitch = find.byKey(
-          const ValueKey('chat-inspector-routine-switch-morning'),
-        );
-        expect(tester.widget<CompactSwitch>(morningSwitch).value, isTrue);
-
-        await tester.ensureVisible(morningSwitch);
-        await tester.pumpAndSettle();
-        await tester.tap(morningSwitch);
-        await tester.pump();
-        expect(
-          find.byKey(const ValueKey('chat-inspector-routine-pending-morning')),
-          findsOneWidget,
-        );
-
-        pauseGate.complete();
-        fixture.gate = null;
-        await tester.pumpAndSettle();
-        expect(tester.widget<CompactSwitch>(morningSwitch).value, isFalse);
-
-        // Unmount inspector and verify ScheduledTasksController lease is released.
-        final beforeDispose = leasedController!;
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: wingTheme(Brightness.dark),
-            home: const Scaffold(body: SizedBox.shrink()),
-          ),
-        );
-        await tester.pumpAndSettle();
-
-        final afterDispose = ScheduledTasksController.acquire(
-          fixture.profile,
-          preferences,
-        );
-        addTearDown(afterDispose.release);
-        expect(identical(beforeDispose, afterDispose), isFalse);
         expect(tester.takeException(), isNull);
       },
     );
@@ -662,19 +1050,6 @@ void main() {
             tester.view.physicalSize = const Size(1280, 900);
             tester.view.devicePixelRatio = 1;
             addTearDown(tester.view.reset);
-
-            final fixture = ScheduledTasksFixture(
-              serverId: 'Inspector-${brightness.name}-$scale',
-            );
-            fixture.jobs['extra-1'] = taskJson(
-              id: 'extra-1',
-              name: 'Nightly index',
-            )..['schedule_display'] = 'Daily at 02:00';
-            fixture.jobs['extra-2'] = taskJson(
-              id: 'extra-2',
-              name: 'Monthly archive',
-              state: 'paused',
-            )..['schedule_display'] = 'First of month';
 
             await tester.pumpWidget(
               MaterialApp(
@@ -699,15 +1074,10 @@ void main() {
                           ),
                         ],
                       ),
-                      acquireTasks: () => ScheduledTasksController.acquire(
-                        fixture.profile,
-                        preferences,
-                      ),
                       onReviewNeed: () {},
                       onOpenChatItems: () {},
                       onOpenFiles: () {},
                       filesSubtitle: '/workspace/hermes',
-                      onOpenRoutines: () {},
                       onOpenBotOverview: () {},
                       onOpenScreen: () {},
                       onCloseInspector: () {},
@@ -720,11 +1090,13 @@ void main() {
 
             expect(find.text('Research Bot'), findsOneWidget);
             expect(find.text('Needs you'), findsOneWidget);
+            expect(find.text('Session'), findsOneWidget);
+            expect(find.text('Chat actions'), findsOneWidget);
             expect(find.text('Chat items'), findsOneWidget);
             expect(find.text('Files'), findsOneWidget);
             expect(find.text('View screen'), findsOneWidget);
-            expect(find.text('Agent routines'), findsOneWidget);
-            expect(find.text('Showing 4 of 5'), findsOneWidget);
+            expect(find.text('Agent routines'), findsNothing);
+            expect(find.text('Routines'), findsNothing);
             if (scale == 2.0) {
               expect(find.byIcon(Icons.home_outlined), findsOneWidget);
             }

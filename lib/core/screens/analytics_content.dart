@@ -28,15 +28,38 @@ class HermesAnalyticsContent extends StatefulWidget {
 
 class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
   late final _server = widget.repository ?? widget.controller.administration();
+  String? _localProfileName;
+  bool _hasLocalProfileOverride = false;
+
+  @override
+  void didUpdateWidget(HermesAnalyticsContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.profileName != widget.profileName ||
+        oldWidget.controller != widget.controller) {
+      _localProfileName = widget.profileName;
+      _hasLocalProfileOverride = false;
+    }
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: widget.controller,
     builder: (context, _) {
-      final name = widget.profileName;
       final profiles = widget.controller.discovery?.profiles ?? const [];
+      final sortedProfiles = [...profiles]
+        ..sort((a, b) => a.name.compareTo(b.name));
+      final requestedName = _hasLocalProfileOverride
+          ? _localProfileName
+          : widget.profileName;
+      final effectiveName =
+          requestedName != null &&
+              widget.controller.discovery?.named(requestedName) == null &&
+              _hasLocalProfileOverride
+          ? null
+          : requestedName;
       if (profiles.isEmpty ||
-          name != null && widget.controller.discovery?.named(name) == null) {
+          effectiveName != null &&
+              widget.controller.discovery?.named(effectiveName) == null) {
         return ListView(
           padding: const EdgeInsets.all(16),
           children: const [
@@ -44,11 +67,29 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
           ],
         );
       }
-      final names = name == null
-          ? (profiles.map((profile) => profile.name).toList()..sort())
-          : [name];
+      final names = effectiveName == null
+          ? sortedProfiles.map((profile) => profile.name).toList()
+          : [effectiveName];
+      final scopeLabel = effectiveName == null
+          ? (sortedProfiles.length > 1
+                ? 'All profiles'
+                : sortedProfiles.first.label)
+          : (widget.controller.discovery?.named(effectiveName)?.label ??
+                effectiveName);
       return UsageDashboard(
         key: ValueKey((_server.connectionIdentity, names.join('\u0000'))),
+        availableProfiles: [
+          for (final profile in sortedProfiles)
+            UsageProfileScopeOption(name: profile.name, label: profile.label),
+        ],
+        selectedProfileName: effectiveName,
+        scopeLabel: scopeLabel,
+        onSelectProfile: sortedProfiles.length > 1
+            ? (next) => setState(() {
+                _localProfileName = next;
+                _hasLocalProfileOverride = true;
+              })
+            : null,
         createSession: () => UsageAnalyticsSession(
           UsageAnalyticsReader(_server.usageAnalytics, names),
         ),
@@ -69,6 +110,7 @@ class AnalyticsPage extends StatelessWidget {
     pickerMode: WorkspacePickerMode.profiles,
     child: UsageDashboard(
       key: ValueKey(profile.scope),
+      scopeLabel: profile.label,
       createSession: () => UsageAnalyticsSession(
         UsageAnalyticsReader(profile.server.usageAnalytics, [profile.name]),
       ),

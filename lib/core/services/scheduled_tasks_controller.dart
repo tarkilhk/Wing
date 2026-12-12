@@ -78,6 +78,12 @@ class ScheduledTasksController extends ChangeNotifier {
     return controller;
   }
 
+  /// Acquires a lease using default app preferences without exposing storage
+  /// APIs to view code.
+  static Future<ScheduledTasksController> acquireDefault(
+    ProfileAdministration profile,
+  ) async => acquire(profile, await SharedPreferences.getInstance());
+
   final ScheduledTasksRepository repository;
   final SharedPreferences _preferences;
   int _leases = 0;
@@ -496,6 +502,10 @@ class ScheduledTasksController extends ChangeNotifier {
     'create',
     () => repository.instantiate(template, values),
   );
+
+  /// Reads recent saved session messages for a conversation-backed routine run.
+  Future<Map<String, dynamic>> readRunMessages(TaskRun run) =>
+      repository.readRunMessages(run.id);
 
   @override
   void dispose() {

@@ -1424,6 +1424,8 @@ class HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  bool _railCollapsed = false;
+
   void _selectDestination(AppDestination destination) {
     if (destination == AppDestination.connections ||
         destination == AppDestination.settings) {
@@ -1511,6 +1513,7 @@ class HomeScreenState extends State<HomeScreen> {
                       : FleetOverviewView(
                           connections: _connections,
                           session: _fleetSession,
+                          accessFor: widget.connManager.accessFor,
                           autoRefreshOnOpen:
                               !_startupAutoOpening &&
                               !_opening &&
@@ -1541,80 +1544,107 @@ class HomeScreenState extends State<HomeScreen> {
               ],
             ),
           );
+    final desktopShell = windowLayout.isTwoPane;
+    final expandedRail = windowLayout.supportsExpandedRail && !_railCollapsed;
+    final effectiveRailWidth = expandedRail
+        ? windowLayout.expandedRailWidth
+        : windowLayout.railWidth;
+    final scaffold = Scaffold(
+      key: _scaffoldKey,
+      drawer: desktopShell
+          ? null
+          : FutureBuilder<ProfileWorkspaceController>(
+              key: ValueKey(connection),
+              future: connection == null
+                  ? null
+                  : _connectionOwners.putIfAbsent(
+                      connection,
+                      () => _entrySession.controllerFor(connection),
+                    ),
+              builder: (context, snapshot) => AppDrawer(
+                selected: _destination,
+                access: connection == null
+                    ? null
+                    : widget.connManager.accessFor(connection),
+                connectionStatus: snapshot.data?.connectionStatus,
+                hasConnection: connection != null,
+                badges: {
+                  if (alertsCount > 0) AppDestination.health: alertsCount,
+                },
+                onSelected: _selectDestination,
+              ),
+            ),
+      appBar: WingAppBar(
+        context: context,
+        automaticallyImplyLeading: !desktopShell,
+        title:
+            _connections.isEmpty && _destination == AppDestination.connections
+            ? null
+            : Text(_destination.label, maxLines: 6, softWrap: true),
+        actions: [
+          if (_destination == AppDestination.settings)
+            buildConfigurationActions(context),
+        ],
+      ),
+      body: body,
+      floatingActionButton:
+          _destination == AppDestination.connections && _connections.isNotEmpty
+          ? StudioButtonPress(
+              child: FloatingActionButton(
+                tooltip: 'Add instance',
+                onPressed: _addConnection,
+                child: const Icon(Icons.add),
+              ),
+            )
+          : null,
+    );
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (!didPop) {
-          if (_scaffoldKey.currentState?.isDrawerOpen == true) {
+          if (desktopShell) {
+            unawaited(SystemNavigator.pop());
+          } else if (_scaffoldKey.currentState?.isDrawerOpen == true) {
             unawaited(SystemNavigator.pop());
           } else {
             _scaffoldKey.currentState?.openDrawer();
           }
         }
       },
-      child: Scaffold(
-        key: _scaffoldKey,
-        drawer: FutureBuilder<ProfileWorkspaceController>(
-          key: ValueKey(connection),
-          future: connection == null
-              ? null
-              : _connectionOwners.putIfAbsent(
-                  connection,
-                  () => _entrySession.controllerFor(connection),
-                ),
-          builder: (context, snapshot) => AppDrawer(
-            selected: _destination,
-            access: connection == null
-                ? null
-                : widget.connManager.accessFor(connection),
-            connectionStatus: snapshot.data?.connectionStatus,
-            hasConnection: connection != null,
-            badges: {
-              if (alertsCount > 0) AppDestination.health: alertsCount,
-            },
-            onSelected: _selectDestination,
-          ),
-        ),
-        appBar: WingAppBar(
-          context: context,
-          title:
-              _connections.isEmpty && _destination == AppDestination.connections
-              ? null
-              : Text(_destination.label, maxLines: 6, softWrap: true),
-          actions: [
-            if (_destination == AppDestination.settings)
-              buildConfigurationActions(context),
-          ],
-        ),
-        body: windowLayout.isTwoPane
-            ? Row(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AdaptiveNavigationRail(
-                    items: AdaptiveNavigationRail.defaultItems(
-                      hasConnection: connection != null,
-                      badgedDestinations: {
-                        if (alertsCount > 0) AppDestination.health,
-                      },
-                    ),
-                    selected: _destination,
-                    onSelected: _selectDestination,
-                  ),
-                  Expanded(child: body),
-                ],
-              )
-            : body,
-        floatingActionButton:
-            _destination == AppDestination.connections &&
-                _connections.isNotEmpty
-            ? StudioButtonPress(
-                child: FloatingActionButton(
-                  tooltip: 'Add instance',
-                  onPressed: _addConnection,
-                  child: const Icon(Icons.add),
-                ),
-              )
+      child: WingWorkspaceShortcuts(
+        onToggleRail: windowLayout.supportsExpandedRail
+            ? () => setState(() => _railCollapsed = !_railCollapsed)
             : null,
+        child: desktopShell
+            ? AdaptiveDesktopFrame(
+                layout: windowLayout,
+                railWidth: effectiveRailWidth,
+                rail: AdaptiveNavigationRail(
+                  items: AdaptiveNavigationRail.defaultItems(
+                    hasConnection: connection != null,
+                    badgeCounts: {
+                      if (alertsCount > 0) AppDestination.health: alertsCount,
+                    },
+                  ),
+                  selected: _destination,
+                  expanded: expandedRail,
+                  expandedWidth: windowLayout.expandedRailWidth,
+                  showBrandHeader: true,
+                  bottomPinUtilities: true,
+                  backgroundColor: Colors.transparent,
+                  showRightBorder: false,
+                  onToggleExpanded: windowLayout.supportsExpandedRail
+                      ? () => setState(() => _railCollapsed = !_railCollapsed)
+                      : null,
+                  onSelected: _selectDestination,
+                ),
+                statusStrip: AdaptiveDesktopStatusStrip(
+                  statusLabel: connection?.label ?? 'No instance selected',
+                  scopeLabel: _destination.label,
+                ),
+                child: scaffold,
+              )
+            : scaffold,
       ),
     );
   }

@@ -1,14 +1,26 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 
 import '../models/connection.dart';
 import '../models/fleet_machine.dart';
 import '../models/host_resources.dart';
+import '../services/administration_repository.dart';
+import '../services/connection_access.dart';
 import '../services/fleet_session.dart';
+import '../services/host_resources_session.dart';
+import '../services/operator_tools_session.dart';
+import '../services/server_connection_status.dart';
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
+import '../widgets/adaptive_inspector_pane.dart';
 import '../widgets/connection_icon_picker.dart';
+import '../widgets/gateway_restart_status_panel.dart';
 import '../widgets/selection_viewport.dart';
+import '../widgets/studio_error.dart';
+import '../widgets/studio_form_actions.dart';
 import '../widgets/studio_loading.dart';
 import '../widgets/wing_app_bar.dart';
 
@@ -30,6 +42,10 @@ class FleetOverviewScreen extends StatelessWidget {
     this.twoPane,
     this.autoRefreshOnOpen = true,
     this.drawer,
+    this.accessFor,
+    this.createOperatorTools,
+    this.hostResourcesFor,
+    this.wingVersionLoader,
     this.onOpenWorkspace,
     this.onOpenHealth,
     this.onEditConnection,
@@ -46,6 +62,11 @@ class FleetOverviewScreen extends StatelessWidget {
   final bool? twoPane;
   final bool autoRefreshOnOpen;
   final Widget? drawer;
+  final ConnectionAccess Function(SavedConnection)? accessFor;
+  final HealthOperatorToolsSession Function(SavedConnection)?
+  createOperatorTools;
+  final HostResourcesSession? Function(SavedConnection)? hostResourcesFor;
+  final Future<String?> Function()? wingVersionLoader;
   final ValueChanged<SavedConnection>? onOpenWorkspace;
   final ValueChanged<SavedConnection>? onOpenHealth;
   final ValueChanged<SavedConnection>? onEditConnection;
@@ -57,10 +78,12 @@ class FleetOverviewScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final desktopShell = WingWindowLayout.of(context).isTwoPane;
     return Scaffold(
-      drawer: drawer,
+      drawer: desktopShell ? null : drawer,
       appBar: WingAppBar(
         context: context,
+        automaticallyImplyLeading: !desktopShell,
         title: Text(title, maxLines: 2, overflow: TextOverflow.ellipsis),
       ),
       body: FleetOverviewView(
@@ -68,6 +91,10 @@ class FleetOverviewScreen extends StatelessWidget {
         session: session,
         twoPane: twoPane,
         autoRefreshOnOpen: autoRefreshOnOpen,
+        accessFor: accessFor,
+        createOperatorTools: createOperatorTools,
+        hostResourcesFor: hostResourcesFor,
+        wingVersionLoader: wingVersionLoader,
         onOpenWorkspace: onOpenWorkspace,
         onOpenHealth: onOpenHealth,
         onEditConnection: onEditConnection,
@@ -75,6 +102,7 @@ class FleetOverviewScreen extends StatelessWidget {
         onAddConnection: onAddConnection,
         onRestoreConfig: onRestoreConfig,
         onPickIcon: onPickIcon,
+        leadingBuilder: leadingBuilder,
       ),
       floatingActionButton: connections.isNotEmpty && onAddConnection != null
           ? StudioButtonPress(
@@ -103,6 +131,10 @@ class FleetOverviewView extends StatefulWidget {
     this.twoPane,
     this.autoRefreshOnOpen = true,
     this.showRefreshAction = true,
+    this.accessFor,
+    this.createOperatorTools,
+    this.hostResourcesFor,
+    this.wingVersionLoader,
     this.onOpenWorkspace,
     this.onOpenHealth,
     this.onEditConnection,
@@ -130,6 +162,24 @@ class FleetOverviewView extends StatefulWidget {
   /// Shows the icon-only Refresh fleet button in the summary strip header.
   final bool showRefreshAction;
 
+  /// Resolves application-owned connection access for on-demand gateway
+  /// restart mutations when [createOperatorTools] is not supplied.
+  final ConnectionAccess Function(SavedConnection)? accessFor;
+
+  /// Injectable factory for a connection-scoped [HealthOperatorToolsSession].
+  /// Owned and cleanly disposed by [FleetOverviewView] when switching machines
+  /// or leaving the screen.
+  final HealthOperatorToolsSession Function(SavedConnection)?
+  createOperatorTools;
+
+  /// Optional borrowed [HostResourcesSession] lookup for live telemetry in the
+  /// wide DeX 3rd-pane inspector.
+  final HostResourcesSession? Function(SavedConnection)? hostResourcesFor;
+
+  /// Optional loader for the installed Wing client version shown in the wide
+  /// DeX Versions & updates inspector card.
+  final Future<String?> Function()? wingVersionLoader;
+
   final ValueChanged<SavedConnection>? onOpenWorkspace;
   final ValueChanged<SavedConnection>? onOpenHealth;
   final ValueChanged<SavedConnection>? onEditConnection;
@@ -147,12 +197,20 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
   late FleetSession _session;
   bool _ownsSession = false;
   String? _selectedConnectionId;
+  bool _rightInspectorOpen = true;
+  String? _wingVersion;
+
+  HealthOperatorToolsSession? _operatorTools;
+  String? _operatorToolsConnectionId;
+  AdministrationRepository? _ownedAdminRepo;
+  ServerConnectionStatus? _ownedConnectionStatus;
 
   @override
   void initState() {
     super.initState();
     _attachSession(widget.session);
     _reconcileSelection();
+    unawaited(_loadWingVersion());
     if (widget.connections.isNotEmpty) {
       _session.syncConnections(widget.connections);
       if (widget.autoRefreshOnOpen) {
@@ -167,6 +225,20 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
     }
   }
 
+  Future<void> _loadWingVersion() async {
+    try {
+      final version = widget.wingVersionLoader != null
+          ? await widget.wingVersionLoader!()
+          : (await PackageInfo.fromPlatform()).version;
+      final trimmed = version?.trim();
+      if (mounted && trimmed != null && trimmed.isNotEmpty) {
+        setState(() => _wingVersion = trimmed);
+      }
+    } catch (_) {
+      // Unavailable in headless/test environments without package_info mock.
+    }
+  }
+
   @override
   void didUpdateWidget(FleetOverviewView oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -176,6 +248,10 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
       _session.syncConnections(widget.connections);
     } else if (oldWidget.connections != widget.connections) {
       _session.syncConnections(widget.connections);
+    }
+    if (oldWidget.createOperatorTools != widget.createOperatorTools ||
+        oldWidget.accessFor != widget.accessFor) {
+      _disposeOperatorTools();
     }
     _reconcileSelection();
   }
@@ -193,6 +269,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
   void _reconcileSelection() {
     if (widget.connections.isEmpty) {
       _selectedConnectionId = null;
+      _disposeOperatorTools();
       return;
     }
     final stillPresent = widget.connections.any(
@@ -201,10 +278,131 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
     if (!stillPresent) {
       _selectedConnectionId = widget.connections.first.id;
     }
+    if (_operatorToolsConnectionId != null) {
+      final toolsPresent = widget.connections.any(
+        (connection) => connection.id == _operatorToolsConnectionId,
+      );
+      if (!toolsPresent) {
+        _disposeOperatorTools();
+      }
+    }
+  }
+
+  void _onOperatorToolsChanged() {
+    if (mounted) setState(() {});
+  }
+
+  HealthOperatorToolsSession? _ensureOperatorTools(SavedConnection connection) {
+    if (_operatorTools != null && _operatorToolsConnectionId == connection.id) {
+      return _operatorTools;
+    }
+    _disposeOperatorTools();
+    if (widget.createOperatorTools != null) {
+      final session = widget.createOperatorTools!(connection);
+      session.addListener(_onOperatorToolsChanged);
+      _operatorTools = session;
+      _operatorToolsConnectionId = connection.id;
+      return session;
+    }
+    final access =
+        widget.accessFor?.call(connection) ??
+        (connection.dashboardGrant == null
+            ? ConnectionAccess(connection: connection, dashboardOAuth: null)
+            : null);
+    if (access == null) return null;
+    final status = ServerConnectionStatus(connection.label);
+    final repo = AdministrationRepository.forConnection(
+      access,
+      connection.id,
+      connectionStatus: status,
+    );
+    final session = HealthOperatorToolsSession(repo);
+    session.addListener(_onOperatorToolsChanged);
+    _ownedConnectionStatus = status;
+    _ownedAdminRepo = repo;
+    _operatorTools = session;
+    _operatorToolsConnectionId = connection.id;
+    return session;
+  }
+
+  void _disposeOperatorTools() {
+    final session = _operatorTools;
+    _operatorTools = null;
+    _operatorToolsConnectionId = null;
+    if (session != null) {
+      session.removeListener(_onOperatorToolsChanged);
+      session.dispose();
+    }
+    final repo = _ownedAdminRepo;
+    _ownedAdminRepo = null;
+    repo?.close();
+    final status = _ownedConnectionStatus;
+    _ownedConnectionStatus = null;
+    status?.dispose();
+  }
+
+  void _selectConnection(String connectionId) {
+    if (_selectedConnectionId == connectionId) return;
+    setState(() {
+      _selectedConnectionId = connectionId;
+      if (_operatorToolsConnectionId != null &&
+          _operatorToolsConnectionId != connectionId) {
+        _disposeOperatorTools();
+      }
+    });
+  }
+
+  void _toggleRightInspector() {
+    setState(() => _rightInspectorOpen = !_rightInspectorOpen);
+  }
+
+  Future<void> _confirmAndRestartGateway(SavedConnection connection) async {
+    final confirmed =
+        await showDialog<bool>(
+          context: context,
+          builder: (dialogContext) => StudioDialog(
+            scrollable: true,
+            title: const Text('Restart Hermes gateway'),
+            content: Text(
+              'Restart the Hermes gateway on ${connection.label}? Active work may finish draining before the restart completes.',
+            ),
+            actions: [
+              StudioFormActions(
+                cancelKey: const ValueKey('fleet-restart-cancel'),
+                confirmKey: const ValueKey('fleet-restart-confirm'),
+                cancelLabel: 'Cancel',
+                confirmLabel: 'Restart Hermes gateway',
+                confirmIcon: Icons.restart_alt,
+                onCancel: () => Navigator.pop(dialogContext, false),
+                onConfirm: () => Navigator.pop(dialogContext, true),
+              ),
+            ],
+          ),
+        ) ??
+        false;
+    if (!mounted || !confirmed) return;
+
+    final tools = _ensureOperatorTools(connection);
+    if (tools == null) {
+      showStudioError(
+        context,
+        'Sign in to ${connection.label} before restarting its gateway.',
+      );
+      return;
+    }
+    setState(() {
+      _selectedConnectionId = connection.id;
+    });
+    final ok = await tools.restartGateway();
+    if (!mounted) return;
+    if (ok && tools.restartObservation?.isWaiting != true) {
+      unawaited(_refreshOne(connection));
+    }
   }
 
   @override
   void dispose() {
+    _disposeOperatorTools();
     if (_ownsSession) {
       _session.dispose();
     }
@@ -243,11 +441,12 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
         final snapshots = _orderedSnapshots();
         final summary = FleetSummary.fromSnapshots(snapshots);
         final refreshing = _session.isRefreshing;
+        final gatewayMutating = _operatorTools?.gatewayMutating == true;
         final hasAnyObservation = snapshots.any((s) => s.hasObservation);
 
         return StudioPageLoading(
-          active: refreshing,
-          label: 'Refreshing fleet',
+          active: refreshing || gatewayMutating,
+          label: gatewayMutating ? 'Restarting gateway' : 'Refreshing fleet',
           child: isTwoPane
               ? _buildTwoPane(
                   context,
@@ -306,6 +505,10 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                 );
               }
               final snapshot = snapshots[index - 1];
+              final cardTools =
+                  _operatorToolsConnectionId == snapshot.connection.id
+                  ? _operatorTools
+                  : null;
               return Padding(
                 padding: const EdgeInsets.only(bottom: WingSpacing.sm),
                 child: _FleetMachineCard(
@@ -314,6 +517,8 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                   refreshing: _session.isRefreshingMachine(
                     snapshot.connection.id,
                   ),
+                  operatorTools: cardTools,
+                  showGatewayFeedbackInCard: true,
                   onTap: widget.onOpenWorkspace == null
                       ? null
                       : () => widget.onOpenWorkspace!(snapshot.connection),
@@ -322,6 +527,8 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                       : () => widget.onPickIcon!(snapshot.connection),
                   leading: widget.leadingBuilder?.call(snapshot.connection),
                   onRefresh: () => unawaited(_refreshOne(snapshot.connection)),
+                  onRestartGateway: () =>
+                      unawaited(_confirmAndRestartGateway(snapshot.connection)),
                   onOpenHealth: widget.onOpenHealth == null
                       ? null
                       : () => widget.onOpenHealth!(snapshot.connection),
@@ -352,8 +559,17 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
       orElse: () => snapshots.first,
     );
     final tokens = WingTokens.of(context);
+    final windowLayout = WingWindowLayout.of(context);
+    final supportsInspector = windowLayout.supportsInspector;
+    final selectedTools =
+        _operatorToolsConnectionId == selectedSnapshot.connection.id
+        ? _operatorTools
+        : null;
+    final selectedHostResources = widget.hostResourcesFor?.call(
+      selectedSnapshot.connection,
+    );
 
-    return Column(
+    final content = Column(
       key: const Key('fleet-two-pane'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -399,15 +615,19 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                       final isSelected =
                           snapshot.connection.id ==
                           selectedSnapshot.connection.id;
+                      final cardTools =
+                          _operatorToolsConnectionId == snapshot.connection.id
+                          ? _operatorTools
+                          : null;
                       return _FleetMachineCard(
                         snapshot: snapshot,
                         selected: isSelected,
                         refreshing: _session.isRefreshingMachine(
                           snapshot.connection.id,
                         ),
-                        onTap: () => setState(
-                          () => _selectedConnectionId = snapshot.connection.id,
-                        ),
+                        operatorTools: cardTools,
+                        showGatewayFeedbackInCard: false,
+                        onTap: () => _selectConnection(snapshot.connection.id),
                         onPickIcon: widget.onPickIcon == null
                             ? null
                             : () => widget.onPickIcon!(snapshot.connection),
@@ -416,6 +636,9 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                         ),
                         onRefresh: () =>
                             unawaited(_refreshOne(snapshot.connection)),
+                        onRestartGateway: () => unawaited(
+                          _confirmAndRestartGateway(snapshot.connection),
+                        ),
                         onOpenHealth: widget.onOpenHealth == null
                             ? null
                             : () => widget.onOpenHealth!(snapshot.connection),
@@ -440,6 +663,15 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                   refreshing: _session.isRefreshingMachine(
                     selectedSnapshot.connection.id,
                   ),
+                  operatorTools: selectedTools,
+                  onRestartGateway: () => unawaited(
+                    _confirmAndRestartGateway(selectedSnapshot.connection),
+                  ),
+                  supportsRightInspector: supportsInspector,
+                  rightInspectorOpen: _rightInspectorOpen,
+                  onToggleRightInspector: supportsInspector
+                      ? _toggleRightInspector
+                      : null,
                   onOpenWorkspace: widget.onOpenWorkspace == null
                       ? null
                       : () =>
@@ -460,10 +692,41 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                         ),
                 ),
               ),
+              if (supportsInspector && _rightInspectorOpen)
+                AdaptiveInspectorPane(
+                  key: const ValueKey('fleet-right-inspector'),
+                  title: 'Resources & server',
+                  width: windowLayout.inspectorPaneWidth,
+                  onClose: _toggleRightInspector,
+                  child: _FleetResourcesInspectorPane(
+                    snapshot: selectedSnapshot,
+                    hostResources: selectedHostResources,
+                    operatorTools: selectedTools,
+                    wingVersion: _wingVersion,
+                    refreshing: _session.isRefreshingMachine(
+                      selectedSnapshot.connection.id,
+                    ),
+                    onRefreshMachine: () =>
+                        unawaited(_refreshOne(selectedSnapshot.connection)),
+                    onRestartGateway: () => unawaited(
+                      _confirmAndRestartGateway(selectedSnapshot.connection),
+                    ),
+                    onOpenHealth: widget.onOpenHealth == null
+                        ? null
+                        : () =>
+                              widget.onOpenHealth!(selectedSnapshot.connection),
+                  ),
+                ),
             ],
           ),
         ),
       ],
+    );
+
+    if (!supportsInspector) return content;
+    return AdaptiveInspectorShortcutScope(
+      onToggle: _toggleRightInspector,
+      child: Focus(autofocus: true, child: content),
     );
   }
 }
@@ -475,6 +738,11 @@ class FleetMachineInspector extends StatelessWidget {
     super.key,
     required this.snapshot,
     required this.refreshing,
+    this.operatorTools,
+    this.onRestartGateway,
+    this.supportsRightInspector = false,
+    this.rightInspectorOpen = false,
+    this.onToggleRightInspector,
     this.onOpenWorkspace,
     this.onOpenHealth,
     this.onRefresh,
@@ -484,6 +752,11 @@ class FleetMachineInspector extends StatelessWidget {
 
   final FleetMachineSnapshot snapshot;
   final bool refreshing;
+  final HealthOperatorToolsSession? operatorTools;
+  final VoidCallback? onRestartGateway;
+  final bool supportsRightInspector;
+  final bool rightInspectorOpen;
+  final VoidCallback? onToggleRightInspector;
   final VoidCallback? onOpenWorkspace;
   final VoidCallback? onOpenHealth;
   final VoidCallback? onRefresh;
@@ -496,6 +769,9 @@ class FleetMachineInspector extends StatelessWidget {
     final theme = Theme.of(context);
     final connection = snapshot.connection;
     final healthColor = _healthColor(tokens, snapshot.health);
+    final restartingGateway =
+        operatorTools?.gatewayMutating == true &&
+        operatorTools?.activeGatewayAction == GatewayAction.restart;
 
     return SingleChildScrollView(
       key: const Key('fleet-inspector'),
@@ -510,7 +786,7 @@ class FleetMachineInspector extends StatelessWidget {
               // Reserved 2dp progress bar so refresh feedback never shifts layout.
               SizedBox(
                 height: 2,
-                child: refreshing
+                child: refreshing || restartingGateway
                     ? LinearProgressIndicator(
                         minHeight: 2,
                         color: tokens.accent,
@@ -519,7 +795,7 @@ class FleetMachineInspector extends StatelessWidget {
                     : null,
               ),
               const SizedBox(height: WingSpacing.sm),
-              // Header: icon + LED + label + selectable endpoint + icon-only actions.
+              // Header: icon + LED + label + selectable endpoint + right inspector toggle.
               Row(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
@@ -548,6 +824,14 @@ class FleetMachineInspector extends StatelessWidget {
                       ],
                     ),
                   ),
+                  if (supportsRightInspector && onToggleRightInspector != null)
+                    AdaptiveInspectorToggleButton(
+                      open: rightInspectorOpen,
+                      onToggle: onToggleRightInspector!,
+                      tooltip: rightInspectorOpen
+                          ? 'Hide resources inspector'
+                          : 'Show resources inspector',
+                    ),
                 ],
               ),
               const SizedBox(height: WingSpacing.md),
@@ -563,6 +847,17 @@ class FleetMachineInspector extends StatelessWidget {
                       icon: Icons.open_in_new,
                       filled: true,
                       onPressed: onOpenWorkspace,
+                    ),
+                  if (onRestartGateway != null)
+                    _FleetIconAction(
+                      key: const Key('fleet-inspector-restart-gateway'),
+                      tooltip: 'Restart Hermes gateway',
+                      icon: Icons.restart_alt,
+                      busy: restartingGateway,
+                      busyLabel: 'Restarting Hermes gateway',
+                      onPressed: operatorTools?.gatewayMutating == true
+                          ? null
+                          : onRestartGateway,
                     ),
                   if (onOpenHealth != null)
                     _FleetIconAction(
@@ -621,6 +916,11 @@ class FleetMachineInspector extends StatelessWidget {
                     ),
                 ],
               ),
+              if (operatorTools case final tools?)
+                _FleetGatewayFeedback(
+                  tools: tools,
+                  onRetryRestart: onRestartGateway,
+                ),
               if (snapshot.error case final error?) ...[
                 const SizedBox(height: WingSpacing.md),
                 Container(
@@ -956,6 +1256,9 @@ class _FleetMachineCard extends StatelessWidget {
     required this.onOpenHealth,
     required this.onEdit,
     required this.onRemove,
+    this.operatorTools,
+    this.showGatewayFeedbackInCard = false,
+    this.onRestartGateway,
     this.leading,
   });
 
@@ -968,6 +1271,9 @@ class _FleetMachineCard extends StatelessWidget {
   final VoidCallback? onOpenHealth;
   final VoidCallback? onEdit;
   final VoidCallback? onRemove;
+  final HealthOperatorToolsSession? operatorTools;
+  final bool showGatewayFeedbackInCard;
+  final VoidCallback? onRestartGateway;
   final Widget? leading;
 
   @override
@@ -975,6 +1281,9 @@ class _FleetMachineCard extends StatelessWidget {
     final tokens = WingTokens.of(context);
     final theme = Theme.of(context);
     final connection = snapshot.connection;
+    final restartingGateway =
+        operatorTools?.gatewayMutating == true &&
+        operatorTools?.activeGatewayAction == GatewayAction.restart;
     final showMeters =
         (snapshot.health == FleetMachineHealth.online ||
             snapshot.health == FleetMachineHealth.degraded) &&
@@ -1006,7 +1315,7 @@ class _FleetMachineCard extends StatelessWidget {
         children: [
           SizedBox(
             height: 2,
-            child: refreshing
+            child: refreshing || restartingGateway
                 ? LinearProgressIndicator(
                     minHeight: 2,
                     color: tokens.accent,
@@ -1167,6 +1476,19 @@ class _FleetMachineCard extends StatelessWidget {
               ),
             ),
           ),
+          if (showGatewayFeedbackInCard && operatorTools != null)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                WingSpacing.md,
+                0,
+                WingSpacing.md,
+                WingSpacing.xs,
+              ),
+              child: _FleetGatewayFeedback(
+                tools: operatorTools!,
+                onRetryRestart: onRestartGateway,
+              ),
+            ),
           // Icon-only quick actions footer.
           Padding(
             padding: const EdgeInsets.fromLTRB(
@@ -1187,6 +1509,17 @@ class _FleetMachineCard extends StatelessWidget {
                     icon: Icons.refresh,
                     onPressed: refreshing ? null : onRefresh,
                   ),
+                  if (onRestartGateway != null)
+                    _FleetIconAction(
+                      key: Key('fleet-restart-${connection.id}'),
+                      tooltip: 'Restart Hermes gateway for ${connection.label}',
+                      icon: Icons.restart_alt,
+                      busy: restartingGateway,
+                      busyLabel: 'Restarting Hermes gateway',
+                      onPressed: operatorTools?.gatewayMutating == true
+                          ? null
+                          : onRestartGateway,
+                    ),
                   if (onOpenHealth != null)
                     _FleetIconAction(
                       key: Key('fleet-health-${connection.id}'),
@@ -1586,6 +1919,365 @@ class _StatusPill extends StatelessWidget {
   }
 }
 
+class _FleetGatewayFeedback extends StatelessWidget {
+  const _FleetGatewayFeedback({
+    required this.tools,
+    this.onRetryRestart,
+  });
+
+  final HealthOperatorToolsSession tools;
+  final VoidCallback? onRetryRestart;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final restart = tools.restartObservation;
+    final error = tools.gatewayError;
+    final notice = tools.notice;
+    final hasWaiting = restart != null && restart.isWaiting;
+    if (!hasWaiting && error == null && notice == null) {
+      return const SizedBox.shrink();
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (hasWaiting) ...[
+          const SizedBox(height: WingSpacing.sm),
+          GatewayRestartStatusPanel(
+            observation: restart,
+            checking: tools.checkingRestartStatus,
+            onCheckStatus: () => unawaited(tools.checkRestartStatus()),
+            onDismiss: tools.dismissRestartObservation,
+            connectionId: tools.connectionId,
+            connectionIdentity: tools.connectionIdentity,
+          ),
+        ],
+        if (error != null) ...[
+          const SizedBox(height: WingSpacing.sm),
+          StudioRetryNotice(
+            message: error,
+            busy: tools.gatewayMutating || tools.loadingGateway,
+            onRetry: onRetryRestart ?? () => unawaited(tools.refreshGateway()),
+          ),
+        ],
+        if (notice != null) ...[
+          const SizedBox(height: WingSpacing.xs),
+          Text(
+            notice,
+            style: Theme.of(
+              context,
+            ).textTheme.bodySmall?.copyWith(color: tokens.muted),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+class _FleetResourcesInspectorPane extends StatelessWidget {
+  const _FleetResourcesInspectorPane({
+    required this.snapshot,
+    required this.hostResources,
+    required this.operatorTools,
+    required this.wingVersion,
+    required this.refreshing,
+    required this.onRefreshMachine,
+    required this.onRestartGateway,
+    this.onOpenHealth,
+  });
+
+  final FleetMachineSnapshot snapshot;
+  final HostResourcesSession? hostResources;
+  final HealthOperatorToolsSession? operatorTools;
+  final String? wingVersion;
+  final bool refreshing;
+  final VoidCallback onRefreshMachine;
+  final VoidCallback onRestartGateway;
+  final VoidCallback? onOpenHealth;
+
+  Future<void> _copySummary(
+    BuildContext context,
+    HostSystemStats? hostStats,
+  ) async {
+    final lines = <String>[
+      'Instance: ${snapshot.connection.label}',
+      'Endpoint: ${snapshot.endpointSummary}',
+      'Health: ${_healthLabel(snapshot.health)}',
+      'Gateway: ${operatorTools?.gateway?.displayState ?? snapshot.gatewayLabel}',
+      if (snapshot.displayVersion case final version?) 'Hermes: $version',
+      if (wingVersion case final client?) 'Wing: ${_formatVersion(client)}',
+      if ((hostStats?.cpuPercent ?? snapshot.cpuPercent) case final cpu?)
+        'CPU: ${cpu.round()}%',
+      if ((hostStats?.memory?.usedPercent ?? snapshot.memoryPercent)
+          case final mem?)
+        'Memory: ${mem.round()}%',
+      if ((hostStats?.disk?.usedPercent ?? snapshot.diskPercent)
+          case final disk?)
+        'Disk: ${disk.round()}%',
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Server summary copied')));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final listenables = <Listenable>[
+      ?hostResources,
+      ?operatorTools,
+    ];
+    final body = listenables.isEmpty
+        ? _buildContent(context)
+        : ListenableBuilder(
+            listenable: Listenable.merge(listenables),
+            builder: (context, _) => _buildContent(context),
+          );
+    return body;
+  }
+
+  Widget _buildContent(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final hostState = hostResources?.state;
+    final hostStats = hostState?.stats.value;
+    final telemetryRefreshing = refreshing || (hostState?.refreshing == true);
+
+    final cpuPercent = hostStats?.cpuPercent ?? snapshot.cpuPercent;
+    final memPercent = hostStats?.memory?.usedPercent ?? snapshot.memoryPercent;
+    final diskPercent = hostStats?.disk?.usedPercent ?? snapshot.diskPercent;
+
+    final cpuSubtitle = hostStats?.logicalCpus == null
+        ? null
+        : '${hostStats!.logicalCpus} cores';
+    final memSubtitle = hostStats?.memory == null
+        ? null
+        : _formatCapacity(
+            hostStats!.memory!.usedBytes,
+            hostStats.memory!.totalBytes,
+          );
+    final diskSubtitle = hostStats?.disk == null
+        ? null
+        : _formatCapacity(
+            hostStats!.disk!.usedBytes,
+            hostStats.disk!.totalBytes,
+          );
+
+    final hermesVersionText =
+        snapshot.displayVersion ??
+        (hostStats?.hermesVersion.trim().isNotEmpty == true
+            ? _formatVersion(hostStats!.hermesVersion)
+            : '—');
+    final wingVersionText = wingVersion == null
+        ? '—'
+        : _formatVersion(wingVersion!);
+
+    final String updateStatusText;
+    final Color? updateStatusColor;
+    if (snapshot.connection.cloudManagedUpdates) {
+      updateStatusText = 'Cloud managed';
+      updateStatusColor = tokens.muted;
+    } else if (snapshot.updateAvailable) {
+      updateStatusText = _updateBadgeText(snapshot);
+      updateStatusColor = tokens.accent;
+    } else if (!snapshot.hasObservation) {
+      updateStatusText = 'Not checked';
+      updateStatusColor = tokens.muted;
+    } else {
+      updateStatusText = 'Up to date';
+      updateStatusColor = tokens.success;
+    }
+
+    final gatewayStateText =
+        operatorTools?.gateway?.displayState ?? snapshot.gatewayLabel;
+    final activeAgents =
+        operatorTools?.gateway?.activeAgents ?? snapshot.activeAgents;
+    final activeSessions =
+        operatorTools?.gateway?.activeSessions ?? snapshot.activeSessions;
+    final restartingGateway =
+        operatorTools?.gatewayMutating == true &&
+        operatorTools?.activeGatewayAction == GatewayAction.restart;
+    final recentSnippet =
+        operatorTools?.restartObservation?.headline ??
+        operatorTools?.gatewayError ??
+        operatorTools?.notice ??
+        snapshot.error;
+
+    return SingleChildScrollView(
+      key: const ValueKey('fleet-right-inspector-scroll'),
+      padding: const EdgeInsets.all(14),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AdaptiveInspectorSection(
+            title: 'Host telemetry',
+            trailing: StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('fleet-inspector-refresh-telemetry'),
+                tooltip: 'Refresh telemetry',
+                icon: const Icon(Icons.refresh, size: 18),
+                visualDensity: VisualDensity.compact,
+                onPressed: telemetryRefreshing
+                    ? null
+                    : () {
+                        onRefreshMachine();
+                        if (hostResources case final hr?) {
+                          unawaited(hr.refresh());
+                        }
+                      },
+              ),
+            ),
+            child: AdaptiveInspectorCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AdaptiveInspectorMeter(
+                    label: 'CPU',
+                    percent: cpuPercent,
+                    subtitle: cpuSubtitle,
+                  ),
+                  AdaptiveInspectorMeter(
+                    label: 'Memory',
+                    percent: memPercent,
+                    subtitle: memSubtitle,
+                  ),
+                  AdaptiveInspectorMeter(
+                    label: 'Disk',
+                    percent: diskPercent,
+                    subtitle: diskSubtitle,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: WingSpacing.md),
+          AdaptiveInspectorSection(
+            title: 'Versions & updates',
+            trailing: StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('fleet-inspector-check-updates'),
+                tooltip: 'Check versions & updates',
+                icon: const Icon(Icons.refresh, size: 18),
+                visualDensity: VisualDensity.compact,
+                onPressed: refreshing ? null : onRefreshMachine,
+              ),
+            ),
+            child: AdaptiveInspectorCard(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  AdaptiveInspectorKeyValue(
+                    label: 'Wing',
+                    value: wingVersionText,
+                    monospace: true,
+                  ),
+                  AdaptiveInspectorKeyValue(
+                    label: 'Hermes',
+                    value: hermesVersionText,
+                    monospace: true,
+                  ),
+                  AdaptiveInspectorKeyValue(
+                    label: 'Updates',
+                    value: updateStatusText,
+                    valueColor: updateStatusColor,
+                    showDivider: false,
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: WingSpacing.md),
+          AdaptiveInspectorSection(
+            title: 'Gateway & actions',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                AdaptiveInspectorCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdaptiveInspectorKeyValue(
+                        label: 'Gateway',
+                        value: gatewayStateText,
+                        valueColor: _gatewayColor(tokens, snapshot),
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Agents',
+                        value: '$activeAgents',
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Sessions',
+                        value: '$activeSessions',
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Endpoint',
+                        value: snapshot.endpointSummary,
+                        monospace: true,
+                        showDivider: false,
+                      ),
+                    ],
+                  ),
+                ),
+                if (recentSnippet != null && recentSnippet.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  AdaptiveInspectorCard(
+                    child: Text(
+                      recentSnippet,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: operatorTools?.gatewayError != null ||
+                                snapshot.error != null
+                            ? tokens.danger
+                            : tokens.muted,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: WingSpacing.sm),
+                AdaptiveInspectorCard(
+                  padding: const EdgeInsets.all(6),
+                  child: Wrap(
+                    spacing: WingSpacing.xs,
+                    runSpacing: WingSpacing.xs,
+                    children: [
+                      _FleetIconAction(
+                        key: const ValueKey('fleet-pane-restart-gateway'),
+                        tooltip: 'Restart Hermes gateway',
+                        icon: Icons.restart_alt,
+                        busy: restartingGateway,
+                        busyLabel: 'Restarting Hermes gateway',
+                        onPressed: operatorTools?.gatewayMutating == true
+                            ? null
+                            : onRestartGateway,
+                      ),
+                      _FleetIconAction(
+                        key: const ValueKey('fleet-pane-copy-summary'),
+                        tooltip: 'Copy server summary',
+                        icon: Icons.copy_outlined,
+                        onPressed: () =>
+                            unawaited(_copySummary(context, hostStats)),
+                      ),
+                      if (onOpenHealth != null)
+                        _FleetIconAction(
+                          key: const ValueKey('fleet-pane-open-health'),
+                          tooltip: 'Open health',
+                          icon: Icons.health_and_safety_outlined,
+                          onPressed: onOpenHealth,
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 /// Icon-only Studio control enforcing 48dp touch targets, tooltips, and
 /// [StudioButtonPress] without visible text beside the icon.
 class _FleetIconAction extends StatelessWidget {
@@ -1596,6 +2288,8 @@ class _FleetIconAction extends StatelessWidget {
     required this.onPressed,
     this.color,
     this.filled = false,
+    this.busy = false,
+    this.busyLabel,
   });
 
   final String tooltip;
@@ -1603,6 +2297,8 @@ class _FleetIconAction extends StatelessWidget {
   final VoidCallback? onPressed;
   final Color? color;
   final bool filled;
+  final bool busy;
+  final String? busyLabel;
 
   @override
   Widget build(BuildContext context) {
@@ -1614,12 +2310,24 @@ class _FleetIconAction extends StatelessWidget {
       foregroundColor: filled ? scheme.onPrimary : color,
     );
 
+    final iconWidget = busy
+        ? SizedBox.square(
+            dimension: 20,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              color: filled ? scheme.onPrimary : color,
+              value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+              semanticsLabel: busyLabel ?? tooltip,
+            ),
+          )
+        : Icon(icon, size: 20);
+
     return StudioButtonPress(
       child: IconButton(
         tooltip: tooltip,
-        onPressed: onPressed,
+        onPressed: busy ? null : onPressed,
         style: style,
-        icon: Icon(icon, size: 20),
+        icon: iconWidget,
       ),
     );
   }
@@ -1781,6 +2489,18 @@ String _formatLoad(HostLoadAverage load) =>
     '${load.oneMinute.toStringAsFixed(2)} / '
     '${load.fiveMinutes.toStringAsFixed(2)} / '
     '${load.fifteenMinutes.toStringAsFixed(2)}';
+
+String _formatVersion(String raw) {
+  final trimmed = raw.trim();
+  if (trimmed.isEmpty) return '—';
+  return trimmed.startsWith('v') || trimmed.startsWith('V')
+      ? trimmed
+      : 'v$trimmed';
+}
+
+String _formatCapacity(int usedBytes, int totalBytes) =>
+    '${(usedBytes / 1073741824).toStringAsFixed(1)} / '
+    '${(totalBytes / 1073741824).toStringAsFixed(1)} GiB';
 
 String _formatTime(BuildContext context, DateTime timestamp) {
   final local = timestamp.toLocal();

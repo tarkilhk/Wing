@@ -26,6 +26,7 @@ import '../widgets/studio_form_actions.dart';
 import '../widgets/profile_live_work_dock.dart';
 import '../models/scheduled_task.dart';
 import '../services/scheduled_task_detail_session.dart';
+import '../services/scheduled_tasks_controller.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'bots/bot_group_screen.dart';
 import '../models/group_notification.dart';
@@ -405,12 +406,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     required bool resumeStoredChat,
     BotRecord? bot,
     AppDestination origin = AppDestination.bots,
+    bool keepDestination = false,
   }) async {
     if (_destination != origin) return;
     final returnTo = _chatOrigin ?? origin;
+    final targetDestination = keepDestination ? origin : AppDestination.chats;
     // Enter before identity, resume or history I/O. The captured visit owns
     // completion; leaving the loading screen retires that navigation.
-    _selectDestination(AppDestination.chats);
+    if (!keepDestination) {
+      _selectDestination(AppDestination.chats);
+    }
     _chatOrigin = returnTo;
     final navigation = ++_conversationNavigation;
     final workspace = controller;
@@ -418,7 +423,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         mounted &&
         identical(controller, workspace) &&
         navigation == _conversationNavigation &&
-        _destination == AppDestination.chats;
+        _destination == targetDestination;
     setState(() {
       _pendingChatTitle = title;
       _pendingChatScope = owner;
@@ -432,7 +437,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         owner: owner,
         resumeStoredChat: resumeStoredChat,
         bot: bot,
-        origin: AppDestination.chats,
+        origin: targetDestination,
+        keepDestination: keepDestination,
       );
     });
     _syncRouteVisibility();
@@ -688,7 +694,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       settings: () => controller.appPreferences.current.voiceInputSettings,
       stopPlayback: _voiceOutput.stop,
       admitsTarget: (target) => controller.admitsDictation(chat, target),
-      admitPresentation: () => mounted && _destination == AppDestination.chats,
+      admitPresentation: () => mounted && _showsInlineConversation,
       createRemote: (target) => controller.voiceForChat(chat, target),
       applyDraft: (text) => controller.applyVoiceDraft(chat, capture, text),
       onApplied: (result) {
@@ -967,8 +973,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   Future<void> _openRecentConversation(
     ProfileRecentChat item,
-    List<WorkspaceRecentItem> displayed,
-  ) => _openConversationDestination(
+    List<WorkspaceRecentItem> displayed, {
+    bool stayInActivity = false,
+  }) => _openConversationDestination(
     (current) async {
       final visit = controller.recentConversationSession(
         recents: _recents,
@@ -998,6 +1005,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     owner: item.key.workspace,
     resumeStoredChat: false,
     origin: AppDestination.activity,
+    keepDestination: stayInActivity,
   );
 
   Widget _withRecentSwitcher(ProfileChat chat, Widget child) {
@@ -1062,17 +1070,24 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
+  bool _isTwoPane = false;
+
+  bool get _showsInlineConversation =>
+      _destination == AppDestination.chats ||
+      (_destination == AppDestination.activity && _isTwoPane);
+
   bool get _hasWorkspaceFocus => _routeIsCurrent && _appIsActive;
 
   bool get _hasChatFocus =>
       _hasWorkspaceFocus &&
       _pendingChatTitle == null &&
-      _destination == AppDestination.chats &&
+      _showsInlineConversation &&
       !_conversationObscured;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _isTwoPane = WingWindowLayout.of(context).isTwoPane;
     final isCurrent = ModalRoute.isCurrentOf(context) ?? true;
     _routeIsCurrent = isCurrent;
     _syncRouteVisibility();
@@ -1260,6 +1275,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _composer.dispose();
     _composerFocus.dispose();
     _chatSearchFocus.dispose();
+    _quickCompose.dispose();
+    _quickComposeFocus.dispose();
     super.dispose();
   }
 
@@ -1418,7 +1435,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   ProfileWorkspaceController? _browserOwner;
   ProfileWorkspaceBrowser? _browser;
-  bool _showWideInspector = false;
+  bool _showWideInspector = true;
+  bool _railCollapsed = false;
+  final _quickCompose = TextEditingController();
+  final _quickComposeFocus = FocusNode(debugLabel: 'quick-compose');
+  bool _quickComposeBusy = false;
 
   ProfileWorkspaceBrowser _ensureBrowser() {
     if (_browser == null || _browserOwner != controller) {
@@ -1454,13 +1475,36 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     };
   }
 
-  Widget _navigationRail(BuildContext context) {
+  void _focusWorkspaceSearch() {
+    final activeChat = controller.notificationChat ?? controller.current?.chat;
+    if (_showsInlineConversation && activeChat != null) {
+      unawaited(_openFind(activeChat));
+    } else {
+      if (_destination != AppDestination.chats) {
+        _selectDestination(AppDestination.chats);
+      }
+      _chatSearchFocus.requestFocus();
+    }
+  }
+
+  Widget _navigationRail(BuildContext context, WingWindowLayout windowLayout) {
     final badges = _destinationBadges(context);
+    final expanded = windowLayout.supportsExpandedRail && !_railCollapsed;
     return AdaptiveNavigationRail(
       items: AdaptiveNavigationRail.defaultItems(
-        badgedDestinations: badges.keys.toSet(),
+        badgeCounts: badges,
       ),
       selected: _destination,
+      expanded: expanded,
+      expandedWidth: windowLayout.expandedRailWidth,
+      showBrandHeader: true,
+      bottomPinUtilities: true,
+      backgroundColor: Colors.transparent,
+      showRightBorder: false,
+      onToggleExpanded: windowLayout.supportsExpandedRail
+          ? () => setState(() => _railCollapsed = !_railCollapsed)
+          : null,
+      onSearch: _focusWorkspaceSearch,
       onSelected: (destination) {
         if (destination == AppDestination.chats) {
           _leaveConversation(AppDestination.chats);
@@ -1471,34 +1515,186 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
+  Widget _desktopStatusStrip(BuildContext context, ProfileChat? chat) {
+    final tokens = WingTokens.of(context);
+    final phase = controller.connectionStatus.phase;
+    final statusColor = switch (phase) {
+      ServerConnectionPhase.connected => tokens.success,
+      ServerConnectionPhase.reconnecting ||
+      ServerConnectionPhase.limited => tokens.warning,
+      ServerConnectionPhase.disconnected => tokens.danger,
+      ServerConnectionPhase.unchecked => tokens.muted,
+    };
+    final scopeLabel = chat != null
+        ? controller.chatProjectLabel(chat)
+        : controller.current?.scope.profileName ?? _destination.label;
+    final modelLabel = chat?.model;
+    final contextTag = chat?.context == null
+        ? null
+        : '${chat!.context!.percent.round()}% context';
+    return AdaptiveDesktopStatusStrip(
+      statusLabel: controller.connection.label,
+      statusColor: statusColor,
+      scopeLabel: scopeLabel,
+      metadataTags: [
+        if (modelLabel != null && modelLabel.trim().isNotEmpty)
+          modelLabel.trim(),
+        ?contextTag,
+      ],
+    );
+  }
+
+  void _openWideQuickCompose() {
+    _disposeRecentVisit();
+    controller.showList();
+    setState(() {
+      _pendingChatTitle = null;
+      _pendingChatError = null;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _quickComposeFocus.requestFocus();
+    });
+  }
+
+  Future<void> _submitWideQuickCompose() async {
+    final text = _quickCompose.text.trim();
+    if (text.isEmpty || _quickComposeBusy || controller.switching) return;
+    setState(() => _quickComposeBusy = true);
+    try {
+      await _run(() async {
+        final chat = await controller.createChat(canDispatch: () => mounted);
+        if (!mounted) return;
+        _quickCompose.clear();
+        controller.updateDraft(chat, text);
+        await controller.send(chat);
+      });
+    } finally {
+      if (mounted) setState(() => _quickComposeBusy = false);
+    }
+  }
+
+  Future<void> _showRecentItemContextMenu(
+    WorkspaceRecentItem item,
+    Offset globalPosition,
+  ) async {
+    final overlay =
+        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+    if (overlay == null) return;
+    final position = RelativeRect.fromRect(
+      Rect.fromLTWH(globalPosition.dx, globalPosition.dy, 1, 1),
+      Offset.zero & overlay.size,
+    );
+    final action = await showMenu<String>(
+      context: context,
+      position: position,
+      items: [
+        if (item.chat != null)
+          const StudioPopupMenuItem(value: 'open', child: Text('Open in Chats')),
+        const StudioPopupMenuItem(
+          value: 'copy-title',
+          child: Text('Copy title'),
+        ),
+      ],
+    );
+    if (!mounted || action == null) return;
+    if (action == 'copy-title') {
+      final title = item.group?.name ?? item.bot?.title ?? item.chat!.title;
+      await Clipboard.setData(ClipboardData(text: title));
+    } else if (action == 'open' && item.chat != null) {
+      unawaited(
+        _run(() => _openRecentConversation(item.chat!, _recents.items())),
+      );
+    }
+  }
+
   Widget _emptyWideChatPane(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
+    final profileLabel = controller.current?.scope.profileName ?? 'default';
     return Scaffold(
+      key: const ValueKey('wide-quick-compose-pane'),
       body: Center(
         child: ConstrainedBox(
-          constraints: const BoxConstraints(maxWidth: 360),
+          constraints: const BoxConstraints(maxWidth: 640),
           child: Padding(
             padding: const EdgeInsets.all(24),
             child: Column(
               mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Icon(
-                  Icons.chat_bubble_outline,
-                  size: 40,
-                  color: tokens.muted,
-                ),
-                const SizedBox(height: WingSpacing.md),
                 Text(
-                  'Select a conversation',
-                  style: theme.textTheme.titleMedium,
+                  'Ask Hermes anything',
+                  style: theme.textTheme.titleLarge,
                   textAlign: TextAlign.center,
                 ),
                 const SizedBox(height: WingSpacing.xs),
                 Text(
-                  'Choose a chat from the list or press Ctrl+N to start a new conversation.',
+                  'Start a conversation on ${controller.connection.label} ($profileLabel) or pick one from the list.',
                   style: theme.textTheme.bodySmall,
                   textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: WingSpacing.lg),
+                Material(
+                  color: tokens.raised,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: WingRadius.card,
+                    side: BorderSide(color: tokens.border),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+                    child: Focus(
+                      onKeyEvent: (_, event) {
+                        if (isHardwareSendShortcut(event)) {
+                          unawaited(_submitWideQuickCompose());
+                          return KeyEventResult.handled;
+                        }
+                        return KeyEventResult.ignored;
+                      },
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: [
+                          Expanded(
+                            child: viewportSelection(
+                              TextField(
+                                key: const ValueKey('wide-quick-compose-input'),
+                                controller: _quickCompose,
+                                focusNode: _quickComposeFocus,
+                                minLines: 2,
+                                maxLines: 5,
+                                enabled: !_quickComposeBusy,
+                                textInputAction: TextInputAction.newline,
+                                decoration: const InputDecoration(
+                                  hintText:
+                                      'Start a task… (Ctrl+Enter to send)',
+                                  border: InputBorder.none,
+                                  isDense: true,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: WingSpacing.sm),
+                          StudioButtonPress(
+                            child: IconButton.filled(
+                              key: const ValueKey('wide-quick-compose-send'),
+                              tooltip: 'Send message',
+                              onPressed: _quickComposeBusy
+                                  ? null
+                                  : () => unawaited(_submitWideQuickCompose()),
+                              icon: _quickComposeBusy
+                                  ? const SizedBox.square(
+                                      dimension: 18,
+                                      child: CircularProgressIndicator(
+                                        strokeWidth: 2,
+                                        semanticsLabel: 'Starting conversation',
+                                      ),
+                                    )
+                                  : const Icon(Icons.arrow_upward),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
                 ),
               ],
             ),
@@ -1536,7 +1732,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     return ChatOverviewInspector(
       key: ValueKey(('inspector', chat.key)),
       snapshot: _buildChatOverviewSnapshot(chat, bot),
-      acquireTasks: () => controller.acquireScheduledTasks(profileName),
       onReviewNeed: () {
         if (_readingFocus(chat) != null) {
           controller.backToLatest(chat);
@@ -1545,7 +1740,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       onOpenChatItems: () => unawaited(_run(() => _openChatItems(chat))),
       onOpenFiles: () => unawaited(_openChatFiles(chat)),
       filesSubtitle: controller.chatFilesInitialDirectory(chat),
-      onOpenRoutines: () => _openRoutines(profileName: profileName),
       onOpenBotOverview: () {
         unawaited(
           _run(() async {
@@ -1564,25 +1758,26 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   Widget _wrapWorkspaceShortcuts(BuildContext context, Widget child) {
     final windowLayout = WingWindowLayout.of(context);
     return WingWorkspaceShortcuts(
-      onSearch: () {
-        final activeChat = controller.notificationChat ?? controller.current?.chat;
-        if (_destination == AppDestination.chats && activeChat != null) {
-          unawaited(_openFind(activeChat));
-        } else {
-          if (_destination != AppDestination.chats) {
-            _selectDestination(AppDestination.chats);
-          }
-          _chatSearchFocus.requestFocus();
+      onSearch: _focusWorkspaceSearch,
+      onNewChat: () {
+        if (windowLayout.isTwoPane &&
+            (_destination == AppDestination.chats ||
+                _destination == AppDestination.activity)) {
+          _openWideQuickCompose();
+          return;
         }
+        unawaited(
+          _run(() async {
+            await controller.createChat(canDispatch: () => mounted);
+            if (mounted) _selectDestination(AppDestination.chats);
+          }),
+        );
       },
-      onNewChat: () => unawaited(
-        _run(() async {
-          await controller.createChat(canDispatch: () => mounted);
-          if (mounted) _selectDestination(AppDestination.chats);
-        }),
-      ),
       onToggleInspector: windowLayout.supportsInspector
           ? () => setState(() => _showWideInspector = !_showWideInspector)
+          : null,
+      onToggleRail: windowLayout.supportsExpandedRail
+          ? () => setState(() => _railCollapsed = !_railCollapsed)
           : null,
       onEscape: _showWideInspector
           ? () => setState(() => _showWideInspector = false)
@@ -1610,9 +1805,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     ]),
     builder: (context, _) {
       final windowLayout = WingWindowLayout.of(context);
-      if (_pendingChatTitle != null) {
-        return _wrapWorkspaceShortcuts(context, _chatOpening(context));
-      }
+      _isTwoPane = windowLayout.isTwoPane;
+      final desktopShell = windowLayout.isTwoPane;
+      final expandedRail = windowLayout.supportsExpandedRail && !_railCollapsed;
+      final effectiveRailWidth = expandedRail
+          ? windowLayout.expandedRailWidth
+          : windowLayout.railWidth;
       final current = controller.current;
       final selectedChat = controller.notificationChat ?? current?.chat;
       final chat = _recentVisit?.selecting == true
@@ -1624,43 +1822,119 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         _recentRenderedChat = chat;
       }
       _syncComposer(chat);
+
+      // Recents Option A: List-Detail Split Workspace on >= 840dp (tablets & DeX).
+      if (_destination == AppDestination.activity && windowLayout.isTwoPane) {
+        _browser = null;
+        final activeDetail = _pendingChatTitle != null
+            ? _chatOpening(context)
+            : chat == null
+            ? null
+            : _chatDetailPane(context, chat);
+        return _wrapWorkspaceShortcuts(
+          context,
+          AdaptiveSplitWorkspace(
+            layout: windowLayout,
+            framed: true,
+            rail: _navigationRail(context, windowLayout),
+            railWidth: effectiveRailWidth,
+            statusStrip: _desktopStatusStrip(context, chat),
+            masterPane: WorkspaceActivityContent(
+              recents: _recents,
+              visible: _appIsActive && _routeIsCurrent,
+              desktopSplit: true,
+              selectedIdentity: chat != null
+                  ? RecentConversationKey.chat(chat.key)
+                  : null,
+              onNewChat: _openWideQuickCompose,
+              onOpenGroup: _openRecentGroup,
+              onOpen: (item, displayed) => unawaited(
+                _run(
+                  () => _openRecentConversation(
+                    item,
+                    displayed,
+                    stayInActivity: true,
+                  ),
+                ),
+              ),
+              onOpenRoutines: _openRoutines,
+              onItemSecondaryTap: _showRecentItemContextMenu,
+            ),
+            detailPane: activeDetail,
+            emptyDetailPane: _emptyWideChatPane(context),
+            inspectorPane: chat == null || _pendingChatTitle != null
+                ? null
+                : _chatInspectorPane(context, chat),
+            showingDetail: activeDetail != null,
+            showInspector: _showWideInspector,
+          ),
+        );
+      }
+
+      // Chats List-Detail Split Workspace on >= 840dp (tablets & DeX).
+      if (_destination == AppDestination.chats && windowLayout.isTwoPane) {
+        if (chat == null && _pendingChatTitle == null) {
+          _bots.setSelectedAvatar(null);
+          _disposeRecentVisit();
+        }
+        final activeDetail = _pendingChatTitle != null
+            ? _chatOpening(context)
+            : chat == null
+            ? null
+            : _chatDetailPane(context, chat);
+        return _wrapWorkspaceShortcuts(
+          context,
+          AdaptiveSplitWorkspace(
+            layout: windowLayout,
+            framed: true,
+            rail: _navigationRail(context, windowLayout),
+            railWidth: effectiveRailWidth,
+            statusStrip: _desktopStatusStrip(context, chat),
+            masterPane: _ensureBrowser(),
+            detailPane: activeDetail,
+            emptyDetailPane: _emptyWideChatPane(context),
+            inspectorPane: chat == null || _pendingChatTitle != null
+                ? null
+                : _chatInspectorPane(context, chat),
+            showingDetail: activeDetail != null,
+            showInspector: _showWideInspector,
+          ),
+        );
+      }
+
+      if (_pendingChatTitle != null) {
+        final opening = _chatOpening(context);
+        return _wrapWorkspaceShortcuts(
+          context,
+          desktopShell
+              ? AdaptiveDesktopFrame(
+                  layout: windowLayout,
+                  rail: _navigationRail(context, windowLayout),
+                  railWidth: effectiveRailWidth,
+                  statusStrip: _desktopStatusStrip(context, chat),
+                  child: opening,
+                )
+              : opening,
+        );
+      }
+
       if (_destination != AppDestination.chats) {
         _browser = null;
         final secondary = _secondaryDestination(context);
         return _wrapWorkspaceShortcuts(
           context,
-          windowLayout.isTwoPane
-              ? Row(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    _navigationRail(context),
-                    Expanded(child: secondary),
-                  ],
+          desktopShell
+              ? AdaptiveDesktopFrame(
+                  layout: windowLayout,
+                  rail: _navigationRail(context, windowLayout),
+                  railWidth: effectiveRailWidth,
+                  statusStrip: _desktopStatusStrip(context, chat),
+                  child: secondary,
                 )
               : secondary,
         );
       }
-      if (windowLayout.isTwoPane) {
-        if (chat == null) {
-          _bots.setSelectedAvatar(null);
-          _disposeRecentVisit();
-        }
-        return _wrapWorkspaceShortcuts(
-          context,
-          AdaptiveSplitWorkspace(
-            layout: windowLayout,
-            rail: _navigationRail(context),
-            masterPane: _ensureBrowser(),
-            detailPane: chat == null ? null : _chatDetailPane(context, chat),
-            emptyDetailPane: _emptyWideChatPane(context),
-            inspectorPane: chat == null
-                ? null
-                : _chatInspectorPane(context, chat),
-            showingDetail: chat != null,
-            showInspector: _showWideInspector,
-          ),
-        );
-      }
+
       if (chat == null) {
         _bots.setSelectedAvatar(null);
         _disposeRecentVisit();
@@ -1674,68 +1948,75 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     },
   );
 
-  Widget _chatOpening(BuildContext context) => PopScope(
-    canPop: false,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _leaveChat();
-    },
-    child: Scaffold(
-      key: _scaffoldKey,
-      drawer: _drawer(),
-      appBar: WingAppBar(
-        context: context,
-        leading: StudioButtonPress(
-          child: IconButton(
-            icon: const Icon(Icons.arrow_back),
-            tooltip: 'Back',
-            onPressed: _leaveChat,
+  Widget _chatOpening(BuildContext context) {
+    final windowLayout = WingWindowLayout.of(context);
+    final desktopShell = windowLayout.isTwoPane;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _leaveChat();
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: desktopShell ? null : _drawer(),
+        appBar: WingAppBar(
+          context: context,
+          automaticallyImplyLeading: !desktopShell,
+          leading: desktopShell
+              ? null
+              : StudioButtonPress(
+                  child: IconButton(
+                    icon: const Icon(Icons.arrow_back),
+                    tooltip: 'Back',
+                    onPressed: _leaveChat,
+                  ),
+                ),
+          title: WingConversationTitle(title: _pendingChatTitle!),
+          contextRow: ServerConnectionLabel(
+            label: _pendingBot?.instance ?? controller.connection.label,
+            suffix: _pendingBot == null ? _pendingChatScope?.profileName : null,
+            icon:
+                _pendingBot == null ||
+                    _pendingBot!.scope.connectionIdentity ==
+                        controller.connectionIdentity
+                ? controller.connection.icon
+                : null,
+            status:
+                _pendingBot == null ||
+                    _pendingBot!.scope.connectionIdentity ==
+                        controller.connectionIdentity
+                ? controller.connectionStatus
+                : _bots
+                      .repository(_pendingBot!.scope.connectionIdentity)
+                      .connectionStatus,
           ),
         ),
-        title: WingConversationTitle(title: _pendingChatTitle!),
-        contextRow: ServerConnectionLabel(
-          label: _pendingBot?.instance ?? controller.connection.label,
-          suffix: _pendingBot == null ? _pendingChatScope?.profileName : null,
-          icon:
-              _pendingBot == null ||
-                  _pendingBot!.scope.connectionIdentity ==
-                      controller.connectionIdentity
-              ? controller.connection.icon
-              : null,
-          status:
-              _pendingBot == null ||
-                  _pendingBot!.scope.connectionIdentity ==
-                      controller.connectionIdentity
-              ? controller.connectionStatus
-              : _bots
-                    .repository(_pendingBot!.scope.connectionIdentity)
-                    .connectionStatus,
+        body: StudioLoadingRegion(
+          busy: _pendingChatError == null,
+          available: false,
+          label: _pendingChatLoadingLabel,
+          child: _pendingChatError == null
+              ? const SizedBox.expand()
+              : SingleChildScrollView(
+                  padding: const EdgeInsets.all(16),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(child: StudioError(_pendingChatError!)),
+                      StudioButtonPress(
+                        child: IconButton(
+                          icon: const Icon(Icons.refresh),
+                          tooltip: 'Retry',
+                          onPressed: () => unawaited(_retryChatEntry!()),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
         ),
       ),
-      body: StudioLoadingRegion(
-        busy: _pendingChatError == null,
-        available: false,
-        label: _pendingChatLoadingLabel,
-        child: _pendingChatError == null
-            ? const SizedBox.expand()
-            : SingleChildScrollView(
-                padding: const EdgeInsets.all(16),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(child: StudioError(_pendingChatError!)),
-                    StudioButtonPress(
-                      child: IconButton(
-                        icon: const Icon(Icons.refresh),
-                        tooltip: 'Retry',
-                        onPressed: () => unawaited(_retryChatEntry!()),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-      ),
-    ),
-  );
+    );
+  }
 
   Future<void> _openBotSettings(
     BotRecord bot, {
@@ -1781,11 +2062,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     // Publish the changing reading/composer below the stable Scaffold. The
     // frame retains its own keyboard, navigation and inherited-state listeners.
     _conversationBody.value = body;
+    final desktopShell = WingWindowLayout.of(context).isTwoPane;
     final inputs = (
       controller,
       chat,
       header,
       _destination,
+      desktopShell,
       controller.access,
       controller.connectionStatus,
     );
@@ -1793,7 +2076,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _conversationFrameInputs = inputs;
     return _conversationFrame = ConversationPage(
       scaffoldKey: _scaffoldKey,
-      drawer: _drawer(),
+      drawer: desktopShell ? null : _drawer(),
       header: header,
       body: ValueListenableBuilder<Widget>(
         valueListenable: _conversationBody,
@@ -1862,6 +2145,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         }
       }),
     );
+    final windowLayout = WingWindowLayout.of(context);
+    final desktopShell = windowLayout.isTwoPane;
+    final desktopInlineHeader = compactReading || desktopShell;
+    final inspectorActive =
+        windowLayout.supportsInspector && _showWideInspector;
+    final tokens = WingTokens.of(context);
     final inputs = (
       context,
       chat,
@@ -1870,7 +2159,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       canOpenBotSettings,
       parentSessionId,
       stackChatScope,
-      compactReading,
+      desktopInlineHeader,
+      desktopShell,
+      inspectorActive,
       reading,
       landscape,
       canMoveProject,
@@ -1891,15 +2182,17 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _conversationHeaderInputs = inputs;
     return _conversationHeader = WingAppBar(
       context: context,
-      inlineContext: compactReading,
-
-      leading: StudioButtonPress(
-        child: IconButton(
-          icon: const Icon(Icons.menu),
-          tooltip: 'Open navigation menu',
-          onPressed: () => _scaffoldKey.currentState?.openDrawer(),
-        ),
-      ),
+      inlineContext: desktopInlineHeader,
+      automaticallyImplyLeading: !desktopShell,
+      leading: desktopShell
+          ? null
+          : StudioButtonPress(
+              child: IconButton(
+                icon: const Icon(Icons.menu),
+                tooltip: 'Open navigation menu',
+                onPressed: () => _scaffoldKey.currentState?.openDrawer(),
+              ),
+            ),
       title: canOpenBotSettings
           ? Tooltip(
               message: 'Bot settings',
@@ -2022,7 +2315,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   key: const ValueKey('chat-scope-inline'),
                   crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    SizedBox(width: constraints.maxWidth * .5, child: server),
+                    ConstrainedBox(
+                      constraints: BoxConstraints(
+                        maxWidth: constraints.maxWidth * .5,
+                      ),
+                      child: server,
+                    ),
                     ExcludeSemantics(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 8),
@@ -2039,6 +2337,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           child: IconButton(
             key: const ValueKey('chat-overview-button'),
             tooltip: 'Chat overview',
+            style: inspectorActive
+                ? IconButton.styleFrom(
+                    backgroundColor: Theme.of(
+                      context,
+                    ).colorScheme.primaryContainer,
+                    foregroundColor: tokens.accent,
+                  )
+                : null,
             icon: const Icon(Icons.view_sidebar_outlined),
             onPressed: () => _openChatOverview(context, chat, bot),
           ),
@@ -2274,7 +2580,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         identical(controller, workspace) &&
         !controller.switching &&
         identical(controller.current?.chat, chat) &&
-        _destination == AppDestination.chats;
+        _showsInlineConversation;
     final session = await _bots.openScreen(chat.key.workspace, canUse: current);
     if (session == null) return;
     if (!mounted || !current()) {
@@ -4192,7 +4498,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         if (notification != null &&
             mounted &&
             controller.current?.chat == chat &&
-            _destination == AppDestination.chats) {
+            _showsInlineConversation) {
           ScaffoldMessenger.of(context)
             ..hideCurrentSnackBar()
             ..showSnackBar(
@@ -4565,7 +4871,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     action,
     onFailure: (message) {
       if (mounted &&
-          _destination == AppDestination.chats &&
+          _showsInlineConversation &&
           identical(controller.current?.chat, chat)) {
         showStudioError(context, message);
       }
@@ -4846,47 +5152,51 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     ),
   );
 
-  Widget _secondaryDestination(BuildContext context) => PopScope(
-    canPop: false,
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _handleBack();
-    },
-    child: Scaffold(
-      key: _scaffoldKey,
-      drawer: _drawer(),
-      appBar:
-          _destination == AppDestination.administration ||
-              _destination == AppDestination.bots ||
-              _destination == AppDestination.library ||
-              _destination == AppDestination.routines
-          ? null
-          : WingAppBar(
-              context: context,
-
-              title: Text(_destination.label, maxLines: 6, softWrap: true),
+  Widget _secondaryDestination(BuildContext context) {
+    final desktopShell = WingWindowLayout.of(context).isTwoPane;
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _handleBack();
+      },
+      child: Scaffold(
+        key: _scaffoldKey,
+        drawer: desktopShell ? null : _drawer(),
+        appBar:
+            _destination == AppDestination.administration ||
+                _destination == AppDestination.bots ||
+                _destination == AppDestination.library ||
+                _destination == AppDestination.routines
+            ? null
+            : WingAppBar(
+                context: context,
+                automaticallyImplyLeading: !desktopShell,
+                title: Text(_destination.label, maxLines: 6, softWrap: true),
               contextRow: _destination == AppDestination.analytics
-                  ? Row(
-                      children: [
-                        Flexible(child: _instanceHeader()),
-                        const SizedBox(width: 16),
-                        Flexible(
-                          child: WorkspaceProfilePicker(
-                            label: _analyticsProfileName == null
-                                ? 'All'
-                                : controller.discovery
-                                          ?.named(_analyticsProfileName!)
-                                          ?.label ??
-                                      _analyticsProfileName!,
-                            onPressed: (anchor) => unawaited(
-                              _pickWorkspace(
-                                anchor,
-                                mode: WorkspacePickerMode.analytics,
+                  ? (WingWindowLayout.of(context).supportsInspector
+                        ? _instanceHeader()
+                        : Row(
+                            children: [
+                              Flexible(child: _instanceHeader()),
+                              const SizedBox(width: 16),
+                              Flexible(
+                                child: WorkspaceProfilePicker(
+                                  label: _analyticsProfileName == null
+                                      ? 'All'
+                                      : controller.discovery
+                                                ?.named(_analyticsProfileName!)
+                                                ?.label ??
+                                            _analyticsProfileName!,
+                                  onPressed: (anchor) => unawaited(
+                                    _pickWorkspace(
+                                      anchor,
+                                      mode: WorkspacePickerMode.analytics,
+                                    ),
+                                  ),
+                                ),
                               ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    )
+                            ],
+                          ))
                   : _destination == AppDestination.activity ||
                         _destination == AppDestination.health
                   ? ServerConnectionLabel(
@@ -4951,6 +5261,25 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   onOpenGroupMemberChat: _openGroupEditorBotChat,
                   onOpenGroup: (group) =>
                       _openRecentGroup(group, origin: AppDestination.bots),
+                  acquireRoutines: (profile) => ScheduledTasksController.acquire(
+                    profile,
+                    controller.preferences,
+                  ),
+                  onOpenRoutines: (profileName) =>
+                      _openRoutines(profileName: profileName),
+                  onOpenAdministration: (profileName) {
+                    unawaited(
+                      _run(() async {
+                        if (controller.current?.scope.profileName !=
+                            profileName) {
+                          await controller.switchProfile(profileName);
+                        }
+                        if (mounted) {
+                          _selectDestination(AppDestination.administration);
+                        }
+                      }),
+                    );
+                  },
                 ),
                 AppDestination.analytics => HermesAnalyticsContent(
                   key: ValueKey(controller.connectionIdentity),
@@ -5083,7 +5412,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         ),
       ),
     ),
-  );
+    );
+  }
 
   Future<void> _projectDialog(ChatBrowserData browser) => browser.createProject(
     showEditor: (createFolders, loadDefaultFolder, create) {

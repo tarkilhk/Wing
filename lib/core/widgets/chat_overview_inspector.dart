@@ -1,32 +1,21 @@
-import 'dart:async';
-
 import 'package:flutter/material.dart';
 
-import '../models/scheduled_task.dart';
-import '../services/scheduled_tasks_controller.dart';
 import '../theme/profile_colors.dart';
 import '../theme/wing_theme.dart';
 import 'chat_overview_sheet.dart';
-import 'compact_switch.dart';
 import 'studio_error.dart';
 import 'studio_loading.dart';
 
-/// Docked 320dp right-pane inspector displaying the current chat's operational
-/// overview on wide displays (`>= 1200dp`, e.g. Samsung DeX).
-///
-/// Mirrors [ChatOverviewSheet] using the same [ChatOverviewSnapshot],
-/// [ScheduledTasksController] lease and action callbacks, without modal
-/// dismissal or covering the active conversation.
-class ChatOverviewInspector extends StatefulWidget {
+/// Docked 320dp right-pane inspector displaying strictly chat-scoped context
+/// and actions on wide displays (`>= 1200dp`, e.g. Samsung DeX and desktop).
+class ChatOverviewInspector extends StatelessWidget {
   const ChatOverviewInspector({
     super.key,
     required this.snapshot,
-    this.acquireTasks,
     this.onReviewNeed,
     this.onOpenChatItems,
     this.onOpenFiles,
     this.filesSubtitle,
-    this.onOpenRoutines,
     this.onOpenBotOverview,
     this.onOpenScreen,
     this.onCloseInspector,
@@ -34,111 +23,17 @@ class ChatOverviewInspector extends StatefulWidget {
   });
 
   final ChatOverviewSnapshot snapshot;
-  final ScheduledTasksController? Function()? acquireTasks;
   final VoidCallback? onReviewNeed;
   final VoidCallback? onOpenChatItems;
   final VoidCallback? onOpenFiles;
   final String? filesSubtitle;
-  final VoidCallback? onOpenRoutines;
   final VoidCallback? onOpenBotOverview;
   final VoidCallback? onOpenScreen;
   final VoidCallback? onCloseInspector;
   final double width;
 
-  @override
-  State<ChatOverviewInspector> createState() => _ChatOverviewInspectorState();
-}
-
-class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
-  ScheduledTasksController? _tasks;
-  final _pendingToggles = <String>{};
-  final _actionErrors = <String, String>{};
-
-  @override
-  void initState() {
-    super.initState();
-    _acquireTasks();
-  }
-
-  @override
-  void didUpdateWidget(ChatOverviewInspector oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (widget.acquireTasks != oldWidget.acquireTasks) {
-      _releaseTasks();
-      _pendingToggles.clear();
-      _actionErrors.clear();
-      _acquireTasks();
-    }
-  }
-
-  void _acquireTasks() {
-    final controller = widget.acquireTasks?.call();
-    _tasks = controller;
-    if (controller == null) return;
-    controller.addListener(_tasksChanged);
-    if (controller.tasks == null && !controller.loading) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || !identical(_tasks, controller) || controller.loading) {
-          return;
-        }
-        unawaited(controller.refresh());
-      });
-    }
-  }
-
-  void _releaseTasks() {
-    final controller = _tasks;
-    _tasks = null;
-    if (controller == null) return;
-    controller.removeListener(_tasksChanged);
-    controller.release();
-  }
-
-  void _tasksChanged() {
-    if (mounted) setState(() {});
-  }
-
-  @override
-  void dispose() {
-    _releaseTasks();
-    super.dispose();
-  }
-
-  Future<void> _toggleRoutine(
-    ScheduledTasksController controller,
-    ScheduledTask task,
-    TaskActionChoice toggle,
-  ) async {
-    if (!toggle.enabled || _pendingToggles.contains(task.id)) return;
-    setState(() {
-      _pendingToggles.add(task.id);
-      _actionErrors.remove(task.id);
-    });
-    try {
-      await controller.perform(task, toggle.kind);
-      if (mounted) {
-        setState(() {
-          _actionErrors.remove(task.id);
-        });
-      }
-    } catch (error) {
-      if (mounted) {
-        setState(() {
-          _actionErrors[task.id] = controller.error ?? taskFailure(error);
-        });
-      }
-    } finally {
-      if (mounted) {
-        setState(() {
-          _pendingToggles.remove(task.id);
-        });
-      }
-    }
-  }
-
   Widget _agentBadge(BuildContext context) {
     final tokens = WingTokens.of(context);
-    final snapshot = widget.snapshot;
     final color = desktopProfileColor(snapshot.profileName) ?? tokens.muted;
     final labelSource = snapshot.agentName.trim().isNotEmpty
         ? snapshot.agentName.trim()
@@ -175,35 +70,27 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
   Widget _header(BuildContext context) {
     final theme = Theme.of(context);
     final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
-    final snapshot = widget.snapshot;
-    final metadataParts = <String>[
-      if (snapshot.modelLabel case final model? when model.trim().isNotEmpty)
-        model.trim(),
-      if (snapshot.contextSummary case final summary?
-          when summary.trim().isNotEmpty)
-        summary.trim(),
-      if (snapshot.connectionLabel case final connection?
-          when connection.trim().isNotEmpty)
-        connection.trim(),
-    ];
+    final subtitle = snapshot.isDefaultProfile
+        ? 'Default profile'
+        : snapshot.profileName.trim();
 
     final actions = <Widget>[
-      if (widget.onOpenBotOverview != null)
+      if (onOpenBotOverview != null)
         StudioButtonPress(
           child: IconButton(
             key: const ValueKey('chat-inspector-bot-settings'),
             tooltip: 'Bot overview',
             icon: const Icon(Icons.tune_outlined),
-            onPressed: widget.onOpenBotOverview,
+            onPressed: onOpenBotOverview,
           ),
         ),
-      if (widget.onCloseInspector != null)
+      if (onCloseInspector != null)
         StudioButtonPress(
           child: IconButton(
             key: const ValueKey('chat-inspector-close'),
             tooltip: 'Close inspector',
             icon: const Icon(Icons.close),
-            onPressed: widget.onCloseInspector,
+            onPressed: onCloseInspector,
           ),
         ),
     ];
@@ -213,9 +100,9 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(snapshot.agentName, style: theme.textTheme.titleMedium),
-        if (metadataParts.isNotEmpty) ...[
+        if (subtitle.isNotEmpty) ...[
           const SizedBox(height: 2),
-          Text(metadataParts.join(' · '), style: theme.textTheme.bodySmall),
+          Text(subtitle, style: theme.textTheme.bodySmall),
         ],
       ],
     );
@@ -257,57 +144,16 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
     );
   }
 
-  Widget _sectionHeading(
-    BuildContext context,
-    String title, {
-    String? trailing,
-  }) {
+  Widget _sectionHeading(BuildContext context, String title) {
     final theme = Theme.of(context);
-    final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
-    if (largeText && trailing != null) {
-      return Padding(
-        padding: const EdgeInsets.only(
-          top: WingSpacing.lg,
-          bottom: WingSpacing.sm,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Semantics(
-              header: true,
-              child: Text(title, style: theme.textTheme.titleMedium),
-            ),
-            const SizedBox(height: 2),
-            Text(trailing, style: theme.textTheme.bodySmall),
-          ],
-        ),
-      );
-    }
     return Padding(
       padding: const EdgeInsets.only(
         top: WingSpacing.lg,
         bottom: WingSpacing.sm,
       ),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(title, style: theme.textTheme.titleMedium),
-            ),
-          ),
-          if (trailing != null) ...[
-            const SizedBox(width: WingSpacing.sm),
-            Flexible(
-              child: Text(
-                trailing,
-                style: theme.textTheme.bodySmall,
-                textAlign: TextAlign.end,
-              ),
-            ),
-          ],
-        ],
+      child: Semantics(
+        header: true,
+        child: Text(title, style: theme.textTheme.titleMedium),
       ),
     );
   }
@@ -320,7 +166,7 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
   };
 
   Widget _needsSection(BuildContext context) {
-    final needs = widget.snapshot.needs;
+    final needs = snapshot.needs;
     final tokens = WingTokens.of(context);
     final tint = StudioErrorSeverity.noResult.color(tokens);
     return Column(
@@ -343,7 +189,7 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
                     return StudioButtonPress(
                       child: InkWell(
                         key: ValueKey('chat-inspector-need-$index'),
-                        onTap: widget.onReviewNeed,
+                        onTap: onReviewNeed,
                         child: ConstrainedBox(
                           constraints: const BoxConstraints(minHeight: 48),
                           child: Padding(
@@ -400,7 +246,7 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
                                     ],
                                   ),
                                 ),
-                                if (widget.onReviewNeed != null) ...[
+                                if (onReviewNeed != null) ...[
                                   const SizedBox(width: WingSpacing.sm),
                                   Icon(
                                     Icons.chevron_right,
@@ -424,9 +270,10 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
     );
   }
 
-  Widget _group(BuildContext context, List<Widget> children) {
+  Widget _group(BuildContext context, List<Widget> children, {Key? key}) {
     final tokens = WingTokens.of(context);
     return Material(
+      key: key,
       color: tokens.raised,
       shape: RoundedRectangleBorder(
         borderRadius: WingRadius.card,
@@ -445,33 +292,127 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
     );
   }
 
-  String _routinesActionSubtitle() {
-    final controller = _tasks;
-    if (controller == null) {
-      return 'Scheduled work for ${widget.snapshot.agentName}';
+  Widget _sessionRow(
+    BuildContext context, {
+    required IconData icon,
+    required String label,
+    required String value,
+    bool monospace = false,
+  }) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) > 24;
+    final valueStyle = monospace
+        ? tokens.typography.mono.copyWith(
+            color: tokens.onSurface,
+            fontSize: 12.5,
+          )
+        : theme.textTheme.bodySmall?.copyWith(
+            color: tokens.onSurface,
+            fontWeight: FontWeight.w500,
+          );
+
+    if (largeText) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: WingSpacing.md,
+          vertical: WingSpacing.sm,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(
+              children: [
+                ExcludeSemantics(
+                  child: Icon(icon, size: 16, color: tokens.muted),
+                ),
+                const SizedBox(width: WingSpacing.sm),
+                Expanded(child: Text(label, style: theme.textTheme.bodySmall)),
+              ],
+            ),
+            const SizedBox(height: 2),
+            Text(value, style: valueStyle),
+          ],
+        ),
+      );
     }
-    final tasks = controller.tasks;
-    if (tasks == null) {
-      return 'Scheduled work for ${widget.snapshot.agentName}';
-    }
-    if (tasks.isEmpty) return 'No routines scheduled';
-    final active = tasks
-        .where((task) => task.enabled && task.state != 'completed')
-        .length;
-    final failing = tasks.where((task) => task.needsAttention).length;
-    final totalLabel = tasks.length == 1
-        ? '1 routine'
-        : '${tasks.length} routines';
-    final activeLabel = '$active active';
-    return failing > 0
-        ? '$totalLabel · $activeLabel · $failing needs attention'
-        : '$totalLabel · $activeLabel';
+
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 40),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: WingSpacing.md,
+          vertical: WingSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            ExcludeSemantics(child: Icon(icon, size: 16, color: tokens.muted)),
+            const SizedBox(width: WingSpacing.sm),
+            Text(label, style: theme.textTheme.bodySmall),
+            const SizedBox(width: WingSpacing.md),
+            Expanded(
+              child: Text(
+                value,
+                textAlign: TextAlign.end,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: valueStyle,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
-  Widget? _quickActionsSection(BuildContext context) {
+  Widget? _sessionSection(BuildContext context) {
+    final rows = <Widget>[
+      if (snapshot.connectionLabel case final connection?
+          when connection.trim().isNotEmpty)
+        _sessionRow(
+          context,
+          icon: Icons.dns_outlined,
+          label: 'Instance',
+          value: connection.trim(),
+        ),
+      if (snapshot.modelLabel case final model? when model.trim().isNotEmpty)
+        _sessionRow(
+          context,
+          icon: Icons.memory_outlined,
+          label: 'Model',
+          value: model.trim(),
+          monospace: true,
+        ),
+      if (snapshot.contextSummary case final summary?
+          when summary.trim().isNotEmpty)
+        _sessionRow(
+          context,
+          icon: Icons.donut_large_outlined,
+          label: 'Context',
+          value: summary.trim(),
+        ),
+    ];
+    if (rows.isEmpty) return null;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _sectionHeading(context, 'Session'),
+        _group(
+          context,
+          rows,
+          key: const ValueKey('chat-inspector-session-card'),
+        ),
+      ],
+    );
+  }
+
+  Widget? _chatActionsSection(BuildContext context) {
     final theme = Theme.of(context);
     final rows = <Widget>[
-      if (widget.onOpenChatItems != null)
+      if (onOpenChatItems != null)
         StudioButtonPress(
           child: ListTile(
             key: const ValueKey('chat-inspector-chat-items'),
@@ -481,7 +422,7 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
             leading: const Icon(Icons.folder_outlined, size: 20),
             title: Text('Chat items', style: theme.textTheme.titleSmall),
             subtitle: Text(
-              switch (widget.snapshot.chatItemsCount) {
+              switch (snapshot.chatItemsCount) {
                 null => 'Files, code and outputs from this chat',
                 0 => 'No saved items yet',
                 1 => '1 item in this chat',
@@ -490,10 +431,10 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
               style: theme.textTheme.bodySmall,
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: widget.onOpenChatItems,
+            onTap: onOpenChatItems,
           ),
         ),
-      if (widget.onOpenFiles != null)
+      if (onOpenFiles != null)
         StudioButtonPress(
           child: ListTile(
             key: const ValueKey('chat-inspector-files'),
@@ -503,16 +444,16 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
             leading: const Icon(Icons.folder_open_outlined, size: 20),
             title: Text('Files', style: theme.textTheme.titleSmall),
             subtitle: Text(
-              widget.filesSubtitle?.trim().isNotEmpty == true
-                  ? widget.filesSubtitle!.trim()
+              filesSubtitle?.trim().isNotEmpty == true
+                  ? filesSubtitle!.trim()
                   : 'Browse, preview and edit server files',
               style: theme.textTheme.bodySmall,
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: widget.onOpenFiles,
+            onTap: onOpenFiles,
           ),
         ),
-      if (widget.onOpenScreen != null)
+      if (onOpenScreen != null)
         StudioButtonPress(
           child: ListTile(
             key: const ValueKey('chat-inspector-view-screen'),
@@ -526,24 +467,7 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
               style: theme.textTheme.bodySmall,
             ),
             trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: widget.onOpenScreen,
-          ),
-        ),
-      if (widget.onOpenRoutines != null)
-        StudioButtonPress(
-          child: ListTile(
-            key: const ValueKey('chat-inspector-routines'),
-            contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-            minTileHeight: 52,
-            minVerticalPadding: 6,
-            leading: const Icon(Icons.event_repeat_outlined, size: 20),
-            title: Text('Routines', style: theme.textTheme.titleSmall),
-            subtitle: Text(
-              _routinesActionSubtitle(),
-              style: theme.textTheme.bodySmall,
-            ),
-            trailing: const Icon(Icons.chevron_right, size: 20),
-            onTap: widget.onOpenRoutines,
+            onTap: onOpenScreen,
           ),
         ),
     ];
@@ -552,195 +476,8 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
       crossAxisAlignment: CrossAxisAlignment.stretch,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const SizedBox(height: WingSpacing.md),
+        _sectionHeading(context, 'Chat actions'),
         _group(context, rows),
-      ],
-    );
-  }
-
-  Color _statusDotColor(WingTokens tokens, ScheduledTask task) {
-    if (task.needsAttention) return tokens.danger;
-    if (task.running) return tokens.running;
-    if (task.enabled && !task.paused && task.state != 'completed') {
-      return tokens.success;
-    }
-    return tokens.muted;
-  }
-
-  Widget _routineRow(
-    BuildContext context,
-    ScheduledTasksController controller,
-    ScheduledTask task,
-  ) {
-    final theme = Theme.of(context);
-    final tokens = WingTokens.of(context);
-    final toggle = controller.toggleChoice(task);
-    final busy =
-        _pendingToggles.contains(task.id) ||
-        controller.updating(task.id) ||
-        controller.stopping(task.id);
-    final pendingNotice = controller.pendingNotice(task.id);
-    final inlineError = pendingNotice ?? _actionErrors[task.id];
-    final schedule = task.scheduleLabel.isNotEmpty
-        ? task.scheduleLabel
-        : task.statusLabel;
-    final subtitle = task.needsAttention && task.state != 'error'
-        ? '$schedule · Needs attention'
-        : schedule;
-    final dotColor = _statusDotColor(tokens, task);
-
-    return Padding(
-      key: ValueKey('chat-inspector-routine-${task.id}'),
-      padding: const EdgeInsets.symmetric(
-        horizontal: WingSpacing.md,
-        vertical: WingSpacing.sm,
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            children: [
-              ExcludeSemantics(
-                child: Container(
-                  width: 8,
-                  height: 8,
-                  decoration: BoxDecoration(
-                    color: dotColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-              ),
-              const SizedBox(width: WingSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      task.title,
-                      style: theme.textTheme.bodyMedium?.copyWith(
-                        fontWeight: FontWeight.w500,
-                      ),
-                    ),
-                    const SizedBox(height: 2),
-                    Text(
-                      subtitle,
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: task.needsAttention ? tokens.danger : null,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              if (busy) ...[
-                const SizedBox(width: WingSpacing.sm),
-                SizedBox.square(
-                  key: ValueKey('chat-inspector-routine-pending-${task.id}'),
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: MediaQuery.disableAnimationsOf(context) ? .75 : null,
-                    semanticsLabel: task.enabled
-                        ? 'Pausing ${task.title}'
-                        : 'Resuming ${task.title}',
-                  ),
-                ),
-              ],
-              if (toggle != null)
-                CompactSwitch(
-                  key: ValueKey('chat-inspector-routine-switch-${task.id}'),
-                  value: task.enabled,
-                  semanticLabel: '${toggle.label} ${task.title}',
-                  onChanged: busy || !toggle.enabled
-                      ? null
-                      : (_) => _toggleRoutine(controller, task, toggle),
-                ),
-            ],
-          ),
-          if (inlineError != null) ...[
-            const SizedBox(height: WingSpacing.sm),
-            StudioError(
-              inlineError,
-              key: ValueKey('chat-inspector-routine-error-${task.id}'),
-              framed: false,
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  Widget _routinesSection(
-    BuildContext context,
-    ScheduledTasksController controller,
-  ) {
-    final theme = Theme.of(context);
-    final tasks = controller.tasks;
-    final ranked = tasks == null
-        ? const <ScheduledTask>[]
-        : visibleScheduledTasks(tasks, '', TaskListFilter.all);
-    final visible = ranked.take(4).toList();
-    final trailing = tasks != null && tasks.length > visible.length
-        ? 'Showing ${visible.length} of ${tasks.length}'
-        : null;
-
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _sectionHeading(context, 'Agent routines', trailing: trailing),
-        if (tasks == null && controller.loading)
-          _group(context, [
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: WingSpacing.md,
-                vertical: WingSpacing.md,
-              ),
-              child: Center(
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: MediaQuery.disableAnimationsOf(context) ? .75 : null,
-                    semanticsLabel: 'Loading routines',
-                  ),
-                ),
-              ),
-            ),
-          ])
-        else if (tasks == null && controller.error != null)
-          StudioRetryNotice(
-            message: controller.error!,
-            onRetry: controller.refresh,
-            busy: controller.loading,
-          )
-        else if (visible.isEmpty)
-          _group(context, [
-            Padding(
-              padding: const EdgeInsets.symmetric(
-                horizontal: WingSpacing.md,
-                vertical: WingSpacing.md,
-              ),
-              child: Text(
-                'No routines scheduled for this agent.',
-                style: theme.textTheme.bodySmall,
-              ),
-            ),
-          ])
-        else ...[
-          _group(context, [
-            for (final task in visible) _routineRow(context, controller, task),
-          ]),
-          if (controller.error != null && _actionErrors.isEmpty) ...[
-            const SizedBox(height: WingSpacing.sm),
-            StudioRetryNotice(
-              message: controller.error!,
-              onRetry: controller.refresh,
-              busy: controller.loading,
-            ),
-          ],
-        ],
       ],
     );
   }
@@ -748,9 +485,10 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
-    final quickActions = _quickActionsSection(context);
+    final session = _sessionSection(context);
+    final chatActions = _chatActionsSection(context);
     return SizedBox(
-      width: widget.width,
+      width: width,
       child: Material(
         color: tokens.surface,
         child: StudioLoadingFrame(
@@ -768,10 +506,9 @@ class _ChatOverviewInspectorState extends State<ChatOverviewInspector> {
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   _header(context),
-                  if (widget.snapshot.needs.isNotEmpty) _needsSection(context),
-                  ?quickActions,
-                  if (_tasks case final controller?)
-                    _routinesSection(context, controller),
+                  if (snapshot.needs.isNotEmpty) _needsSection(context),
+                  ?session,
+                  ?chatActions,
                 ],
               ),
             ),

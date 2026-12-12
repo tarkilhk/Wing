@@ -68,7 +68,11 @@ final class WingWindowLayout {
 
   bool get supportsInspector => windowClass == WingWindowClass.wide;
 
+  bool get supportsExpandedRail => windowClass == WingWindowClass.wide;
+
   double get railWidth => 72;
+
+  double get expandedRailWidth => 220;
 
   double get masterPaneWidth =>
       windowClass == WingWindowClass.wide ? 340 : 320;
@@ -76,6 +80,8 @@ final class WingWindowLayout {
   double get inspectorPaneWidth => 320;
 
   double get maxReadingWidth => 840;
+
+  double get readingColumnWidth => 760;
 
   @override
   bool operator ==(Object other) =>

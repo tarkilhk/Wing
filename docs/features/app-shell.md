@@ -23,11 +23,41 @@ its empty state and the settings shortcut. Subtle count badges appear on
 the navigation drawer and wide navigation rail.
 
 On tablets and Samsung DeX freeform windows (`>= 840dp`), Wing adapts to a
-persistent icon-only navigation rail plus two-pane layouts across **Chats**,
-**Fleet**, **Administration**, **Library**, **Routines**, and **Bots**, with a
-toggleable docked right **Chat Overview** inspector at `>= 1200dp`, hardware
-keyboard shortcuts (`Ctrl+K`, `Ctrl+N`, `Ctrl+.`, `Esc`, `Ctrl+1..9`), and
-`Enter` = newline / `Ctrl+Enter` = send in the composer.
+persistent framed desktop shell (`AdaptiveDesktopFrame`) with a slim bottom
+status strip, hides redundant modal-drawer hamburger triggers, and shows a
+persistent navigation rail (`72dp` icon-only at `840..1199dp`, expandable
+`220dp` labeled sidebar with bottom-pinned Health/Analytics/Administration/
+Fleet/Settings utilities at `>= 1200dp`, toggled via `Ctrl+B` or the rail
+button). **Recents**, **Chats**, **Fleet**, **Administration**,
+**Library**, **Routines**, and **Bots** render two-pane layouts at `840..1199dp`,
+with compact selectable desktop Recents rows, centered quick-compose when no
+thread is open, and a `760dp` centered reading/composer measure. At `>= 1200dp`,
+every primary workspace adapts to a three-pane layout with a toggleable docked
+right inspector (`Ctrl+.` or the icon-only header toggle):
+- **Chats & Recents:** Chat-scoped **Chat Overview** (session, needs, items,
+  files, and screen—without unrelated agent routines).
+- **Routines:** **Schedule & run** inspector with selected-run execution trace
+  (agent session tool steps or script output preview) and quick actions.
+- **Library:** Collections/profile facets + docked **Item preview** for the
+  selected File, Image, or Link.
+- **Bots:** **Live & routines** (per-bot scheduled routines with live switches,
+  agent screen, and profile summary) or **Group activity** (members jump list).
+- **Fleet:** First-class **Restart Hermes gateway** (with confirmation and
+  graceful-drain status on both mobile and DeX Fleet) plus docked **Resources &
+  server** telemetry, versions, and status.
+- **Hermes health:** Docked **Telemetry & recovery** (live host meters, runtime
+  summary, and recovery shortcuts).
+- **Administration:** Outward-opening Level 1 (`264dp`) → Level 2 (`288dp` for
+  multi-item sections such as Behavior) → Level 3 workspace plus a toggleable
+  offline **Hermes guide** right pane (`config.yaml` keys, gotchas, copyable
+  snippets, and Ask Hermes).
+- **Hermes analytics:** Scope & peak-day sidebar + docked **Day / Period
+  insights** (token composition and cache efficiency).
+- **App settings:** Category sidebar preserving all Wing settings cards + docked
+  **Live preview** reacting immediately to theme, accent, and text scale.
+
+Hardware keyboard shortcuts include `Ctrl+K`, `Ctrl+N`, `Ctrl+B`, `Ctrl+.`,
+`Esc`, `Ctrl+1..9`, and `Enter` = newline / `Ctrl+Enter` = send in the composer.
 
 ## Driving it with Wing harnesses
 

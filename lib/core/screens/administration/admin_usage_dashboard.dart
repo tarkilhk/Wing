@@ -1,18 +1,41 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import '../../widgets/adaptive_inspector_pane.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_loading.dart';
 import '../../models/usage_analytics.dart';
 import '../../models/usage_cost.dart';
 import '../../services/usage_analytics_session.dart';
 import '../../theme/wing_theme.dart';
+import '../../theme/wing_window_class.dart';
 import '../../widgets/read_recovery.dart';
 import 'usage_charts.dart';
 
+/// Profile scope option presented in the wide DeX Analytics scope rail.
+@immutable
+class UsageProfileScopeOption {
+  const UsageProfileScopeOption({required this.name, required this.label});
+
+  final String name;
+  final String label;
+}
+
 class UsageDashboard extends StatefulWidget {
   final UsageAnalyticsSession Function() createSession;
-  const UsageDashboard({super.key, required this.createSession});
+  final List<UsageProfileScopeOption> availableProfiles;
+  final String? selectedProfileName;
+  final ValueChanged<String?>? onSelectProfile;
+  final String? scopeLabel;
+
+  const UsageDashboard({
+    super.key,
+    required this.createSession,
+    this.availableProfiles = const [],
+    this.selectedProfileName,
+    this.onSelectProfile,
+    this.scopeLabel,
+  });
   @override
   State<UsageDashboard> createState() => _UsageDashboardState();
 }
@@ -27,6 +50,7 @@ class _UsageDashboardState extends State<UsageDashboard> {
   bool _trendCost = false;
   bool _refreshing = false;
   bool _opening = true;
+  bool _inspectorOpen = true;
   Object? _periodWait;
   int get _days => _session.state.days;
 
@@ -88,6 +112,48 @@ class _UsageDashboardState extends State<UsageDashboard> {
     }
   }
 
+  void _toggleInspector() => setState(() => _inspectorOpen = !_inspectorOpen);
+
+  String _resolvedScopeLabel() {
+    if (widget.scopeLabel != null && widget.scopeLabel!.trim().isNotEmpty) {
+      return widget.scopeLabel!;
+    }
+    final selectedName = widget.selectedProfileName;
+    if (selectedName == null) {
+      return widget.availableProfiles.length > 1 ? 'All profiles' : 'Usage';
+    }
+    for (final profile in widget.availableProfiles) {
+      if (profile.name == selectedName) return profile.label;
+    }
+    return selectedName;
+  }
+
+  Color _colorForModel(BuildContext context, String modelId) {
+    final colors = usageColors(context);
+    return colors[_modelColors.putIfAbsent(
+          modelId,
+          () => _modelColors.length,
+        ) %
+        colors.length];
+  }
+
+  List<UsageDay> _peakDays(UsageDaily? daily, UsageDaily? year) {
+    final source = (daily != null && daily.days.isNotEmpty)
+        ? daily.days
+        : (year?.days ?? const <UsageDay>[]);
+    final candidates =
+        source
+            .where((d) => !d.isPlaceholder && (d.tokens.total ?? 0) > 0)
+            .toList()
+          ..sort((a, b) {
+            final byTokens = (b.tokens.total ?? 0).compareTo(
+              a.tokens.total ?? 0,
+            );
+            return byTokens != 0 ? byTokens : b.date.compareTo(a.date);
+          });
+    return candidates.take(5).toList();
+  }
+
   String _number(num? value) => value == null
       ? 'Unavailable'
       : MaterialLocalizations.of(context).formatDecimal(value.toInt());
@@ -112,9 +178,9 @@ class _UsageDashboardState extends State<UsageDashboard> {
     final dailyError = data?.dailyError;
     final summary = models?.costs;
     final updatedAt = observation.updatedAt?.toLocal();
-    final selected = observation.year?.days
-        .where((d) => d.id == _selected)
-        .firstOrNull;
+    final selected =
+        observation.year?.days.where((d) => d.id == _selected).firstOrNull ??
+        daily?.days.where((d) => d.id == _selected).firstOrNull;
     final showBreakdown = models != null || selected != null;
     final showTrend = daily != null || _trendModels || _trendCost;
     final costTitle = summary?.isMixed == true
@@ -122,213 +188,1042 @@ class _UsageDashboardState extends State<UsageDashboard> {
         : summary?.hasSubscription == true
         ? 'API-equivalent cost'
         : 'Estimated cost';
+    final windowLayout = WingWindowLayout.of(context);
     return StudioPageLoading(
       active: _opening || _refreshing || _periodWait != null,
       label: _opening || _periodWait != null || data == null
           ? 'Loading usage'
           : 'Refreshing usage',
-      child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      child: windowLayout.supportsInspector
+          ? AdaptiveInspectorShortcutScope(
+              onToggle: _toggleInspector,
+              child: _buildWideDesktopLayout(
+                context: context,
+                observation: observation,
+                models: models,
+                daily: daily,
+                modelsError: modelsError,
+                dailyError: dailyError,
+                summary: summary,
+                updatedAt: updatedAt,
+                selected: selected,
+                showBreakdown: showBreakdown,
+                showTrend: showTrend,
+                costTitle: costTitle,
+              ),
+            )
+          : _buildCompactLayout(
+              context: context,
+              observation: observation,
+              models: models,
+              daily: daily,
+              modelsError: modelsError,
+              dailyError: dailyError,
+              summary: summary,
+              updatedAt: updatedAt,
+              selected: selected,
+              showBreakdown: showBreakdown,
+              showTrend: showTrend,
+              costTitle: costTitle,
+            ),
+    );
+  }
+
+  Widget _buildCompactLayout({
+    required BuildContext context,
+    required UsageAnalyticsState observation,
+    required UsageModels? models,
+    required UsageDaily? daily,
+    required String? modelsError,
+    required String? dailyError,
+    required UsageCostSummary? summary,
+    required DateTime? updatedAt,
+    required UsageDay? selected,
+    required bool showBreakdown,
+    required bool showTrend,
+    required String costTitle,
+  }) => ListView(
+    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    children: [
+      Wrap(
+        spacing: 4,
+        runSpacing: 4,
         children: [
-          Wrap(
-            spacing: 4,
-            runSpacing: 4,
-            children: [
-              for (final days in usagePeriods)
-                _Choice(
-                  key: ValueKey('usage-period-$days'),
-                  label: '${days}D',
-                  selected: _days == days,
-                  neutral: true,
-                  onPressed: () => _period(days),
-                ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          LayoutBuilder(
-            builder: (context, constraints) {
-              final stats = [
-                _Stat(
-                  key: const ValueKey('usage-token-total'),
-                  label: 'Tokens',
-                  pending: models == null && observation.periodLoading,
-                  value: models == null || models.rows.isEmpty
-                      ? models == null
-                            ? 'Unavailable'
-                            : '0'
-                      : compactUsage(models.tokens.total),
-                  detail:
-                      models?.tokens.total == null &&
-                          models != null &&
-                          models.rows.isNotEmpty
-                      ? 'Some counts unavailable'
-                      : 'Across models',
-                  exact: _number(models?.tokens.total),
-                ),
-                _Stat(
-                  key: const ValueKey('usage-cost-total'),
-                  label: costTitle,
-                  pending:
-                      models == null && observation.periodLoading ||
-                      data?.pricingLoading == true &&
-                          models?.rows.any(
-                                (row) =>
-                                    row.unavailable ==
-                                    UsageCostUnavailable.price,
-                              ) ==
-                              true,
-                  value: models?.rows.isEmpty == true
-                      ? 'USD 0.00'
-                      : formatUsageUsd(summary?.total),
-                  detail: summary?.isPartial == true
-                      ? 'Partial total'
-                      : summary?.hasSubscription == true
-                      ? 'Not a bill'
-                      : 'Hermes estimate',
-                ),
-              ];
-              if (MediaQuery.textScalerOf(context).scale(16) > 24 ||
-                  constraints.maxWidth < 300) {
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [stats[0], const SizedBox(height: 12), stats[1]],
-                );
-              }
-              return Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Expanded(child: stats[0]),
-                  const SizedBox(width: 16),
-                  Expanded(child: stats[1]),
-                ],
-              );
-            },
-          ),
-          const SizedBox(height: 24),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 12,
-            children: [
-              Text(
-                'Usage by day',
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              _quiet('${_days}D selected'),
-            ],
-          ),
-          const SizedBox(height: 8),
-          _UsageCalendarSlot(
-            daily: observation.year,
-            pending: observation.yearLoading,
-            error: observation.yearError,
-            explicitRefresh: _refreshing,
-            periodDates: daily?.reportedDates ?? const {},
-            selected: _selected,
-            onSelected: (day) =>
-                setState(() => _selected = _selected == day.id ? null : day.id),
-          ),
-          if (observation.year != null && observation.yearError != null)
-            Padding(
-              key: const ValueKey('usage-retained-year-error'),
-              padding: const EdgeInsets.only(top: 8),
-              child: StudioError(observation.yearError!),
+          for (final days in usagePeriods)
+            _Choice(
+              key: ValueKey('usage-period-$days'),
+              label: '${days}D',
+              selected: _days == days,
+              neutral: true,
+              onPressed: () => _period(days),
             ),
-          const SizedBox(height: 20),
-          _ChartHeader(
-            section: 'Breakdown',
-            models: _breakdownModels,
-            cost: _breakdownCost,
-            onGroup: () => setState(() => _breakdownModels = !_breakdownModels),
-            onCost: (v) => setState(() => _breakdownCost = v),
+        ],
+      ),
+      const SizedBox(height: 12),
+      _buildStatRow(
+        context: context,
+        observation: observation,
+        models: models,
+        summary: summary,
+        costTitle: costTitle,
+        framed: false,
+      ),
+      const SizedBox(height: 24),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 12,
+        children: [
+          Text(
+            'Usage by day',
+            style: Theme.of(context).textTheme.titleMedium,
           ),
-          Wrap(
-            alignment: WrapAlignment.spaceBetween,
-            crossAxisAlignment: WrapCrossAlignment.center,
-            spacing: 8,
-            children: [
-              _quiet(
-                selected == null
-                    ? 'Last $_days ${_days == 1 ? 'day' : 'days'} · all models'
-                    : MaterialLocalizations.of(
-                        context,
-                      ).formatFullDate(selected.date),
+          _quiet('${_days}D selected'),
+        ],
+      ),
+      const SizedBox(height: 8),
+      _UsageCalendarSlot(
+        daily: observation.year,
+        pending: observation.yearLoading,
+        error: observation.yearError,
+        explicitRefresh: _refreshing,
+        periodDates: daily?.reportedDates ?? const {},
+        selected: _selected,
+        onSelected: (day) =>
+            setState(() => _selected = _selected == day.id ? null : day.id),
+      ),
+      if (observation.year != null && observation.yearError != null)
+        Padding(
+          key: const ValueKey('usage-retained-year-error'),
+          padding: const EdgeInsets.only(top: 8),
+          child: StudioError(observation.yearError!),
+        ),
+      const SizedBox(height: 20),
+      _ChartHeader(
+        section: 'Breakdown',
+        models: _breakdownModels,
+        cost: _breakdownCost,
+        onGroup: () => setState(() => _breakdownModels = !_breakdownModels),
+        onCost: (v) => setState(() => _breakdownCost = v),
+      ),
+      Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        children: [
+          _quiet(
+            selected == null
+                ? 'Last $_days ${_days == 1 ? 'day' : 'days'} · all models'
+                : MaterialLocalizations.of(
+                    context,
+                  ).formatFullDate(selected.date),
+          ),
+          if (selected != null)
+            StudioButtonPress(
+              child: TextButton(
+                onPressed: () => setState(() => _selected = null),
+                child: const Text('Selected period'),
               ),
-              if (selected != null)
-                StudioButtonPress(
-                  child: TextButton(
-                    onPressed: () => setState(() => _selected = null),
-                    child: const Text('Selected period'),
+            ),
+        ],
+      ),
+      const SizedBox(height: 12),
+      _UsageChartSlot(
+        identity: 'breakdown',
+        height: _breakdownHeight(context),
+        pending: models == null && observation.periodLoading,
+        child: modelsError != null && !showBreakdown
+            ? _periodReadError(modelsError)
+            : _breakdown(models, selected),
+      ),
+      if (modelsError != null && showBreakdown)
+        Padding(
+          key: const ValueKey('usage-retained-models-error'),
+          padding: const EdgeInsets.only(top: 8),
+          child: _periodReadError(
+            modelsError,
+            retainedAt: models == null ? null : observation.data?.loadedAt,
+          ),
+        ),
+      const SizedBox(height: 24),
+      _ChartHeader(
+        section: 'Trend',
+        models: _trendModels,
+        cost: _trendCost,
+        onGroup: () => setState(() => _trendModels = !_trendModels),
+        onCost: (v) => setState(() => _trendCost = v),
+      ),
+      const SizedBox(height: 8),
+      _UsageChartSlot(
+        identity: 'trend',
+        height: _trendHeight(context),
+        pending: daily == null && observation.periodLoading,
+        child: dailyError != null && !showTrend
+            ? _periodReadError(dailyError)
+            : _trend(daily),
+      ),
+      if (dailyError != null && showTrend)
+        Padding(
+          padding: const EdgeInsets.only(top: 8),
+          child: _periodReadError(
+            dailyError,
+            retainedAt: daily == null ? null : observation.data?.loadedAt,
+          ),
+        ),
+      const SizedBox(height: 20),
+      _about(models),
+      const SizedBox(height: 8),
+      Row(
+        children: [
+          Expanded(
+            child: updatedAt == null
+                ? const SizedBox.shrink()
+                : _quiet(
+                    'Updated ${MaterialLocalizations.of(context).formatShortDate(updatedAt)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
                   ),
-                ),
-            ],
           ),
-          const SizedBox(height: 12),
-          _UsageChartSlot(
-            identity: 'breakdown',
-            height: _breakdownHeight(context),
-            pending: models == null && observation.periodLoading,
-            child: modelsError != null && !showBreakdown
-                ? _periodReadError(modelsError)
-                : _breakdown(models, selected),
-          ),
-          if (modelsError != null && showBreakdown)
-            Padding(
-              key: const ValueKey('usage-retained-models-error'),
-              padding: const EdgeInsets.only(top: 8),
-              child: _periodReadError(
-                modelsError,
-                retainedAt: models == null ? null : data?.loadedAt,
-              ),
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Refresh usage',
+              onPressed: _opening || _refreshing ? null : _refreshUsage,
+              icon: const Icon(Icons.refresh, size: 18),
             ),
-          const SizedBox(height: 24),
-          _ChartHeader(
-            section: 'Trend',
-            models: _trendModels,
-            cost: _trendCost,
-            onGroup: () => setState(() => _trendModels = !_trendModels),
-            onCost: (v) => setState(() => _trendCost = v),
-          ),
-          const SizedBox(height: 8),
-          _UsageChartSlot(
-            identity: 'trend',
-            height: _trendHeight(context),
-            pending: daily == null && observation.periodLoading,
-            child: dailyError != null && !showTrend
-                ? _periodReadError(dailyError)
-                : _trend(daily),
-          ),
-          if (dailyError != null && showTrend)
-            Padding(
-              padding: const EdgeInsets.only(top: 8),
-              child: _periodReadError(
-                dailyError,
-                retainedAt: daily == null ? null : data?.loadedAt,
-              ),
-            ),
-          const SizedBox(height: 20),
-          _about(models),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: updatedAt == null
-                    ? const SizedBox.shrink()
-                    : _quiet(
-                        'Updated ${MaterialLocalizations.of(context).formatShortDate(updatedAt)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
-                      ),
-              ),
-              StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Refresh usage',
-                  onPressed: _opening || _refreshing ? null : _refreshUsage,
-                  icon: const Icon(Icons.refresh, size: 18),
-                ),
-              ),
-            ],
           ),
         ],
       ),
+    ],
+  );
+
+  Widget _buildStatRow({
+    required BuildContext context,
+    required UsageAnalyticsState observation,
+    required UsageModels? models,
+    required UsageCostSummary? summary,
+    required String costTitle,
+    required bool framed,
+  }) => LayoutBuilder(
+    builder: (context, constraints) {
+      final tokens = WingTokens.of(context);
+      final data = observation.data;
+      Widget wrapCard(Widget child) => framed
+          ? Container(
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: tokens.surface,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: tokens.border.withValues(alpha: 0.75)),
+              ),
+              child: child,
+            )
+          : child;
+      final stats = [
+        wrapCard(
+          _Stat(
+            key: const ValueKey('usage-token-total'),
+            label: 'Tokens',
+            pending: models == null && observation.periodLoading,
+            value: models == null || models.rows.isEmpty
+                ? models == null
+                      ? 'Unavailable'
+                      : '0'
+                : compactUsage(models.tokens.total),
+            detail:
+                models?.tokens.total == null &&
+                    models != null &&
+                    models.rows.isNotEmpty
+                ? 'Some counts unavailable'
+                : 'Across models',
+            exact: _number(models?.tokens.total),
+          ),
+        ),
+        wrapCard(
+          _Stat(
+            key: const ValueKey('usage-cost-total'),
+            label: costTitle,
+            pending:
+                models == null && observation.periodLoading ||
+                data?.pricingLoading == true &&
+                    models?.rows.any(
+                          (row) =>
+                              row.unavailable == UsageCostUnavailable.price,
+                        ) ==
+                        true,
+            value: models?.rows.isEmpty == true
+                ? 'USD 0.00'
+                : formatUsageUsd(summary?.total),
+            detail: summary?.isPartial == true
+                ? 'Partial total'
+                : summary?.hasSubscription == true
+                ? 'Not a bill'
+                : 'Hermes estimate',
+          ),
+        ),
+      ];
+      if (MediaQuery.textScalerOf(context).scale(16) > 24 ||
+          constraints.maxWidth < 300) {
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [stats[0], const SizedBox(height: 12), stats[1]],
+        );
+      }
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: stats[0]),
+          const SizedBox(width: 16),
+          Expanded(child: stats[1]),
+        ],
+      );
+    },
+  );
+
+  Widget _buildWideDesktopLayout({
+    required BuildContext context,
+    required UsageAnalyticsState observation,
+    required UsageModels? models,
+    required UsageDaily? daily,
+    required String? modelsError,
+    required String? dailyError,
+    required UsageCostSummary? summary,
+    required DateTime? updatedAt,
+    required UsageDay? selected,
+    required bool showBreakdown,
+    required bool showTrend,
+    required String costTitle,
+  }) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final locale = MaterialLocalizations.of(context);
+    final peaks = _peakDays(daily, observation.year);
+
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Pane 1: Scope & Controls rail (252dp)
+        Semantics(
+          container: true,
+          label: 'Usage scope and controls',
+          child: SizedBox(
+            key: const ValueKey('usage-desktop-scope-pane'),
+            width: 252,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.raised,
+                border: Border(right: BorderSide(color: tokens.border)),
+              ),
+              child: ListView(
+                padding: const EdgeInsets.all(14),
+                children: [
+                  AdaptiveInspectorSection(
+                    title: 'Time period',
+                    child: Wrap(
+                      spacing: 6,
+                      runSpacing: 6,
+                      children: [
+                        for (final days in usagePeriods)
+                          _DesktopRailChip(
+                            key: ValueKey('usage-period-$days'),
+                            label: '${days}D',
+                            selected: _days == days,
+                            onTap: () => _period(days),
+                          ),
+                      ],
+                    ),
+                  ),
+                  if (widget.availableProfiles.length > 1 &&
+                      widget.onSelectProfile != null) ...[
+                    const SizedBox(height: 18),
+                    AdaptiveInspectorSection(
+                      title: 'Profile scope',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _DesktopRailOption(
+                            key: const ValueKey('usage-profile-all'),
+                            label: 'All profiles',
+                            selected: widget.selectedProfileName == null,
+                            onTap: () => widget.onSelectProfile!(null),
+                          ),
+                          for (final profile in widget.availableProfiles) ...[
+                            const SizedBox(height: 4),
+                            _DesktopRailOption(
+                              key: ValueKey('usage-profile-${profile.name}'),
+                              label: profile.label,
+                              selected:
+                                  widget.selectedProfileName == profile.name,
+                              onTap: () =>
+                                  widget.onSelectProfile!(profile.name),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ] else if (widget.scopeLabel != null &&
+                      widget.scopeLabel!.trim().isNotEmpty) ...[
+                    const SizedBox(height: 18),
+                    AdaptiveInspectorSection(
+                      title: 'Profile scope',
+                      child: AdaptiveInspectorCard(
+                        child: AdaptiveInspectorKeyValue(
+                          label: 'Profile',
+                          value: widget.scopeLabel!,
+                          showDivider: false,
+                        ),
+                      ),
+                    ),
+                  ],
+                  const SizedBox(height: 18),
+                  AdaptiveInspectorSection(
+                    title: 'Breakdown',
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _DesktopRailChip(
+                              key: const ValueKey('usage-rail-breakdown-models'),
+                              label: 'Models',
+                              selected: _breakdownModels,
+                              onTap: () =>
+                                  setState(() => _breakdownModels = true),
+                            ),
+                            _DesktopRailChip(
+                              key: const ValueKey(
+                                'usage-rail-breakdown-token-types',
+                              ),
+                              label: 'Token types',
+                              selected: !_breakdownModels,
+                              onTap: () =>
+                                  setState(() => _breakdownModels = false),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 6),
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 6,
+                          children: [
+                            _DesktopRailChip(
+                              key: const ValueKey(
+                                'usage-rail-breakdown-tokens',
+                              ),
+                              label: 'Tokens',
+                              selected: !_breakdownCost,
+                              onTap: () =>
+                                  setState(() => _breakdownCost = false),
+                            ),
+                            _DesktopRailChip(
+                              key: const ValueKey('usage-rail-breakdown-cost'),
+                              label: 'Cost',
+                              selected: _breakdownCost,
+                              onTap: () =>
+                                  setState(() => _breakdownCost = true),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 18),
+                  AdaptiveInspectorSection(
+                    title: 'Peak days',
+                    child: peaks.isEmpty
+                        ? AdaptiveInspectorCard(
+                            child: Text(
+                              observation.periodLoading ||
+                                      observation.yearLoading
+                                  ? 'Loading daily totals…'
+                                  : 'No recorded usage in this period.',
+                              style: theme.textTheme.bodySmall,
+                            ),
+                          )
+                        : Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              for (var i = 0; i < peaks.length; i++) ...[
+                                if (i > 0) const SizedBox(height: 4),
+                                _DesktopRailOption(
+                                  key: ValueKey('usage-peak-day-${peaks[i].id}'),
+                                  label: locale.formatShortDate(peaks[i].date),
+                                  trailing: compactUsage(peaks[i].tokens.total),
+                                  selected: _selected == peaks[i].id,
+                                  onTap: () => setState(
+                                    () => _selected = _selected == peaks[i].id
+                                        ? null
+                                        : peaks[i].id,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+        // Pane 2: Main Analytics dashboard (flex: 1)
+        Expanded(
+          key: const ValueKey('usage-desktop-main-pane'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Container(
+                height: 44,
+                padding: const EdgeInsets.only(left: 20, right: 8),
+                decoration: BoxDecoration(
+                  color: tokens.surface,
+                  border: Border(
+                    bottom: BorderSide(
+                      color: tokens.border.withValues(alpha: 0.65),
+                    ),
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Row(
+                        children: [
+                          Flexible(
+                            child: Text(
+                              '${_resolvedScopeLabel()} · ${_days}D',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.titleSmall?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: tokens.onSurface,
+                              ),
+                            ),
+                          ),
+                          if (selected != null) ...[
+                            const SizedBox(width: 8),
+                            Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 8,
+                                vertical: 3,
+                              ),
+                              decoration: BoxDecoration(
+                                color: theme.colorScheme.primaryContainer,
+                                borderRadius: WingRadius.control,
+                              ),
+                              child: Text(
+                                locale.formatShortDate(selected.date),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: theme.textTheme.labelSmall?.copyWith(
+                                  color: tokens.accent,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                            StudioButtonPress(
+                              child: IconButton(
+                                key: const ValueKey('usage-header-clear-day'),
+                                icon: const Icon(Icons.close, size: 16),
+                                tooltip: 'Clear day filter',
+                                visualDensity: VisualDensity.compact,
+                                onPressed: () =>
+                                    setState(() => _selected = null),
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                    if (updatedAt != null &&
+                        MediaQuery.textScalerOf(context).scale(14) <= 18)
+                      Padding(
+                        padding: const EdgeInsets.only(right: 6),
+                        child: _quiet(
+                          'Updated ${locale.formatShortDate(updatedAt)} · ${locale.formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
+                        ),
+                      ),
+                    StudioButtonPress(
+                      child: IconButton(
+                        tooltip: 'Refresh usage',
+                        onPressed:
+                            _opening || _refreshing ? null : _refreshUsage,
+                        icon: const Icon(Icons.refresh, size: 18),
+                      ),
+                    ),
+                    AdaptiveInspectorToggleButton(
+                      open: _inspectorOpen,
+                      onToggle: _toggleInspector,
+                      tooltip: _inspectorOpen
+                          ? 'Hide insights'
+                          : 'Show insights',
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                  children: [
+                    _buildStatRow(
+                      context: context,
+                      observation: observation,
+                      models: models,
+                      summary: summary,
+                      costTitle: costTitle,
+                      framed: true,
+                    ),
+                    const SizedBox(height: 24),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 12,
+                      children: [
+                        Text(
+                          'Usage by day',
+                          style: theme.textTheme.titleMedium,
+                        ),
+                        _quiet('${_days}D selected'),
+                      ],
+                    ),
+                    const SizedBox(height: 8),
+                    _UsageCalendarSlot(
+                      daily: observation.year,
+                      pending: observation.yearLoading,
+                      error: observation.yearError,
+                      explicitRefresh: _refreshing,
+                      periodDates: daily?.reportedDates ?? const {},
+                      selected: _selected,
+                      onSelected: (day) => setState(
+                        () => _selected = _selected == day.id ? null : day.id,
+                      ),
+                    ),
+                    if (observation.year != null &&
+                        observation.yearError != null)
+                      Padding(
+                        key: const ValueKey('usage-retained-year-error'),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: StudioError(observation.yearError!),
+                      ),
+                    const SizedBox(height: 20),
+                    _ChartHeader(
+                      section: 'Breakdown',
+                      models: _breakdownModels,
+                      cost: _breakdownCost,
+                      onGroup: () =>
+                          setState(() => _breakdownModels = !_breakdownModels),
+                      onCost: (v) => setState(() => _breakdownCost = v),
+                    ),
+                    Wrap(
+                      alignment: WrapAlignment.spaceBetween,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      spacing: 8,
+                      children: [
+                        _quiet(
+                          selected == null
+                              ? 'Last $_days ${_days == 1 ? 'day' : 'days'} · all models'
+                              : locale.formatFullDate(selected.date),
+                        ),
+                        if (selected != null)
+                          StudioButtonPress(
+                            child: TextButton(
+                              onPressed: () =>
+                                  setState(() => _selected = null),
+                              child: const Text('Selected period'),
+                            ),
+                          ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    _UsageChartSlot(
+                      identity: 'breakdown',
+                      height: _breakdownHeight(context),
+                      pending: models == null && observation.periodLoading,
+                      child: modelsError != null && !showBreakdown
+                          ? _periodReadError(modelsError)
+                          : _breakdown(models, selected),
+                    ),
+                    if (modelsError != null && showBreakdown)
+                      Padding(
+                        key: const ValueKey('usage-retained-models-error'),
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _periodReadError(
+                          modelsError,
+                          retainedAt: models == null
+                              ? null
+                              : observation.data?.loadedAt,
+                        ),
+                      ),
+                    const SizedBox(height: 24),
+                    _ChartHeader(
+                      section: 'Trend',
+                      models: _trendModels,
+                      cost: _trendCost,
+                      onGroup: () =>
+                          setState(() => _trendModels = !_trendModels),
+                      onCost: (v) => setState(() => _trendCost = v),
+                    ),
+                    const SizedBox(height: 8),
+                    _UsageChartSlot(
+                      identity: 'trend',
+                      height: _trendHeight(context),
+                      pending: daily == null && observation.periodLoading,
+                      child: dailyError != null && !showTrend
+                          ? _periodReadError(dailyError)
+                          : _trend(daily),
+                    ),
+                    if (dailyError != null && showTrend)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 8),
+                        child: _periodReadError(
+                          dailyError,
+                          retainedAt: daily == null
+                              ? null
+                              : observation.data?.loadedAt,
+                        ),
+                      ),
+                    const SizedBox(height: 20),
+                    _about(models),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+        // Pane 3: Day / Period insights inspector (316dp, toggleable)
+        if (_inspectorOpen)
+          AdaptiveInspectorPane(
+            key: const ValueKey('usage-desktop-inspector-pane'),
+            title: selected != null ? 'Day insights' : 'Period insights',
+            semanticsLabel: 'Usage insights',
+            width: 316,
+            onClose: _toggleInspector,
+            actions: [
+              if (selected != null)
+                StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('usage-inspector-clear-day'),
+                    icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                    tooltip: 'Clear day filter',
+                    visualDensity: VisualDensity.compact,
+                    onPressed: () => setState(() => _selected = null),
+                  ),
+                ),
+            ],
+            child: _buildInsightsBody(
+              context: context,
+              models: models,
+              daily: daily,
+              summary: summary,
+              selected: selected,
+              costTitle: costTitle,
+              peaks: peaks,
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _buildInsightsBody({
+    required BuildContext context,
+    required UsageModels? models,
+    required UsageDaily? daily,
+    required UsageCostSummary? summary,
+    required UsageDay? selected,
+    required String costTitle,
+    required List<UsageDay> peaks,
+  }) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final locale = MaterialLocalizations.of(context);
+    final colors = usageColors(context);
+
+    final activeTokens = selected?.tokens ?? models?.tokens;
+    final uncachedInput = activeTokens?.values[0];
+    final cachedInput = activeTokens?.values[1];
+    final outputTokens = activeTokens?.values[2];
+    final activeTotal = activeTokens?.total;
+
+    final double? cacheHitPercent =
+        (uncachedInput != null && cachedInput != null)
+        ? (uncachedInput + cachedInput == 0
+              ? 0.0
+              : (cachedInput / (uncachedInput + cachedInput)) * 100.0)
+        : null;
+
+    // Daily stats computed strictly from real loaded daily observations.
+    final dailyDays = daily?.days ?? const <UsageDay>[];
+    final activeDailyCount = dailyDays
+        .where((d) => !d.isPlaceholder && (d.tokens.total ?? 0) > 0)
+        .length;
+    final completeDaily =
+        dailyDays.isNotEmpty && dailyDays.every((d) => d.tokens.complete);
+    final int? dailyTotal = completeDaily
+        ? dailyDays.fold<int>(0, (sum, d) => sum + (d.tokens.total ?? 0))
+        : null;
+    final double? dailyAverage = (dailyTotal != null && activeDailyCount > 0)
+        ? dailyTotal / activeDailyCount
+        : null;
+    final topPeak = peaks.firstOrNull;
+
+    final compositionSegments = <UsageSegment>[
+      if (activeTokens != null)
+        for (var i = 0; i < 3; i++)
+          UsageSegment(
+            id: usageTokenKeys[i],
+            label: usageTokenLabels[i],
+            value: activeTokens.values[i]?.toDouble(),
+            color: colors[i],
+          ),
+    ];
+    final hasNonZeroComposition = compositionSegments.any(
+      (s) => (s.value ?? 0) > 0,
+    );
+
+    final rankedModels = models == null
+        ? const <UsageModelGroup>[]
+        : (List<UsageModelGroup>.of(models.groups)..sort((a, b) {
+            final aVal = _breakdownCost
+                ? a.costs.total
+                : a.tokens.total?.toDouble();
+            final bVal = _breakdownCost
+                ? b.costs.total
+                : b.tokens.total?.toDouble();
+            if (aVal == null && bVal == null) return a.id.compareTo(b.id);
+            if (aVal == null) return 1;
+            if (bVal == null) return -1;
+            final cmp = bVal.compareTo(aVal);
+            return cmp != 0 ? cmp : a.id.compareTo(b.id);
+          }));
+
+    String tokenShare(int? part) {
+      if (part == null) return 'Unavailable';
+      if (activeTotal == null || activeTotal <= 0) {
+        return compactUsage(part);
+      }
+      final pct = (part / activeTotal) * 100;
+      return '${compactUsage(part)} (${pct.toStringAsFixed(0)}%)';
+    }
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        AdaptiveInspectorSection(
+          title: selected != null ? 'Selected day' : 'Period summary',
+          child: AdaptiveInspectorCard(
+            child: selected != null
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdaptiveInspectorKeyValue(
+                        label: 'Server date',
+                        value: locale.formatShortDate(selected.date),
+                        monospace: true,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Total tokens',
+                        value: selected.tokens.total == null
+                            ? 'Unavailable'
+                            : compactUsage(selected.tokens.total),
+                        monospace: true,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Exact tokens',
+                        value: _number(selected.tokens.total),
+                        monospace: true,
+                        showDivider:
+                            dailyTotal != null &&
+                            dailyTotal > 0 &&
+                            selected.tokens.total != null &&
+                            (daily?.reportedDates.contains(selected.id) ??
+                                false),
+                      ),
+                      if (dailyTotal != null &&
+                          dailyTotal > 0 &&
+                          selected.tokens.total != null &&
+                          (daily?.reportedDates.contains(selected.id) ?? false))
+                        AdaptiveInspectorKeyValue(
+                          label: 'Share of ${_days}D',
+                          value:
+                              '${((selected.tokens.total! / dailyTotal) * 100).toStringAsFixed(1)}%',
+                          monospace: true,
+                          showDivider: false,
+                        ),
+                    ],
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdaptiveInspectorKeyValue(
+                        label: 'Window',
+                        value: 'Last $_days ${_days == 1 ? 'day' : 'days'}',
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Active days',
+                        value: daily == null
+                            ? 'Unavailable'
+                            : '$activeDailyCount / ${dailyDays.length}',
+                        monospace: true,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Active-day avg',
+                        value: dailyAverage == null
+                            ? '—'
+                            : compactUsage(dailyAverage),
+                        monospace: true,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Peak day',
+                        value: topPeak == null
+                            ? '—'
+                            : '${locale.formatShortDate(topPeak.date)} · ${compactUsage(topPeak.tokens.total)}',
+                        monospace: true,
+                        showDivider: false,
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        AdaptiveInspectorSection(
+          title: 'Token composition',
+          child: AdaptiveInspectorCard(
+            child: activeTokens == null
+                ? Text(
+                    'Token breakdown unavailable.',
+                    style: theme.textTheme.bodySmall,
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      if (hasNonZeroComposition) ...[
+                        UsageComposition(segments: compositionSegments),
+                        const SizedBox(height: 10),
+                      ],
+                      _InspectorTokenRow(
+                        color: colors[1],
+                        label: usageTokenLabels[1],
+                        value: tokenShare(cachedInput),
+                        showDivider: true,
+                      ),
+                      _InspectorTokenRow(
+                        color: colors[0],
+                        label: usageTokenLabels[0],
+                        value: tokenShare(uncachedInput),
+                        showDivider: true,
+                      ),
+                      _InspectorTokenRow(
+                        color: colors[2],
+                        label: usageTokenLabels[2],
+                        value: tokenShare(outputTokens),
+                        showDivider: false,
+                      ),
+                    ],
+                  ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        AdaptiveInspectorSection(
+          title: 'Cost & cache efficiency',
+          child: AdaptiveInspectorCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (cacheHitPercent != null)
+                  AdaptiveInspectorMeter(
+                    label: 'Cache hit',
+                    percent: cacheHitPercent,
+                    subtitle: 'of input',
+                  )
+                else
+                  const AdaptiveInspectorKeyValue(
+                    label: 'Cache hit',
+                    value: 'Unavailable',
+                  ),
+                AdaptiveInspectorKeyValue(
+                  label: costTitle,
+                  value: models?.rows.isEmpty == true
+                      ? 'USD 0.00'
+                      : formatUsageUsd(summary?.total),
+                  monospace: true,
+                  showDivider:
+                      summary?.isMixed == true || summary?.isPartial == true,
+                ),
+                if (summary?.isMixed == true) ...[
+                  AdaptiveInspectorKeyValue(
+                    label: 'Hermes estimate',
+                    value: formatUsageUsd(summary!.reported),
+                    monospace: true,
+                  ),
+                  AdaptiveInspectorKeyValue(
+                    label: 'API equivalent',
+                    value: formatUsageUsd(summary.apiEquivalent),
+                    monospace: true,
+                    showDivider: summary.isPartial,
+                  ),
+                ],
+                if (summary?.isPartial == true)
+                  AdaptiveInspectorKeyValue(
+                    label: 'Priced rows',
+                    value: '${summary!.pricedCount} / ${summary.models.length}',
+                    monospace: true,
+                    valueColor: tokens.warning,
+                    showDivider: false,
+                  ),
+                if (selected != null) ...[
+                  const SizedBox(height: 6),
+                  Text(
+                    'Cost reflects active ${_days}D period (Hermes reports costs by model, not day).',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        AdaptiveInspectorSection(
+          title: 'Top models',
+          child: AdaptiveInspectorCard(
+            child: models == null
+                ? Text(
+                    'Model breakdown unavailable.',
+                    style: theme.textTheme.bodySmall,
+                  )
+                : rankedModels.isEmpty
+                ? Text(
+                    'No recorded model usage in this period.',
+                    style: theme.textTheme.bodySmall,
+                  )
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      for (
+                        var i = 0;
+                        i < math.min(5, rankedModels.length);
+                        i++
+                      )
+                        _InspectorModelRow(
+                          color: _colorForModel(context, rankedModels[i].id),
+                          model: rankedModels[i].model,
+                          tokensLabel: compactUsage(
+                            rankedModels[i].tokens.total,
+                          ),
+                          costLabel: rankedModels[i].costs.total == null
+                              ? null
+                              : formatUsageUsd(rankedModels[i].costs.total),
+                          showDivider:
+                              i < math.min(5, rankedModels.length) - 1,
+                        ),
+                      if (selected != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          'Period totals (Hermes does not split models by day).',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ],
+                    ],
+                  ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -1108,4 +2003,268 @@ class _Unavailable extends StatelessWidget {
       ],
     ),
   );
+}
+
+class _DesktopRailChip extends StatelessWidget {
+  const _DesktopRailChip({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? scheme.primaryContainer : tokens.surface,
+        borderRadius: WingRadius.control,
+        child: StudioButtonPress(
+          child: InkWell(
+            borderRadius: WingRadius.control,
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 34, minWidth: 44),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              decoration: BoxDecoration(
+                borderRadius: WingRadius.control,
+                border: Border.all(
+                  color: selected
+                      ? tokens.accent.withValues(alpha: 0.65)
+                      : tokens.border.withValues(alpha: 0.7),
+                ),
+              ),
+              child: Text(
+                label,
+                style: TextStyle(
+                  fontSize: 12.5,
+                  fontWeight: selected ? FontWeight.w600 : FontWeight.w500,
+                  color: selected ? tokens.accent : tokens.onSurface,
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _DesktopRailOption extends StatelessWidget {
+  const _DesktopRailOption({
+    super.key,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+    this.trailing,
+  });
+
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: Material(
+        color: selected ? scheme.primaryContainer : tokens.surface,
+        borderRadius: WingRadius.control,
+        child: StudioButtonPress(
+          child: InkWell(
+            borderRadius: WingRadius.control,
+            onTap: onTap,
+            child: Container(
+              constraints: const BoxConstraints(minHeight: 36),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+              decoration: BoxDecoration(
+                borderRadius: WingRadius.control,
+                border: Border.all(
+                  color: selected
+                      ? tokens.accent.withValues(alpha: 0.65)
+                      : tokens.border.withValues(alpha: 0.6),
+                ),
+              ),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected ? tokens.accent : tokens.onSurface,
+                      ),
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: 8),
+                    Text(
+                      trailing!,
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        fontFamily: 'monospace',
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                        color: selected ? tokens.accent : tokens.muted,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _InspectorTokenRow extends StatelessWidget {
+  const _InspectorTokenRow({
+    required this.color,
+    required this.label,
+    required this.value,
+    required this.showDivider,
+  });
+
+  final Color color;
+  final String label;
+  final String value;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: showDivider
+          ? BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: tokens.border.withValues(alpha: 0.45)),
+              ),
+            )
+          : null,
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: tokens.muted),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Text(
+            value,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              fontFamily: 'monospace',
+              fontFeatures: const [FontFeature.tabularFigures()],
+              color: tokens.onSurface,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _InspectorModelRow extends StatelessWidget {
+  const _InspectorModelRow({
+    required this.color,
+    required this.model,
+    required this.tokensLabel,
+    required this.costLabel,
+    required this.showDivider,
+  });
+
+  final Color color;
+  final String model;
+  final String tokensLabel;
+  final String? costLabel;
+  final bool showDivider;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Container(
+      padding: const EdgeInsets.symmetric(vertical: 6),
+      decoration: showDivider
+          ? BoxDecoration(
+              border: Border(
+                bottom: BorderSide(color: tokens.border.withValues(alpha: 0.45)),
+              ),
+            )
+          : null,
+      child: Row(
+        children: [
+          Container(
+            width: 8,
+            height: 8,
+            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(
+              model,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: tokens.onSurface),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(
+                tokensLabel,
+                style: TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  fontFamily: 'monospace',
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                  color: tokens.onSurface,
+                ),
+              ),
+              if (costLabel != null)
+                Text(
+                  costLabel!,
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontFamily: 'monospace',
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                    color: tokens.muted,
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
 }

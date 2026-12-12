@@ -1,23 +1,33 @@
-import '../../widgets/studio_error.dart';
-import 'package:wing/core/widgets/studio_loading.dart';
-import '../../models/profile_session_key.dart';
-import '../../models/health_finding.dart';
+import 'dart:async';
+
 import 'package:flutter/material.dart';
-import '../../services/administration_repository.dart';
+import 'package:flutter/services.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+
+import '../../models/health_finding.dart';
+import '../../models/profile_session_key.dart';
 import '../../services/administration_health.dart';
-import '../../services/profile_workspace_controller.dart';
-import '../../theme/wing_theme.dart';
-import '../../widgets/profile_diagnostics_panel.dart';
-import '../../services/profile_diagnostics_controller.dart';
-import 'admin_widgets.dart';
-import 'admin_health_alerts.dart';
-import 'admin_runtime_health.dart';
-import 'admin_host_health.dart';
+import '../../services/administration_logs_session.dart';
+import '../../services/administration_repository.dart';
 import '../../services/host_resources_session.dart';
 import '../../services/operator_tools_session.dart';
-import 'admin_health_section.dart';
-import 'admin_providers_page.dart';
+import '../../services/profile_diagnostics_controller.dart';
+import '../../services/profile_workspace_controller.dart';
+import '../../services/server_connection_status.dart';
+import '../../theme/wing_theme.dart';
+import '../../theme/wing_window_class.dart';
+import '../../widgets/adaptive_inspector_pane.dart';
+import '../../widgets/health_alerts/health_alerts_scope.dart';
+import '../../widgets/profile_diagnostics_panel.dart';
+import '../../widgets/studio_error.dart';
 import 'admin_connector_routes.dart';
+import 'admin_health_alerts.dart';
+import 'admin_health_section.dart';
+import 'admin_host_health.dart';
+import 'admin_logs_page.dart';
+import 'admin_providers_page.dart';
+import 'admin_runtime_health.dart';
+import 'admin_widgets.dart';
 
 Color administrationHealthColor(
   BuildContext context,
@@ -42,7 +52,7 @@ StudioErrorSeverity? _findingSeverity(AdministrationHealthFinding finding) {
       : null;
 }
 
-class AdminHealthContent extends StatelessWidget {
+class AdminHealthContent extends StatefulWidget {
   final AdministrationHealth health;
   final HostResourcesSession hostResources;
   final HealthOperatorToolsSession? operatorTools;
@@ -81,9 +91,42 @@ class AdminHealthContent extends StatelessWidget {
   });
 
   @override
+  State<AdminHealthContent> createState() => _AdminHealthContentState();
+}
+
+class _AdminHealthContentState extends State<AdminHealthContent> {
+  bool _inspectorOpen = true;
+
+  AdministrationHealth get health => widget.health;
+  HostResourcesSession get hostResources => widget.hostResources;
+  HealthOperatorToolsSession? get operatorTools => widget.operatorTools;
+  String? get persistenceError => widget.persistenceError;
+  ProfileAdministration? get profile => widget.profile;
+  ProfileDiagnosticsController? Function() get accessChecks =>
+      widget.accessChecks;
+  VoidCallback? get onConnections => widget.onConnections;
+  Future<void> Function() get onRefresh => widget.onRefresh;
+  Future<void> Function()? get onCheckProfile => widget.onCheckProfile;
+  Future<void> Function(
+    Future<void> Function(ProfileAdministration profile) openEditor,
+  )?
+  get onReviewAccess => widget.onReviewAccess;
+  bool get checkingProfile => widget.checkingProfile;
+  DateTime? get profileCheckedAt => widget.profileCheckedAt;
+  Future<void> Function(String destination) get onOpenDestination =>
+      widget.onOpenDestination;
+  ProfileWorkspaceController? get chatController => widget.chatController;
+  Future<void> Function(ProfileSessionKey)? get onOpenSession =>
+      widget.onOpenSession;
+
+  void _toggleInspector() {
+    setState(() => _inspectorOpen = !_inspectorOpen);
+  }
+
+  @override
   Widget build(BuildContext context) {
     final findings = health.profileFindings;
-    return StudioRefresh(
+    final mainScrollBody = StudioRefresh(
       available: true,
       label: 'Refreshing health',
       onRefresh: onRefresh,
@@ -94,85 +137,174 @@ class AdminHealthContent extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-          if (persistenceError case final message?) AdminNotice.error(message),
-          const AdminHealthAlerts(),
-          AdminHostHealth(
-            resources: hostResources,
-            operatorTools: operatorTools,
-          ),
-          const SizedBox(height: 16),
-          AdminRuntimeHealth(
-            health: health,
-            operatorTools: operatorTools,
-            chatController: chatController,
-            onOpenSession: onOpenSession,
-          ),
-          const SizedBox(height: 16),
-          AdminHealthSectionHeading(
-            title: 'Profile',
-            checkedAt: profileCheckedAt,
-            checking: checkingProfile,
-            incomplete: health.profileCheckIncomplete,
-            refresh: StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Refresh profile status',
-                onPressed: profile == null || checkingProfile
-                    ? null
-                    : onCheckProfile,
-                icon: const Icon(Icons.refresh),
-              ),
+            if (persistenceError case final message?)
+              AdminNotice.error(message),
+            const AdminHealthAlerts(),
+            AdminHostHealth(
+              resources: hostResources,
+              operatorTools: operatorTools,
             ),
-          ),
-          if (profile == null)
-            const AdminNotice('Select an available profile to view its health.')
-          else ...[
-            AdminGroup(
-              children: [
-                if (accessChecks() case final checks?
-                    when onReviewAccess != null)
-                  ProfileModelAccessRow(
-                    controller: checks,
-                    modelObservation: health.modelAccess,
-                    refreshing: health.modelAccess.loading,
-                    onRetry: () => onCheckProfile?.call(),
-                    onManageConnections: onConnections,
-                    onFixAccess: () => _fixAccess(context),
-                  )
-                else
-                  const AdminNotice(
-                    'Model access is unavailable for this profile.',
-                  ),
-                _configuration(context),
-                for (final (title, source, icon) in [
-                  ('Tool setup', 'Tool setup', Icons.handyman_outlined),
-                  (
-                    'Connectors',
-                    'Connector settings',
-                    Icons.extension_outlined,
-                  ),
-                  ('Scheduled tasks', 'Scheduled tasks', Icons.schedule),
-                ])
-                  _row(
-                    context,
-                    title,
-                    findings.where((f) => f.title == source).firstOrNull,
-                    icon,
-                    () => _detail(context, title, source),
-                  ),
-              ],
+            const SizedBox(height: 16),
+            AdminRuntimeHealth(
+              health: health,
+              operatorTools: operatorTools,
+              chatController: chatController,
+              onOpenSession: onOpenSession,
             ),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: StudioButtonPress(
+            const SizedBox(height: 16),
+            AdminHealthSectionHeading(
+              title: 'Profile',
+              checkedAt: profileCheckedAt,
+              checking: checkingProfile,
+              incomplete: health.profileCheckIncomplete,
+              refresh: StudioButtonPress(
                 child: IconButton(
-                  tooltip: 'What’s checked?',
-                  onPressed: () => showHealthCheckExplanation(context),
-                  icon: const Icon(Icons.info_outline, size: 18),
+                  tooltip: 'Refresh profile status',
+                  onPressed: profile == null || checkingProfile
+                      ? null
+                      : onCheckProfile,
+                  icon: const Icon(Icons.refresh),
                 ),
               ),
             ),
+            if (profile == null)
+              const AdminNotice('Select an available profile to view its health.')
+            else ...[
+              AdminGroup(
+                children: [
+                  if (accessChecks() case final checks?
+                      when onReviewAccess != null)
+                    ProfileModelAccessRow(
+                      controller: checks,
+                      modelObservation: health.modelAccess,
+                      refreshing: health.modelAccess.loading,
+                      onRetry: () => onCheckProfile?.call(),
+                      onManageConnections: onConnections,
+                      onFixAccess: () => _fixAccess(context),
+                    )
+                  else
+                    const AdminNotice(
+                      'Model access is unavailable for this profile.',
+                    ),
+                  _configuration(context),
+                  for (final (title, source, icon) in [
+                    ('Tool setup', 'Tool setup', Icons.handyman_outlined),
+                    (
+                      'Connectors',
+                      'Connector settings',
+                      Icons.extension_outlined,
+                    ),
+                    ('Scheduled tasks', 'Scheduled tasks', Icons.schedule),
+                  ])
+                    _row(
+                      context,
+                      title,
+                      findings.where((f) => f.title == source).firstOrNull,
+                      icon,
+                      () => _detail(context, title, source),
+                    ),
+                ],
+              ),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'What’s checked?',
+                    onPressed: () => showHealthCheckExplanation(context),
+                    icon: const Icon(Icons.info_outline, size: 18),
+                  ),
+                ),
+              ),
+            ],
           ],
-        ],
+        ),
+      ),
+    );
+
+    final windowLayout = WingWindowLayout.of(context);
+    if (!windowLayout.supportsInspector) {
+      return mainScrollBody;
+    }
+
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final scopeText = profile == null
+        ? health.server.connectionLabel
+        : '${health.server.connectionLabel} / ${profile!.name}';
+
+    return AdaptiveInspectorShortcutScope(
+      onToggle: _toggleInspector,
+      child: Focus(
+        autofocus: true,
+        child: Row(
+          key: const ValueKey('health-wide-layout'),
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Container(
+                    key: const ValueKey('health-wide-header'),
+                    padding: const EdgeInsets.fromLTRB(16, 4, 8, 4),
+                    decoration: BoxDecoration(
+                      color: tokens.surface,
+                      border: Border(
+                        bottom: BorderSide(
+                          color: tokens.border.withValues(alpha: 0.65),
+                        ),
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            scopeText,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: tokens.onSurface,
+                            ),
+                          ),
+                        ),
+                        StudioButtonPress(
+                          child: IconButton(
+                            key: const ValueKey('health-wide-refresh'),
+                            tooltip: 'Refresh health',
+                            icon: const Icon(Icons.refresh, size: 20),
+                            onPressed: () => unawaited(onRefresh()),
+                          ),
+                        ),
+                        AdaptiveInspectorToggleButton(
+                          open: _inspectorOpen,
+                          onToggle: _toggleInspector,
+                          tooltip: _inspectorOpen
+                              ? 'Hide telemetry inspector'
+                              : 'Show telemetry inspector',
+                        ),
+                      ],
+                    ),
+                  ),
+                  Expanded(child: mainScrollBody),
+                ],
+              ),
+            ),
+            if (_inspectorOpen)
+              AdaptiveInspectorPane(
+                key: const ValueKey('health-right-inspector'),
+                title: 'Telemetry & recovery',
+                width: windowLayout.inspectorPaneWidth,
+                onClose: _toggleInspector,
+                child: _HealthTelemetryInspector(
+                  health: health,
+                  hostResources: hostResources,
+                  operatorTools: operatorTools,
+                  onRefresh: onRefresh,
+                  onConnections: onConnections,
+                ),
+              ),
+          ],
         ),
       ),
     );
@@ -399,3 +531,363 @@ class AdminHealthContent extends StatelessWidget {
         );
       });
 }
+
+class _HealthTelemetryInspector extends StatelessWidget {
+  const _HealthTelemetryInspector({
+    required this.health,
+    required this.hostResources,
+    required this.operatorTools,
+    required this.onRefresh,
+    required this.onConnections,
+  });
+
+  final AdministrationHealth health;
+  final HostResourcesSession hostResources;
+  final HealthOperatorToolsSession? operatorTools;
+  final Future<void> Function() onRefresh;
+  final VoidCallback? onConnections;
+
+  Future<void> _copySummary(
+    BuildContext context, {
+    required String connectionLabel,
+    required String gatewayLabel,
+    required int alertCount,
+    required String diagnosticsSummary,
+  }) async {
+    final stats = hostResources.state.stats.value;
+    final lines = <String>[
+      'Server: ${health.server.connectionLabel}',
+      'Connection: $connectionLabel',
+      'Gateway: $gatewayLabel',
+      'Active alerts: $alertCount',
+      'Diagnostics: $diagnosticsSummary',
+      if (stats?.cpuPercent case final cpu?) 'CPU: ${cpu.round()}%',
+      if (stats?.memory case final mem?) 'Memory: ${mem.usedPercent.round()}%',
+      if (stats?.disk case final disk?) 'Disk: ${disk.usedPercent.round()}%',
+    ];
+    await Clipboard.setData(ClipboardData(text: lines.join('\n')));
+    if (!context.mounted) return;
+    ScaffoldMessenger.of(
+      context,
+    ).showSnackBar(const SnackBar(content: Text('Health summary copied')));
+  }
+
+  Future<void> _confirmAndRestartGateway(
+    BuildContext context,
+    HealthOperatorToolsSession tools,
+  ) async {
+    final confirmed = await adminConfirm(
+      context,
+      'Restart Hermes gateway',
+      'Restart the Hermes gateway on ${tools.scopeLabel}? Active work may finish draining before the restart completes.',
+      action: 'Restart Hermes gateway',
+      actionIcon: Icons.restart_alt,
+      destructive: false,
+    );
+    if (!context.mounted || !confirmed) return;
+    await tools.restartGateway();
+  }
+
+  String _diagnosticsSummary() {
+    if (health.serverChecking) return 'Running…';
+    final observations = health.diagnostics;
+    if (observations.isEmpty) return 'Not run';
+    var issues = 0;
+    var failed = 0;
+    for (final obs in observations.values) {
+      if (obs.diagnosis?.hasIssues == true ||
+          obs.audit?.hasVulnerabilities == true) {
+        issues++;
+      }
+      if (obs.failed == true) {
+        failed++;
+      }
+    }
+    if (failed > 0) {
+      return '$failed ${failed == 1 ? 'check' : 'checks'} failed';
+    }
+    if (issues > 0) {
+      return '$issues ${issues == 1 ? 'check' : 'checks'} with findings';
+    }
+    return '${observations.length} ${observations.length == 1 ? 'check' : 'checks'} ok';
+  }
+
+  Color _connectionColor(WingTokens tokens, ServerConnectionStatus? status) {
+    if (status == null) return tokens.success;
+    return switch (status.phase) {
+      ServerConnectionPhase.connected => tokens.success,
+      ServerConnectionPhase.limited ||
+      ServerConnectionPhase.reconnecting => tokens.warning,
+      ServerConnectionPhase.disconnected => tokens.danger,
+      ServerConnectionPhase.unchecked => tokens.muted,
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final alertsScope = HealthAlertsScope.maybeOf(context);
+    final listenables = <Listenable>[
+      hostResources,
+      health,
+      ?operatorTools,
+      ?health.connectionStatus,
+      ?alertsScope?.alerts,
+    ];
+    return ListenableBuilder(
+      listenable: Listenable.merge(listenables),
+      builder: (context, _) {
+        final tokens = WingTokens.of(context);
+        final hostState = hostResources.state;
+        final stats = hostState.stats.value;
+        final connectionStatus = health.connectionStatus;
+        final connectionLabel = connectionStatus?.description ?? 'Connected';
+        final gateway = operatorTools?.gateway;
+        final gatewayLabel = gateway != null
+            ? gateway.displayState
+            : operatorTools?.loadingGateway == true
+            ? 'Checking…'
+            : '—';
+        final alertCount = alertsScope?.alerts.groups.length ?? 0;
+        final diagnosticsSummary = _diagnosticsSummary();
+        final findings = health.profileFindings;
+        final modelFinding = findings
+            .where((f) => f.title == 'Model selection')
+            .firstOrNull;
+        final connectorFinding = findings
+            .where((f) => f.title == 'Connector settings')
+            .firstOrNull;
+
+        final cpuSubtitle = stats?.logicalCpus == null
+            ? null
+            : '${stats!.logicalCpus} cores';
+        final memSubtitle = stats?.memory == null
+            ? null
+            : _inspectorCapacity(
+                stats!.memory!.usedBytes,
+                stats.memory!.totalBytes,
+              );
+        final diskSubtitle = stats?.disk == null
+            ? null
+            : _inspectorCapacity(
+                stats!.disk!.usedBytes,
+                stats.disk!.totalBytes,
+              );
+
+        return SingleChildScrollView(
+          key: const ValueKey('health-right-inspector-scroll'),
+          padding: const EdgeInsets.all(14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              AdaptiveInspectorSection(
+                title: 'Host telemetry',
+                trailing: StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('health-inspector-refresh-host'),
+                    tooltip: 'Refresh host telemetry',
+                    icon: const Icon(Icons.refresh, size: 18),
+                    visualDensity: VisualDensity.compact,
+                    onPressed: hostState.refreshing
+                        ? null
+                        : () => unawaited(hostResources.refresh()),
+                  ),
+                ),
+                child: AdaptiveInspectorCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdaptiveInspectorMeter(
+                        label: 'CPU',
+                        percent: stats?.cpuPercent,
+                        subtitle: cpuSubtitle,
+                      ),
+                      AdaptiveInspectorMeter(
+                        label: 'Memory',
+                        percent: stats?.memory?.usedPercent,
+                        subtitle: memSubtitle,
+                      ),
+                      AdaptiveInspectorMeter(
+                        label: 'Disk',
+                        percent: stats?.disk?.usedPercent,
+                        subtitle: diskSubtitle,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: WingSpacing.md),
+              AdaptiveInspectorSection(
+                title: 'Runtime & transport',
+                child: AdaptiveInspectorCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      AdaptiveInspectorKeyValue(
+                        label: 'Status',
+                        value: connectionLabel,
+                        valueColor: _connectionColor(tokens, connectionStatus),
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Gateway',
+                        value: gatewayLabel,
+                        valueColor: gateway == null
+                            ? tokens.muted
+                            : gateway.isDraining || gateway.busy
+                            ? tokens.warning
+                            : gateway.running
+                            ? tokens.success
+                            : tokens.muted,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Alerts',
+                        value: '$alertCount',
+                        valueColor: alertCount > 0
+                            ? tokens.danger
+                            : tokens.success,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Checks',
+                        value: diagnosticsSummary,
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Model',
+                        value: modelFinding?.detail ?? 'Not checked',
+                      ),
+                      AdaptiveInspectorKeyValue(
+                        label: 'Connectors',
+                        value: connectorFinding?.detail ?? 'Not checked',
+                        showDivider: false,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const SizedBox(height: WingSpacing.md),
+              AdaptiveInspectorSection(
+                title: 'Recovery shortcuts',
+                child: AdaptiveInspectorCard(
+                  padding: const EdgeInsets.all(6),
+                  child: Wrap(
+                    spacing: WingSpacing.xs,
+                    runSpacing: WingSpacing.xs,
+                    children: [
+                      _HealthInspectorAction(
+                        key: const ValueKey('health-inspector-run-diagnostics'),
+                        tooltip: 'Run all diagnostics',
+                        icon: Icons.medical_services_outlined,
+                        onPressed: health.canRunAllDiagnostics
+                            ? () => unawaited(health.runAllDiagnostics())
+                            : null,
+                      ),
+                      _HealthInspectorAction(
+                        key: const ValueKey('health-inspector-open-logs'),
+                        tooltip: 'View server logs',
+                        icon: Icons.subject,
+                        onPressed: () {
+                          final server = health.server;
+                          adminPush(
+                            context,
+                            (_) => AdminLogsPage(
+                              createSession: () =>
+                                  AdministrationLogsSession(server),
+                            ),
+                          );
+                        },
+                      ),
+                      _HealthInspectorAction(
+                        key: const ValueKey('health-inspector-copy-summary'),
+                        tooltip: 'Copy health summary',
+                        icon: Icons.copy_outlined,
+                        onPressed: () => unawaited(
+                          _copySummary(
+                            context,
+                            connectionLabel: connectionLabel,
+                            gatewayLabel: gatewayLabel,
+                            alertCount: alertCount,
+                            diagnosticsSummary: diagnosticsSummary,
+                          ),
+                        ),
+                      ),
+                      if (onConnections != null)
+                        _HealthInspectorAction(
+                          key: const ValueKey('health-inspector-connections'),
+                          tooltip: 'Manage connections',
+                          icon: Icons.hub_outlined,
+                          onPressed: onConnections,
+                        ),
+                      if (operatorTools case final tools?)
+                        _HealthInspectorAction(
+                          key: const ValueKey(
+                            'health-inspector-restart-gateway',
+                          ),
+                          tooltip: 'Restart Hermes gateway',
+                          icon: Icons.restart_alt,
+                          busy:
+                              tools.gatewayMutating &&
+                              tools.activeGatewayAction ==
+                                  GatewayAction.restart,
+                          busyLabel: 'Restarting Hermes gateway',
+                          onPressed: tools.gatewayMutating
+                              ? null
+                              : () => unawaited(
+                                  _confirmAndRestartGateway(context, tools),
+                                ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _HealthInspectorAction extends StatelessWidget {
+  const _HealthInspectorAction({
+    super.key,
+    required this.tooltip,
+    required this.icon,
+    required this.onPressed,
+    this.busy = false,
+    this.busyLabel,
+  });
+
+  final String tooltip;
+  final IconData icon;
+  final VoidCallback? onPressed;
+  final bool busy;
+  final String? busyLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = IconButton.styleFrom(
+      minimumSize: const Size.square(48),
+      fixedSize: const Size.square(48),
+      shape: const RoundedRectangleBorder(borderRadius: WingRadius.control),
+    );
+    return StudioButtonPress(
+      child: IconButton(
+        tooltip: tooltip,
+        style: style,
+        onPressed: busy ? null : onPressed,
+        icon: busy
+            ? SizedBox.square(
+                dimension: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+                  semanticsLabel: busyLabel ?? tooltip,
+                ),
+              )
+            : Icon(icon, size: 20),
+      ),
+    );
+  }
+}
+
+String _inspectorCapacity(int usedBytes, int totalBytes) =>
+    '${(usedBytes / 1073741824).toStringAsFixed(1)} / '
+    '${(totalBytes / 1073741824).toStringAsFixed(1)} GiB';

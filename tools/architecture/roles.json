@@ -21,6 +21,11 @@
       "feature": "voice",
       "library": "lib/core/controllers/voice_output_controller.dart"
     },
+    "lib/core/models/admin_hermes_guide.dart": {
+      "role": "domain",
+      "feature": "administration",
+      "library": "lib/core/models/admin_hermes_guide.dart"
+    },
     "lib/core/models/administration_logs.dart": {
       "role": "domain",
       "feature": "administration-health",
@@ -2306,6 +2311,11 @@
       "feature": "chat-inputs",
       "library": "lib/core/widgets/adaptive_conversation_composer.dart"
     },
+    "lib/core/widgets/adaptive_inspector_pane.dart": {
+      "role": "view",
+      "feature": "app-shell",
+      "library": "lib/core/widgets/adaptive_inspector_pane.dart"
+    },
     "lib/core/widgets/adaptive_markdown_table.dart": {
       "role": "view",
       "feature": "markdown",
@@ -2315,6 +2325,11 @@
       "role": "view",
       "feature": "app-shell",
       "library": "lib/core/widgets/adaptive_workspace_shell.dart"
+    },
+    "lib/core/widgets/admin_hermes_guide_pane.dart": {
+      "role": "view",
+      "feature": "administration",
+      "library": "lib/core/widgets/admin_hermes_guide_pane.dart"
     },
     "lib/core/widgets/admin_model_picker.dart": {
       "role": "view",

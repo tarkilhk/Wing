@@ -17,7 +17,12 @@ or inspect Host, Server and Profile. Under **Host**, inspect rollback
 **Checkpoints** storage and prune checkpoints (`/api/ops/checkpoints`). Under
 **Server**, use icon-only **Gateway** Start / Restart / Stop controls (with
 busy-session interrupt confirmation on `409`), or open Doctor, Security audit or
-Logs, and use the relevant refresh or retry action. When Hermes holds a requested
+Logs, and use the relevant refresh or retry action. The icon-only **Restart
+Hermes gateway** control (with confirmation and graceful-drain status) is also
+surfaced directly on **Fleet** for both compact mobile machine cards and the DeX
+machine header. On wide DeX (`>= 1200dp`), **Hermes health** also docks a
+toggleable **Telemetry & recovery** right pane (`Ctrl+.`) with live host
+CPU/Memory/Disk meters, runtime summary, and recovery shortcuts. When Hermes holds a requested
 gateway restart in a graceful drain while background work finishes, Wing displays
 the waiting count, remaining drain window and active work details (type, title or
 command, profile, running time, PID, current tool and reply-needed status), with

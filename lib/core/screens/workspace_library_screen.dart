@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,6 +15,7 @@ import '../theme/profile_colors.dart';
 import '../theme/wing_theme.dart';
 import '../theme/wing_window_class.dart';
 import '../utils/relative_time.dart';
+import '../widgets/adaptive_inspector_pane.dart';
 import '../widgets/chat_image_preview.dart';
 import '../widgets/markdown_code_block.dart';
 import '../widgets/markdown_message_content.dart';
@@ -63,9 +65,15 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
   String? _selectedProfile;
   String _query = '';
   (String, String, String)? _selectedItemKey;
+  bool _inspectorOpen = true;
+  final Map<(String, String, String), OutputPreview> _inlinePreviewCache = {};
   String? _workingLabel;
 
   bool get _working => _workingLabel != null;
+
+  void _toggleInspector() {
+    setState(() => _inspectorOpen = !_inspectorOpen);
+  }
 
   void _scheduleAutoRefresh() {
     if (!widget.autoRefresh || widget.session.observation.refreshing) return;
@@ -93,6 +101,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
       oldWidget.session.removeListener(_sessionChanged);
       widget.session.addListener(_sessionChanged);
       _selectedProfile = widget.session.initialProfile;
+      _inlinePreviewCache.clear();
       _scheduleAutoRefresh();
     }
   }
@@ -570,6 +579,17 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
     );
   }
 
+  Future<void> _downloadAndSaveItem(LibraryItem item) async {
+    final file = await widget.session.download(item);
+    if (!mounted) return;
+    final saved = await widget.session.save(file);
+    if (saved && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('File saved')),
+      );
+    }
+  }
+
   Future<void> _openDetails(LibraryItem item) async {
     if (WingWindowLayout.of(context).isTwoPane) {
       setState(() => _selectedItemKey = item.identityKey);
@@ -954,6 +974,21 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
             ),
           ],
         );
+        if (windowLayout.supportsInspector) {
+          return _buildThreePaneWorkspace(
+            context,
+            observation: observation,
+            counts: counts,
+            visibleItems: visibleItems,
+            images: images,
+            files: files,
+            links: links,
+            selectedItem: selectedItem,
+            enlarged: enlarged,
+            coverageText: coverageText,
+            failureMessage: failureMessage,
+          );
+        }
         if (!twoPane) return masterList;
         return Row(
           crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -989,6 +1024,436 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
         );
           },
         ),
+      ),
+    );
+  }
+
+  List<LibraryProfileSummary> _profileFacets(
+    WorkspaceLibraryObservation observation,
+  ) {
+    final byName = <String, LibraryProfileSummary>{
+      for (final profile in observation.profiles) profile.profileName: profile,
+    };
+    for (final item in observation.items) {
+      final existing = byName[item.profileName];
+      if (existing == null ||
+          (!existing.isDefaultProfile && item.isDefaultProfile)) {
+        byName[item.profileName] = LibraryProfileSummary(
+          profileName: item.profileName,
+          isDefaultProfile: item.isDefaultProfile,
+        );
+      }
+    }
+    final list = byName.values.toList()
+      ..sort((a, b) {
+        if (a.isDefaultProfile != b.isDefaultProfile) {
+          return a.isDefaultProfile ? -1 : 1;
+        }
+        return a.profileName.toLowerCase().compareTo(
+          b.profileName.toLowerCase(),
+        );
+      });
+    return list;
+  }
+
+  Widget _buildThreePaneWorkspace(
+    BuildContext context, {
+    required WorkspaceLibraryObservation observation,
+    required LibraryCounts counts,
+    required List<LibraryItem> visibleItems,
+    required List<LibraryItem> images,
+    required List<LibraryItem> files,
+    required List<LibraryItem> links,
+    required LibraryItem? selectedItem,
+    required bool enlarged,
+    required String coverageText,
+    required String? failureMessage,
+  }) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final profileFacets = _profileFacets(observation);
+    final queryScopedAll = observation.filtered(
+      filter: LibraryFilter.all,
+      profileName: null,
+      query: _query,
+    );
+    final profileCounts = <String, int>{};
+    for (final item in queryScopedAll) {
+      profileCounts.update(
+        item.profileName,
+        (count) => count + 1,
+        ifAbsent: () => 1,
+      );
+    }
+
+    final pane1 = SizedBox(
+      key: const ValueKey('library-facets-pane'),
+      width: 248,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: tokens.raised,
+          border: BorderDirectional(end: BorderSide(color: tokens.border)),
+        ),
+        child: ListView(
+          padding: const EdgeInsets.all(WingSpacing.md),
+          children: [
+            viewportSelection(
+              TextField(
+                key: const ValueKey('library-search-field'),
+                controller: _searchController,
+                onChanged: (value) => setState(() => _query = value),
+                textInputAction: TextInputAction.search,
+                decoration: InputDecoration(
+                  hintText: 'Search library',
+                  isDense: true,
+                  prefixIcon: const Icon(Icons.search, size: 18),
+                  suffixIcon: _query.isEmpty
+                      ? null
+                      : StudioButtonPress(
+                          child: IconButton(
+                            tooltip: 'Clear search',
+                            icon: const Icon(Icons.close, size: 16),
+                            onPressed: () {
+                              _searchController.clear();
+                              setState(() => _query = '');
+                            },
+                          ),
+                        ),
+                ),
+              ),
+            ),
+            const SizedBox(height: WingSpacing.md),
+            Text(
+              'COLLECTIONS',
+              style: TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w600,
+                letterSpacing: 0.5,
+                color: tokens.muted,
+              ),
+            ),
+            const SizedBox(height: WingSpacing.xs),
+            for (final filter in LibraryFilter.values)
+              _LibraryFacetRow(
+                key: ValueKey('library-filter-${filter.name}'),
+                icon: Icon(
+                  switch (filter) {
+                    LibraryFilter.all => Icons.layers_outlined,
+                    LibraryFilter.image => Icons.image_outlined,
+                    LibraryFilter.file => Icons.description_outlined,
+                    LibraryFilter.link => Icons.link,
+                  },
+                  size: 16,
+                  color: _filter == filter ? tokens.accent : tokens.muted,
+                ),
+                label: _filterLabel(filter),
+                count: counts.forFilter(filter),
+                selected: _filter == filter,
+                onTap: () => setState(() => _filter = filter),
+              ),
+            if (profileFacets.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.md),
+              Text(
+                'PROFILES',
+                style: TextStyle(
+                  fontSize: 11,
+                  fontWeight: FontWeight.w600,
+                  letterSpacing: 0.5,
+                  color: tokens.muted,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+              _LibraryFacetRow(
+                key: const ValueKey('library-agent-all'),
+                icon: Icon(
+                  Icons.groups_outlined,
+                  size: 16,
+                  color: _selectedProfile == null
+                      ? tokens.accent
+                      : tokens.muted,
+                ),
+                label: 'All profiles',
+                count: queryScopedAll.length,
+                selected: _selectedProfile == null,
+                onTap: () => setState(() => _selectedProfile = null),
+              ),
+              for (final profile in profileFacets)
+                _LibraryFacetRow(
+                  key: ValueKey('library-agent-${profile.profileName}'),
+                  icon: _LibraryProfileSquare(
+                    profileName: profile.profileName,
+                    isDefaultProfile: profile.isDefaultProfile,
+                    selected: _selectedProfile == profile.profileName,
+                  ),
+                  label: profile.profileName,
+                  count: profileCounts[profile.profileName] ?? 0,
+                  selected: _selectedProfile == profile.profileName,
+                  onTap: () => setState(
+                    () => _selectedProfile =
+                        _selectedProfile == profile.profileName
+                        ? null
+                        : profile.profileName,
+                  ),
+                ),
+            ],
+            const SizedBox(height: WingSpacing.lg),
+            DecoratedBox(
+              key: const ValueKey('library-coverage-banner'),
+              decoration: BoxDecoration(
+                color: tokens.surface,
+                borderRadius: WingRadius.card,
+                border: Border.all(color: tokens.border),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.all(WingSpacing.sm),
+                child: Text(
+                  coverageText,
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.muted,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 0,
+                  ),
+                ),
+              ),
+            ),
+            if (failureMessage != null) ...[
+              const SizedBox(height: WingSpacing.sm),
+              StudioRetryNotice(
+                key: const ValueKey('library-failure-notice'),
+                message: failureMessage,
+                onRetry: observation.refreshing
+                    ? null
+                    : () => unawaited(widget.session.refresh()),
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+
+    final activeHeading = _selectedProfile == null
+        ? _filterLabel(_filter)
+        : '${_filterLabel(_filter)} · $_selectedProfile';
+
+    final pane2 = Expanded(
+      child: Column(
+        key: const ValueKey('library-browser-pane'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Container(
+            height: 44,
+            padding: const EdgeInsets.only(left: WingSpacing.lg, right: 6),
+            decoration: BoxDecoration(
+              color: tokens.surface,
+              border: Border(
+                bottom: BorderSide(color: tokens.border.withValues(alpha: 0.7)),
+              ),
+            ),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          activeHeading,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.titleSmall?.copyWith(
+                            fontWeight: FontWeight.w600,
+                            color: tokens.onSurface,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text(
+                        '${visibleItems.length} ${visibleItems.length == 1 ? 'item' : 'items'}',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                AdaptiveInspectorToggleButton(
+                  open: _inspectorOpen,
+                  onToggle: _toggleInspector,
+                  tooltip: _inspectorOpen
+                      ? 'Hide item preview'
+                      : 'Show item preview',
+                ),
+              ],
+            ),
+          ),
+          Expanded(
+            child: CustomScrollView(
+              key: const ValueKey('library-scroll'),
+              slivers: [
+                if (visibleItems.isEmpty && !observation.loading)
+                  SliverPadding(
+                    padding: const EdgeInsets.all(WingSpacing.xl),
+                    sliver: SliverToBoxAdapter(
+                      child: Text(
+                        observation.items.isEmpty
+                            ? 'No images, files, or links found in indexed chats.'
+                            : 'No items match the current search or filters.',
+                        style: tokens.typography.body.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ),
+                  ),
+                if (images.isNotEmpty) ...[
+                  _sectionHeader(
+                    context,
+                    icon: Icons.image_outlined,
+                    title: 'Images (${images.length})',
+                  ),
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.lg,
+                    ),
+                    sliver: SliverGrid(
+                      key: const ValueKey('library-images-grid'),
+                      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 220,
+                        crossAxisSpacing: WingSpacing.sm,
+                        mainAxisSpacing: WingSpacing.sm,
+                        mainAxisExtent: enlarged ? 240 : 192,
+                      ),
+                      delegate: SliverChildBuilderDelegate(
+                        (context, index) {
+                          final imageItem = images[index];
+                          return _LibraryImageTile(
+                            item: imageItem,
+                            session: widget.session,
+                            relativeAge: _relativeAge(imageItem.updatedAt),
+                            selected:
+                                selectedItem?.identityKey ==
+                                imageItem.identityKey,
+                            onTap: () => setState(
+                              () => _selectedItemKey = imageItem.identityKey,
+                            ),
+                            onExpand: () => unawaited(
+                              _runPageAction(
+                                () => _previewItem(imageItem),
+                                offerRetry: true,
+                                label: 'Opening preview',
+                              ),
+                            ),
+                          );
+                        },
+                        childCount: images.length,
+                      ),
+                    ),
+                  ),
+                ],
+                if (files.isNotEmpty) ...[
+                  _sectionHeader(
+                    context,
+                    icon: Icons.description_outlined,
+                    title: 'Files (${files.length})',
+                  ),
+                  _groupedListSliver(
+                    context,
+                    key: const ValueKey('library-files-list'),
+                    items: files,
+                    enlarged: enlarged,
+                    selectedKey: selectedItem?.identityKey,
+                  ),
+                ],
+                if (links.isNotEmpty) ...[
+                  _sectionHeader(
+                    context,
+                    icon: Icons.link,
+                    title: 'Links (${links.length})',
+                  ),
+                  _groupedListSliver(
+                    context,
+                    key: const ValueKey('library-links-list'),
+                    items: links,
+                    enlarged: enlarged,
+                    selectedKey: selectedItem?.identityKey,
+                  ),
+                ],
+                const SliverPadding(
+                  padding: EdgeInsets.only(bottom: WingSpacing.xl),
+                  sliver: SliverToBoxAdapter(child: SizedBox.shrink()),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+
+    return AdaptiveInspectorShortcutScope(
+      onToggle: _toggleInspector,
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          pane1,
+          pane2,
+          if (_inspectorOpen)
+            AdaptiveInspectorPane(
+              key: const ValueKey('library-inspector-pane'),
+              title: 'Item preview',
+              width: 340,
+              onClose: _toggleInspector,
+              child: selectedItem == null
+                  ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(WingSpacing.lg),
+                        child: Text(
+                          'Select an image, file, or link to inspect its preview and provenance.',
+                          style: tokens.typography.body.copyWith(
+                            color: tokens.muted,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                    )
+                  : _LibraryInspectorBody(
+                      key: ValueKey(
+                        ('library-inspector-body', selectedItem.identityKey),
+                      ),
+                      item: selectedItem,
+                      session: widget.session,
+                      relativeAge: _relativeAge(selectedItem.updatedAt),
+                      cachedPreview:
+                          _inlinePreviewCache[selectedItem.identityKey],
+                      onCachePreview: (preview) {
+                        _inlinePreviewCache[selectedItem.identityKey] = preview;
+                      },
+                      working: _working,
+                      onPreview: () => unawaited(
+                        _runPageAction(
+                          () => _previewItem(selectedItem),
+                          offerRetry: true,
+                          label: selectedItem.output.kind == ChatOutputKind.link
+                              ? 'Opening link'
+                              : 'Opening preview',
+                        ),
+                      ),
+                      onDownload: selectedItem.output.path == null
+                          ? null
+                          : () => unawaited(
+                              _runPageAction(
+                                () => _downloadAndSaveItem(selectedItem),
+                                offerRetry: true,
+                                label: 'Downloading file',
+                              ),
+                            ),
+                      onOpenSourceMessage: () => unawaited(
+                        _runPageAction(
+                          () => widget.session.openSourceMessage(selectedItem),
+                          label: 'Opening chat',
+                        ),
+                      ),
+                    ),
+            ),
+        ],
       ),
     );
   }
@@ -1168,6 +1633,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
     required Key key,
     required List<LibraryItem> items,
     required bool enlarged,
+    (String, String, String)? selectedKey,
   }) {
     final tokens = WingTokens.of(context);
     return SliverPadding(
@@ -1191,6 +1657,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
             item: items[index],
             relativeAge: _relativeAge(items[index].updatedAt),
             enlarged: enlarged,
+            selected: selectedKey == items[index].identityKey,
             onTap: () => _openDetails(items[index]),
           ),
         ),
@@ -1299,12 +1766,16 @@ class _LibraryImageTile extends StatefulWidget {
     required this.session,
     required this.relativeAge,
     required this.onTap,
+    this.selected = false,
+    this.onExpand,
   });
 
   final LibraryItem item;
   final WorkspaceLibrarySession session;
   final String relativeAge;
   final VoidCallback onTap;
+  final bool selected;
+  final VoidCallback? onExpand;
 
   @override
   State<_LibraryImageTile> createState() => _LibraryImageTileState();
@@ -1360,79 +1831,122 @@ class _LibraryImageTileState extends State<_LibraryImageTile> {
 
     return Material(
       key: ValueKey(('library-item', item.identityKey)),
-      color: tokens.raised,
+      color: widget.selected
+          ? tokens.accent.withValues(alpha: 0.08)
+          : tokens.raised,
       shape: RoundedRectangleBorder(
         borderRadius: WingRadius.card,
-        side: BorderSide(color: tokens.border),
+        side: BorderSide(
+          color: widget.selected ? tokens.accent : tokens.border,
+          width: widget.selected ? 1.5 : 1,
+        ),
       ),
       clipBehavior: Clip.antiAlias,
-      child: StudioButtonPress(
-        child: InkWell(
-          onTap: widget.onTap,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Expanded(
-                child: FutureBuilder<Uint8List?>(
-                  future: _thumbnailFuture,
-                  builder: (context, snapshot) {
-                    final bytes = snapshot.data;
-                    if (bytes == null || bytes.isEmpty) {
-                      return placeholder();
-                    }
-                    return Image(
-                      image: ResizeImage(
-                        MemoryImage(bytes),
-                        width: decodeSize,
-                        height: decodeSize,
-                        policy: ResizeImagePolicy.fit,
-                      ),
-                      fit: BoxFit.cover,
-                      semanticLabel: item.output.label,
-                      errorBuilder: (_, _, _) => placeholder(),
-                    );
-                  },
-                ),
-              ),
-              Padding(
-                padding: const EdgeInsets.all(WingSpacing.sm),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Text(
-                      item.output.label,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: tokens.typography.section.copyWith(fontSize: 14),
-                    ),
-                    const SizedBox(height: WingSpacing.xs),
-                    Row(
-                      children: [
-                        Expanded(
-                          child: _LibraryAgentBadge(
-                            profileName: item.profileName,
-                            isDefaultProfile: item.isDefaultProfile,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          StudioButtonPress(
+            child: InkWell(
+              onTap: widget.onTap,
+              onDoubleTap: widget.onExpand,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Expanded(
+                    child: FutureBuilder<Uint8List?>(
+                      future: _thumbnailFuture,
+                      builder: (context, snapshot) {
+                        final bytes = snapshot.data;
+                        if (bytes == null || bytes.isEmpty) {
+                          return placeholder();
+                        }
+                        return Image(
+                          image: ResizeImage(
+                            MemoryImage(bytes),
+                            width: decodeSize,
+                            height: decodeSize,
+                            policy: ResizeImagePolicy.fit,
                           ),
-                        ),
-                        const SizedBox(width: WingSpacing.xs),
+                          fit: BoxFit.cover,
+                          semanticLabel: item.output.label,
+                          errorBuilder: (_, _, _) => placeholder(),
+                        );
+                      },
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.all(WingSpacing.sm),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
                         Text(
-                          widget.relativeAge,
+                          item.output.label,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: tokens.typography.label.copyWith(
-                            color: tokens.muted,
-                            fontFeatures: const [FontFeature.tabularFigures()],
+                          style: tokens.typography.section.copyWith(
+                            fontSize: 14,
                           ),
+                        ),
+                        const SizedBox(height: WingSpacing.xs),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: _LibraryAgentBadge(
+                                profileName: item.profileName,
+                                isDefaultProfile: item.isDefaultProfile,
+                              ),
+                            ),
+                            const SizedBox(width: WingSpacing.xs),
+                            Text(
+                              widget.relativeAge,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.typography.label.copyWith(
+                                color: tokens.muted,
+                                fontFeatures: const [
+                                  FontFeature.tabularFigures(),
+                                ],
+                              ),
+                            ),
+                          ],
                         ),
                       ],
                     ),
-                  ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+          if (widget.onExpand != null)
+            Positioned(
+              top: 6,
+              right: 6,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.surface.withValues(alpha: 0.86),
+                  borderRadius: WingRadius.control,
+                  border: Border.all(
+                    color: tokens.border.withValues(alpha: 0.8),
+                  ),
+                ),
+                child: StudioButtonPress(
+                  child: IconButton(
+                    key: ValueKey(('library-image-expand', item.identityKey)),
+                    tooltip: 'Open lightbox',
+                    icon: const Icon(Icons.open_in_full, size: 15),
+                    visualDensity: VisualDensity.compact,
+                    constraints: const BoxConstraints.tightFor(
+                      width: 28,
+                      height: 28,
+                    ),
+                    padding: EdgeInsets.zero,
+                    onPressed: widget.onExpand,
+                  ),
                 ),
               ),
-            ],
-          ),
-        ),
+            ),
+        ],
       ),
     );
   }
@@ -1443,12 +1957,14 @@ class _LibraryListItemRow extends StatelessWidget {
     required this.item,
     required this.relativeAge,
     required this.enlarged,
+    this.selected = false,
     required this.onTap,
   });
 
   final LibraryItem item;
   final String relativeAge;
   final bool enlarged;
+  final bool selected;
   final VoidCallback onTap;
 
   @override
@@ -1527,29 +2043,32 @@ class _LibraryListItemRow extends StatelessWidget {
       ],
     );
 
-    return StudioButtonPress(
-      child: InkWell(
-        key: ValueKey(('library-item', item.identityKey)),
-        onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(WingSpacing.md),
-          child: enlarged
-              ? Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    badge,
-                    const SizedBox(height: WingSpacing.xs),
-                    details,
-                  ],
-                )
-              : Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    badge,
-                    const SizedBox(width: WingSpacing.md),
-                    Expanded(child: details),
-                  ],
-                ),
+    return Material(
+      color: selected ? tokens.accent.withValues(alpha: 0.10) : Colors.transparent,
+      child: StudioButtonPress(
+        child: InkWell(
+          key: ValueKey(('library-item', item.identityKey)),
+          onTap: onTap,
+          child: Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: enlarged
+                ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      badge,
+                      const SizedBox(height: WingSpacing.xs),
+                      details,
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      badge,
+                      const SizedBox(width: WingSpacing.md),
+                      Expanded(child: details),
+                    ],
+                  ),
+          ),
         ),
       ),
     );
@@ -1800,6 +2319,795 @@ class _LibraryItemSheetState extends State<_LibraryItemSheet> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+class _LibraryFacetRow extends StatelessWidget {
+  const _LibraryFacetRow({
+    super.key,
+    required this.icon,
+    required this.label,
+    required this.count,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Widget icon;
+  final String label;
+  final int count;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 2),
+      child: Material(
+        color: selected
+            ? tokens.accent.withValues(alpha: 0.14)
+            : Colors.transparent,
+        borderRadius: WingRadius.control,
+        clipBehavior: Clip.antiAlias,
+        child: StudioButtonPress(
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              child: Row(
+                children: [
+                  icon,
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontSize: 13,
+                        fontWeight: selected
+                            ? FontWeight.w600
+                            : FontWeight.w500,
+                        color: selected ? tokens.accent : tokens.onSurface,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$count',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w500,
+                      color: selected ? tokens.accent : tokens.muted,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LibraryInspectorBody extends StatefulWidget {
+  const _LibraryInspectorBody({
+    super.key,
+    required this.item,
+    required this.session,
+    required this.relativeAge,
+    required this.cachedPreview,
+    required this.onCachePreview,
+    required this.working,
+    required this.onPreview,
+    required this.onDownload,
+    required this.onOpenSourceMessage,
+  });
+
+  final LibraryItem item;
+  final WorkspaceLibrarySession session;
+  final String relativeAge;
+  final OutputPreview? cachedPreview;
+  final ValueChanged<OutputPreview> onCachePreview;
+  final bool working;
+  final VoidCallback onPreview;
+  final VoidCallback? onDownload;
+  final VoidCallback onOpenSourceMessage;
+
+  @override
+  State<_LibraryInspectorBody> createState() => _LibraryInspectorBodyState();
+}
+
+class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
+  OutputPreview? _filePreview;
+  bool _loadingFilePreview = false;
+  String? _filePreviewError;
+
+  Uint8List? _imageBytes;
+  bool _loadingImage = false;
+  ({int width, int height})? _imageDimensions;
+  ImageStream? _imageStream;
+  ImageStreamListener? _imageStreamListener;
+
+  bool _copied = false;
+  Timer? _copyTimer;
+  int _loadGeneration = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _initForItem();
+  }
+
+  @override
+  void didUpdateWidget(_LibraryInspectorBody oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.item.identityKey != widget.item.identityKey ||
+        !identical(oldWidget.session, widget.session)) {
+      _loadGeneration++;
+      _copied = false;
+      _copyTimer?.cancel();
+      _clearImageStream();
+      _initForItem();
+    }
+  }
+
+  @override
+  void dispose() {
+    _loadGeneration++;
+    _copyTimer?.cancel();
+    _clearImageStream();
+    super.dispose();
+  }
+
+  void _clearImageStream() {
+    if (_imageStream != null && _imageStreamListener != null) {
+      _imageStream!.removeListener(_imageStreamListener!);
+    }
+    _imageStream = null;
+    _imageStreamListener = null;
+  }
+
+  void _resolveImageDimensions(Uint8List bytes, int generation) {
+    _clearImageStream();
+    final stream = MemoryImage(bytes).resolve(ImageConfiguration.empty);
+    final listener = ImageStreamListener(
+      (info, _) {
+        if (!mounted || generation != _loadGeneration) return;
+        final width = info.image.width;
+        final height = info.image.height;
+        if (_imageDimensions?.width != width ||
+            _imageDimensions?.height != height) {
+          setState(() => _imageDimensions = (width: width, height: height));
+        }
+      },
+      onError: (_, _) {},
+    );
+    _imageStream = stream;
+    _imageStreamListener = listener;
+    stream.addListener(listener);
+  }
+
+  void _initForItem() {
+    _filePreview = widget.cachedPreview;
+    _loadingFilePreview = false;
+    _filePreviewError = null;
+    _imageBytes = null;
+    _loadingImage = false;
+    _imageDimensions = null;
+
+    final kind = widget.item.output.kind;
+    if (kind == ChatOutputKind.file &&
+        widget.item.output.path != null &&
+        _filePreview == null) {
+      unawaited(_loadFilePreview());
+    } else if (kind == ChatOutputKind.image) {
+      unawaited(_loadImagePreview());
+    }
+  }
+
+  Future<void> _loadFilePreview() async {
+    final generation = _loadGeneration;
+    setState(() {
+      _loadingFilePreview = true;
+      _filePreviewError = null;
+    });
+    try {
+      final prepared = await widget.session.prepare(widget.item);
+      if (!mounted || generation != _loadGeneration) return;
+      widget.onCachePreview(prepared);
+      setState(() {
+        _filePreview = prepared;
+        _loadingFilePreview = false;
+      });
+    } catch (error) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _filePreviewError = fileOpenErrorMessage(error);
+        _loadingFilePreview = false;
+      });
+    }
+  }
+
+  Future<void> _loadImagePreview() async {
+    final generation = _loadGeneration;
+    setState(() => _loadingImage = true);
+    try {
+      final bytes = await widget.session.loadThumbnailBytes(widget.item);
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() {
+        _imageBytes = bytes;
+        _loadingImage = false;
+      });
+      if (bytes != null && bytes.isNotEmpty) {
+        _resolveImageDimensions(bytes, generation);
+      }
+    } catch (_) {
+      if (!mounted || generation != _loadGeneration) return;
+      setState(() => _loadingImage = false);
+    }
+  }
+
+  Future<void> _copyTarget(String text) async {
+    if (text.isEmpty) return;
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      if (!mounted) return;
+      _copyTimer?.cancel();
+      setState(() => _copied = true);
+      _copyTimer = Timer(const Duration(milliseconds: 1600), () {
+        if (mounted) setState(() => _copied = false);
+      });
+    } catch (_) {
+      // Ignore clipboard write failure in headless environments.
+    }
+  }
+
+  String _formatDate(BuildContext context, DateTime date) {
+    final local = date.toLocal();
+    return '${MaterialLocalizations.of(context).formatMediumDate(local)}, '
+        '${TimeOfDay.fromDateTime(local).format(context)}';
+  }
+
+  String _formatBytes(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+  }
+
+  String _linkDomain(String? rawUrl) {
+    if (rawUrl == null || rawUrl.isEmpty) return '';
+    final host = Uri.tryParse(rawUrl)?.host ?? '';
+    return host.startsWith('www.') ? host.substring(4) : host;
+  }
+
+  String _snippetText(String raw) {
+    const maxLines = 22;
+    const maxChars = 1400;
+    var text = raw;
+    var clipped = false;
+    final lines = text.split('\n');
+    if (lines.length > maxLines) {
+      text = lines.take(maxLines).join('\n');
+      clipped = true;
+    }
+    if (text.length > maxChars) {
+      text = text.substring(0, maxChars);
+      clipped = true;
+    }
+    return clipped ? '$text\n…' : text;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final theme = Theme.of(context);
+    final item = widget.item;
+    final kind = item.output.kind;
+    final targetText = item.output.path ?? item.output.url ?? '';
+    final domain = kind == ChatOutputKind.link
+        ? _linkDomain(item.output.url)
+        : '';
+
+    final actions = <Widget>[
+      if (kind == ChatOutputKind.image) ...[
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            key: const ValueKey('library-inspector-lightbox'),
+            tooltip: 'Open lightbox',
+            icon: const Icon(Icons.open_in_full, size: 18),
+            onPressed: widget.working ? null : widget.onPreview,
+          ),
+        ),
+        if (widget.onDownload != null)
+          StudioButtonPress(
+            child: IconButton.filledTonal(
+              key: const ValueKey('library-inspector-download'),
+              tooltip: 'Download image',
+              icon: const Icon(Icons.download_outlined, size: 18),
+              onPressed: widget.working ? null : widget.onDownload,
+            ),
+          ),
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            key: const ValueKey('library-inspector-source-chat'),
+            tooltip: 'Open originating chat',
+            icon: const Icon(Icons.chat_bubble_outline, size: 18),
+            onPressed: widget.working ? null : widget.onOpenSourceMessage,
+          ),
+        ),
+      ] else if (kind == ChatOutputKind.file) ...[
+        if (targetText.isNotEmpty)
+          StudioButtonPress(
+            child: IconButton.filledTonal(
+              key: const ValueKey('library-inspector-copy'),
+              tooltip: _copied ? 'Copied path' : 'Copy path',
+              icon: Icon(_copied ? Icons.check : Icons.copy_outlined, size: 18),
+              onPressed: () => unawaited(_copyTarget(targetText)),
+            ),
+          ),
+        if (widget.onDownload != null)
+          StudioButtonPress(
+            child: IconButton.filledTonal(
+              key: const ValueKey('library-inspector-download'),
+              tooltip: 'Download file',
+              icon: const Icon(Icons.download_outlined, size: 18),
+              onPressed: widget.working ? null : widget.onDownload,
+            ),
+          ),
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            key: const ValueKey('library-inspector-preview'),
+            tooltip: 'Open preview',
+            icon: const Icon(Icons.visibility_outlined, size: 18),
+            onPressed: widget.working ? null : widget.onPreview,
+          ),
+        ),
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            key: const ValueKey('library-inspector-source-chat'),
+            tooltip: 'Open originating chat',
+            icon: const Icon(Icons.chat_bubble_outline, size: 18),
+            onPressed: widget.working ? null : widget.onOpenSourceMessage,
+          ),
+        ),
+      ] else ...[
+        if (targetText.isNotEmpty)
+          StudioButtonPress(
+            child: IconButton.filledTonal(
+              key: const ValueKey('library-inspector-copy'),
+              tooltip: _copied ? 'Copied URL' : 'Copy URL',
+              icon: Icon(_copied ? Icons.check : Icons.copy_outlined, size: 18),
+              onPressed: () => unawaited(_copyTarget(targetText)),
+            ),
+          ),
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            key: const ValueKey('library-inspector-open-external'),
+            tooltip: 'Open external',
+            icon: const Icon(Icons.open_in_new, size: 18),
+            onPressed: widget.working ? null : widget.onPreview,
+          ),
+        ),
+        StudioButtonPress(
+          child: IconButton.filledTonal(
+            key: const ValueKey('library-inspector-source-chat'),
+            tooltip: 'Open originating chat',
+            icon: const Icon(Icons.chat_bubble_outline, size: 18),
+            onPressed: widget.working ? null : widget.onOpenSourceMessage,
+          ),
+        ),
+      ],
+    ];
+
+    return ListView(
+      padding: const EdgeInsets.all(14),
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.surface,
+                borderRadius: WingRadius.control,
+                border: Border.all(color: tokens.border),
+              ),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                child: Text(
+                  item.extensionBadge,
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 10.5,
+                    fontWeight: FontWeight.w600,
+                    color: tokens.accent,
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                item.output.label,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.titleSmall?.copyWith(
+                  fontWeight: FontWeight.w600,
+                  color: tokens.onSurface,
+                ),
+              ),
+            ),
+          ],
+        ),
+        if (kind == ChatOutputKind.link && domain.isNotEmpty) ...[
+          const SizedBox(height: 8),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: Container(
+              key: const ValueKey('library-inspector-domain-pill'),
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+              decoration: BoxDecoration(
+                color: tokens.accent.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(4),
+                border: Border.all(
+                  color: tokens.accent.withValues(alpha: 0.35),
+                ),
+              ),
+              child: Text(
+                domain,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: tokens.accent,
+                ),
+              ),
+            ),
+          ),
+        ],
+        const SizedBox(height: 12),
+        Wrap(spacing: 6, runSpacing: 6, children: actions),
+        const SizedBox(height: 16),
+        if (kind == ChatOutputKind.image) ...[
+          AdaptiveInspectorSection(
+            title: 'Preview',
+            child: _buildImagePreviewBox(context, tokens, item),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (kind == ChatOutputKind.file) ...[
+          AdaptiveInspectorSection(
+            title: 'Inline preview',
+            trailing: _filePreviewError != null
+                ? StudioButtonPress(
+                    child: IconButton(
+                      tooltip: 'Retry preview',
+                      icon: const Icon(Icons.refresh, size: 16),
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28,
+                        height: 28,
+                      ),
+                      padding: EdgeInsets.zero,
+                      onPressed: _loadingFilePreview
+                          ? null
+                          : () => unawaited(_loadFilePreview()),
+                    ),
+                  )
+                : null,
+            child: _buildFileInlinePreview(context, tokens),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (kind == ChatOutputKind.link && targetText.isNotEmpty) ...[
+          AdaptiveInspectorSection(
+            title: 'URL',
+            child: AdaptiveInspectorCard(
+              key: const ValueKey('library-inspector-link-url'),
+              padding: const EdgeInsets.all(10),
+              child: viewportSelection(
+                SelectableText(
+                  targetText,
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: tokens.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        if (kind == ChatOutputKind.file && targetText.isNotEmpty) ...[
+          AdaptiveInspectorSection(
+            title: 'Path',
+            child: AdaptiveInspectorCard(
+              key: const ValueKey('library-inspector-file-path'),
+              padding: const EdgeInsets.all(10),
+              child: viewportSelection(
+                SelectableText(
+                  targetText,
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 12,
+                    height: 1.35,
+                    color: tokens.onSurface,
+                  ),
+                ),
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+        ],
+        AdaptiveInspectorSection(
+          title: 'Details',
+          child: AdaptiveInspectorCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (kind == ChatOutputKind.image && _imageDimensions != null)
+                  AdaptiveInspectorKeyValue(
+                    label: 'Dimensions',
+                    value:
+                        '${_imageDimensions!.width} × ${_imageDimensions!.height} px',
+                    monospace: true,
+                  ),
+                if (kind == ChatOutputKind.image && _imageBytes != null)
+                  AdaptiveInspectorKeyValue(
+                    label: 'Size',
+                    value: _formatBytes(_imageBytes!.length),
+                    monospace: true,
+                  ),
+                if (kind == ChatOutputKind.file && _filePreview?.text != null)
+                  AdaptiveInspectorKeyValue(
+                    label: 'Preview size',
+                    value: _formatBytes(
+                      utf8.encode(_filePreview!.text!.text).length,
+                    ),
+                    monospace: true,
+                  ),
+                if (kind == ChatOutputKind.link && domain.isNotEmpty)
+                  AdaptiveInspectorKeyValue(label: 'Domain', value: domain),
+                if (kind != ChatOutputKind.link)
+                  AdaptiveInspectorKeyValue(
+                    label: 'Type',
+                    value:
+                        _filePreview?.text?.mimeType.isNotEmpty == true
+                        ? _filePreview!.text!.mimeType
+                        : item.extensionBadge,
+                  ),
+                AdaptiveInspectorKeyValue(
+                  label: 'Profile',
+                  value: item.profileName,
+                ),
+                AdaptiveInspectorKeyValue(
+                  label: 'Updated',
+                  value:
+                      '${widget.relativeAge} · ${_formatDate(context, item.updatedAt)}',
+                  showDivider: false,
+                ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+        AdaptiveInspectorSection(
+          title: 'Originating chat',
+          child: Material(
+            key: const ValueKey('library-inspector-provenance-card'),
+            color: tokens.surface,
+            shape: RoundedRectangleBorder(
+              borderRadius: WingRadius.control,
+              side: BorderSide(color: tokens.border.withValues(alpha: 0.7)),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: StudioButtonPress(
+              child: InkWell(
+                onTap: widget.working ? null : widget.onOpenSourceMessage,
+                child: Padding(
+                  padding: const EdgeInsets.all(10),
+                  child: Row(
+                    children: [
+                      _LibraryProfileSquare(
+                        profileName: item.profileName,
+                        isDefaultProfile: item.isDefaultProfile,
+                      ),
+                      const SizedBox(width: 10),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.chatTitle,
+                              maxLines: 2,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodyMedium?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: tokens.onSurface,
+                              ),
+                            ),
+                            const SizedBox(height: 2),
+                            Text(
+                              '${item.profileName} · ${widget.relativeAge}',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      Icon(Icons.chevron_right, size: 18, color: tokens.muted),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildImagePreviewBox(
+    BuildContext context,
+    WingTokens tokens,
+    LibraryItem item,
+  ) {
+    Widget content;
+    if (_loadingImage) {
+      content = Center(
+        child: SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(
+            strokeWidth: 2,
+            color: tokens.accent,
+            value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+          ),
+        ),
+      );
+    } else if (_imageBytes != null && _imageBytes!.isNotEmpty) {
+      content = Image.memory(
+        _imageBytes!,
+        fit: BoxFit.contain,
+        semanticLabel: item.output.label,
+      );
+    } else {
+      content = Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(Icons.image_outlined, size: 28, color: tokens.muted),
+            const SizedBox(height: 4),
+            Text(
+              item.extensionBadge,
+              style: tokens.typography.mono.copyWith(
+                fontSize: 11,
+                color: tokens.muted,
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+
+    return Material(
+      key: const ValueKey('library-inspector-image-preview'),
+      color: tokens.surface,
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.control,
+        side: BorderSide(color: tokens.border.withValues(alpha: 0.7)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: StudioButtonPress(
+        child: InkWell(
+          onTap: widget.working ? null : widget.onPreview,
+          child: SizedBox(height: 180, child: content),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildFileInlinePreview(BuildContext context, WingTokens tokens) {
+    final theme = Theme.of(context);
+    if (_loadingFilePreview) {
+      return AdaptiveInspectorCard(
+        key: const ValueKey('library-inspector-file-loading'),
+        child: Row(
+          children: [
+            SizedBox.square(
+              dimension: 14,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                color: tokens.accent,
+                value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                'Loading preview…',
+                style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+              ),
+            ),
+          ],
+        ),
+      );
+    }
+    if (_filePreviewError != null) {
+      return AdaptiveInspectorCard(
+        child: Text(
+          _filePreviewError!,
+          style: theme.textTheme.bodySmall?.copyWith(color: tokens.danger),
+        ),
+      );
+    }
+    final preview = _filePreview;
+    if (preview == null) {
+      return AdaptiveInspectorCard(
+        child: Text(
+          'Open preview to view this file.',
+          style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+        ),
+      );
+    }
+    if (preview.kind == OutputPreviewKind.html) {
+      return AdaptiveInspectorCard(
+        child: Text(
+          'HTML document — open full preview to render.',
+          style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+        ),
+      );
+    }
+    if (preview.isPdf) {
+      return AdaptiveInspectorCard(
+        child: Text(
+          'PDF document — open full preview to read pages.',
+          style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+        ),
+      );
+    }
+    final textPreview = preview.text;
+    if (textPreview == null || textPreview.binary) {
+      return AdaptiveInspectorCard(
+        child: Text(
+          'Binary file — download or open in a compatible app.',
+          style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
+        ),
+      );
+    }
+    return AdaptiveInspectorCard(
+      key: const ValueKey('library-inspector-file-snippet'),
+      padding: const EdgeInsets.all(10),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (textPreview.truncated) ...[
+            Text(
+              'Shortened preview',
+              style: theme.textTheme.bodySmall?.copyWith(
+                fontSize: 11,
+                color: tokens.muted,
+              ),
+            ),
+            const SizedBox(height: 4),
+          ],
+          viewportSelection(
+            SelectableText(
+              _snippetText(textPreview.text),
+              style: tokens.typography.mono.copyWith(
+                fontSize: 11.5,
+                height: 1.4,
+                color: tokens.onSurface,
+              ),
+            ),
+          ),
+        ],
       ),
     );
   }

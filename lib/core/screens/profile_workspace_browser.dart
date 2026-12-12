@@ -15,6 +15,7 @@ import '../models/connection.dart';
 import '../services/server_connection_status.dart';
 import '../services/profile_colors_session.dart';
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
 import '../theme/wing_icons.dart';
 import '../widgets/chat_list_menu.dart';
 import '../widgets/read_recovery.dart';
@@ -235,7 +236,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
           child: ConstrainedBox(
             constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
             child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+              padding: const EdgeInsets.symmetric(horizontal: 2, vertical: 8),
               child: DecoratedBox(
                 decoration: BoxDecoration(
                   color: selected.isEmpty
@@ -245,7 +246,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                 ),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
+                    horizontal: 4,
                     vertical: 6,
                   ),
                   child: Center(
@@ -285,8 +286,8 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
         _filterControl('Profile', _profiles),
         _filterControl('Project', _projects),
       ];
-      // Three 80 dp slots keep labels, chevrons and accent padding readable.
-      if (constraints.maxWidth < 240 ||
+      // Three compact slots fit comfortably inside the 340 dp desktop master pane.
+      if (constraints.maxWidth < 192 ||
           MediaQuery.textScalerOf(context).scale(16) > 20) {
         return Column(
           mainAxisSize: MainAxisSize.min,
@@ -321,9 +322,12 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
           Row(
             children: [
               const SizedBox(
-                width: 48,
+                width: 34,
                 height: 48,
-                child: Icon(Icons.filter_alt_outlined, size: 19),
+                child: Padding(
+                  padding: EdgeInsets.only(left: 4),
+                  child: Icon(Icons.filter_alt_outlined, size: 18),
+                ),
               ),
               Expanded(child: _filterControls()),
               SizedBox(
@@ -1233,27 +1237,30 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
           _scaffoldKey.currentState?.openDrawer();
         }
       },
-      child: Scaffold(
-        key: _scaffoldKey,
-        drawer: widget.drawer,
-        backgroundColor: tokens.surface,
-        appBar: WingAppBar(
-          context: context,
-          backgroundColor: tokens.surface,
-          surfaceTintColor: Colors.transparent,
-
-          centerTitle: false,
-          leading: _archivedOnly
-              ? StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Back to chats',
-                    icon: const Icon(Icons.arrow_back),
-                    onPressed: () {
-                      unawaited(_data.refresh(archivedOnly: false));
-                    },
-                  ),
-                )
-              : null,
+      child: Builder(
+        builder: (context) {
+          final desktopShell = WingWindowLayout.of(context).isTwoPane;
+          return Scaffold(
+            key: _scaffoldKey,
+            drawer: desktopShell ? null : widget.drawer,
+            backgroundColor: tokens.surface,
+            appBar: WingAppBar(
+              context: context,
+              backgroundColor: tokens.surface,
+              surfaceTintColor: Colors.transparent,
+              automaticallyImplyLeading: !desktopShell,
+              centerTitle: false,
+              leading: _archivedOnly
+                  ? StudioButtonPress(
+                      child: IconButton(
+                        tooltip: 'Back to chats',
+                        icon: const Icon(Icons.arrow_back),
+                        onPressed: () {
+                          unawaited(_data.refresh(archivedOnly: false));
+                        },
+                      ),
+                    )
+                  : null,
           title: Text(_archivedOnly ? 'Archived chats' : 'Chats'),
           contextRow: Row(
             children: [
@@ -1429,6 +1436,8 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
             ],
           ),
         ),
+        );
+        },
       ),
     );
   }

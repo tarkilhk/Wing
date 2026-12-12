@@ -1,7 +1,14 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
 import 'conversation_reading_scope.dart';
+
+/// Comfortable desktop reading column width, clamped to the window layout's
+/// maximum reading width.
+const double _kDesktopReadingWidth = 760;
 
 /// Owns the control row, so a single control keeps the same leading position as
 /// several controls. Reflows without owning editing or action admission; the
@@ -38,48 +45,61 @@ class _ComposerState extends State<AdaptiveConversationComposer> {
           !compact ||
           widget.editing ||
           !keyboard && (_expanded || widget.focusNode.hasFocus);
-      return Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
+      final layout = WingWindowLayout.of(context);
+      final maxWidth = layout.isTwoPane
+          ? math.min(_kDesktopReadingWidth, layout.maxReadingWidth)
+          : double.infinity;
+      return Center(
+        widthFactor: 1.0,
+        heightFactor: 1.0,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxWidth),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
             children: [
-              Expanded(child: widget.field),
-              if (!showControls) widget.primaryAction,
-              if (compact)
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: showControls
-                        ? 'Collapse composer controls'
-                        : 'Expand composer controls',
-                    icon: Icon(
-                      showControls ? Icons.expand_more : Icons.expand_less,
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.end,
+                children: [
+                  Expanded(child: widget.field),
+                  if (!showControls) widget.primaryAction,
+                  if (compact)
+                    StudioButtonPress(
+                      child: IconButton(
+                        tooltip: showControls
+                            ? 'Collapse composer controls'
+                            : 'Expand composer controls',
+                        icon: Icon(
+                          showControls ? Icons.expand_more : Icons.expand_less,
+                        ),
+                        onPressed: () {
+                          if (showControls || keyboard) {
+                            widget.focusNode.unfocus();
+                          }
+                          setState(() => _expanded = !showControls);
+                        },
+                      ),
                     ),
-                    onPressed: () {
-                      if (showControls || keyboard) widget.focusNode.unfocus();
-                      setState(() => _expanded = !showControls);
-                    },
-                  ),
+                ],
+              ),
+              if (showControls)
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Expanded(
+                      child: Row(
+                        crossAxisAlignment: CrossAxisAlignment.end,
+                        children: widget.controls,
+                      ),
+                    ),
+                    if (!widget.editing) ...[
+                      const SizedBox(width: 8),
+                      widget.primaryAction,
+                    ],
+                  ],
                 ),
             ],
           ),
-          if (showControls)
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.end,
-              children: [
-                Expanded(
-                  child: Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: widget.controls,
-                  ),
-                ),
-                if (!widget.editing) ...[
-                  const SizedBox(width: 8),
-                  widget.primaryAction,
-                ],
-              ],
-            ),
-        ],
+        ),
       );
     },
   );

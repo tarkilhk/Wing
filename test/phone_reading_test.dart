@@ -1,14 +1,26 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/hermes_question.dart';
+import 'package:wing/core/models/transcript_position.dart';
+import 'package:wing/core/models/transcript_presentation.dart';
+import 'package:wing/core/models/transcript_reader.dart';
+import 'package:wing/core/models/transcript_timeline.dart';
+import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/utils/expansion_scroll_controller.dart';
+import 'package:wing/core/widgets/adaptive_conversation_composer.dart';
 import 'package:wing/core/widgets/adaptive_markdown_table.dart';
 import 'package:wing/core/widgets/composer_action_button.dart';
+import 'package:wing/core/widgets/conversation_composer.dart';
+import 'package:wing/core/widgets/conversation_reading_scope.dart';
+import 'package:wing/core/widgets/profile_message.dart';
+import 'package:wing/core/widgets/transcript_timeline_rail.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 
 import 'helpers/pump_markdown_widget.dart';
@@ -33,6 +45,50 @@ class _ReadingFixture extends ProfileActionsFixture {
   List<Map<String, dynamic>> historyRows(String profile, String id) => [
     {'id': 1, 'role': 'assistant', 'content': content},
   ];
+}
+
+final class _DesktopTranscriptReader implements TranscriptReader {
+  _DesktopTranscriptReader(this.messages);
+
+  @override
+  final List<Map<String, dynamic>> messages;
+
+  @override
+  Iterable<PositionedHermesQuestion> get requestActivities => const [];
+
+  @override
+  String? get historySessionId => 'desktop-session';
+
+  @override
+  bool get hasOlderHistory => false;
+
+  @override
+  bool get historyLoading => false;
+
+  @override
+  bool get historyAvailable => true;
+
+  @override
+  bool get historyPaging => false;
+
+  @override
+  String? get historyError => null;
+
+  @override
+  bool get historyUnavailable => false;
+
+  @override
+  TranscriptPosition get readingPosition => const TranscriptPosition();
+
+  @override
+  String get streaming => '';
+
+  @override
+  Object messagePresentationId(Map<String, dynamic> row) =>
+      row['id'] ?? row.hashCode;
+
+  @override
+  void recordReading(TranscriptBookmark? resume, {int? readThrough}) {}
 }
 
 void main({
@@ -308,5 +364,303 @@ void main({
         },
       );
     }
+  }
+
+  if (rotate == null) {
+    group('Desktop reading measure (Samsung DeX)', () {
+      testWidgets(
+        'AdaptiveConversationComposer caps at 760dp centered on DeX and preserves text and focus across resizes',
+        (tester) async {
+          final textController = TextEditingController();
+          final focusNode = FocusNode();
+          addTearDown(textController.dispose);
+          addTearDown(focusNode.dispose);
+
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(1440, 900);
+          addTearDown(tester.view.reset);
+
+          final fieldKey = const ValueKey('dex-composer-field');
+          final innerColumnFinder = find.descendant(
+            of: find.byType(AdaptiveConversationComposer),
+            matching: find.byType(Column),
+          );
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(Brightness.dark),
+              home: ConversationReadingScope(
+                builder: (_) => Scaffold(
+                  body: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Spacer(),
+                      AdaptiveConversationComposer(
+                        focusNode: focusNode,
+                        field: TextField(
+                          key: fieldKey,
+                          controller: textController,
+                          focusNode: focusNode,
+                        ),
+                        controls: [
+                          IconButton(
+                            tooltip: 'Attach file',
+                            onPressed: () {},
+                            icon: const Icon(Icons.add),
+                          ),
+                        ],
+                        primaryAction: IconButton(
+                          tooltip: 'Send',
+                          onPressed: () {},
+                          icon: const Icon(Icons.send),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // At 1440dp (DeX), composer caps at <= 760dp and centers symmetrically.
+          final desktopRect = tester.getRect(innerColumnFinder.first);
+          expect(desktopRect.width, lessThanOrEqualTo(760.0));
+          expect(desktopRect.width, closeTo(760.0, 0.5));
+          expect(desktopRect.center.dx, closeTo(720.0, 0.5));
+
+          // Focus and type draft text.
+          await tester.tap(find.byKey(fieldKey));
+          await tester.pump();
+          await tester.enterText(
+            find.byKey(fieldKey),
+            'DeX reading measure draft',
+          );
+          await tester.pump();
+          expect(focusNode.hasFocus, isTrue);
+          expect(textController.text, 'DeX reading measure draft');
+          final editableBefore = tester.state<EditableTextState>(
+            find.byType(EditableText),
+          );
+
+          // Resize 1440dp -> 390dp (phone): full width, text + focus preserved.
+          tester.view.physicalSize = const Size(390, 844);
+          await tester.pumpAndSettle();
+          final phoneRect = tester.getRect(innerColumnFinder.first);
+          expect(phoneRect.width, closeTo(390.0, 0.5));
+          expect(phoneRect.left, closeTo(0.0, 0.5));
+          expect(phoneRect.right, closeTo(390.0, 0.5));
+          expect(focusNode.hasFocus, isTrue);
+          expect(textController.text, 'DeX reading measure draft');
+          expect(
+            tester.state<EditableTextState>(find.byType(EditableText)),
+            same(editableBefore),
+          );
+
+          // Resize 390dp -> 1440dp (DeX): back to <= 760dp centered, state intact.
+          tester.view.physicalSize = const Size(1440, 900);
+          await tester.pumpAndSettle();
+          final restoredRect = tester.getRect(innerColumnFinder.first);
+          expect(restoredRect.width, lessThanOrEqualTo(760.0));
+          expect(restoredRect.width, closeTo(760.0, 0.5));
+          expect(restoredRect.center.dx, closeTo(720.0, 0.5));
+          expect(focusNode.hasFocus, isTrue);
+          expect(textController.text, 'DeX reading measure draft');
+          expect(
+            tester.state<EditableTextState>(find.byType(EditableText)),
+            same(editableBefore),
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      testWidgets(
+        'ConversationComposer centers its card around 760dp on 1440dp DeX and stays full width at 390dp',
+        (tester) async {
+          final textController = TextEditingController();
+          final focusNode = FocusNode();
+          addTearDown(textController.dispose);
+          addTearDown(focusNode.dispose);
+
+          tester.view.devicePixelRatio = 1;
+          tester.view.physicalSize = const Size(1440, 900);
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(Brightness.light),
+              home: ConversationReadingScope(
+                builder: (_) => Scaffold(
+                  body: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      const Spacer(),
+                      ConversationComposer(
+                        focusNode: focusNode,
+                        field: ConversationComposerField(
+                          controller: textController,
+                          focusNode: focusNode,
+                          hintText: 'Message',
+                        ),
+                        primaryAction: IconButton(
+                          tooltip: 'Send',
+                          onPressed: () {},
+                          icon: const Icon(Icons.send),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          final innerRect = tester.getRect(
+            find.byType(AdaptiveConversationComposer),
+          );
+          expect(innerRect.width, lessThanOrEqualTo(760.0));
+          expect(innerRect.center.dx, closeTo(720.0, 0.5));
+          final cardRect = tester.getRect(
+            find.byKey(const ValueKey('conversation-composer')),
+          );
+          expect(cardRect.center.dx, closeTo(720.0, 0.5));
+          expect(cardRect.width, lessThanOrEqualTo(778.0));
+
+          tester.view.physicalSize = const Size(390, 844);
+          await tester.pumpAndSettle();
+          final phoneCardRect = tester.getRect(
+            find.byKey(const ValueKey('conversation-composer')),
+          );
+          // 390dp minus 16dp horizontal padding on each side = 358dp.
+          expect(phoneCardRect.width, closeTo(358.0, 0.5));
+          expect(tester.takeException(), isNull);
+        },
+      );
+
+      for (final brightness in Brightness.values) {
+        for (final scale in [1.0, 2.0]) {
+          testWidgets(
+            'ProfileTranscript centers messages within 760dp at 1440dp and spans full width at 390dp (${brightness.name}, ${scale}x)',
+            (tester) async {
+              tester.view.devicePixelRatio = 1;
+              tester.view.physicalSize = const Size(1440, 900);
+              addTearDown(tester.view.reset);
+
+              final rows = <Map<String, dynamic>>[
+                {
+                  'id': 1,
+                  'role': 'user',
+                  'content':
+                      'Summarize the weekly plan for Samsung DeX reading layout.',
+                },
+                {
+                  'id': 2,
+                  'role': 'assistant',
+                  'content':
+                      'Here is a comfortable reading measure that keeps long prose centered without stretching edge-to-edge across wide desktop monitors.',
+                },
+              ];
+              final reader = _DesktopTranscriptReader(rows);
+              final timeline = TranscriptTimeline.project(
+                rows,
+                presentationId: reader.messagePresentationId,
+              );
+              final presentation = TranscriptPresentation.capture(
+                identity: 'dex-transcript-${brightness.name}-$scale',
+                reader: reader,
+                timeline: timeline,
+                needsInput: false,
+                turnAdmissionBlocked: false,
+              );
+
+              await tester.pumpMarkdownWidget(
+                MaterialApp(
+                  theme: wingTheme(brightness),
+                  builder: (context, child) => MediaQuery(
+                    data: MediaQuery.of(
+                      context,
+                    ).copyWith(textScaler: TextScaler.linear(scale)),
+                    child: child!,
+                  ),
+                  home: Scaffold(
+                    body: ProfileTranscript(
+                      presentation: presentation,
+                      onRefreshHistory: () async {},
+                      tail: const [],
+                      messageBuilder: (entry) => ProfileMessage(
+                        key: ValueKey('dex-msg-${entry.id}'),
+                        message: entry.message,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+              await tester.pumpAndSettle();
+              await tester.settleMarkdown();
+              await tester.pump();
+
+              // Scroll view spans full 1440dp pane width; timeline rail anchors at right edge.
+              final scrollRect = tester.getRect(
+                find.byKey(const ValueKey('profile-transcript')),
+              );
+              expect(scrollRect.width, closeTo(1440.0, 0.5));
+              if (find.byType(TranscriptTimelineRail).evaluate().isNotEmpty) {
+                final railRect = tester.getRect(
+                  find.byType(TranscriptTimelineRail),
+                );
+                expect(railRect.right, closeTo(1440.0, 0.5));
+              }
+
+              // Every message row anchor is <= 760dp wide and centered at x=720dp.
+              final anchors = find.byType(TranscriptScrollAnchor);
+              expect(anchors, findsNWidgets(2));
+              for (var i = 0; i < 2; i++) {
+                final anchorRect = tester.getRect(anchors.at(i));
+                expect(anchorRect.width, lessThanOrEqualTo(760.0));
+                expect(anchorRect.width, closeTo(760.0, 0.5));
+                expect(anchorRect.center.dx, closeTo(720.0, 0.5));
+              }
+              final msg2Rect = tester.getRect(
+                find.byKey(const ValueKey('dex-msg-2')),
+              );
+              expect(msg2Rect.width, lessThanOrEqualTo(760.0));
+              expect(msg2Rect.left, greaterThanOrEqualTo(340.0));
+              expect(msg2Rect.right, lessThanOrEqualTo(1100.0));
+              expect(tester.takeException(), isNull);
+
+              // At 390dp (phone portrait): messages span full 390dp width.
+              tester.view.physicalSize = const Size(390, 844);
+              await tester.pumpAndSettle();
+              await tester.settleMarkdown();
+              await tester.pump();
+              final phoneAnchorCount = anchors.evaluate().length;
+              expect(phoneAnchorCount, greaterThan(0));
+              for (var i = 0; i < phoneAnchorCount; i++) {
+                final phoneAnchorRect = tester.getRect(anchors.at(i));
+                expect(phoneAnchorRect.width, closeTo(390.0, 0.5));
+                expect(phoneAnchorRect.left, closeTo(0.0, 0.5));
+                expect(phoneAnchorRect.right, closeTo(390.0, 0.5));
+              }
+              expect(tester.takeException(), isNull);
+
+              // At 844x390 (phone landscape, height < 560 -> compact): full 844dp width.
+              tester.view.physicalSize = const Size(844, 390);
+              await tester.pumpAndSettle();
+              await tester.settleMarkdown();
+              await tester.pump();
+              final landscapeAnchorCount = anchors.evaluate().length;
+              expect(landscapeAnchorCount, greaterThan(0));
+              for (var i = 0; i < landscapeAnchorCount; i++) {
+                final landscapeAnchorRect = tester.getRect(anchors.at(i));
+                expect(landscapeAnchorRect.width, closeTo(844.0, 0.5));
+              }
+              expect(tester.takeException(), isNull);
+              await tester.pumpWidget(const SizedBox.shrink());
+            },
+          );
+        }
+      }
+    });
   }
 }

@@ -20,6 +20,9 @@ class RecentIdentityCard extends StatelessWidget {
     required this.profileChoice,
     required this.isDefault,
     required this.onTap,
+    this.compactDesktop = false,
+    this.selected = false,
+    this.onSecondaryTapDown,
   });
   final WorkspaceRecentItem item;
   final Iterable<BotRecord> bots;
@@ -27,6 +30,9 @@ class RecentIdentityCard extends StatelessWidget {
   final ProfileColorChoice? profileChoice;
   final bool isDefault;
   final VoidCallback? onTap;
+  final bool compactDesktop;
+  final bool selected;
+  final GestureTapDownCallback? onSecondaryTapDown;
   String get statusLabel =>
       item.group?.blocked == true ||
           item.chat?.state == ProfileLiveActivityState.needsInput
@@ -122,6 +128,259 @@ class RecentIdentityCard extends StatelessWidget {
     );
   }
 
+  Widget _buildCompactDesktop(
+    BuildContext context, {
+    required WingTokens t,
+    required bool dark,
+    required bool large,
+    required Color primaryContainer,
+    required String age,
+    required double seconds,
+    required bool active,
+  }) {
+    final row = item;
+    final unreadTint = t.recentUnreadTint(primaryContainer);
+    final body = selected
+        ? primaryContainer
+        : row.unread
+        ? Color.lerp(t.raised, unreadTint.withValues(alpha: 1), unreadTint.a)!
+        : t.raised;
+    final border = selected
+        ? Color.lerp(t.border, t.accent, 0.55)!
+        : row.unread
+        ? t.recentUnreadBorder
+        : t.border;
+    final band = selected
+        ? Color.lerp(primaryContainer, t.accent, dark ? 0.08 : 0.06)!
+        : row.unread
+        ? primaryContainer
+        : Color.lerp(t.raised, t.surface, dark ? 0.35 : 0.7)!;
+    final title = row.group?.name ?? row.bot?.title ?? row.chat!.title;
+    final time = Text(
+      age,
+      style: TextStyle(
+        fontSize: 12,
+        height: 1.3,
+        fontFeatures: const [FontFeature.tabularFigures()],
+        color: row.lastMessage > 0 && seconds < 1800 ? t.accent : t.muted,
+      ),
+    );
+    final showFooter = active || row.unread;
+    final status = Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (statusLabel == 'Running')
+          StudioWorkingIndicator.independent(
+            label: statusLabel,
+            size: 14,
+            color: t.accent,
+          )
+        else
+          Icon(Icons.chat_bubble_outline, size: 14, color: t.accent),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            statusLabel,
+            style: TextStyle(
+              fontSize: 12,
+              height: 1.3,
+              fontWeight: FontWeight.w500,
+              color: t.accent,
+            ),
+          ),
+        ),
+      ],
+    );
+    final unreadLabel = Text(
+      row.chat?.inbox == null ? 'New answer' : 'New result',
+      style: TextStyle(
+        fontSize: 12,
+        height: 1.3,
+        fontWeight: FontWeight.w600,
+        color: t.accent,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 6),
+      child: Semantics(
+        selected: selected,
+        child: Material(
+          key: ValueKey(
+            row.group == null
+                ? 'activity-${row.chat!.key.workspace.profileName}-${row.chat!.key.sessionId}'
+                : 'recent-group-${row.group!.key}',
+          ),
+          color: body,
+          shape: RoundedRectangleBorder(
+            borderRadius: WingRadius.card,
+            side: BorderSide(color: border),
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: StudioButtonPress(
+            child: InkWell(
+              onTap: onTap,
+              onSecondaryTapDown: onSecondaryTapDown,
+              hoverColor: t.onSurface.withValues(alpha: 0.045),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.fromLTRB(
+                      10,
+                      8,
+                      10,
+                      showFooter ? 6 : 8,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          crossAxisAlignment: large
+                              ? CrossAxisAlignment.start
+                              : CrossAxisAlignment.center,
+                          children: [
+                            if (row.unread) ...[
+                              Padding(
+                                padding: EdgeInsets.only(top: large ? 7 : 0),
+                                child: Container(
+                                  key: ValueKey(
+                                    'recent-unread-dot-${row.identity}',
+                                  ),
+                                  width: 7,
+                                  height: 7,
+                                  decoration: BoxDecoration(
+                                    color: t.success,
+                                    shape: BoxShape.circle,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Expanded(
+                              child: Text(
+                                title,
+                                maxLines: large ? null : 1,
+                                overflow: large
+                                    ? TextOverflow.visible
+                                    : TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  height: 1.3,
+                                  letterSpacing: -0.1,
+                                  fontWeight: row.unread
+                                      ? FontWeight.w700
+                                      : selected
+                                      ? FontWeight.w600
+                                      : FontWeight.w500,
+                                  color: t.onSurface,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 8),
+                            time,
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.center,
+                          children: [
+                            Expanded(
+                              child: row.group != null
+                                  ? Text(
+                                      'Bot group',
+                                      style: TextStyle(
+                                        fontSize: 12,
+                                        height: 1.2,
+                                        color: t.muted,
+                                      ),
+                                    )
+                                  : row.bot != null
+                                  ? const SizedBox.shrink()
+                                  : _chatMetadataRow(context, row.chat!, t),
+                            ),
+                            const SizedBox(width: 8),
+                            if (row.bot != null)
+                              BorrowedBotAvatar(
+                                bot: row.bot!,
+                                name: row.bot!.title,
+                                size: 28,
+                              )
+                            else if (row.group != null)
+                              BotGroupIdentity(
+                                group: row.group!,
+                                bots: bots,
+                                size: 28,
+                              )
+                            else
+                              _profileMarker(
+                                context,
+                                row.chat!.key.workspace.profileName,
+                              ),
+                          ],
+                        ),
+                        if (row.messagePreview.isNotEmpty) ...[
+                          const SizedBox(height: 5),
+                          Text(
+                            row.messagePreview,
+                            key: ValueKey('recent-message-${row.identity}'),
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              fontSize: 12.5,
+                              height: 1.4,
+                              color: t.muted,
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                  if (showFooter)
+                    Container(
+                      constraints: const BoxConstraints(minHeight: 24),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: band,
+                        border: Border(
+                          top: BorderSide(color: border.withValues(alpha: .5)),
+                        ),
+                      ),
+                      child: large && active && row.unread
+                          ? Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                status,
+                                const SizedBox(height: 2),
+                                Align(
+                                  alignment: AlignmentDirectional.centerEnd,
+                                  child: unreadLabel,
+                                ),
+                              ],
+                            )
+                          : Row(
+                              children: [
+                                if (active) Expanded(child: status),
+                                if (active && row.unread)
+                                  const SizedBox(width: 8),
+                                if (row.unread)
+                                  active
+                                      ? unreadLabel
+                                      : Expanded(child: unreadLabel),
+                              ],
+                            ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final row = item;
@@ -133,17 +392,9 @@ class RecentIdentityCard extends StatelessWidget {
         textScaler.scale(14.4).clamp(20.0, double.infinity);
     final t = WingTokens.of(context);
     final dark = Theme.of(context).brightness == Brightness.dark;
-    final selected = Theme.of(context).colorScheme.primaryContainer;
-    final tint = t.recentUnreadTint(selected);
-    final body = row.unread
-        ? Color.lerp(t.raised, tint.withValues(alpha: 1), tint.a)!
-        : t.raised;
-    final border = row.unread ? t.recentUnreadBorder : t.border;
-    final band = row.unread
-        ? selected
-        : Color.lerp(t.raised, t.surface, dark ? 0.35 : 0.7)!;
+    final primaryContainer = Theme.of(context).colorScheme.primaryContainer;
     final seconds = (now.millisecondsSinceEpoch / 1000 - row.lastMessage).clamp(
-      0,
+      0.0,
       double.infinity,
     );
     final minutes = seconds ~/ 60;
@@ -154,6 +405,27 @@ class RecentIdentityCard extends StatelessWidget {
         : minutes < 60
         ? '${minutes}m'
         : '${minutes ~/ 60}h';
+    final active = statusLabel.isNotEmpty;
+    if (compactDesktop) {
+      return _buildCompactDesktop(
+        context,
+        t: t,
+        dark: dark,
+        large: large,
+        primaryContainer: primaryContainer,
+        age: age,
+        seconds: seconds,
+        active: active,
+      );
+    }
+    final tint = t.recentUnreadTint(primaryContainer);
+    final body = row.unread
+        ? Color.lerp(t.raised, tint.withValues(alpha: 1), tint.a)!
+        : t.raised;
+    final border = row.unread ? t.recentUnreadBorder : t.border;
+    final band = row.unread
+        ? primaryContainer
+        : Color.lerp(t.raised, t.surface, dark ? 0.35 : 0.7)!;
     final time = Text(
       age,
       style: TextStyle(
@@ -184,7 +456,6 @@ class RecentIdentityCard extends StatelessWidget {
         ),
       ],
     );
-    final active = statusLabel.isNotEmpty;
     final status = Row(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -235,6 +506,7 @@ class RecentIdentityCard extends StatelessWidget {
         child: StudioButtonPress(
           child: InkWell(
             onTap: onTap,
+            onSecondaryTapDown: onSecondaryTapDown,
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
