@@ -387,11 +387,19 @@ final class ConnectionSuggestion {
   static bool hasAccess(AppConnectionItem item) =>
       item.kind == AppConnectionKind.mcpServer || item.hasActiveAccount;
 
-  bool matches(String query) => [
-    idea.title,
-    idea.subtitle,
-    for (final app in connections) app.name,
-  ].any((field) => field.toLowerCase().contains(query.trim().toLowerCase()));
+  bool matches(String query) => matchesNormalized(query.trim().toLowerCase());
+
+  bool matchesNormalized(String normalizedQuery) {
+    if (normalizedQuery.isEmpty) return true;
+    if (idea.title.toLowerCase().contains(normalizedQuery) ||
+        idea.subtitle.toLowerCase().contains(normalizedQuery)) {
+      return true;
+    }
+    for (final app in connections) {
+      if (app.name.toLowerCase().contains(normalizedQuery)) return true;
+    }
+    return false;
+  }
 
   /// Keep a stable curated order within each readiness group. A partially
   /// configured pair is more useful than starting with two unfamiliar apps.

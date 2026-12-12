@@ -103,6 +103,7 @@ class _Stage {
   _Stage(this.canvas);
   final Canvas canvas;
   final Paint _brush = Paint();
+  final Paint _stroke = Paint()..strokeCap = StrokeCap.round;
   Color color(int rgb) => Color(0xff000000 | rgb);
   Paint paint(int rgb, [double opacity = 1]) =>
       _brush..color = color(rgb).withValues(alpha: opacity);
@@ -134,10 +135,9 @@ class _Stage {
     canvas.drawLine(
       Offset(x, y),
       Offset(u, v),
-      Paint()
+      _stroke
         ..color = color(c)
-        ..strokeWidth = width
-        ..strokeCap = StrokeCap.round,
+        ..strokeWidth = width,
     );
   }
 

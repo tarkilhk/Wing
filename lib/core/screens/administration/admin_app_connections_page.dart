@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
 
 import '../../models/app_connections.dart';
@@ -67,6 +68,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   MessagingPairingSession? _pairingSession;
   late final AppLifecycleListener _lifecycle;
   final _searchController = TextEditingController();
+  late final ValueNotifier<DateTime> _clock = ValueNotifier(widget.now());
   Timer? _countdownTimer;
 
   @override
@@ -98,6 +100,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   void didUpdateWidget(AdminAppConnectionsPage oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!identical(oldWidget.now, widget.now)) {
+      _clock.value = widget.now();
       _syncCountdownTimer();
     }
   }
@@ -107,6 +110,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     _countdownTimer = null;
     if (!mounted) return;
     final current = widget.now();
+    _clock.value = current;
     DateTime? soonest;
     for (final item in _session.state.items) {
       final reset = item.quotaWindow?.resetsAt;
@@ -128,7 +132,6 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     }
     _countdownTimer = Timer(delay, () {
       if (!mounted) return;
-      setState(() {});
       _syncCountdownTimer();
     });
   }
@@ -137,6 +140,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   void dispose() {
     _countdownTimer?.cancel();
     _countdownTimer = null;
+    _clock.dispose();
     _lifecycle.dispose();
     _session.removeListener(_syncCountdownTimer);
     _searchController.dispose();
@@ -318,7 +322,6 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                 if (widget.onOpenDraft case final draft?
                     when _session.suggestions.isNotEmpty)
                   ConnectionSuggestions(
-                    key: ValueKey((state.filter, state.query)),
                     session: _session,
                     onOpen: _openItem,
                     onDraft: draft,
@@ -341,7 +344,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                 for (final item in visible) ...[
                   _AppConnectionCard(
                     item: item,
-                    now: widget.now(),
+                    clock: _clock,
                     onTap: _canOpen(item) ? () => _openItem(item) : null,
                   ),
                   const SizedBox(height: WingSpacing.sm),
@@ -411,12 +414,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
 class _AppConnectionCard extends StatelessWidget {
   const _AppConnectionCard({
     required this.item,
-    required this.now,
+    required this.clock,
     required this.onTap,
   });
 
   final AppConnectionItem item;
-  final DateTime now;
+  final ValueListenable<DateTime> clock;
   final VoidCallback? onTap;
 
   IconData _kindIcon(AppConnectionItem item) => switch (item.kind) {
@@ -497,10 +500,13 @@ class _AppConnectionCard extends StatelessWidget {
                 _FactRow(label: 'Agent access', value: item.agentAccessSummary),
                 if (item.quotaWindow case final quota?) ...[
                   const SizedBox(height: WingSpacing.xs),
-                  _QuotaRow(
-                    key: ValueKey('connection-quota-${item.id}'),
-                    quota: quota,
-                    now: now,
+                  ValueListenableBuilder<DateTime>(
+                    valueListenable: clock,
+                    builder: (context, now, _) => _QuotaRow(
+                      key: ValueKey('connection-quota-${item.id}'),
+                      quota: quota,
+                      now: now,
+                    ),
                   ),
                 ],
               ],

@@ -115,37 +115,43 @@ class AdministrationOverview extends ChangeNotifier {
   /// diagnostic timestamps, explicit probes and persisted observations.
   AdministrationOverview.forProfile(this.profile) {
     _shared = profile.inventory.overview;
-    for (final source in _shared.values) {
-      source.addListener(_sharedChanged);
+    _sharedListeners = {
+      for (final entry in _shared.entries)
+        entry.key: () => _sharedKeyChanged(entry.key, entry.value),
+    };
+    for (final entry in _shared.entries) {
+      entry.value.addListener(_sharedListeners[entry.key]!);
+      _updateSharedObservation(entry.key, entry.value);
     }
-    _sharedChanged();
   }
   Map<String, InventoryRead<Object>> _shared = const {};
+  Map<String, VoidCallback> _sharedListeners = const {};
 
   bool _publishing = false;
-  void _sharedChanged() {
+  void _updateSharedObservation(String key, InventoryRead<Object> source) {
+    final value = source.value;
+    final data = switch (value) {
+      ConnectorInventoryObservation snapshot =>
+        Map<String, dynamic>.unmodifiable({
+          'servers': List.unmodifiable([
+            for (final item in snapshot.connectors.values)
+              Map<String, dynamic>.unmodifiable({'name': item.name}),
+          ]),
+        }),
+      Map<String, dynamic> data => data,
+      _ => null,
+    };
+    _observations[key] = AdministrationObservation._retained(
+      data,
+      source.checkedAt,
+      source.error,
+      source.loading,
+    );
+  }
+
+  void _sharedKeyChanged(String key, InventoryRead<Object> source) {
     if (_disposed) return;
-    for (final entry in _shared.entries) {
-      final source = entry.value;
-      final value = source.value;
-      final data = switch (value) {
-        ConnectorInventoryObservation snapshot =>
-          Map<String, dynamic>.unmodifiable({
-            'servers': List.unmodifiable([
-              for (final item in snapshot.connectors.values)
-                Map<String, dynamic>.unmodifiable({'name': item.name}),
-            ]),
-          }),
-        Map<String, dynamic> data => data,
-        _ => null,
-      };
-      _observations[entry.key] = AdministrationObservation._retained(
-        data,
-        source.checkedAt,
-        source.error,
-        source.loading,
-      );
-    }
+    _updateSharedObservation(key, source);
     // Another route can join or start a read during its first build.
     // Coalesce simultaneous starts before rebuilding the underlying overview.
     if (_publishing || !hasListeners) return;
@@ -402,8 +408,8 @@ class AdministrationOverview extends ChangeNotifier {
     if (_shared.isEmpty) {
       profile.server.connectorInventory.removeListener(_inventoryChanged);
     }
-    for (final source in _shared.values) {
-      source.removeListener(_sharedChanged);
+    for (final entry in _shared.entries) {
+      entry.value.removeListener(_sharedListeners[entry.key]!);
     }
     super.dispose();
   }

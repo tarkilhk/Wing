@@ -297,7 +297,10 @@ final class AppConnectionItem {
 
   bool get hasActiveAccount => kind == AppConnectionKind.hostedApp && connected;
 
-  bool matches(String query, AppConnectionsFilter filter) {
+  bool matches(String query, AppConnectionsFilter filter) =>
+      matchesNormalized(query.trim().toLowerCase(), filter);
+
+  bool matchesNormalized(String normalizedQuery, AppConnectionsFilter filter) {
     final filterMatch = switch (filter) {
       AppConnectionsFilter.all => true,
       AppConnectionsFilter.needsAttention => needsAttention,
@@ -307,8 +310,18 @@ final class AppConnectionItem {
       AppConnectionsFilter.messaging => kind == AppConnectionKind.messaging,
     };
     if (!filterMatch) return false;
-    final trimmed = query.trim().toLowerCase();
-    if (trimmed.isEmpty) return true;
+    if (normalizedQuery.isEmpty) return true;
+    if (name.toLowerCase().contains(normalizedQuery) ||
+        targetId.toLowerCase().contains(normalizedQuery) ||
+        kind.label.toLowerCase().contains(normalizedQuery) ||
+        accountSummary.toLowerCase().contains(normalizedQuery) ||
+        agentAccessSummary.toLowerCase().contains(normalizedQuery) ||
+        statusLabel.toLowerCase().contains(normalizedQuery) ||
+        (description?.toLowerCase().contains(normalizedQuery) ?? false) ||
+        (pluginName?.toLowerCase().contains(normalizedQuery) ?? false)) {
+      return true;
+    }
+    if (!normalizedQuery.contains(' ')) return false;
     final haystack = [
       name,
       targetId,
@@ -319,7 +332,7 @@ final class AppConnectionItem {
       ?description,
       ?pluginName,
     ].join(' ').toLowerCase();
-    return haystack.contains(trimmed);
+    return haystack.contains(normalizedQuery);
   }
 
   int get _sortPriority {
@@ -682,7 +695,8 @@ final class AppConnectionsState {
     required this.query,
   }) : knownSources = Set.unmodifiable(knownSources),
        items = List.unmodifiable(items),
-       sourceErrors = List.unmodifiable(sourceErrors);
+       sourceErrors = List.unmodifiable(sourceErrors),
+       _sharedCounts = null;
 
   AppConnectionsState._filtered(
     AppConnectionsState source,
@@ -691,7 +705,8 @@ final class AppConnectionsState {
   ) : items = source.items,
       sourceErrors = source.sourceErrors,
       loading = source.loading,
-      knownSources = source.knownSources;
+      knownSources = source.knownSources,
+      _sharedCounts = source._counts;
 
   AppConnectionsState filtered(String query, AppConnectionsFilter filter) =>
       AppConnectionsState._filtered(this, query, filter);
@@ -700,6 +715,37 @@ final class AppConnectionsState {
   final List<AppConnectionSourceError> sourceErrors;
   final bool loading;
   final Set<AppConnectionKind> knownSources;
+  final Map<AppConnectionsFilter, int>? _sharedCounts;
+
+  late final Map<AppConnectionsFilter, int> _counts =
+      _sharedCounts ?? _computeCounts(items);
+
+  static Map<AppConnectionsFilter, int> _computeCounts(
+    List<AppConnectionItem> items,
+  ) {
+    var attention = 0, hosted = 0, providers = 0, mcp = 0, messaging = 0;
+    for (final item in items) {
+      if (item.needsAttention) attention++;
+      switch (item.kind) {
+        case AppConnectionKind.hostedApp:
+          hosted++;
+        case AppConnectionKind.provider:
+          providers++;
+        case AppConnectionKind.mcpServer:
+          mcp++;
+        case AppConnectionKind.messaging:
+          messaging++;
+      }
+    }
+    return {
+      AppConnectionsFilter.all: items.length,
+      AppConnectionsFilter.needsAttention: attention,
+      AppConnectionsFilter.hostedApps: hosted,
+      AppConnectionsFilter.providers: providers,
+      AppConnectionsFilter.mcpServers: mcp,
+      AppConnectionsFilter.messaging: messaging,
+    };
+  }
 
   String countLabel(AppConnectionsFilter filter) {
     final known = switch (filter) {
@@ -727,12 +773,14 @@ final class AppConnectionsState {
   final AppConnectionsFilter filter;
   final String query;
 
-  late final List<AppConnectionItem> visibleItems = List.unmodifiable(
-    items.where((item) => item.matches(query, filter)),
-  );
+  late final List<AppConnectionItem> visibleItems = () {
+    final normalized = query.trim().toLowerCase();
+    return List<AppConnectionItem>.unmodifiable(
+      items.where((item) => item.matchesNormalized(normalized, filter)),
+    );
+  }();
 
-  int countFor(AppConnectionsFilter candidate) =>
-      items.where((item) => item.matches('', candidate)).length;
+  int countFor(AppConnectionsFilter candidate) => _counts[candidate] ?? 0;
 
   bool get hasErrors => sourceErrors.isNotEmpty;
   bool get hasRetryableError => sourceErrors.any((e) => e.retryable);

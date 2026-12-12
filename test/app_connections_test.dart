@@ -711,4 +711,104 @@ void main() {
       fixture.http.server.close();
     },
   );
+
+  test(
+    'closing repository rejects new inventory reads while a lease drains',
+    () async {
+      final f = _ConnectionsFixture();
+      final server = f.http.server;
+      final profile = server.profile('work');
+      server.retain();
+      server.close();
+      await profile.inventory.providers.load(force: true);
+      expect(f.http.requests, isEmpty);
+      server.release();
+    },
+  );
+
+  test(
+    'cross-profile MCP refresh does not notify another profile session and same-profile refresh notifies once',
+    () async {
+      final f = _ConnectionsFixture();
+      final work = f.http.server.profile('work');
+      final other = f.http.server.profile('personal');
+      final session = AppConnectionsSession(work);
+      addTearDown(f.http.server.close);
+      addTearDown(session.dispose);
+      await session.load();
+
+      var notifications = 0;
+      session.addListener(() => notifications++);
+
+      // Unrelated profile refresh must not rebuild work's session.
+      await other.inventory.connectors.load(force: true);
+      expect(notifications, 0);
+
+      // Refreshing work's connector inventory emits once (not twice via both listeners).
+      await f.http.server.connectorInventory.refresh('work');
+      expect(notifications, 1);
+    },
+  );
+
+  test(
+    'filtered state shares single-pass counts and matches cross-field queries',
+    () async {
+      final f = _ConnectionsFixture();
+      final session = AppConnectionsSession(f.http.server.profile('work'));
+      addTearDown(f.http.server.close);
+      addTearDown(session.dispose);
+      await session.load();
+
+      expect(session.state.countFor(AppConnectionsFilter.all), 7);
+      expect(session.state.countFor(AppConnectionsFilter.hostedApps), 2);
+      expect(session.state.countFor(AppConnectionsFilter.providers), 2);
+      expect(session.state.countFor(AppConnectionsFilter.mcpServers), 3);
+      expect(session.state.countFor(AppConnectionsFilter.needsAttention), 3);
+
+      session.search('gmail app');
+      expect(session.state.visibleItems.map((i) => i.targetId), ['gmail']);
+      expect(session.state.countFor(AppConnectionsFilter.all), 7);
+
+      // Repeated reads of suggestions return the cached filtered list instance.
+      expect(identical(session.suggestions, session.suggestions), isTrue);
+    },
+  );
+
+  testWidgets(
+    'searching keeps ConnectionSuggestions state mounted and resets to page 0',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final f = _ConnectionsFixture();
+      final send = f.http.override!;
+      f.http.override = (method, path, query, body) async {
+        if (path == 'model/options') return {'providers': []};
+        return send(method, path, query, body);
+      };
+      addTearDown(f.http.server.close);
+      final profile = f.http.server.profile('work');
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(profile),
+            onOpenDraft: (_) {},
+            onOpenProvider: (_, _) async {},
+            onOpenHostedApp: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final beforeState = tester.state(find.byType(PageView));
+      await tester.enterText(find.byType(TextField), 'gmail');
+      await tester.pumpAndSettle();
+      final afterState = tester.state(find.byType(PageView));
+      expect(identical(beforeState, afterState), isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

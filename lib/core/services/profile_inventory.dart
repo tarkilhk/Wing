@@ -43,7 +43,9 @@ final class InventoryRead<T extends Object> extends ChangeNotifier {
 
   Future<void> load({bool force = false}) {
     if (_pending case final pending?) return pending;
-    if (_server._closed || (!force && _fresh)) return Future.value();
+    if (_server._closing || _server._closed || (!force && _fresh)) {
+      return Future.value();
+    }
     final done = Completer<void>();
     _pending = done.future;
     _server.retain();

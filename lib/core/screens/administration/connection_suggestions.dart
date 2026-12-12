@@ -10,35 +10,35 @@ import 'admin_widgets.dart';
 
 /// The 9 × 3 sheet is rendered from the public Hermes connector catalog.
 /// The sheet contains only artwork. It is never used to infer availability.
-const _logos = [
-  "airtable",
-  "asana",
-  "better_stack_mcp",
-  "box",
-  "calendly",
-  "canva_mcp",
-  "confluence",
-  "datadog_mcp",
-  "gmail",
-  "googlecalendar",
-  "googledocs",
-  "googledrive",
-  "googleslides",
-  "googletasks",
-  "granola_mcp",
-  "intercom_mcp",
-  "jira",
-  "linear",
-  "metabase",
-  "notion",
-  "posthog_mcp",
-  "sentry_mcp",
-  "shopify",
-  "slack",
-  "stripe_mcp",
-  "todoist_mcp",
-  "vercel_mcp",
-];
+const _logoIndex = <String, int>{
+  "airtable": 0,
+  "asana": 1,
+  "better_stack_mcp": 2,
+  "box": 3,
+  "calendly": 4,
+  "canva_mcp": 5,
+  "confluence": 6,
+  "datadog_mcp": 7,
+  "gmail": 8,
+  "googlecalendar": 9,
+  "googledocs": 10,
+  "googledrive": 11,
+  "googleslides": 12,
+  "googletasks": 13,
+  "granola_mcp": 14,
+  "intercom_mcp": 15,
+  "jira": 16,
+  "linear": 17,
+  "metabase": 18,
+  "notion": 19,
+  "posthog_mcp": 20,
+  "sentry_mcp": 21,
+  "shopify": 22,
+  "slack": 23,
+  "stripe_mcp": 24,
+  "todoist_mcp": 25,
+  "vercel_mcp": 26,
+};
 
 class ConnectionMark extends StatelessWidget {
   const ConnectionMark(this.item, {super.key});
@@ -46,9 +46,9 @@ class ConnectionMark extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final index = _logos.indexOf(item.targetId);
+    final index = _logoIndex[item.targetId];
     final health = item.kind == AppConnectionKind.mcpServer;
-    if (!health && index < 0) return const Icon(Icons.apps_outlined, size: 22);
+    if (!health && index == null) return const Icon(Icons.apps_outlined, size: 22);
     return ExcludeSemantics(
       child: Container(
         width: 30,
@@ -70,7 +70,7 @@ class ConnectionMark extends StatelessWidget {
                 height: 22,
                 scale: 96 / 22,
                 fit: BoxFit.none,
-                alignment: Alignment((index % 9) / 4 - 1, (index ~/ 9) - 1.0),
+                alignment: Alignment((index! % 9) / 4 - 1, (index ~/ 9) - 1.0),
               ),
       ),
     );
@@ -138,7 +138,24 @@ class ConnectionSuggestions extends StatefulWidget {
 
 class _ConnectionSuggestionsState extends State<ConnectionSuggestions> {
   final _pages = PageController();
+  late AppConnectionsFilter _lastFilter = widget.session.state.filter;
+  late String _lastQuery = widget.session.state.query;
   int _page = 0;
+
+  @override
+  void didUpdateWidget(ConnectionSuggestions oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final state = widget.session.state;
+    if (state.filter != _lastFilter || state.query != _lastQuery) {
+      _lastFilter = state.filter;
+      _lastQuery = state.query;
+      _page = 0;
+      if (_pages.hasClients) {
+        _pages.jumpToPage(0);
+      }
+    }
+  }
+
   @override
   void dispose() {
     _pages.dispose();
@@ -184,8 +201,11 @@ class _ConnectionSuggestionsState extends State<ConnectionSuggestions> {
           children: [
             for (final row in rows)
               ExcludeSemantics(
-                child: Opacity(
-                  opacity: 0,
+                child: Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
                   child: _Caption(row: row, measure: true),
                 ),
               ),
@@ -193,7 +213,9 @@ class _ConnectionSuggestionsState extends State<ConnectionSuggestions> {
               child: PageView.builder(
                 controller: _pages,
                 itemCount: rows.length,
-                onPageChanged: (i) => setState(() => _page = i),
+                onPageChanged: (i) {
+                  if (i != _page) setState(() => _page = i);
+                },
                 itemBuilder: (_, i) => _SuggestionCard(
                   row: rows[i],
                   onTap: () => widget._open(context, rows[i].idea),
@@ -295,7 +317,7 @@ class _Caption extends StatelessWidget {
         width: box.maxWidth,
         constraints: const BoxConstraints(minHeight: 156),
         alignment: Alignment.centerLeft,
-        decoration: large
+        decoration: !measure && large
             ? const BoxDecoration(
                 gradient: LinearGradient(
                   begin: Alignment.topCenter,

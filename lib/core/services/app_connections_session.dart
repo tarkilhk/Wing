@@ -4,6 +4,7 @@ import '../models/app_connections.dart';
 import '../models/connection_suggestion.dart';
 import '../models/messaging_platforms.dart';
 import 'administration_repository.dart';
+import 'connector_inventory.dart';
 import '../models/provider_access.dart';
 import '../models/provider_inventory.dart';
 import 'messaging_platforms_session.dart';
@@ -19,9 +20,10 @@ class AppConnectionsSession extends ChangeNotifier {
     for (final source in _sources) {
       source.addListener(_recompute);
     }
-    _profile.server.connectorInventory.addListener(_recompute);
+    _profile.server.connectorInventory.addListener(_onConnectorInventory);
     _state = _buildState();
     _suggestions = _selectSuggestions();
+    _visibleSuggestions = _filterSuggestions();
   }
 
   final ProfileAdministration _profile;
@@ -45,6 +47,9 @@ class AppConnectionsSession extends ChangeNotifier {
   int _notificationDepth = 0;
   String _query = '';
   AppConnectionsFilter _filter;
+  Object? _lastRuntime;
+  String? _lastRuntimeError;
+  int _lastTestsHash = 0;
 
   bool get loading => _sources.any((source) => source.loading);
   bool get showProgress =>
@@ -72,10 +77,39 @@ class AppConnectionsSession extends ChangeNotifier {
     }
   }
 
+  void _onConnectorInventory() {
+    if (_disposed || _starting) return;
+    final mcp = _profile.server.connectorInventory;
+    final runtime = mcp.runtimeObservations[profileName];
+    final runtimeError = mcp.runtimeError(profileName);
+    final testsHash = _computeTestsHash(mcp);
+    if (identical(runtime, _lastRuntime) &&
+        runtimeError == _lastRuntimeError &&
+        testsHash == _lastTestsHash) {
+      return;
+    }
+    _recompute();
+  }
+
+  int _computeTestsHash(ConnectorInventory mcp) {
+    var hash = 0;
+    for (final test in mcp.testsFor(profileName)) {
+      hash = Object.hash(
+        hash,
+        test.connector.name,
+        test.passed,
+        test.checkedAt.microsecondsSinceEpoch,
+        test.tools.length,
+      );
+    }
+    return hash;
+  }
+
   void _recompute() {
     if (_disposed || _starting) return;
     _state = _buildState();
     if (!ideasLoading) _suggestions = _selectSuggestions();
+    _visibleSuggestions = _filterSuggestions();
     _emit();
   }
 
@@ -112,6 +146,10 @@ class AppConnectionsSession extends ChangeNotifier {
     final mcp = _profile.server.connectorInventory;
     final snapshot = _inventory.connectors.value;
     final runtime = mcp.runtimeObservations[profileName];
+    final runtimeError = mcp.runtimeError(profileName);
+    _lastRuntime = runtime;
+    _lastRuntimeError = runtimeError;
+    _lastTestsHash = _computeTestsHash(mcp);
     if (snapshot != null) {
       for (final connector in snapshot.connectors.values) {
         items.add(
@@ -119,7 +157,7 @@ class AppConnectionsSession extends ChangeNotifier {
             connector,
             profileName: profileName,
             runtime: runtime?.forConnector(connector),
-            runtimeUnavailable: mcp.runtimeError(profileName) != null,
+            runtimeUnavailable: runtimeError != null,
           ),
         );
       }
@@ -174,14 +212,20 @@ class AppConnectionsSession extends ChangeNotifier {
       ideasLoading || (idea.requiresWorkouts && _inventory.connectors.loading);
 
   List<ConnectionSuggestion> _suggestions = const [];
-  List<ConnectionSuggestion> get suggestions {
+  List<ConnectionSuggestion> _visibleSuggestions = const [];
+  List<ConnectionSuggestion> get suggestions => _visibleSuggestions;
+
+  List<ConnectionSuggestion> _filterSuggestions() {
     if (_filter != AppConnectionsFilter.all &&
         _filter != AppConnectionsFilter.hostedApps) {
       return const [];
     }
-    return _query.trim().isEmpty
+    final normalized = _query.trim().toLowerCase();
+    return normalized.isEmpty
         ? _suggestions
-        : List.unmodifiable(_suggestions.where((row) => row.matches(_query)));
+        : List.unmodifiable(
+            _suggestions.where((row) => row.matchesNormalized(normalized)),
+          );
   }
 
   ConnectionSuggestion? suggestion(ConnectionIdea idea) =>
@@ -238,6 +282,7 @@ class AppConnectionsSession extends ChangeNotifier {
   // account projections, ordering and curated ideas until a source changes.
   void _filterChanged() {
     _state = _state.filtered(_query, _filter);
+    _visibleSuggestions = _filterSuggestions();
     _emit();
   }
 
@@ -280,7 +325,7 @@ class AppConnectionsSession extends ChangeNotifier {
     for (final source in _sources) {
       source.removeListener(_recompute);
     }
-    _profile.server.connectorInventory.removeListener(_recompute);
+    _profile.server.connectorInventory.removeListener(_onConnectorInventory);
     _profile.server.release();
     if (_notificationDepth == 0) super.dispose();
   }

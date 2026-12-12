@@ -582,14 +582,22 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                     const AdminNotice(
                       'Authorization received. Waiting for Hermes to finish sign-in.',
                     ),
-                  StudioButtonPress(
-                    child: TextButton(
-                      onPressed: session.busy ? null : session.poll,
-                      child: StudioActionLabel(
-                        'Check status',
-                        busy: session.polling,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      StudioButtonPress(
+                        child: TextButton(
+                          onPressed: session.busy ? null : session.poll,
+                          child: StudioActionLabel(
+                            'Check status',
+                            busy: session.polling,
+                          ),
+                        ),
                       ),
-                    ),
+                      _closeButton(),
+                    ],
                   ),
                 ] else if (session.pending) ...[
                   const SizedBox(height: 16),
@@ -621,33 +629,43 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
                       ),
                     ),
                   ),
-                  StudioButtonPress(
-                    child: TextButton(
-                      onPressed: session.busy ? null : session.poll,
-                      child: StudioActionLabel(
-                        'Check status',
-                        busy: session.polling,
+                  Wrap(
+                    alignment: WrapAlignment.center,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: 8,
+                    children: [
+                      StudioButtonPress(
+                        child: TextButton(
+                          onPressed: session.busy ? null : session.poll,
+                          child: StudioActionLabel(
+                            'Check status',
+                            busy: session.polling,
+                          ),
+                        ),
                       ),
-                    ),
+                      _closeButton(),
+                    ],
                   ),
                 ],
               ],
-              StudioButtonPress(
-                child: IconButton(
-                  tooltip: session.pending ? 'Cancel sign-in' : 'Close',
-                  onPressed: session.canClose ? _close : null,
-                  icon: session.cancelling
-                      ? const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.close),
-                ),
-              ),
+              if (!session.pending) _closeButton(),
             ],
           ),
         ),
       ),
+    ),
+  );
+
+  Widget _closeButton() => StudioButtonPress(
+    child: IconButton(
+      tooltip: session.pending ? 'Cancel sign-in' : 'Close',
+      onPressed: session.canClose ? _close : null,
+      icon: session.cancelling
+          ? const SizedBox.square(
+              dimension: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.close),
     ),
   );
 }
