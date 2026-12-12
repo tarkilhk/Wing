@@ -272,10 +272,10 @@ final class AppConnectionItem {
     required this.agentAccessSummary,
     required this.statusLabel,
     required this.statusTone,
+    required this.connected,
     required this.needsAttention,
     this.description,
     this.pluginName,
-    this.hasActiveAccount = false,
     this.quotaWindow,
   });
 
@@ -287,11 +287,13 @@ final class AppConnectionItem {
   final String agentAccessSummary;
   final String statusLabel;
   final AppConnectionStatusTone statusTone;
+  final bool connected;
   final bool needsAttention;
   final String? description;
   final String? pluginName;
-  final bool hasActiveAccount;
   final AppConnectionQuotaWindow? quotaWindow;
+
+  bool get hasActiveAccount => kind == AppConnectionKind.hostedApp && connected;
 
   bool matches(String query, AppConnectionsFilter filter) {
     final filterMatch = switch (filter) {
@@ -318,12 +320,10 @@ final class AppConnectionItem {
     return haystack.contains(trimmed);
   }
 
-  int get _sortPriority => switch (statusTone) {
-    AppConnectionStatusTone.error => 0,
-    AppConnectionStatusTone.attention => 1,
-    AppConnectionStatusTone.ready => 2,
-    AppConnectionStatusTone.muted => 3,
-  };
+  int get _sortPriority {
+    if (needsAttention) return 1;
+    return connected ? 0 : 2;
+  }
 
   int get _kindOrder => switch (kind) {
     AppConnectionKind.hostedApp => 0,
@@ -391,6 +391,7 @@ final class AppConnectionItem {
       agentAccessSummary: agentAccessSummary,
       statusLabel: statusLabel,
       statusTone: statusTone,
+      connected: entry.state == ProviderAccessState.connected,
       needsAttention: entry.needsAttention,
       quotaWindow: quotaWindow,
     );
@@ -469,7 +470,7 @@ final class AppConnectionItem {
         id: 'hosted:$slug',
         targetId: slug,
         kind: AppConnectionKind.hostedApp,
-        hasActiveAccount: activeAccounts.isNotEmpty,
+        connected: activeAccounts.isNotEmpty,
         name: name,
         description: description?.isNotEmpty == true ? description : null,
         accountSummary: accountSummary,
@@ -604,6 +605,9 @@ final class AppConnectionItem {
       agentAccessSummary: agentAccessSummary,
       statusLabel: statusLabel,
       statusTone: statusTone,
+      connected:
+          connector.enabled &&
+          runtime?.status == ConnectorRuntimeStatus.connected,
       needsAttention: connector.enabled && (runtime?.needsAttention ?? false),
       pluginName: connector.plugin,
     );
@@ -655,6 +659,7 @@ final class AppConnectionItem {
       agentAccessSummary: agentAccessSummary,
       statusLabel: statusLabel,
       statusTone: statusTone,
+      connected: platform.isConnected,
       needsAttention:
           platform.hasError ||
           (platform.configured && platform.enabled && !platform.gatewayRunning),

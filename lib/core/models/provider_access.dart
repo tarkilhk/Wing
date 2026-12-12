@@ -58,9 +58,9 @@ class ProviderAccess {
     ProviderAccessState.unknown => 'Check status to read this provider again.',
   };
   String get signInLabel => hasCredential ? 'Sign in again' : 'Sign in';
-  int get sortOrder => needsAttention
+  int get sortOrder => state == ProviderAccessState.connected
       ? 0
-      : state == ProviderAccessState.connected
+      : needsAttention
       ? 1
       : 2;
 }

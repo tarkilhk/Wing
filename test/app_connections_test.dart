@@ -248,10 +248,11 @@ void main() {
           await tester.pump();
         }
         int? firstProvider, firstIdea;
+        final connectedProvider = find.text('ChatGPT / Codex');
         Rect? settledTarget;
         for (var elapsed = 0; elapsed <= 2700; elapsed += 10) {
           if (firstProvider == null &&
-              find.text('Claude Code').hitTestable().evaluate().isNotEmpty) {
+              connectedProvider.hitTestable().evaluate().isNotEmpty) {
             firstProvider = elapsed;
           }
           if (firstIdea == null &&
@@ -264,7 +265,7 @@ void main() {
           if (elapsed == 800) {
             expect(session.loading, isTrue);
             settledTarget = tester.getRect(
-              providersOnly ? find.text('Claude Code') : find.byType(PageView),
+              providersOnly ? connectedProvider : find.byType(PageView),
             );
           }
           if (!session.loading) break;
@@ -273,7 +274,7 @@ void main() {
         expect(session.loading, isFalse);
         expect(
           tester.getRect(
-            providersOnly ? find.text('Claude Code') : find.byType(PageView),
+            providersOnly ? connectedProvider : find.byType(PageView),
           ),
           settledTarget,
         );
@@ -296,6 +297,22 @@ void main() {
       },
     );
   }
+
+  test('Connections sorts connected, attention, then remaining items', () async {
+    final fixture = _ConnectionsFixture();
+    final session = AppConnectionsSession(fixture.http.server.profile('work'));
+    addTearDown(session.dispose);
+    await session.refresh();
+    expect(session.state.items.map((item) => item.targetId), [
+      'gmail',
+      'openai-codex',
+      'github',
+      'slack',
+      'claude-code',
+      'docs',
+      'linear',
+    ]);
+  });
 
   test('AppConnectionItem preserves three separate facts across all sources', () {
     final now = DateTime.utc(2026, 12, 10, 12);

@@ -64,12 +64,11 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Stored (2)'), findsOneWidget);
       expect(find.text('Needs attention (1)'), findsOneWidget);
-      expect(
-        tester.getTopLeft(find.byKey(const ValueKey('provider-expired'))).dy,
-        lessThan(
-          tester.getTopLeft(find.byKey(const ValueKey('provider-alpha'))).dy,
-        ),
-      );
+      double rowTop(String id) =>
+          tester.getTopLeft(find.byKey(ValueKey('provider-$id'))).dy;
+      expect(rowTop('alpha'), lessThan(rowTop('beta')));
+      expect(rowTop('beta'), lessThan(rowTop('expired')));
+      expect(rowTop('expired'), lessThan(rowTop('unused')));
       expect(find.byTooltip('Sign in to expired again'), findsOneWidget);
       await tester.tap(find.text('Stored (2)'));
       await tester.pumpAndSettle();

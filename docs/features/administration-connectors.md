@@ -63,6 +63,9 @@ changed, review the latest settings with your draft still in place. Use
 
 Open **Connections** directly below search in Administration. Select **All**,
 **Needs attention**, **Apps**, **Providers**, **MCP** or **Messaging**.
+Connected items appear first, followed by items that need attention and then
+everything else. An app with both active and expired accounts appears under
+**Needs attention**.
 You can open a provider or an available app while other sources are loading.
 Tap a provider in **All** or **Providers** to open its account directly.
 Back returns to the same Connections view. **Provider access** opens the full
