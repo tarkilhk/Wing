@@ -39,6 +39,7 @@ import 'package:wing/core/models/profile_selection.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'support/recent_media_fixture.dart';
 
 const _captureAttachments = bool.fromEnvironment('CAPTURE_ATTACHMENTS');
 const _attachmentFrame = ValueKey('attachment-review-frame');
@@ -929,6 +930,7 @@ class Host {
 }
 
 void main() {
+  setUp(installEmptyMediaShelf);
   final binding = _AttachmentTestBinding();
   setUpAll(() async {
     if (!_captureAttachments) return;
@@ -3803,7 +3805,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(photos ? 'Photo library' : 'Files'));
+        await tester.tap(find.byTooltip(photos ? 'Photo library' : 'Files'));
         await tester.pump();
         for (var attempt = 0; attempt < 400; attempt++) {
           await tester.runAsync(
@@ -3934,7 +3936,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Photo library'));
+    await tester.tap(find.byTooltip('Photo library'));
     await tester.pump();
     // Drain real worker I/O and fake widget microtasks with a bounded wait.
     for (var attempt = 0; attempt < 100; attempt++) {
@@ -3992,7 +3994,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Photo library'));
+    await tester.tap(find.byTooltip('Photo library'));
     await tester.pump();
     for (var attempt = 0; attempt < 400; attempt++) {
       await tester.runAsync(

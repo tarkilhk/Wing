@@ -1,12 +1,34 @@
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/scheduler.dart';
+import 'package:flutter/services.dart';
 
+import '../services/composer_attachment_picker.dart';
 import '../theme/wing_theme.dart';
 import 'adaptive_conversation_composer.dart';
+import 'composer_scrub.dart';
 import 'conversation_reading_scope.dart';
 import 'adaptive_workspace_shell.dart' show isHardwareSendShortcut;
 import 'selection_viewport.dart';
 
-enum ComposerAttachmentSource { photoLibrary, camera, files }
+part 'composer_attachment_menu.dart';
+
+enum ComposerAttachmentSource {
+  photoLibrary('Photo library', Icons.photo_library_outlined),
+  camera('Camera', Icons.camera_alt_outlined),
+  files('Files', Icons.folder_open_outlined);
+
+  const ComposerAttachmentSource(this.label, this.icon);
+  final String label;
+  final IconData icon;
+}
+
+typedef ComposerAttachCallback =
+    Future<void> Function(
+      ComposerAttachmentSource source,
+      List<PickedComposerAttachment> recent,
+    );
 
 /// Shared composer surface and responsive controls; callers supply capabilities.
 class ConversationComposer extends StatelessWidget {
@@ -20,6 +42,8 @@ class ConversationComposer extends StatelessWidget {
     this.dock,
     this.editing = false,
     this.onAttach,
+    this.attachmentOwner,
+    this.remainingAttachments,
     this.canCapturePhoto = false,
   });
 
@@ -29,51 +53,10 @@ class ConversationComposer extends StatelessWidget {
   final List<Widget> beforeField;
   final Widget? dock;
   final bool editing;
-  final Future<void> Function(ComposerAttachmentSource)? onAttach;
+  final ComposerAttachCallback? onAttach;
+  final Object? attachmentOwner;
+  final int? remainingAttachments;
   final bool canCapturePhoto;
-
-  Future<void> _chooseAttachment(BuildContext context) async {
-    final selected = await showModalBottomSheet<ComposerAttachmentSource>(
-      context: context,
-      showDragHandle: true,
-      builder: (context) => SafeArea(
-        child: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final source in ComposerAttachmentSource.values)
-                StudioButtonPress(
-                  child: ListTile(
-                    leading: Icon(switch (source) {
-                      ComposerAttachmentSource.photoLibrary =>
-                        Icons.photo_library_outlined,
-                      ComposerAttachmentSource.camera =>
-                        Icons.camera_alt_outlined,
-                      ComposerAttachmentSource.files =>
-                        Icons.insert_drive_file_outlined,
-                    }),
-                    title: Text(switch (source) {
-                      ComposerAttachmentSource.photoLibrary => 'Photo library',
-                      ComposerAttachmentSource.camera => 'Camera',
-                      ComposerAttachmentSource.files => 'Files',
-                    }),
-                    enabled:
-                        source != ComposerAttachmentSource.camera ||
-                        canCapturePhoto,
-                    onTap:
-                        source == ComposerAttachmentSource.camera &&
-                            !canCapturePhoto
-                        ? null
-                        : () => Navigator.pop(context, source),
-                  ),
-                ),
-            ],
-          ),
-        ),
-      ),
-    );
-    if (context.mounted && selected != null) await onAttach?.call(selected);
-  }
 
   @override
   Widget build(BuildContext context) {
@@ -104,17 +87,12 @@ class ConversationComposer extends StatelessWidget {
                     field: field,
                     controls: [
                       if (!editing)
-                        StudioButtonPress(
-                          child: IconButton(
-                            tooltip: 'Attach file',
-                            style: IconButton.styleFrom(
-                              minimumSize: const Size(48, 48),
-                            ),
-                            icon: const Icon(Icons.add),
-                            onPressed: onAttach == null
-                                ? null
-                                : () => _chooseAttachment(context),
-                          ),
+                        _AttachmentMenu(
+                          key: ValueKey(attachmentOwner),
+                          composer: context,
+                          remaining: remainingAttachments,
+                          canCapture: canCapturePhoto,
+                          onAttach: onAttach,
                         ),
                       ...controls,
                     ],

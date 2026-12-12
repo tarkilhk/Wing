@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -8,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/screens/bots/bot_group_screen.dart';
 import 'package:wing/core/services/bot_group_read_state.dart';
+import 'package:wing/core/services/composer_attachment_picker.dart';
 import 'package:wing/core/services/bot_group_session.dart';
 import 'package:wing/core/services/bots_preferences.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -53,36 +55,59 @@ Future<void> _render(WidgetTester tester, String name) async {
       RegExp(r'^phone-table-(dark|light)-[12]\.0$').hasMatch(name)) {
     final field = tester.widget<TextField>(find.byType(TextField).last);
     final draft = field.controller!.text;
+    final anchor = tester.getRect(attachment);
+    final surface = tester.getRect(
+      find.byKey(const ValueKey('conversation-composer')),
+    );
     await tester.tap(attachment);
     await tester.pumpAndSettle();
-    expect(
-      find.byType(BottomSheet),
-      findsOneWidget,
-      reason: 'Every composer opens the standard attachment sheet',
+    final tray = tester.getRect(find.byKey(const Key('attachment-tray')));
+    expect(tester.getRect(attachment), anchor);
+    expect(tray.bottom, lessThanOrEqualTo(surface.top));
+    expect(tray.left, closeTo(surface.left, .01));
+    expect(tray.right, closeTo(surface.right, .01));
+    final library = tester.getRect(find.byTooltip('Photo library'));
+    final files = tester.getRect(find.byTooltip('Files'));
+    final camera = tester.getRect(find.byTooltip('Camera'));
+    expect(library.size, const Size.square(48));
+    expect(files.size, library.size);
+    expect(files.top, library.top);
+    expect(library.left - tray.left, closeTo(tray.right - files.right, .01));
+    expect(camera.top, greaterThanOrEqualTo(library.bottom));
+    expect(camera.width, greaterThanOrEqualTo(48));
+    expect(camera.center.dx, lessThan(tray.center.dx));
+    final strip = find.descendant(
+      of: find.byKey(const Key('attachment-tray')),
+      matching: find.byType(ListView),
     );
-    final tiles = [
-      for (final label in ['Photo library', 'Camera', 'Files'])
-        find.widgetWithText(ListTile, label),
-    ];
-    for (final tile in tiles) {
-      expect(tile, findsOneWidget);
-    }
-    expect(
-      tester.getTopLeft(tiles[0]).dy,
-      lessThan(tester.getTopLeft(tiles[1]).dy),
-      reason: 'Photo library precedes Camera in the attach sheet',
+    final next = tester.getRect(
+      find.descendant(of: strip, matching: find.byKey(const ValueKey(3))),
     );
-    expect(
-      tester.getTopLeft(tiles[1]).dy,
-      lessThan(tester.getTopLeft(tiles[2]).dy),
-      reason: 'Camera precedes Files in the attach sheet',
-    );
+    final edge = tester.getRect(strip).right;
+    expect(next.left, lessThan(edge));
+    expect(next.right, greaterThan(edge));
     expect(find.byIcon(Icons.photo_library_outlined), findsOneWidget);
     expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
-    expect(find.byIcon(Icons.insert_drive_file_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.folder_open_outlined), findsOneWidget);
     await _captureFrame(tester, '$name-attachments');
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
+    final hold = await tester.startGesture(anchor.center);
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+    final selector = tester.getRect(
+      find.byKey(const Key('attachment-selector')),
+    );
+    await hold.moveTo(
+      Offset(selector.center.dx, selector.bottom - selector.height / 6),
+    );
+    await tester.pump();
+    expect(find.text('Photo library'), findsOneWidget);
+    await _captureFrame(tester, '$name-attachment-hold');
+    await hold.moveTo(anchor.center);
+    await hold.up();
+    await tester.pumpAndSettle();
+    expect(find.byKey(const Key('attachment-selector')), findsNothing);
     expect(field.controller!.text, draft);
   }
 }
@@ -90,6 +115,22 @@ Future<void> _render(WidgetTester tester, String name) async {
 Future<void> _captureFrame(WidgetTester tester, String name) async {
   if (!_capture) return;
   await tester.pump();
+  if (name.endsWith('-attachments')) {
+    for (final image in tester.widgetList<Image>(
+      find.descendant(
+        of: find.byKey(const Key('attachment-tray')),
+        matching: find.byType(Image),
+      ),
+    )) {
+      await tester.runAsync(
+        () => precacheImage(
+          image.image,
+          tester.element(find.byKey(const Key('attachment-tray'))),
+        ),
+      );
+    }
+    await tester.pump();
+  }
   final view = tester.binding.renderViews.first;
   final layer = view.debugLayer! as OffsetLayer;
   await tester.runAsync(() async {
@@ -120,11 +161,125 @@ void main() {
     }
   });
 
+  final pixel = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  );
+  final media = [
+    for (var index = 1; index <= 30; index++)
+      {'id': index, 'video': index == 2, 'duration': 65000},
+  ];
+  const mediaDir = String.fromEnvironment('CAPTURE_MEDIA_DIR');
+  final photos = [
+    if (_capture && mediaDir.isNotEmpty)
+      for (var i = 0; i < 6; i++) File('$mediaDir/$i.jpg'),
+  ];
+  setUp(() {
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+          ComposerAttachmentPicker.photoLibraryChannel,
+          (call) async {
+            if (call.method == 'thumbnail') {
+              if (photos.isEmpty || !photos.first.existsSync()) return pixel;
+              return photos[(call.arguments['id'] as int) % photos.length]
+                  .readAsBytesSync();
+            }
+            return {'items': media, 'full': true};
+          },
+        );
+  });
+
   normal.main(capture: _render);
+
+  testWidgets(
+    'Recent media uses optional access, lazy thumbnails and ordered confirmation',
+    (tester) async {
+      final focus = FocusNode();
+      addTearDown(focus.dispose);
+      final loaded = <int>[];
+      final attached = <String>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+            ComposerAttachmentPicker.photoLibraryChannel,
+            (call) async {
+              switch (call.method) {
+                case 'recent':
+                  return {'items': [], 'full': false};
+                case 'requestRecent':
+                  return {'items': media, 'full': false};
+                case 'thumbnail':
+                  loaded.add(call.arguments['id'] as int);
+                  return pixel;
+                case 'pick':
+                  final ids = call.arguments['recentIds'] as List;
+                  return [
+                    for (final id in ids)
+                      {
+                        'name': '$id.jpg',
+                        'path': '/cache/$id.jpg',
+                        'byteLength': 20,
+                        'mediaType': 'image/jpeg',
+                      },
+                  ];
+                default:
+                  throw StateError(call.method);
+              }
+            },
+          );
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ConversationComposer(
+                field: TextField(focusNode: focus),
+                remainingAttachments: 2,
+                focusNode: focus,
+                primaryAction: const SizedBox.shrink(),
+                onAttach: (source, recent) async {
+                  attached.addAll(recent.map((file) => file.name));
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.byType(TextField));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Attach file'));
+      await tester.pumpAndSettle();
+      expect(focus.hasFocus, isTrue);
+      expect(find.byTooltip('Photo library'), findsOneWidget);
+      expect(loaded, isEmpty);
+      await tester.tap(find.text('Allow recent media'));
+      await tester.pumpAndSettle();
+      expect(find.text('Manage access'), findsOneWidget);
+      expect(find.text('1:05'), findsOneWidget);
+      expect(loaded.length, lessThan(30));
+      for (final id in [2, 1, 2, 3]) {
+        await tester.tap(find.byKey(ValueKey(id)));
+        await tester.pumpAndSettle();
+      }
+      await tester.tap(find.byKey(const ValueKey(4)));
+      await tester.pumpAndSettle();
+      expect(find.text('You can add up to 2 more.'), findsOneWidget);
+      expect(attached, isEmpty);
+      await tester.drag(find.byType(ListView), const Offset(-450, 0));
+      await tester.pumpAndSettle();
+      expect(loaded.last, greaterThan(8));
+      await tester.tap(find.byTooltip('Attach 2 selected'));
+      await tester.pumpAndSettle();
+      expect(attached, ['1.jpg', '3.jpg']);
+      expect(find.byKey(const Key('attachment-tray')), findsNothing);
+    },
+  );
 
   testWidgets(
     'shared attachment picker dispatches choices and preserves drafts',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(390, 844);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.resetPhysicalSize);
       final draft = TextEditingController(text: 'Keep this draft');
       final focus = FocusNode();
       addTearDown(draft.dispose);
@@ -135,16 +290,19 @@ void main() {
             MaterialApp(
               theme: wingTheme(Brightness.dark),
               home: Scaffold(
-                body: ConversationComposer(
-                  field: TextField(controller: draft, focusNode: focus),
-                  focusNode: focus,
-                  primaryAction: const SizedBox.shrink(),
-                  canCapturePhoto: camera,
-                  onAttach: enabled
-                      ? (source) async {
-                          selected.add(source);
-                        }
-                      : null,
+                body: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: ConversationComposer(
+                    field: TextField(controller: draft, focusNode: focus),
+                    focusNode: focus,
+                    primaryAction: const SizedBox.shrink(),
+                    canCapturePhoto: camera,
+                    onAttach: enabled
+                        ? (source, recent) async {
+                            selected.add(source);
+                          }
+                        : null,
+                  ),
                 ),
               ),
             ),
@@ -157,20 +315,52 @@ void main() {
       }.entries) {
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.widgetWithText(ListTile, entry.key));
+        if (entry.value == ComposerAttachmentSource.camera) {
+          await _captureFrame(tester, 'camera-enabled-attachments');
+        }
+        await tester.tap(find.byTooltip(entry.key));
         await tester.pumpAndSettle();
         expect(selected.last, entry.value);
-        expect(find.byType(BottomSheet), findsNothing);
+        expect(find.byKey(const Key('attachment-tray')), findsNothing);
         expect(draft.text, 'Keep this draft');
       }
+      Future<void> slide(IconData? icon) async {
+        final touch = await tester.startGesture(
+          tester.getCenter(find.byTooltip('Attach file')),
+        );
+        await tester.pump(const Duration(milliseconds: 600));
+        await tester.pump();
+        expect(find.byKey(const Key('attachment-selector')), findsOneWidget);
+        await touch.moveTo(
+          icon == null
+              ? const Offset(320, 40)
+              : tester.getCenter(find.byIcon(icon)),
+        );
+        await tester.pump();
+        await touch.up();
+        await tester.pumpAndSettle();
+        expect(find.byKey(const Key('attachment-selector')), findsNothing);
+      }
+
+      selected.clear();
+      await slide(null);
+      expect(selected, isEmpty);
+      for (final source in ComposerAttachmentSource.values) {
+        await slide(source.icon);
+      }
+      expect(selected, ComposerAttachmentSource.values);
       await mount(camera: false, enabled: true);
+      await slide(Icons.camera_alt_outlined);
+
       await tester.tap(find.byTooltip('Attach file'));
       await tester.pumpAndSettle();
       expect(
         tester
-            .widget<ListTile>(find.widgetWithText(ListTile, 'Camera'))
-            .enabled,
-        isFalse,
+            .widget<IconButton>(
+              find.widgetWithIcon(IconButton, Icons.camera_alt_outlined),
+            )
+            .onPressed,
+        isNull,
       );
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();

@@ -594,7 +594,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pump(const Duration(milliseconds: 300));
-        await tester.tap(find.text('Files'));
+        await tester.tap(find.byTooltip('Files'));
         await _native(
           tester,
           '$label-pick-group-file',

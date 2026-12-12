@@ -53,6 +53,15 @@
       "selector": "MainActivity"
     },
     {
+      "id": "android-CaptureActivity",
+      "kind": "manifest-component",
+      "path": "android/app/src/main/kotlin/com/tarkilhk/wing/CaptureActivity.kt",
+      "purpose": "Private CameraX photo and video capture for a conversation draft",
+      "source": "android/app/src/main/AndroidManifest.xml",
+      "status": "supported",
+      "selector": "CaptureActivity"
+    },
+    {
       "id": "android-MediaPreviewActivity",
       "kind": "manifest-component",
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/MediaPreviewActivity.kt",
@@ -600,11 +609,14 @@
       "id": "channel-photo_library",
       "kind": "platform-channel",
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/PhotoLibraryChannel.kt",
-      "purpose": "Native Android Photo Picker (photos + videos) with image/* and video/* fallback; MainActivity registers, forwards results and closes the channel",
+      "purpose": "Android Photo Picker, optional recent photos and videos, bounded thumbnail reads and draft copies",
       "source": "lib/core/services/composer_attachment_picker.dart; android/app/src/main/kotlin/com/tarkilhk/wing/MainActivity.kt",
       "status": "supported",
       "selector": [
-        "pick"
+        "pick",
+        "recent",
+        "requestRecent",
+        "thumbnail"
       ]
     },
     {
@@ -2335,6 +2347,15 @@
       "selector": "main"
     },
     {
+      "id": "camera-preview",
+      "kind": "platform-view",
+      "path": "android/app/src/main/kotlin/com/tarkilhk/wing/CaptureActivity.kt",
+      "purpose": "Lifecycle-bound live viewfinder in the attachment tray",
+      "source": "lib/core/widgets/composer_attachment_menu.dart",
+      "status": "supported",
+      "selector": "com.tarkilhk.wing/camera_preview"
+    },
+    {
       "id": "diagram-view",
       "kind": "platform-view",
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/MermaidDiagramView.kt",
@@ -3596,6 +3617,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "android/app/src/main/kotlin/com/tarkilhk/wing/CaptureActivity.kt",
+      "area": "android",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/ChatNotifications.kt",
       "area": "android",
       "provenance": "tracked"
@@ -3684,6 +3710,11 @@
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/PhotoLibraryChannel.kt",
       "area": "android",
       "provenance": "tracked"
+    },
+    {
+      "path": "android/app/src/main/kotlin/com/tarkilhk/wing/RecentMedia.kt",
+      "area": "android",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/ScrollCaptureChannel.kt",
@@ -7616,6 +7647,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/widgets/composer_attachment_menu.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "lib/core/widgets/composer_attachment_tile.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7624,6 +7660,11 @@
       "path": "lib/core/widgets/composer_icon_button.dart",
       "area": "lib",
       "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/composer_scrub.dart",
+      "area": "lib",
+      "provenance": "intentional-untracked"
     },
     {
       "path": "lib/core/widgets/config_backup_actions.dart",
@@ -11421,6 +11462,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "test/support/recent_media_fixture.dart",
+      "area": "test",
+      "provenance": "intentional-untracked"
+    },
+    {
       "path": "test/support/recording_turn_notification_sink.dart",
       "area": "test",
       "provenance": "tracked"
@@ -13740,6 +13786,7 @@
         "lib/core/widgets/composer_action_button.dart",
         "lib/core/widgets/composer_action_settings.dart",
         "lib/core/widgets/composer_attachment_tile.dart",
+        "lib/core/widgets/composer_scrub.dart",
         "lib/core/widgets/config_backup_actions.dart",
         "lib/core/widgets/config_backup_card.dart",
         "lib/core/widgets/connection_icon_picker.dart",
@@ -14013,6 +14060,7 @@
         "test/studio_selection_test.dart",
         "test/support/chat_browser_interactions.dart",
         "test/support/health_alerts_fixture.dart",
+        "test/support/recent_media_fixture.dart",
         "test/support_wing_section_test.dart",
         "test/task_snapshot_visibility_test.dart",
         "test/text_size_preference_test.dart",
@@ -15130,6 +15178,7 @@
         "test/support/chat_browser_interactions.dart",
         "test/support/gateway_application_requests.dart",
         "test/support/loopback_http_fixtures.dart",
+        "test/support/recent_media_fixture.dart",
         "test/support_wing_section_test.dart",
         "test/task_snapshot_visibility_test.dart",
         "test/text_size_preference_test.dart",

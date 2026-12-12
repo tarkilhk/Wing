@@ -12,8 +12,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_actions_fixture.dart';
+import 'support/recent_media_fixture.dart';
 
 void main() {
+  setUp(installEmptyMediaShelf);
   TestWidgetsFlutterBinding.ensureInitialized();
 
   testWidgets('Camera launches once for the chat that opened the sheet', (
@@ -56,11 +58,11 @@ void main() {
 
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    expect(find.text('Photo library'), findsOneWidget);
-    expect(find.text('Camera'), findsOneWidget);
-    expect(find.text('Files'), findsOneWidget);
+    expect(find.byTooltip('Photo library'), findsOneWidget);
+    expect(find.byTooltip('Camera'), findsOneWidget);
+    expect(find.byTooltip('Files'), findsOneWidget);
 
-    await tester.tap(find.text('Camera'));
+    await tester.tap(find.byTooltip('Camera'));
     await tester.pump();
     final captured = await started.future;
     expect(captured.toJson(), chat.key.toJson());

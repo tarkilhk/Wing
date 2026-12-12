@@ -123,6 +123,9 @@ class MainActivity : FlutterActivity() {
             "com.tarkilhk.wing/mermaid_diagram",
             MermaidDiagramViewFactory(),
         )
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "com.tarkilhk.wing/camera_preview", CameraPreviewFactory(),
+        )
         shareChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, shareChannelName).apply {
             setMethodCallHandler { call, rawResult ->
                 val result = IntakeResult(rawResult)
@@ -385,6 +388,7 @@ class MainActivity : FlutterActivity() {
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        if (photoLibraryChannel?.permissionResult(requestCode) == true) return
         if (voiceChannel?.permissionResult(requestCode, grantResults) == true) return
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
     }
@@ -463,24 +467,22 @@ class MainActivity : FlutterActivity() {
         }
         var outputUri: Uri? = null
         try {
-            val uri = FileProvider.getUriForFile(
-                this,
-                "$packageName.fileprovider",
-                File(descriptor.path),
-            )
-            outputUri = uri
-            val capture = Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
-                // Android 11+ limits implicit capture to preinstalled cameras.
-                // Only the explicitly opted-in, isolated debug QA build routes
-                // through a controlled foreign activity for lifetime tests.
-                if (BuildConfig.DEBUG && BuildConfig.NATIVE_SHARE_QA &&
-                    BuildConfig.APPLICATION_ID == "com.tarkilhk.wing.notificationqa") {
+            val capture = if (BuildConfig.DEBUG && BuildConfig.NATIVE_SHARE_QA &&
+                BuildConfig.APPLICATION_ID == "com.tarkilhk.wing.notificationqa") {
+                // The isolated QA fixture exercises external grant and recovery lifetimes.
+                val uri = requireNotNull(cameraOutputUri(descriptor))
+                outputUri = uri
+                Intent(MediaStore.ACTION_IMAGE_CAPTURE).apply {
                     setClassName("com.tarkilhk.wing.shareqa.fixture",
                         "com.tarkilhk.wing.shareqa.fixture.ControlledCameraActivity")
+                    putExtra(MediaStore.EXTRA_OUTPUT, uri)
+                    clipData = ClipData.newRawUri("camera-output", uri)
+                    addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }
-                putExtra(MediaStore.EXTRA_OUTPUT, uri)
-                clipData = ClipData.newRawUri("camera-output", uri)
-                addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION or Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            } else {
+                Intent(this, CaptureActivity::class.java)
+                    .putExtra(CaptureActivity.OUTPUT, descriptor.path)
+                    .putExtra(CaptureActivity.LIMIT, if ("room" in descriptor.target) 15_000_000L else maxCameraBytes)
             }
             startActivityForResult(capture, cameraRequestCode)
             result.success(null)
@@ -533,7 +535,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         if (!activityResumed) return
-        val output = File(descriptor.path)
+        val output = completedCapture(File(descriptor.path))
         if (!output.exists()) {
             if (!writeCameraDescriptor(null)) {
                 throw CameraCaptureException("camera_unavailable", cameraCleanupError)
@@ -557,7 +559,7 @@ class MainActivity : FlutterActivity() {
             writeCameraDescriptor(null)
             return
         }
-        val output = File(descriptor.path)
+        val output = completedCapture(File(descriptor.path))
         if (!output.isFile || output.length() == 0L) {
             cameraOutputUri(descriptor)?.let(::revokeCameraGrant)
             val cleared = writeCameraDescriptor(null)
@@ -580,7 +582,7 @@ class MainActivity : FlutterActivity() {
             writeCameraDescriptor(null)
             return
         }
-        val output = File(descriptor.path)
+        val output = completedCapture(File(descriptor.path))
         val length = if (output.isFile) output.length() else 0L
         if (length <= 0L || length > maxCameraBytes) {
             writeCameraDescriptor(null)
@@ -592,8 +594,8 @@ class MainActivity : FlutterActivity() {
         }
         val file = JSONObject()
             .put("path", output.absolutePath)
-            .put("name", "Camera photo.jpg")
-            .put("mediaType", "image/jpeg")
+            .put("name", if (output.extension == "mp4") "Camera video.mp4" else "Camera photo.jpg")
+            .put("mediaType", if (output.extension == "mp4") "video/mp4" else "image/jpeg")
             .put("byteLength", length)
         queue.put(
             JSONObject()
@@ -1171,13 +1173,13 @@ class MainActivity : FlutterActivity() {
             "This operation was cancelled because Wing's screen changed. Try again."
         private const val cameraBusyError = "A camera capture is already in progress."
         private const val invalidCameraTargetError =
-            "The destination chat is no longer available for this photo."
+            "The destination chat is no longer available for this capture."
         private const val invalidCameraOutputError =
-            "The camera did not return a usable photo."
+            "The camera did not return a usable photo or video."
         private const val cameraCleanupError =
-            "The canceled photo could not be cleared. Try again."
+            "The canceled capture could not be cleared. Try again."
         private const val cameraStorageError =
-            "The photo could not be saved for review. Try again."
+            "The capture could not be saved for review. Try again."
         private const val genericCameraError =
             "The camera could not be opened. Try again."
         private const val genericFileOpenError =

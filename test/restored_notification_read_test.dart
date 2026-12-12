@@ -31,10 +31,12 @@ import 'profile_workspace_controller_test.dart' show Host;
 import 'profile_notification_coverage_test.dart' show NotificationCoverageHost;
 import 'support/recording_turn_notification_sink.dart';
 import 'helpers/pump_markdown_widget.dart';
+import 'support/recent_media_fixture.dart';
 
 const _nativeNotifications = MethodChannel(NativeNotificationSink.channelName);
 
 void main() {
+  setUp(installEmptyMediaShelf);
   for (final scenario in [
     'open',
     'unloaded',
@@ -433,13 +435,13 @@ void main() {
         expect(controller.visible, isTrue);
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        final camera = find.ancestor(
-          of: find.text('Camera'),
-          matching: find.byType(ListTile),
+        final camera = find.widgetWithIcon(
+          IconButton,
+          Icons.camera_alt_outlined,
         );
         expect(
-          tester.widget<ListTile>(camera).enabled,
-          isTrue,
+          tester.widget<IconButton>(camera).onPressed,
+          isNotNull,
           reason: 'Notification-opened chats retain the app camera capability',
         );
         await tester.tap(camera);

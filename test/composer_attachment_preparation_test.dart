@@ -25,6 +25,7 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'profile_workspace_controller_test.dart'
     show Host, PhotoPickerFixture, PhotoFileFixture;
 import 'support/composer_fixture.dart';
+import 'support/recent_media_fixture.dart';
 
 const _capture = bool.fromEnvironment('CAPTURE_PENDING_ATTACHMENTS');
 const _frame = ValueKey('pending-attachments-frame');
@@ -99,6 +100,7 @@ Future<void> _captureFrame(WidgetTester tester, String name) async {
 }
 
 void main() {
+  setUp(installEmptyMediaShelf);
   setUpAll(() async {
     if (!_capture) return;
     for (final entry in {
@@ -399,7 +401,7 @@ void main() {
         if (configuration.fail) attachments.failAt = 3;
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Photo library'));
+        await tester.tap(find.byTooltip('Photo library'));
         for (var attempt = 0; attempt < 100; attempt++) {
           await tester.runAsync(
             () => Future<void>.delayed(const Duration(milliseconds: 10)),

@@ -4226,10 +4226,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 focusNode: _composerFocus,
                 primaryAction: _composerActionButton(chat),
                 editing: chat.composer.observation.editingEntry != null,
+                attachmentOwner: chat.key,
+                remainingAttachments:
+                    maxRemoteAttachmentDrafts - composerAttachments.length,
                 canCapturePhoto: widget.onCapturePhoto != null,
                 onAttach: !controller.canAddAttachment(chat) || _launchingCamera
                     ? null
-                    : (choice) => _run(() async {
+                    : (choice, recent) => _run(() async {
                         final target = chat.key;
                         if (choice == ComposerAttachmentSource.camera) {
                           if (_launchingCamera) {
@@ -4245,8 +4248,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                           }
                           return;
                         }
-                        final files =
-                            choice == ComposerAttachmentSource.photoLibrary
+                        final files = recent.isNotEmpty
+                            ? recent
+                            : choice == ComposerAttachmentSource.photoLibrary
                             ? await ComposerAttachmentPicker.pickPhotoLibrary()
                             : await ComposerAttachmentPicker.pickFiles();
                         if (files.isEmpty) {

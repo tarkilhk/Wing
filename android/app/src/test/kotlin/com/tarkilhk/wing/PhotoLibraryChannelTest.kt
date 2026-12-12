@@ -1,5 +1,9 @@
 package com.tarkilhk.wing
 
+import android.Manifest.permission.*
+import android.database.MatrixCursor
+import java.io.File
+import java.nio.file.Files
 import android.content.ClipData
 import android.content.Intent
 import android.net.Uri
@@ -18,6 +22,45 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [35], manifest = Config.NONE)
 class PhotoLibraryChannelTest {
+    @Test
+    fun grantsRespectAndroidVersionAndPartialAccess() {
+        assertArrayEquals(arrayOf(READ_EXTERNAL_STORAGE), mediaPermissions(32))
+        assertArrayEquals(arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO), mediaPermissions(33))
+        assertArrayEquals(arrayOf(READ_MEDIA_IMAGES, READ_MEDIA_VIDEO, READ_MEDIA_VISUAL_USER_SELECTED),
+            mediaPermissions(34))
+    }
+
+    @Test
+    fun recentMediaKeepsProviderOrderAndOnlyThirtyVisualItems() {
+        MatrixCursor(arrayOf("_id", "media_type", "duration")).use { rows ->
+            rows.addRow(arrayOf<Any?>(50L, MediaStore.Files.FileColumns.MEDIA_TYPE_AUDIO, 300L))
+            rows.addRow(arrayOf<Any?>(49L, MediaStore.Files.FileColumns.MEDIA_TYPE_VIDEO, 65432L))
+            for (id in 48L downTo 1L) {
+                rows.addRow(arrayOf<Any?>(id, MediaStore.Files.FileColumns.MEDIA_TYPE_IMAGE, null))
+            }
+            val items = recentItems(rows)
+            assertEquals((49L downTo 20L).toList(), items.map { it.id })
+            assertEquals(RecentMedia(49L, true, 65432L), items.first())
+            assertEquals("content://media/external/video/media/49", items.first().uri.toString())
+            assertEquals("content://media/external/images/media/48", items[1].uri.toString())
+        }
+    }
+
+    @Test
+    fun recoveryIgnoresIncompleteCameraFiles() {
+        val dir = Files.createTempDirectory("wing-camera").toFile()
+        try {
+            val photo = File(dir, "camera.jpg").apply { createNewFile() }
+            val video = File(dir, "recording.mp4").apply { writeText("partial") }
+            File(dir, "taking.jpg").writeText("partial")
+            assertEquals(0L, completedCapture(photo).length())
+            assertTrue(video.renameTo(File(dir, "camera.mp4")))
+            assertEquals("camera.mp4", completedCapture(photo).name)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
     @Test
     fun api33UsesPhotoPickerShowingPhotosAndVideosWithClampedMax() {
         val intent = buildPhotoLibraryIntent(

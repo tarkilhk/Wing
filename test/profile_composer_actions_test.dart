@@ -36,6 +36,7 @@ import 'package:wing/core/widgets/composer_action_button.dart';
 import 'package:wing/core/widgets/turn_failure_view.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/wing_icons.dart';
+import 'support/recent_media_fixture.dart';
 
 class _ComposerActionsFixture extends ProfileActionsFixture {
   final steerRequests = <Map<String, dynamic>>[];
@@ -136,6 +137,7 @@ class _ComposerActionsFixture extends ProfileActionsFixture {
 }
 
 void main() {
+  setUp(installEmptyMediaShelf);
   late _ComposerActionsFixture fixture;
   late ProfileWorkspaceController controller;
   late AppPreferences appPreferences;
@@ -1878,9 +1880,9 @@ void main() {
     await show(tester, status: ChatExecution.running);
     await tester.tap(find.byTooltip('Attach file'));
     await pumpFrames(tester, count: 4);
-    expect(find.text('Photo library'), findsOneWidget);
-    expect(find.text('Camera'), findsOneWidget);
-    expect(find.text('Files'), findsOneWidget);
+    expect(find.byTooltip('Photo library'), findsOneWidget);
+    expect(find.byTooltip('Camera'), findsOneWidget);
+    expect(find.byTooltip('Files'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await pumpFrames(tester);
   });

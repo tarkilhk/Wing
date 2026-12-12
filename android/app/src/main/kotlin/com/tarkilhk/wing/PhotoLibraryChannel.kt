@@ -31,12 +31,35 @@ internal class PhotoLibraryChannel(
     private var closed = false
     private var pending: PendingPick? = null
 
+    private var permission: OneShotResult? = null
+    private var shelf = emptyMap<Long, RecentMedia>()
+
+    private fun loadRecent(result: OneShotResult) {
+        executor.execute {
+            val loaded = runCatching { loadMediaShelf(activity.applicationContext) }
+            activity.runOnUiThread {
+                if (closed) result.error("photo_library_cancelled", CANCELLED_ERROR, null)
+                else loaded.fold({ page ->
+                    shelf = page.items.associateBy { it.id }
+                    result.success(page.data())
+                }, {
+                    shelf = emptyMap()
+                    result.error("recent_failed", "Recent media could not be loaded.", null)
+                })
+            }
+        }
+    }
+
+    fun permissionResult(code: Int): Boolean {
+        if (code != MEDIA_PERMISSION) return false
+        val result = permission ?: return true
+        permission = null
+        loadRecent(result)
+        return true
+    }
+
     init {
         channel.setMethodCallHandler { call, rawResult ->
-            if (call.method != "pick") {
-                rawResult.notImplemented()
-                return@setMethodCallHandler
-            }
             val result = OneShotResult(rawResult)
             if (closed || activity.isFinishing || activity.isDestroyed) {
                 result.error("photo_library_unavailable", GENERIC_ERROR, null)
@@ -46,10 +69,54 @@ internal class PhotoLibraryChannel(
                 result.error("already_active", ALREADY_ACTIVE_ERROR, null)
                 return@setMethodCallHandler
             }
+            when (call.method) {
+                "recent" -> {
+                    loadRecent(result)
+                    return@setMethodCallHandler
+                }
+                "requestRecent" -> {
+                    if (permission != null) result.error("already_active", ALREADY_ACTIVE_ERROR, null)
+                    else {
+                        permission = result
+                        try {
+                            activity.requestPermissions(mediaPermissions(Build.VERSION.SDK_INT), MEDIA_PERMISSION)
+                        } catch (_: Exception) {
+                            permission = null
+                            result.error("media_permission", GENERIC_ERROR, null)
+                        }
+                    }
+                    return@setMethodCallHandler
+                }
+                "thumbnail" -> {
+                    val item = shelf[call.argument<Number>("id")?.toLong()]
+                    executor.execute {
+                        val bytes = runCatching { item?.thumbnail(activity.contentResolver) }.getOrNull()
+                        activity.runOnUiThread { result.success(if (closed) null else bytes) }
+                    }
+                    return@setMethodCallHandler
+                }
+                "pick" -> Unit
+                else -> {
+                    rawResult.notImplemented()
+                    return@setMethodCallHandler
+                }
+            }
             val maxItems = (call.argument<Number>("maxItems")?.toInt() ?: DEFAULT_MAX_ITEMS)
                 .coerceIn(1, MAX_ITEMS_CAP)
             val maxTotalBytes = (call.argument<Number>("maxTotalBytes")?.toLong() ?: DEFAULT_MAX_TOTAL_BYTES)
                 .coerceIn(1L, DEFAULT_MAX_TOTAL_BYTES)
+            val ids = call.argument<List<Number>>("recentIds")
+            if (ids != null) {
+                val uris = ids.mapNotNull { shelf[it.toLong()]?.uri }
+                if (ids.isEmpty() || uris.distinct().size != ids.size || ids.size > maxItems) {
+                    result.error("invalid_recent", GENERIC_ERROR, null)
+                } else {
+                    executor.execute {
+                        copyBatch(activity.applicationContext, uris, PendingPick(result, maxItems, maxTotalBytes))
+                    }
+                }
+                return@setMethodCallHandler
+            }
             val intent = buildPhotoLibraryIntent(
                 sdkInt = Build.VERSION.SDK_INT,
                 rExtensionVersion = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -126,6 +193,8 @@ internal class PhotoLibraryChannel(
         val active = pending
         pending = null
         active?.result?.error("photo_library_cancelled", CANCELLED_ERROR, null)
+        permission?.error("photo_library_cancelled", CANCELLED_ERROR, null)
+        permission = null
         executor.shutdown()
     }
 
@@ -305,6 +374,7 @@ internal class PhotoLibraryChannel(
     companion object {
         const val CHANNEL_NAME = "com.tarkilhk.wing/photo_library"
         const val REQUEST_CODE = 9302
+        private const val MEDIA_PERMISSION = 9303
         const val CACHE_DIRECTORY = "photo_library"
         const val DEFAULT_MAX_ITEMS = 40
         const val MAX_ITEMS_CAP = 40

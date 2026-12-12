@@ -2521,6 +2521,11 @@
       "feature": "conversation",
       "library": "lib/core/widgets/composer_action_settings.dart"
     },
+    "lib/core/widgets/composer_attachment_menu.dart": {
+      "role": "view",
+      "feature": "chat-inputs",
+      "library": "lib/core/widgets/conversation_composer.dart"
+    },
     "lib/core/widgets/composer_attachment_tile.dart": {
       "role": "view",
       "feature": "attachments-and-sharing",
@@ -2530,6 +2535,11 @@
       "role": "view",
       "feature": "conversation",
       "library": "lib/core/widgets/composer_icon_button.dart"
+    },
+    "lib/core/widgets/composer_scrub.dart": {
+      "role": "view",
+      "feature": "chat-inputs",
+      "library": "lib/core/widgets/composer_scrub.dart"
     },
     "lib/core/widgets/config_backup_actions.dart": {
       "role": "view",

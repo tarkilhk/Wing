@@ -32,7 +32,7 @@ Remote images displayed in messages can contact the image host. Opening a web li
 
 ## Permissions and your choices
 
-Microphone access is requested on first launch, after notifications, and is used when you start dictation or a live voice conversation. If declined, the microphone action can request it again. Camera capture opens your device's camera app. Photos, files, clipboard images and shared items are selected through the app or Android controls. Notification permission allows local alerts. You can decline or revoke Android permissions and continue using features that do not require them.
+Microphone access is requested on first launch, after notifications, and is used when you start dictation or a live voice conversation. If declined, the microphone action can request it again. Wing uses the camera for the live preview and photo or video capture after you allow access. Recording video also uses the microphone. If you allow access to photos and videos, the attachment tray displays up to 30 recent items on your device. You can use the system photo picker without granting access to your library. Photos, files, clipboard images and shared items are selected through the app or Android controls. Notification permission allows local alerts. You can decline or revoke Android permissions and continue using features that do not require them.
 
 Use HTTPS or an encrypted private network when connecting remotely. A plain HTTP connection does not encrypt your credentials or content in transit. The server address and network protection are chosen by you or your server administrator.
 

@@ -28,6 +28,7 @@ import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/main.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'support/recent_media_fixture.dart';
 
 class _Credentials implements CredentialStore {
   final values = <String, String>{};
@@ -215,6 +216,7 @@ Future<void> _pumpHome(
 }
 
 void main() {
+  setUp(installEmptyMediaShelf);
   TestWidgetsFlutterBinding.ensureInitialized();
   const channel = MethodChannel(AndroidShareIntentService.channelName);
 
@@ -577,7 +579,7 @@ void main() {
       composer.controller!.selection = const TextSelection.collapsed(offset: 4);
       await tester.tap(find.byTooltip('Attach file'));
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Camera'));
+      await tester.tap(find.byTooltip('Camera'));
       if (outcome != 'cancelled') {
         for (var attempt = 0; attempt < 100; attempt++) {
           await tester.pump(const Duration(milliseconds: 10));
@@ -672,7 +674,7 @@ void main() {
             });
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Camera'));
+        await tester.tap(find.byTooltip('Camera'));
         await tester.pumpAndSettle();
         expect(
           tester.state(find.byType(ProfileWorkspaceScreen)),
@@ -762,7 +764,7 @@ void main() {
     methods.clear();
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Camera'));
+    await tester.tap(find.byTooltip('Camera'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     recovering = true;

@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import '../models/chat_intelligence.dart';
 import '../presentation/chat_model_labels.dart';
 import '../theme/wing_theme.dart';
+import 'composer_scrub.dart';
 
 const _shortEfforts = {
   'none': 'Off',
@@ -361,21 +362,14 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
     final box = _anchorKey.currentContext!.findRenderObject()! as RenderBox;
     _anchor = box.localToGlobal(Offset.zero, ancestor: overlayBox) & box.size;
     final scale = MediaQuery.textScalerOf(context).scale(1);
-    final width = math.min(
-      scale > 1.3 ? 88.0 : 64.0,
-      overlayBox.size.width - 16,
+    _choices = composerScrubBounds(
+      _anchor,
+      overlayBox.size,
+      MediaQuery.paddingOf(context).top,
+      width: scale > 1.3 ? 88 : 64,
+      height: _efforts.length * 32.0 * scale,
     );
-    final left = (_anchor.center.dx - width / 2).clamp(
-      8.0,
-      math.max(8.0, overlayBox.size.width - width - 8),
-    );
-    final bottom = _anchor.top - 8;
-    final height = math.min(
-      _efforts.length * 32.0 * scale,
-      bottom - MediaQuery.paddingOf(context).top - 8,
-    );
-    if (height <= 0) return;
-    _choices = Rect.fromLTWH(left.toDouble(), bottom - height, width, height);
+    if (_choices.height <= 0) return;
     _selected = widget.effort;
     if (interactive) {
       final themes = InheritedTheme.capture(from: context, to: overlay.context);
@@ -457,58 +451,43 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
       ignoring: !interactive,
       child: Stack(
         children: [
-          Positioned(
-            left: _choices.left,
-            top: _choices.top,
-            width: _choices.width,
-            height: _choices.height,
-            child: Material(
-              key: const Key('composer-reasoning-selector'),
-              color: tokens.raised,
-              shape: RoundedRectangleBorder(
-                borderRadius: WingRadius.control,
-                side: BorderSide(color: tokens.border),
-              ),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  for (final effort in _efforts)
-                    Expanded(
-                      child: Semantics(
-                        button: interactive,
-                        selected: _selected == effort,
-                        child: StudioButtonPress(
-                          child: GestureDetector(
-                            behavior: HitTestBehavior.opaque,
-                            onTap: interactive ? () => _choose(effort) : null,
-                            child: Container(
-                              key: Key('composer-reasoning-choice-$effort'),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: _selected == effort
-                                    ? tokens.accent.withValues(alpha: .12)
-                                    : Colors.transparent,
-                                borderRadius: WingRadius.control,
-                              ),
-                              child: Text(
-                                _shortEfforts[effort]!,
-                                style: tokens.typography.label.copyWith(
-                                  color: _selected == effort
-                                      ? tokens.accent
-                                      : tokens.onSurface,
-                                ),
-                                semanticsLabel: chatReasoningEffortLabel(
-                                  effort,
-                                ),
-                              ),
+          ComposerScrubColumn(
+            bounds: _choices,
+            panelKey: const Key('composer-reasoning-selector'),
+            children: [
+              for (final effort in _efforts)
+                Expanded(
+                  child: Semantics(
+                    button: interactive,
+                    selected: _selected == effort,
+                    child: StudioButtonPress(
+                      child: GestureDetector(
+                        behavior: HitTestBehavior.opaque,
+                        onTap: interactive ? () => _choose(effort) : null,
+                        child: Container(
+                          key: Key('composer-reasoning-choice-$effort'),
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: _selected == effort
+                                ? tokens.accent.withValues(alpha: .12)
+                                : Colors.transparent,
+                            borderRadius: WingRadius.control,
+                          ),
+                          child: Text(
+                            _shortEfforts[effort]!,
+                            style: tokens.typography.label.copyWith(
+                              color: _selected == effort
+                                  ? tokens.accent
+                                  : tokens.onSurface,
                             ),
+                            semanticsLabel: chatReasoningEffortLabel(effort),
                           ),
                         ),
                       ),
                     ),
-                ],
-              ),
-            ),
+                  ),
+                ),
+            ],
           ),
         ],
       ),
@@ -522,11 +501,7 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
     final point = overlayBox.globalToLocal(details.globalPosition);
     String? next;
     if (_choices.contains(point)) {
-      final index =
-          ((point.dy - _choices.top) / _choices.height * _efforts.length)
-              .floor()
-              .clamp(0, _efforts.length - 1);
-      next = _efforts[index];
+      next = composerScrubHit(point, _choices, _efforts);
     } else if (Rect.fromLTRB(
       _anchor.left - 8,
       _choices.bottom,

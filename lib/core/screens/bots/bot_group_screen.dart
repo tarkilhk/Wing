@@ -151,11 +151,16 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     }
   }
 
-  Future<void> _pickAttachments({required bool photoLibrary}) async {
+  Future<void> _pickAttachments({
+    required bool photoLibrary,
+    required List<PickedComposerAttachment> recent,
+  }) async {
     if (!_session.canAddAttachments) return;
     _focus.unfocus();
     try {
-      final files = photoLibrary
+      final files = recent.isNotEmpty
+          ? recent
+          : photoLibrary
           ? await ComposerAttachmentPicker.pickPhotoLibrary(maxItems: 8)
           : await ComposerAttachmentPicker.pickFiles();
       if (!mounted || files.isEmpty) return;
@@ -167,7 +172,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
             byteLength: file.byteLength,
             mediaType: file.mediaType,
           ),
-      ]);
+      ], atomic: recent.isNotEmpty);
     } on AttachmentDraftException catch (error) {
       if (mounted) {
         showStudioError(context, error.message);
@@ -1234,15 +1239,18 @@ class _BotGroupScreenState extends State<BotGroupScreen>
               ),
             ),
           ),
+          attachmentOwner: _session,
+          remainingAttachments: 8 - _session.attachments.length,
           canCapturePhoto: widget.onCapturePhoto != null,
           onAttach:
               !_session.canAddAttachments ||
                   _voiceInput.active ||
                   _launchingCamera
               ? null
-              : (choice) async {
+              : (choice, recent) async {
                   if (choice != ComposerAttachmentSource.camera) {
                     await _pickAttachments(
+                      recent: recent,
                       photoLibrary:
                           choice == ComposerAttachmentSource.photoLibrary,
                     );

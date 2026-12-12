@@ -26,10 +26,15 @@ oversized images show their rejection reason without sending anything. Malformed
 orientation metadata can leave an image in its stored orientation. Prepared
 images have a 25 MiB limit.
 
-Camera opens your phone's camera app. A completed photo returns to the original
-chat's draft and preserves existing text and attachments. It is not sent
-automatically. If that chat cannot be reopened or preparation fails, the photo
-stays pending for review or retry. Cancelling removes only that capture.
+Tap **+** for the camera and up to 30 recent photos and videos. Recent media
+access is optional. Open **Photo library** to browse more or pick individual items
+without giving Wing access to your library.
+
+Camera opens Wing's viewfinder. Take a photo or record a video with sound.
+The capture returns to the original draft alongside existing text and
+attachments. You choose when to send. If that chat cannot be reopened or
+preparation fails, the capture stays pending for review or retry. Cancelling
+removes only that capture.
 
 Clipboard-image reading begins only when you choose Paste. A stalled read times
 out; cancelling preparation releases your wait. Existing draft content remains

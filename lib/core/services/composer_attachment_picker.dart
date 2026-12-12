@@ -11,12 +11,53 @@ typedef PickedComposerAttachment = ({
   int byteLength,
 });
 
+typedef RecentMedia = ({int id, Duration? duration});
+typedef MediaShelf = ({List<RecentMedia> items, bool full, bool camera});
+
 /// Shared platform owner for composer Photo library (photos + videos) and
 /// general file picking across normal chats, Bot Chats and group discussions.
 class ComposerAttachmentPicker {
   static const photoLibraryChannel = MethodChannel(
     'com.tarkilhk.wing/photo_library',
   );
+
+  static Future<MediaShelf> recent({bool request = false}) async {
+    final page = await photoLibraryChannel.invokeMapMethod<String, Object?>(
+      request ? 'requestRecent' : 'recent',
+    );
+    return (
+      full: page?['full'] == true,
+      camera: page?['camera'] == true,
+      items: [
+        for (final item in (page?['items'] as List? ?? const []).cast<Map>())
+          (
+            id: item['id'] as int,
+            duration: item['video'] == true
+                ? Duration(milliseconds: item['duration'] as int)
+                : null,
+          ),
+      ],
+    );
+  }
+
+  static Future<Uint8List?> thumbnail(int id) =>
+      photoLibraryChannel.invokeMethod<Uint8List>('thumbnail', {'id': id});
+
+  static Future<List<PickedComposerAttachment>> pickRecent(
+    List<int> ids,
+  ) async {
+    final raw = await photoLibraryChannel.invokeListMethod<Object?>('pick', {
+      'recentIds': ids,
+      'maxItems': ids.length,
+      'maxTotalBytes': maxRemoteAttachmentDraftBytes,
+    });
+    if (raw == null || raw.length != ids.length) {
+      throw const AttachmentDraftException(
+        'Select the photos or videos again.',
+      );
+    }
+    return _parseNativeItems(raw);
+  }
 
   /// Opens the platform photo library showing both photos and videos.
   ///
@@ -32,7 +73,10 @@ class ComposerAttachmentPicker {
       try {
         final raw = await photoLibraryChannel.invokeListMethod<Object?>(
           'pick',
-          {'maxItems': maxItems, 'maxTotalBytes': maxRemoteAttachmentDraftBytes},
+          {
+            'maxItems': maxItems,
+            'maxTotalBytes': maxRemoteAttachmentDraftBytes,
+          },
         );
         if (raw != null) {
           return raw.isEmpty ? const [] : _parseNativeItems(raw);
