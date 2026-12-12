@@ -23,6 +23,7 @@ import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/transcript_timeline_rail.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 
+import 'helpers/journey_controls.dart';
 import 'helpers/pump_markdown_widget.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/profile_actions_fixture.dart';
@@ -239,9 +240,7 @@ void main({
           await tester.pump();
           await tester.tap(find.byTooltip('Read as stacked rows'));
           await tester.pumpAndSettle();
-          await tester.ensureVisible(enter);
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(enter);
+          await tapJourneyControl(tester, enter);
           await tester.pump();
           expect(field, findsNothing);
           expect(
@@ -278,9 +277,8 @@ void main({
             tester,
             'phone-reading-landscape-${brightness.name}-$scale',
           );
-          await tester.ensureVisible(find.byTooltip('Exit reading mode'));
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.byTooltip('Exit reading mode'));
+          // Rotation can restore the transcript offset after the first reveal.
+          await tapJourneyControl(tester, find.byTooltip('Exit reading mode'));
           await tester.pump();
           expect(tester.widget<TextField>(field).controller, same(draft));
           expect(draft.text, 'Keep this unsent draft.');
@@ -346,14 +344,12 @@ void main({
           expect(find.byTooltip('Attach file'), findsOneWidget);
           await tester.tap(find.byTooltip('Collapse composer controls'));
           await tester.pumpAndSettle();
-          if (find.byTooltip('Enter reading mode').evaluate().isEmpty) {
+          if (enter.evaluate().isEmpty) {
             await tester.tap(find.byTooltip('Latest'));
             await tester.pumpAndSettle();
             await tester.settleMarkdown();
           }
-          await tester.ensureVisible(find.byTooltip('Enter reading mode'));
-          await tester.pump(const Duration(milliseconds: 300));
-          await tester.tap(find.byTooltip('Enter reading mode'));
+          await tapJourneyControl(tester, enter);
           await tester.pump();
           await tester.binding.handlePopRoute();
           await tester.pump();
