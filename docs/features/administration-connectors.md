@@ -64,11 +64,13 @@ changed, review the latest settings with your draft still in place. Use
 Open **Connections** directly below search in Administration. Select **All**,
 **Needs attention**, **Apps**, **Providers**, **MCP** or **Messaging**.
 You can open a provider or an available app while other sources are loading.
+Tap a provider in **All** or **Providers** to open its account directly.
+Back returns to the same Connections view. **Provider access** opens the full
+list of accounts and keys.
 Quota details and channels appear as they arrive. DM pairing loads when you
 open **Messaging**. Returning from an editor updates the affected list.
 Hosted app accounts live under **Apps** (and **Manage capabilities** in Skills
-and tools), AI model providers under **Providers** (with **Provider access** at
-the bottom for OAuth accounts, key pools, and service keys), MCP servers under
+and tools), model providers under **Providers**, MCP servers under
 **MCP** (with **MCP connectors** at the bottom for adding and configuring
 servers), and live chat-platform channels (Telegram, Discord, Slack, WhatsApp,
 Signal, etc.) plus embedded **DM pairing & access** under **Messaging**.

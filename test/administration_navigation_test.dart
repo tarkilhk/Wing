@@ -4,7 +4,12 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:wing/core/widgets/app_drawer.dart';
 import 'package:wing/core/services/versions_controller.dart';
+import 'dart:async';
 import 'dart:io';
+import 'package:wing/core/screens/bots/bot_settings_screen.dart';
+import 'package:wing/core/services/bots_session.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'support/bots_fixture.dart';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
@@ -224,14 +229,18 @@ void main() {
     return refresh;
   }
 
-  Future<void> screenshot(WidgetTester tester, String name) async {
+  Future<void> screenshot(
+    WidgetTester tester,
+    String name, {
+    bool settle = true,
+  }) async {
     if (!capture) return;
     // Asset decoding runs outside the widget test's fake clock.
     for (final element in find.byType(Image).evaluate()) {
       final widget = element.widget as Image;
       await tester.runAsync(() => precacheImage(widget.image, element));
     }
-    await tester.pumpAndSettle();
+    if (settle) await tester.pumpAndSettle();
     final boundary = tester.renderObject<RenderRepaintBoundary>(
       find.byKey(const ValueKey('admin-preview')),
     );
@@ -719,6 +728,115 @@ void main() {
     expect(tester.takeException(), isNull);
     await screenshot(tester, 'large-text-missing-profile');
   });
+
+  for (final fromBot in [false, true]) {
+    final entry = fromBot ? 'Bot settings' : 'Administration';
+    testWidgets('Connections opens Google AI Ultra directly from $entry', (
+      tester,
+    ) async {
+      if (fromBot) {
+        final bots = BotsFixture(server: admin.server);
+        final session = BotsSession((_) async => [bots.repository]);
+        addTearDown(session.dispose);
+        await session.refresh();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: BotSettingsScreen(
+              profile: admin.server.profile('atlas'),
+              bot: session.state.bots.first,
+              session: session,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+      } else {
+        await show(tester, Brightness.dark);
+      }
+      final defaults = AdministrationFixture();
+      addTearDown(defaults.server.close);
+      final detail = Completer<void>();
+      var hold = false;
+      var missing = false;
+      admin.override = (method, path, query, body) async {
+        if (path != 'providers/oauth') {
+          return defaults.send(method, path, query, body);
+        }
+        if (hold) await detail.future;
+        return {
+          'providers': [
+            {
+              'id': 'claude-code',
+              'name': 'Claude Code',
+              'flow': 'device_code',
+              'status': {'logged_in': false},
+            },
+            if (!missing)
+              {
+                'id': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'flow': 'pkce',
+                'disconnectable': true,
+                'status': {'logged_in': false},
+              },
+          ],
+        };
+      };
+      admin.rpcOverride = (method, _) async => switch (method) {
+        'connectors.catalog' => {'connectors': []},
+        'connectors.accounts' => {'accounts': []},
+        'mcp.servers.status' => {'servers': []},
+        _ => throw StateError('Unexpected RPC $method'),
+      };
+      await tester.tap(find.text('Connections'));
+      await tester.pumpAndSettle();
+      if (!fromBot) {
+        await tester.tap(find.text('Providers (2)'));
+        await tester.pumpAndSettle();
+      }
+      await tester.ensureVisible(find.text('Google AI Ultra plan'));
+      await tester.pumpAndSettle();
+      hold = true;
+      await tester.tap(find.text('Google AI Ultra plan'));
+      await tester.pump();
+      expect(find.text('Provider account', skipOffstage: false), findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump();
+      expect(find.byType(StudioLoading), findsOneWidget);
+      if (!fromBot) {
+        await screenshot(tester, 'google-ultra-wait', settle: false);
+      }
+      missing = fromBot;
+      detail.complete();
+      await tester.pumpAndSettle();
+      if (missing) {
+        expect(
+          find.text('Status could not be checked. Try again.'),
+          findsOneWidget,
+        );
+        missing = false;
+        await tester.tap(find.text('Check status'));
+        await tester.pumpAndSettle();
+      }
+      if (!fromBot) await screenshot(tester, 'google-ultra-tap');
+      expect(find.text('Profile access'), findsNothing);
+      expect(find.text('Google AI Ultra plan'), findsOneWidget);
+      expect(
+        find.text(fromBot ? 'Server A / atlas' : 'Server A / personal'),
+        findsOneWidget,
+      );
+      expect(
+        find.widgetWithText(FilledButton, 'Sign in').hitTestable(),
+        findsOneWidget,
+      );
+      expect(admin.requests.where((r) => r.$1 != 'GET'), isEmpty);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Google AI Ultra plan').hitTestable(), findsOneWidget);
+      final providers = find.widgetWithText(ChoiceChip, 'Providers (2)');
+      expect(tester.widget<ChoiceChip>(providers).selected, !fromBot);
+    });
+  }
 
   testWidgets('search shows owner and opens the one scoped editor', (
     tester,

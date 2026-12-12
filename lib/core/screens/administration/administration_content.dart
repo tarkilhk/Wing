@@ -47,6 +47,7 @@ import 'admin_widgets.dart';
 import 'admin_settings_page.dart';
 import 'admin_memory_page.dart';
 import 'admin_providers_page.dart';
+import 'provider_recovery_routes.dart';
 import 'admin_health_page.dart';
 import 'admin_defaults_page.dart';
 import 'admin_connector_routes.dart';
@@ -703,7 +704,8 @@ class _HermesAdministrationContentState
       () => adminPushProfile(
         context,
         profile,
-        (_, profile) => AdminProvidersPage(profile: profile),
+        (_, profile) =>
+            providerRecoveryPage(profile: profile, providerId: providerId),
       ),
     ),
     onOpenHostedApp: (context, connectorSlug) => _pushWithGuide(

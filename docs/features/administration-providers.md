@@ -12,7 +12,9 @@ Feature ID: `administration-providers`.
 
 ## How to get to it (user POV)
 
-Open Hermes administration or Bot settings for the intended profile, then **Connections → Provider access**. Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
+Open **Connections** from Hermes administration or Bot settings for the intended profile. Tap a provider such as **Google AI Ultra plan** to see its status and sign-in actions directly. Back returns to the same list. Use **Provider access** for the full account list, key pools and service keys.
+
+Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
 
 ## Driving it with Wing harnesses
 
@@ -21,6 +23,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
+  flutter test --no-pub test/administration_navigation_test.dart --plain-name 'Connections opens Google AI Ultra'
   flutter test --no-pub test/provider_credential_lifetime_test.dart test/provider_recovery_screen_test.dart test/provider_device_sign_in_session_test.dart
   ```
 

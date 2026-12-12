@@ -31,6 +31,7 @@ import '../../services/app_connections_session.dart';
 import '../administration/admin_plugins_page.dart';
 import '../administration/admin_provider_credentials.dart';
 import '../administration/admin_providers_page.dart';
+import '../administration/provider_recovery_routes.dart';
 import '../administration/admin_skills_page.dart';
 import '../administration/admin_tool_setup_page.dart';
 import '../administration/admin_voice_routes.dart';
@@ -218,8 +219,13 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
                             prompt,
                           ),
                     createSession: () => AppConnectionsSession(profile),
-                    onOpenProvider: (context, _) =>
-                        _push(context, AdminProvidersPage(profile: profile)),
+                    onOpenProvider: (context, providerId) => _push(
+                      context,
+                      providerRecoveryPage(
+                        profile: profile,
+                        providerId: providerId,
+                      ),
+                    ),
                     onOpenHostedApp: (context, slug) => _push(
                       context,
                       AdminHostedConnectorAccountsPage(
