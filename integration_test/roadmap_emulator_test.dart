@@ -1637,11 +1637,13 @@ void main() {
       await _settle(tester);
       await tapJourneyControl(tester, composer);
       final composerFocus = tester.widget<TextField>(composer).focusNode!;
+      await _pumpUntil(tester, () => composerFocus.hasFocus);
+      // Entering the draft requests the IME even if the tap only gave focus.
+      await tester.enterText(composer, draft);
       await _pumpUntil(
         tester,
         () => composerFocus.hasFocus && tester.view.viewInsets.bottom > 0,
       );
-      await tester.enterText(composer, draft);
 
       final opening = fixture.contextGate = Completer();
       await tapJourneyControl(tester, ring);
