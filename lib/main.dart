@@ -1444,6 +1444,8 @@ class HomeScreenState extends State<HomeScreen> {
     final windowLayout = WingWindowLayout.of(context);
     final alertsCount =
         HealthAlertsScope.maybeOf(context)?.alerts.alerts.length ?? 0;
+    final openingShare =
+        _sharedDraft.state.reviewing && ModalRoute.isCurrentOf(context) == true;
     final body = _destination == AppDestination.settings
         ? AppSettingsContent(
             pluginServer: null,
@@ -1465,9 +1467,9 @@ class HomeScreenState extends State<HomeScreen> {
             },
           )
         : StudioLoadingRegion(
-            available: true,
-            busy: _opening || _entrySession.state.opening,
-            label: 'Opening workspace',
+            available: !openingShare,
+            busy: openingShare || _opening || _entrySession.state.opening,
+            label: openingShare ? 'Opening shared draft' : 'Opening workspace',
             child: Column(
               children: [
                 if (_sharedDraft.state.hasPending)

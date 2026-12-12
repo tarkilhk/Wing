@@ -166,6 +166,8 @@ AttachmentImageInspection _jpeg(Uint8List b) {
   int? width, height;
   var coefficientBytes = 0, coefficientBlocks = 0, tableBytes = 0;
   var ended = false;
+  var scans = 0;
+  var lateColorMetadata = false;
   var orientation = 1;
   final discardedMetadata = <(int, int)>[];
   while (p < b.length) {
@@ -187,6 +189,9 @@ AttachmentImageInspection _jpeg(Uint8List b) {
     final length = _u16(b, p);
     if (length < 2 || length > b.length - p) _invalid();
     final end = p + length;
+    if (scans > 0 && (marker == 225 || marker == 238)) {
+      lateColorMetadata = true;
+    }
     if ((marker >= 224 && marker <= 239) || marker == 254) {
       // JFIF/Adobe carry decode color-space hints; every other APP/comment is
       // stripped before the codec, so EXIF cannot allocate arbitrary IFD chains.
@@ -280,6 +285,7 @@ AttachmentImageInspection _jpeg(Uint8List b) {
     }
     p = end;
     if (marker == 218) {
+      scans++;
       if (width == null) _invalid();
       // Entropy data contains stuffed FF00 and standalone restart markers.
       while (p < b.length) {
@@ -308,16 +314,13 @@ AttachmentImageInspection _jpeg(Uint8List b) {
     // interpreting vendor capture directories or other appended metadata.
     discardedMetadata.add((p, b.length));
   }
+  // The pinned decoder can restart after streaming only for another scan
+  // or late APP1/APP14. Reserve a full decode even for a banded camera JPEG,
+  // and both decoders when a restart is possible.
+  final decoders = scans == 1 && !lateColorMetadata ? 1 : 2;
+  final perDecoder = coefficientBytes * 2 + tableBytes + width * height * 4;
   final decode =
-      b.length +
-      // A late APP14 or second scan can retain the streaming decoder while
-      // restarting a full decode: two coefficient sets, zero-band scratch,
-      // two component-line sets, both tables and both output canvases.
-      coefficientBytes * 4 +
-      tableBytes * 2 +
-      coefficientBlocks * 48 +
-      width * height * 8 +
-      1024 * 1024;
+      b.length + perDecoder * decoders + coefficientBlocks * 48 + 1024 * 1024;
   return _inspection(
     AttachmentImageFormat.jpeg,
     width,

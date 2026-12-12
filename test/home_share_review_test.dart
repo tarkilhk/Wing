@@ -49,6 +49,7 @@ class _Credentials implements CredentialStore {
 class _CameraAttachments extends AttachmentDraftService {
   bool fail = false;
   int prepared = 0;
+  int attempts = 0;
   Completer<void>? delay;
 
   @override
@@ -73,6 +74,7 @@ class _CameraAttachments extends AttachmentDraftService {
     required Iterable<AttachmentDraft> existingDrafts,
     void Function(AttachmentImageJob)? onImageJob,
   }) async {
+    attempts++;
     await delay?.future;
     if (fail) throw const AttachmentDraftException('Photo could not be saved.');
     return AttachmentDraft(
@@ -907,6 +909,110 @@ void main() {
       find.text('Chats changed while loading. Refresh to reload.'),
       findsNothing,
     );
+  });
+
+  testWidgets('Review opens a failed camera draft without retrying the photo', (
+    tester,
+  ) async {
+    final (:manager, :appPreferences) = await _homeFixture();
+    await manager.saveConnection('Work', 'work.local', 8642, 'work-key');
+    final connection = manager.getConnections().single;
+    final attachments = _CameraAttachments()
+      ..delay = Completer<void>()
+      ..fail = true;
+    final controller = _controller(
+      connection,
+      manager.prefs,
+      appPreferences,
+      attachments: attachments,
+    );
+    final drafts = ComposerDraftStore(
+      manager.prefs,
+      connectionIdentity: controller.connectionIdentity,
+    );
+    final video = await attachments.prepareGenericFile(
+      sourcePath: '/cache/clip.mp4',
+      displayName: 'clip.mp4',
+      mediaType: 'video/mp4',
+      existingDrafts: const [],
+    );
+    video
+      ..status = AttachmentDraftStatus.attached
+      ..refText = '@file:clip.mp4';
+    await drafts.write(
+      profileName: 'default',
+      sessionId: 'original-chat',
+      text: 'Existing draft',
+      attachments: [video],
+    );
+    final shares = AndroidShareIntentService();
+    addTearDown(shares.dispose);
+    final payload = AndroidSharePayload(
+      id: 'pending-camera',
+      files: const [
+        AndroidSharedFile(
+          path: '/intake/camera.jpg',
+          name: 'Camera photo.jpg',
+          mediaType: 'image/jpeg',
+          byteLength: 6987830,
+        ),
+      ],
+      target: {
+        'connection': connection.id,
+        'connection_identity': controller.connectionIdentity,
+        'profile': 'default',
+        'session': 'original-chat',
+      },
+    );
+    shares.pendingShare.value = payload;
+    await _pumpHome(
+      tester,
+      manager,
+      shares,
+      appPreferences: appPreferences,
+      controller: controller,
+    );
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+    expect(find.byTooltip('Opening shared draft'), findsOneWidget);
+    attachments.delay!.complete();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Opening shared draft'), findsNothing);
+    expect(attachments.attempts, 1);
+    expect(shares.pendingShare.value, same(payload));
+    expect(drafts.summaries(profileName: 'default').single.attachmentCount, 1);
+    expect(find.text('Shared draft ready'), findsOneWidget);
+    expect(find.textContaining('Photo could not be saved.'), findsOneWidget);
+    expect(find.textContaining('still available to review'), findsOneWidget);
+    await tester.tap(find.byType(CloseButton));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Review'));
+    await tester.pumpAndSettle();
+    expect(attachments.attempts, 1);
+    expect(find.text('Add shared content'), findsOneWidget);
+    expect(find.text('Camera photo.jpg'), findsOneWidget);
+    expect(
+      find.textContaining('original chat could not be reopened'),
+      findsNothing,
+    );
+    expect(shares.pendingShare.value, same(payload));
+    await tester.tap(find.byKey(const Key('share-add-to-draft')));
+    await tester.pumpAndSettle();
+    expect(find.text('Photo could not be saved.'), findsOneWidget);
+    expect(shares.pendingShare.value, same(payload));
+    attachments.fail = false;
+    await tester.tap(find.byKey(const Key('share-add-to-draft')));
+    await tester.pumpAndSettle();
+    expect(attachments.attempts, 3);
+    expect(controller.current!.chat!.key.sessionId, 'original-chat');
+    final draft = controller.current!.chat!.composer.observation;
+    expect(draft.text, 'Existing draft');
+    expect(draft.attachments.map((file) => file.id), [
+      'video',
+      'captured-photo-1',
+    ]);
+    expect(drafts.summaries(profileName: 'default').single.attachmentCount, 2);
+    expect(shares.pendingShare.value, isNull);
   });
 
   testWidgets('cold camera recovery keeps the saved text in its new draft', (

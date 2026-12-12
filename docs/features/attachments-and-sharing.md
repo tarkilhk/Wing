@@ -14,6 +14,8 @@ Feature ID: `attachments-and-sharing`.
 
 Tap `+` for the tray above the composer. **Photo library** opens the system photo and video picker at the top left. **Files** is at the top right. The row starts with **Camera** for photo or video capture. With access, swipe through the latest 30 photos and videos. Tap one to add it immediately to the draft. Hold the first item to select several, tap to toggle more, then confirm with the checkmark. Clearing the last selection restores single taps. Tap a picker icon for one item or hold it for multiple items. Camera returns to the originating draft even when another share is waiting for review. For a shortcut, hold `+` and slide up to Photo library, Camera or Files. Release to choose or slide away to cancel. You can also paste supported content or share to Wing from another Android app. Review the staged draft, remove or cancel an item, then Send.
 
+On startup, Wing tries to add an unfinished capture to its original draft. If it cannot prepare the file, Fleet keeps the incoming item and shows the reason. **Review** opens the destination chooser without adding the file again. Confirm to retry or choose a different chat. Back leaves the item pending.
+
 Generic files are accepted regardless of their names, including public
 certificates and dotfiles. Wing stages the selected bytes and uploads them only
 when you send.
@@ -36,7 +38,8 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 - **Attachment tray** — `flutter test --no-pub test/conversation_assembly_test.dart test/profile_camera_action_test.dart test/composer_attachment_picker_test.dart test/home_share_review_test.dart` checks immediate taps, held selection, optional access, ordered confirmation and camera return to a draft containing a video with and without a deferred share. The camera return tests simulate the Android channel. The host supplies thumbnails. On Android, grant access to sample media, check the live tile, capture a photo and a video with sound, and verify that each returns to the original draft. Also check cancelling and using the system picker with access denied.
 
-- **Image preparation:** exercise codec allocation refusal, JPEG restart,
+- **Startup recovery** — `test/home_share_review_test.dart` starts with a pending photo and a saved draft containing text and a video. It holds preparation, checks the visible progress and failure, opens Review and confirms a successful retry after a failed attempt.
+- **Image preparation:** exercise a full-resolution 4080 × 3060 camera JPEG, codec allocation refusal, JPEG restart,
   PNG output growth, metadata removal and WebP pixel/frame parity.
 
   ```sh

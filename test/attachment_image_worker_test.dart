@@ -106,8 +106,7 @@ Uint8List defaultImageApng() => Uint8List.fromList([
   ..._chunk('IEND', []),
 ]);
 
-Uint8List cameraJpeg() {
-  const width = 4032, height = 3024;
+Uint8List cameraJpeg({int width = 4032, int height = 3024, int quality = 85}) {
   final source = image_lib.Image(width: width, height: height, numChannels: 3);
   final pixels = source.toUint8List();
   for (var y = 0; y < height; y++) {
@@ -120,7 +119,7 @@ Uint8List cameraJpeg() {
   }
   return image_lib.encodeJpg(
     source,
-    quality: 85,
+    quality: quality,
     chroma: image_lib.JpegChroma.yuv420,
   );
 }
@@ -1006,6 +1005,40 @@ void main() {
       }
     },
   );
+  test('4080 × 3060 camera JPEG fits one decode but not a restart', () async {
+    final bytes = cameraJpeg(width: 4080, height: 3060, quality: 98);
+    final result = await AttachmentImageWorker.shared
+        .prepareBytes(bytes, maxOutputBytes: maxAttachmentImageOutputBytes)
+        .result;
+    final restored = image_lib.decodeJpg(result.bytes)!;
+    expect((restored.width, restored.height), (4080, 3060));
+    expect(
+      result.inspection.chargedBytes,
+      lessThanOrEqualTo(maxAttachmentImageChargedBytes),
+    );
+
+    // Late Adobe metadata or a second scan can force a second decoder.
+    for (final marker in [238, 218]) {
+      final extra = marker == 238
+          ? [255, 238, 0, 14, ...ascii.encode('Adobe'), 0, 100, 0, 0, 0, 0, 1]
+          : [255, 218, 0, 8, 1, 1, 0, 0, 63, 0];
+      final restart = Uint8List(bytes.length + extra.length)
+        ..setRange(0, bytes.length - 2, bytes)
+        ..setAll(bytes.length - 2, extra)
+        ..setAll(bytes.length - 2 + extra.length, [255, 217]);
+      expect(
+        () => inspectAttachmentImage(restart),
+        throwsA(
+          isA<AttachmentImageException>().having(
+            (error) => error.message,
+            'budget',
+            contains('memory'),
+          ),
+        ),
+      );
+    }
+  }, timeout: const Timeout(Duration(minutes: 2)));
+
   test(
     '12 MP camera-sized JPEG completes sanitation without resizing',
     () async {

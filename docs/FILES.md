@@ -10,6 +10,8 @@ For quick access, hold **+** and slide up to **Photo library**, **Camera** or **
 
 **Camera** shows a live view once access is granted. Take a photo or switch to Video and tap the record button to start and stop. Video recording requires microphone access. The capture returns to your draft for review. Cancelling leaves the draft unchanged.
 
+If Wing closes before a capture reaches the draft, it tries to finish adding it when you reopen the app. If the photo remains pending, tap **Review** under **Shared draft ready** on Fleet. Check the destination, then tap the checkmark to add it. Closing the review keeps the item pending. **Discard** removes the incoming item and leaves the conversation draft intact.
+
 Tap **Photo library** or **Files** to pick one item. Hold either icon to pick several and confirm the selection in Android. Tap an image thumbnail in the draft to open a full-screen preview; pinch to zoom, then go back to continue composing. The × removes that attachment.
 
 After a camera capture or picker selection, a pending tile appears in the attachment strip while Wing prepares and saves the files locally. It shows **Adding** and a count for multiple items, then fades into the thumbnail. You can keep typing during photo preparation. If preparation fails, Wing shows an error and keeps your existing draft. In ordinary chats, upload starts when you send. In host group discussions, Wing uploads attachments during preparation and posts the message when you tap **Send**.

@@ -18,6 +18,7 @@ class SharedDraftOffer {
   SharedDraftOffer._(
     this._owner,
     this._native,
+    this._explicitReview,
     this.connections,
     this.preferredConnection,
   ) : _payload = AndroidSharePayload(
@@ -30,6 +31,7 @@ class SharedDraftOffer {
       );
   final SharedDraftSession _owner;
   final AndroidSharePayload _native;
+  final bool _explicitReview;
   final List<SavedConnection> connections;
   final SavedConnection? preferredConnection;
   WorkspaceEntryPlan? _entry;
@@ -192,6 +194,7 @@ class SharedDraftSession extends ChangeNotifier {
     final offer = SharedDraftOffer._(
       this,
       payload,
+      explicit,
       List.unmodifiable(_manager.getConnections()),
       _entry.sharedConnection(payload.target?['connection']),
     );
@@ -264,7 +267,11 @@ class SharedDraftSession extends ChangeNotifier {
         _requireEntry(offer);
       }
       offer._resource = controller.current;
-      if (offer._initial != null && reviewDestination == null) {
+      // A live or recovered capture can attach automatically. Review must
+      // still open the chooser if that first attempt could not be saved.
+      if (offer._initial != null &&
+          !offer._explicitReview &&
+          reviewDestination == null) {
         await _stage(offer, offer._initial!);
         return false;
       }
@@ -293,6 +300,7 @@ class SharedDraftSession extends ChangeNotifier {
             .firstOrNull;
         if (group != null) {
           offer._destination = _groupDestination(group);
+          if (offer._explicitReview) return true;
           await _stageGroup(offer, group);
           return false;
         }
@@ -305,7 +313,7 @@ class SharedDraftSession extends ChangeNotifier {
           offer._initial = initial;
         }
       }
-      offer._notice = target == null
+      offer._notice = target == null || offer._initial != null
           ? null
           : 'The original chat could not be reopened. Choose a destination below.';
       offer._destination =
@@ -314,11 +322,13 @@ class SharedDraftSession extends ChangeNotifier {
               ? _recoverDraft
               : _newChat);
       return true;
-    } catch (_) {
+    } catch (error) {
       if (_owns(offer)) {
         _notice = SharedDraftNotice(
           offer._staged
               ? 'Content was added to the draft, but opening it could not be completed. Review the destination before adding this content again.'
+              : error is AttachmentDraftException
+              ? '${error.message} The item is still available to review.'
               : 'The shared draft could not be opened. It is still available to review.',
           error: true,
         );
