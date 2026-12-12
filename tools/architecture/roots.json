@@ -597,6 +597,17 @@
       ]
     },
     {
+      "id": "channel-photo_library",
+      "kind": "platform-channel",
+      "path": "android/app/src/main/kotlin/com/tarkilhk/wing/PhotoLibraryChannel.kt",
+      "purpose": "Native Android Photo Picker (photos + videos) with image/* and video/* fallback; MainActivity registers, forwards results and closes the channel",
+      "source": "lib/core/services/composer_attachment_picker.dart; android/app/src/main/kotlin/com/tarkilhk/wing/MainActivity.kt",
+      "status": "supported",
+      "selector": [
+        "pick"
+      ]
+    },
+    {
       "id": "channel-scroll-capture",
       "kind": "platform-channel",
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/ScrollCaptureChannel.kt",
@@ -3670,6 +3681,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "android/app/src/main/kotlin/com/tarkilhk/wing/PhotoLibraryChannel.kt",
+      "area": "android",
+      "provenance": "tracked"
+    },
+    {
       "path": "android/app/src/main/kotlin/com/tarkilhk/wing/ScrollCaptureChannel.kt",
       "area": "android",
       "provenance": "intentional-untracked"
@@ -3906,6 +3922,11 @@
     },
     {
       "path": "android/app/src/test/kotlin/com/tarkilhk/wing/NotificationInteractionSecurityTest.kt",
+      "area": "android",
+      "provenance": "tracked"
+    },
+    {
+      "path": "android/app/src/test/kotlin/com/tarkilhk/wing/PhotoLibraryChannelTest.kt",
       "area": "android",
       "provenance": "tracked"
     },
@@ -6575,6 +6596,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/services/composer_attachment_picker.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/composer_draft_store.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -9181,6 +9207,11 @@
     },
     {
       "path": "test/composer_action_settings_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "test/composer_attachment_picker_test.dart",
       "area": "test",
       "provenance": "tracked"
     },
@@ -14423,7 +14454,7 @@
       "kind": "dependencies",
       "import_consumers": [
         "integration_test/file_transfer_native_test.dart",
-        "lib/core/screens/profile_workspace_screen.dart",
+        "lib/core/services/composer_attachment_picker.dart",
         "lib/core/services/config_backup_io.dart",
         "lib/core/services/remote_file_saver.dart",
         "test/remote_file_saver_test.dart"

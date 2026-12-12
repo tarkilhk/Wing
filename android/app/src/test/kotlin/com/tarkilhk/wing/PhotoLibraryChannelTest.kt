@@ -1,0 +1,137 @@
+package com.tarkilhk.wing
+
+import android.content.ClipData
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.MediaStore
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [35], manifest = Config.NONE)
+class PhotoLibraryChannelTest {
+    @Test
+    fun api33UsesPhotoPickerShowingPhotosAndVideosWithClampedMax() {
+        val intent = buildPhotoLibraryIntent(
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            rExtensionVersion = 0,
+            maxItems = 40,
+            pickImagesMaxLimit = { 25 },
+            canResolve = { true },
+        )
+
+        assertEquals(MediaStore.ACTION_PICK_IMAGES, intent.action)
+        // Omitting type shows both photos and videos in Android's Photo Picker.
+        assertNull(intent.type)
+        assertEquals(25, intent.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, -1))
+    }
+
+    @Test
+    fun android11WithExtensionUsesPhotoPicker() {
+        val intent = buildPhotoLibraryIntent(
+            sdkInt = Build.VERSION_CODES.R,
+            rExtensionVersion = 2,
+            maxItems = 8,
+            pickImagesMaxLimit = { 100 },
+            canResolve = { true },
+        )
+
+        assertEquals(MediaStore.ACTION_PICK_IMAGES, intent.action)
+        assertNull(intent.type)
+        assertEquals(8, intent.getIntExtra(MediaStore.EXTRA_PICK_IMAGES_MAX, -1))
+    }
+
+    @Test
+    fun singleItemPhotoPickerOmitsMultiSelectExtra() {
+        val intent = buildPhotoLibraryIntent(
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            rExtensionVersion = 0,
+            maxItems = 1,
+            pickImagesMaxLimit = { 100 },
+            canResolve = { true },
+        )
+
+        assertEquals(MediaStore.ACTION_PICK_IMAGES, intent.action)
+        assertFalse(intent.hasExtra(MediaStore.EXTRA_PICK_IMAGES_MAX))
+    }
+
+    @Test
+    fun fallsBackToImageAndVideoOnlyContentPickerWhenPhotoPickerUnavailable() {
+        val older = buildPhotoLibraryIntent(
+            sdkInt = Build.VERSION_CODES.Q,
+            rExtensionVersion = 0,
+            maxItems = 40,
+            pickImagesMaxLimit = { 100 },
+            canResolve = { true },
+        )
+        assertEquals(Intent.ACTION_GET_CONTENT, older.action)
+        assertEquals("*/*", older.type)
+        assertArrayEquals(
+            arrayOf("image/*", "video/*"),
+            older.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
+        )
+        assertTrue(older.hasCategory(Intent.CATEGORY_OPENABLE))
+        assertTrue(older.getBooleanExtra(Intent.EXTRA_ALLOW_MULTIPLE, false))
+
+        val unresolved = buildPhotoLibraryIntent(
+            sdkInt = Build.VERSION_CODES.TIRAMISU,
+            rExtensionVersion = 0,
+            maxItems = 40,
+            pickImagesMaxLimit = { 100 },
+            canResolve = { false },
+        )
+        assertEquals(Intent.ACTION_GET_CONTENT, unresolved.action)
+        assertArrayEquals(
+            arrayOf("image/*", "video/*"),
+            unresolved.getStringArrayExtra(Intent.EXTRA_MIME_TYPES),
+        )
+    }
+
+    @Test
+    fun extractsOrderedUniqueUrisFromClipDataAndSingleData() {
+        val first = Uri.parse("content://media/picker/0/1")
+        val second = Uri.parse("content://media/picker/0/2")
+        val multi = Intent().apply {
+            clipData = ClipData.newRawUri("media", first).apply {
+                addItem(ClipData.Item(second))
+                addItem(ClipData.Item(first))
+            }
+        }
+        assertEquals(listOf(first, second), extractSelectedUris(multi))
+
+        val single = Intent().apply { data = second }
+        assertEquals(listOf(second), extractSelectedUris(single))
+    }
+
+    @Test
+    fun normalizesExtensionlessPickerNamesAndResolvesVideoMimeTypes() {
+        assertEquals(
+            "1000012345.mp4",
+            normalizePhotoLibraryDisplayName("1000012345", "video/mp4", 0),
+        )
+        assertEquals(
+            "1000012346.jpg",
+            normalizePhotoLibraryDisplayName("1000012346", "image/jpeg", 1),
+        )
+        assertEquals(
+            "clip.mov",
+            normalizePhotoLibraryDisplayName("../nested/clip.mov", "video/quicktime", 2),
+        )
+        assertEquals(
+            "video/mp4",
+            resolvePhotoLibraryMimeType("application/octet-stream", "clip.mp4"),
+        )
+        assertEquals(
+            "video/quicktime",
+            resolvePhotoLibraryMimeType("video/quicktime; codecs=avc1", "clip.mov"),
+        )
+    }
+}

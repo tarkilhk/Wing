@@ -56,8 +56,8 @@ void main() {
 
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
+    expect(find.text('Photo library'), findsOneWidget);
     expect(find.text('Camera'), findsOneWidget);
-    expect(find.text('Photos'), findsOneWidget);
     expect(find.text('Files'), findsOneWidget);
 
     await tester.tap(find.text('Camera'));

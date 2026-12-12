@@ -1,7 +1,7 @@
 # Sharing into a draft
 
-Share text, links, images, or files to Wing, or use Camera, Photos, Files, and
-supported clipboard-image paste in the composer. Incoming shares open a review.
+Share text, links, images, or files to Wing, or use Photo library (photos and
+videos), Camera, Files, and supported clipboard-image paste in the composer. Incoming shares open a review.
 With multiple connections, choose the server first, then a profile and a new or
 existing conversation. Older chats can be loaded from the review.
 

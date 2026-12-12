@@ -12,7 +12,7 @@ Feature ID: `attachments-and-sharing`.
 
 ## How to get to it (user POV)
 
-Use the chat attachment or camera control, paste supported content, or share to Wing from another Android app. Review the staged draft, remove or cancel an item, then Send.
+Use the chat `+` attachment menu (**Photo library**, **Camera**, or **Files**), paste supported content, or share to Wing from another Android app. **Photo library** shows both photos and videos. Review the staged draft, remove or cancel an item, then Send.
 
 Generic files are accepted regardless of their names, including public
 certificates and dotfiles. Wing stages the selected bytes and uploads them only

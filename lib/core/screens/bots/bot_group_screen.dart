@@ -13,7 +13,8 @@ import '../../widgets/recent_conversations/conversation_route_scope.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import '../../models/chat_output.dart';
-import 'package:file_picker/file_picker.dart';
+import '../../services/attachment_draft_service.dart';
+import '../../services/composer_attachment_picker.dart';
 import '../../services/android_share_intent_service.dart';
 import '../../services/remote_file_saver.dart';
 import '../../models/attachment_draft.dart';
@@ -150,33 +151,27 @@ class _BotGroupScreenState extends State<BotGroupScreen>
     }
   }
 
-  Future<void> _pickAttachments({required bool photos}) async {
+  Future<void> _pickAttachments({required bool photoLibrary}) async {
     if (!_session.canAddAttachments) return;
     _focus.unfocus();
     try {
-      final files = await FilePicker.pickFiles(
-        type: photos ? FileType.image : FileType.any,
-      );
+      final files = photoLibrary
+          ? await ComposerAttachmentPicker.pickPhotoLibrary(maxItems: 8)
+          : await ComposerAttachmentPicker.pickFiles();
       if (!mounted || files.isEmpty) return;
-      if (files.any((file) => file.path == null)) {
-        throw StateError('A selected file could not be opened.');
-      }
       await _session.addAttachments([
         for (final file in files)
           AndroidSharedFile(
-            path: file.path!,
+            path: file.path,
             name: file.name,
-            byteLength: file.lengthSync() ?? 0,
-            mediaType: switch (file.extension?.toLowerCase()) {
-              'png' => 'image/png',
-              'jpg' || 'jpeg' => 'image/jpeg',
-              'webp' => 'image/webp',
-              'pdf' => 'application/pdf',
-              'txt' || 'md' || 'csv' => 'text/plain',
-              _ => 'application/octet-stream',
-            },
+            byteLength: file.byteLength,
+            mediaType: file.mediaType,
           ),
       ]);
+    } on AttachmentDraftException catch (error) {
+      if (mounted) {
+        showStudioError(context, error.message);
+      }
     } catch (_) {
       if (mounted) {
         showStudioError(
@@ -1248,7 +1243,8 @@ class _BotGroupScreenState extends State<BotGroupScreen>
               : (choice) async {
                   if (choice != ComposerAttachmentSource.camera) {
                     await _pickAttachments(
-                      photos: choice == ComposerAttachmentSource.photos,
+                      photoLibrary:
+                          choice == ComposerAttachmentSource.photoLibrary,
                     );
                     return;
                   }

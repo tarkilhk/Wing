@@ -1506,6 +1506,11 @@
       "feature": "performance-tooling",
       "library": "lib/core/services/completion_diagnostics.dart"
     },
+    "lib/core/services/composer_attachment_picker.dart": {
+      "role": "platform",
+      "feature": "attachments-and-sharing",
+      "library": "lib/core/services/composer_attachment_picker.dart"
+    },
     "lib/core/services/composer_draft_store.dart": {
       "role": "data",
       "feature": "conversation",

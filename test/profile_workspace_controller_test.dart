@@ -158,7 +158,7 @@ final class PhotoFileFixture extends PlatformFile {
 }
 
 class PhotoPickerFixture extends FilePickerPlatform {
-  PhotoPickerFixture(this.files, {this.type = FileType.image});
+  PhotoPickerFixture(this.files, {this.type = FileType.media});
   final List<PlatformFile> files;
   final FileType type;
 
@@ -3729,7 +3729,7 @@ void main() {
     final reviewName =
         '${configuration.brightness.name}-${configuration.width.toInt()}-${configuration.scale.toInt()}';
     testWidgets(
-      '${photos ? 'Photos' : 'Files'} selects and sends multiple attachments $reviewName',
+      '${photos ? 'Photo library' : 'Files'} selects and sends multiple attachments $reviewName',
       (tester) async {
         tester.view.devicePixelRatio = 1;
         tester.view.physicalSize = Size(configuration.width, 850);
@@ -3775,7 +3775,7 @@ void main() {
         FilePickerPlatform.instance = PhotoPickerFixture([
           for (final file in selected)
             PhotoFileFixture(file.uri, name: file.uri.pathSegments.last),
-        ], type: photos ? FileType.image : FileType.any);
+        ], type: photos ? FileType.media : FileType.any);
         addTearDown(() {
           FilePickerPlatform.instance = originalPicker;
           sandbox.deleteSync(recursive: true);
@@ -3803,7 +3803,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text(photos ? 'Photos' : 'Files'));
+        await tester.tap(find.text(photos ? 'Photo library' : 'Files'));
         await tester.pump();
         for (var attempt = 0; attempt < 400; attempt++) {
           await tester.runAsync(
@@ -3934,7 +3934,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Photos'));
+    await tester.tap(find.text('Photo library'));
     await tester.pump();
     // Drain real worker I/O and fake widget microtasks with a bounded wait.
     for (var attempt = 0; attempt < 100; attempt++) {
@@ -3958,6 +3958,77 @@ void main() {
       isEmpty,
     );
     expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('Photo library stages and sends mixed photo and video together', (
+    tester,
+  ) async {
+    final sandbox = Directory.systemTemp.createTempSync('wing-photo-video-');
+    final sample = image.Image(width: 64, height: 64);
+    image.fill(sample, color: image.ColorRgb8(39, 127, 137));
+    final photo = File('${sandbox.path}/still.png')
+      ..writeAsBytesSync(image.encodePng(sample));
+    final video = File('${sandbox.path}/clip.mp4')
+      ..writeAsBytesSync([0, 0, 0, 24, 102, 116, 121, 112]);
+    final originalPicker = FilePickerPlatform.instance;
+    FilePickerPlatform.instance = PhotoPickerFixture([
+      PhotoFileFixture(photo.uri, name: 'still.png'),
+      PhotoFileFixture(video.uri, name: 'clip.mp4'),
+    ], type: FileType.media);
+    addTearDown(() {
+      FilePickerPlatform.instance = originalPicker;
+      sandbox.deleteSync(recursive: true);
+    });
+    final chat = await controller.createChat(canDispatch: () => true);
+    await controller.updateDraft(chat, 'Check both media items');
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ProfileWorkspaceScreen(
+          controller: controller,
+          createBotsSession: () => BotsSession((_) async => const []),
+        ),
+      ),
+    );
+    await tester.tap(find.byTooltip('Attach file'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Photo library'));
+    await tester.pump();
+    for (var attempt = 0; attempt < 400; attempt++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+      if (!chat.composer.observation.preparing) break;
+    }
+    expect(chat.composer.observation.preparing, isFalse);
+    expect(
+      chat.composer.observation.attachments.map(
+        (file) => (file.name, file.isImage, file.mediaType),
+      ),
+      [
+        ('still.png', true, 'image/png'),
+        ('clip.mp4', false, 'video/mp4'),
+      ],
+    );
+    await tester.tap(find.byTooltip('Send'));
+    await _waitForSubmission(tester, host);
+    expect(
+      host.calls.where((call) => call.$2 == 'image.attach_bytes'),
+      hasLength(1),
+    );
+    final videoUpload = host.calls.singleWhere(
+      (call) => call.$2 == 'file.attach',
+    );
+    expect(videoUpload.$3['name'], 'clip.mp4');
+    expect(
+      videoUpload.$3['data_url'],
+      startsWith('data:video/mp4;base64,'),
+    );
+    expect(
+      host.calls.where((call) => call.$2 == 'prompt.submit'),
+      hasLength(1),
+    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
 

@@ -1878,8 +1878,9 @@ void main() {
     await show(tester, status: ChatExecution.running);
     await tester.tap(find.byTooltip('Attach file'));
     await pumpFrames(tester, count: 4);
+    expect(find.text('Photo library'), findsOneWidget);
+    expect(find.text('Camera'), findsOneWidget);
     expect(find.text('Files'), findsOneWidget);
-    expect(find.text('Photos'), findsOneWidget);
     await tester.binding.handlePopRoute();
     await pumpFrames(tester);
   });

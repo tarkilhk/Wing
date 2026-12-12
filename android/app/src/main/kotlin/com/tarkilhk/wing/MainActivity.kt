@@ -50,6 +50,7 @@ class MainActivity : FlutterActivity() {
     private var mediaPreviewChannel: MediaPreviewChannel? = null
     private var voiceChannel: VoiceChannel? = null
     private var imageClipboardChannel: ImageClipboardChannel? = null
+    private var photoLibraryChannel: PhotoLibraryChannel? = null
     private var botScreenChannel: BotScreenChannel? = null
     private var emailComposerChannel: EmailComposerChannel? = null
     private var scrollCaptureChannel: ScrollCaptureChannel? = null
@@ -102,6 +103,11 @@ class MainActivity : FlutterActivity() {
         networkAvailability?.close()
         networkAvailability = NetworkAvailabilityChannel(this, flutterEngine.dartExecutor.binaryMessenger)
         imageClipboardChannel = ImageClipboardChannel(
+            flutterEngine.dartExecutor.binaryMessenger,
+            this,
+        )
+        photoLibraryChannel?.close()
+        photoLibraryChannel = PhotoLibraryChannel(
             flutterEngine.dartExecutor.binaryMessenger,
             this,
         )
@@ -320,6 +326,8 @@ class MainActivity : FlutterActivity() {
         fileDeliveryChannel = null
         imageClipboardChannel?.dispose()
         imageClipboardChannel = null
+        photoLibraryChannel?.close()
+        photoLibraryChannel = null
         mediaPreviewChannel?.closeAll()
         mediaPreviewChannel = null
         pdfPreviewChannel?.closeAll()
@@ -330,6 +338,7 @@ class MainActivity : FlutterActivity() {
 
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
+        if (photoLibraryChannel?.onActivityResult(requestCode, resultCode, data) == true) return
         if (requestCode != cameraRequestCode) return
         enqueueIntake {
             try {

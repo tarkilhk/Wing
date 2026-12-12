@@ -26,6 +26,37 @@ String _safeMediaType(String value) {
       : 'application/octet-stream';
 }
 
+/// Whether [name] carries a supported composer image extension for sanitization
+/// and vision attachment.
+bool isSupportedAttachmentImageName(String name) =>
+    RegExp(r'\.(png|jpe?g|webp)$', caseSensitive: false).hasMatch(name.trim());
+
+/// Infers a canonical MIME type from [name]'s file extension, or returns
+/// `application/octet-stream` when unknown.
+String inferAttachmentMediaType(String name) {
+  final trimmed = name.trim();
+  final dot = trimmed.lastIndexOf('.');
+  if (dot <= 0 || dot == trimmed.length - 1) return 'application/octet-stream';
+  return switch (trimmed.substring(dot + 1).toLowerCase()) {
+    'png' => 'image/png',
+    'jpg' || 'jpeg' => 'image/jpeg',
+    'webp' => 'image/webp',
+    'gif' => 'image/gif',
+    'heic' => 'image/heic',
+    'heif' => 'image/heif',
+    'mp4' || 'm4v' => 'video/mp4',
+    'mov' => 'video/quicktime',
+    'webm' => 'video/webm',
+    'mkv' => 'video/x-matroska',
+    'avi' => 'video/x-msvideo',
+    'mpeg' || 'mpg' => 'video/mpeg',
+    '3gp' => 'video/3gpp',
+    'pdf' => 'application/pdf',
+    'txt' || 'md' || 'csv' => 'text/plain',
+    _ => 'application/octet-stream',
+  };
+}
+
 typedef AttachmentCacheDirectoryProvider = Future<Directory> Function();
 typedef AttachmentCacheFileWriter =
     Future<void> Function(File destination, List<int> bytes);

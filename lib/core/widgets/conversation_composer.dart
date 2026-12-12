@@ -6,7 +6,7 @@ import 'conversation_reading_scope.dart';
 import 'adaptive_workspace_shell.dart' show isHardwareSendShortcut;
 import 'selection_viewport.dart';
 
-enum ComposerAttachmentSource { camera, photos, files }
+enum ComposerAttachmentSource { photoLibrary, camera, files }
 
 /// Shared composer surface and responsive controls; callers supply capabilities.
 class ConversationComposer extends StatelessWidget {
@@ -45,16 +45,16 @@ class ConversationComposer extends StatelessWidget {
                 StudioButtonPress(
                   child: ListTile(
                     leading: Icon(switch (source) {
+                      ComposerAttachmentSource.photoLibrary =>
+                        Icons.photo_library_outlined,
                       ComposerAttachmentSource.camera =>
                         Icons.camera_alt_outlined,
-                      ComposerAttachmentSource.photos =>
-                        Icons.photo_library_outlined,
                       ComposerAttachmentSource.files =>
                         Icons.insert_drive_file_outlined,
                     }),
                     title: Text(switch (source) {
+                      ComposerAttachmentSource.photoLibrary => 'Photo library',
                       ComposerAttachmentSource.camera => 'Camera',
-                      ComposerAttachmentSource.photos => 'Photos',
                       ComposerAttachmentSource.files => 'Files',
                     }),
                     enabled:

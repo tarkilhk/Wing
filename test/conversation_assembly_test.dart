@@ -60,11 +60,25 @@ Future<void> _render(WidgetTester tester, String name) async {
       findsOneWidget,
       reason: 'Every composer opens the standard attachment sheet',
     );
-    for (final label in ['Camera', 'Photos', 'Files']) {
-      expect(find.widgetWithText(ListTile, label), findsOneWidget);
+    final tiles = [
+      for (final label in ['Photo library', 'Camera', 'Files'])
+        find.widgetWithText(ListTile, label),
+    ];
+    for (final tile in tiles) {
+      expect(tile, findsOneWidget);
     }
-    expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
+    expect(
+      tester.getTopLeft(tiles[0]).dy,
+      lessThan(tester.getTopLeft(tiles[1]).dy),
+      reason: 'Photo library precedes Camera in the attach sheet',
+    );
+    expect(
+      tester.getTopLeft(tiles[1]).dy,
+      lessThan(tester.getTopLeft(tiles[2]).dy),
+      reason: 'Camera precedes Files in the attach sheet',
+    );
     expect(find.byIcon(Icons.photo_library_outlined), findsOneWidget);
+    expect(find.byIcon(Icons.camera_alt_outlined), findsOneWidget);
     expect(find.byIcon(Icons.insert_drive_file_outlined), findsOneWidget);
     await _captureFrame(tester, '$name-attachments');
     await tester.binding.handlePopRoute();
@@ -137,8 +151,8 @@ void main() {
           );
       await mount(camera: true, enabled: true);
       for (final entry in {
+        'Photo library': ComposerAttachmentSource.photoLibrary,
         'Camera': ComposerAttachmentSource.camera,
-        'Photos': ComposerAttachmentSource.photos,
         'Files': ComposerAttachmentSource.files,
       }.entries) {
         await tester.tap(find.byTooltip('Attach file'));

@@ -73,7 +73,7 @@ import '../widgets/workspace_connection_status.dart';
 import 'dart:async';
 import '../widgets/mention_suggestions.dart';
 
-import 'package:file_picker/file_picker.dart';
+import '../services/composer_attachment_picker.dart';
 import 'package:flutter/material.dart';
 import 'chat_account_usage_screen.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -4244,21 +4244,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                           }
                           return;
                         }
-                        final type = choice == ComposerAttachmentSource.photos
-                            ? FileType.image
-                            : FileType.any;
-                        final files = await FilePicker.pickFiles(type: type);
+                        final files =
+                            choice == ComposerAttachmentSource.photoLibrary
+                            ? await ComposerAttachmentPicker.pickPhotoLibrary()
+                            : await ComposerAttachmentPicker.pickFiles();
                         if (files.isEmpty) {
                           return;
                         }
-                        if (files.any((file) => file.path == null)) {
-                          throw const AttachmentDraftException(
-                            'A selected file could not be opened. Select the files again.',
-                          );
-                        }
                         await controller.addAttachments(chat, [
                           for (final file in files)
-                            (path: file.path!, name: file.name),
+                            (path: file.path, name: file.name),
                         ]);
                       }),
                 controls: chat.composer.observation.editingEntry != null

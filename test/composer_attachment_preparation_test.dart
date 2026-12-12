@@ -399,8 +399,11 @@ void main() {
         if (configuration.fail) attachments.failAt = 3;
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.tap(find.text('Photos'));
+        await tester.tap(find.text('Photo library'));
         for (var attempt = 0; attempt < 100; attempt++) {
+          await tester.runAsync(
+            () => Future<void>.delayed(const Duration(milliseconds: 10)),
+          );
           await tester.pump(const Duration(milliseconds: 10));
           if (chat.composer.observation.preparing) break;
         }

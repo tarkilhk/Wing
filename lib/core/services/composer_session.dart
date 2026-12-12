@@ -1010,11 +1010,8 @@ class ComposerSession {
           (
             path: file.path,
             name: file.name,
-            mediaType: 'application/octet-stream',
-            isImage: RegExp(
-              r'\.(png|jpe?g|webp)$',
-              caseSensitive: false,
-            ).hasMatch(file.name),
+            mediaType: inferAttachmentMediaType(file.name),
+            isImage: isSupportedAttachmentImageName(file.name),
           ),
       ], requireUnchangedDraft: false);
 
