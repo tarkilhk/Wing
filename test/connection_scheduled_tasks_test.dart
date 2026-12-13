@@ -490,6 +490,16 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(workChip);
         await tester.pumpAndSettle();
+        expect(tester.widget<ChoiceChip>(workChip).side?.width, 2);
+        expect(
+          tester
+              .widget<ChoiceChip>(
+                find.byKey(const ValueKey('routines-filter-all')),
+              )
+              .side
+              ?.width,
+          1,
+        );
 
         expect(find.text('Build watcher'), findsOneWidget);
         expect(find.text('Standup prep'), findsOneWidget);

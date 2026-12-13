@@ -813,40 +813,79 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
                         scrollDirection: Axis.horizontal,
                         child: Row(
                           children: [
-                            StudioButtonPress(
-                              child: ChoiceChip(
-                                key: const ValueKey('library-agent-all'),
-                                showCheckmark: false,
-                                selected: _selectedProfile == null,
-                                label: const Text('All agents'),
-                                onSelected: (_) =>
-                                    setState(() => _selectedProfile = null),
-                              ),
+                            Builder(
+                              builder: (context) {
+                                final pill = ProfilePillStyle.resolve(
+                                  tokens: tokens,
+                                  profileName: null,
+                                  selected: _selectedProfile == null,
+                                );
+                                return StudioButtonPress(
+                                  child: ChoiceChip(
+                                    key: const ValueKey('library-agent-all'),
+                                    showCheckmark: false,
+                                    selected: pill.selected,
+                                    backgroundColor: pill.background,
+                                    selectedColor: pill.background,
+                                    side: pill.side,
+                                    labelStyle: TextStyle(
+                                      fontFamily: WingTypography.sans,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: pill.foreground,
+                                    ),
+                                    label: const Text('All agents'),
+                                    onSelected: (_) => setState(
+                                      () => _selectedProfile = null,
+                                    ),
+                                  ),
+                                );
+                              },
                             ),
                             for (final profile in observation.profiles) ...[
                               const SizedBox(width: WingSpacing.xs),
-                              StudioButtonPress(
-                                child: ChoiceChip(
-                                  key: ValueKey(
-                                    'library-agent-${profile.profileName}',
-                                  ),
-                                  showCheckmark: false,
-                                  selected:
-                                      _selectedProfile == profile.profileName,
-                                  avatar: _LibraryProfileSquare(
+                              Builder(
+                                builder: (context) {
+                                  final isSelected =
+                                      _selectedProfile == profile.profileName;
+                                  final pill = ProfilePillStyle.resolve(
+                                    tokens: tokens,
                                     profileName: profile.profileName,
-                                    isDefaultProfile: profile.isDefaultProfile,
-                                    selected:
-                                        _selectedProfile == profile.profileName,
-                                  ),
-                                  label: Text(profile.profileName),
-                                  onSelected: (_) => setState(
-                                    () => _selectedProfile =
-                                        _selectedProfile == profile.profileName
-                                        ? null
-                                        : profile.profileName,
-                                  ),
-                                ),
+                                    selected: isSelected,
+                                  );
+                                  return StudioButtonPress(
+                                    child: ChoiceChip(
+                                      key: ValueKey(
+                                        'library-agent-${profile.profileName}',
+                                      ),
+                                      showCheckmark: false,
+                                      selected: isSelected,
+                                      backgroundColor: pill.background,
+                                      selectedColor: pill.background,
+                                      side: pill.side,
+                                      labelStyle: TextStyle(
+                                        fontFamily: WingTypography.sans,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: pill.foreground,
+                                      ),
+                                      avatar: Opacity(
+                                        opacity: isSelected ? 1 : .65,
+                                        child: _LibraryProfileSquare(
+                                          profileName: profile.profileName,
+                                          isDefaultProfile:
+                                              profile.isDefaultProfile,
+                                        ),
+                                      ),
+                                      label: Text(profile.profileName),
+                                      onSelected: (_) => setState(
+                                        () => _selectedProfile = isSelected
+                                            ? null
+                                            : profile.profileName,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             ],
                           ],

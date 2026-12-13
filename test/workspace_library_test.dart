@@ -537,6 +537,22 @@ void main() {
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('library-agent-work')));
       await tester.pumpAndSettle();
+      expect(
+        tester
+            .widget<ChoiceChip>(
+              find.byKey(const ValueKey('library-agent-work')),
+            )
+            .side
+            ?.width,
+        2,
+      );
+      expect(
+        tester
+            .widget<ChoiceChip>(find.byKey(const ValueKey('library-agent-all')))
+            .side
+            ?.width,
+        1,
+      );
       expect(find.text('hero.png'), findsOneWidget);
       expect(find.text('release-notes.md'), findsNothing);
 

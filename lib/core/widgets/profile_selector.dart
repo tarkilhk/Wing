@@ -256,100 +256,91 @@ class _ProfileSelectorState extends State<ProfileSelector> {
     BuildContext context,
   ) => ValueListenableBuilder<ProfileColorsState>(
     valueListenable: _colors.state,
-    builder: (context, state, _) => SizedBox(
-      key: const ValueKey('profile-selector'),
-      height: 48 + (MediaQuery.textScalerOf(context).scale(14) - 14),
-      child: SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        padding: widget.padding,
-        child: Row(
-          children: [
-            for (final profile in widget.profiles)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: Center(
-                  child: Builder(
-                    builder: (anchor) => GestureDetector(
-                      onLongPress: () => _chooseColor(anchor, profile),
-                      child: StudioButtonPress(
-                        child: TextButton(
-                          key: ValueKey('profile-${profile.name}'),
-                          style:
-                              TextButton.styleFrom(
-                                minimumSize: const Size(48, 36),
-                                tapTargetSize: MaterialTapTargetSize.padded,
-                                visualDensity: VisualDensity.standard,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                ),
-                                foregroundColor: _profileColor(profile.name),
-                                backgroundColor: _profileColor(profile.name)
-                                    .withValues(
-                                      alpha:
-                                          widget.selectedProfile == profile.name
-                                          ? 0.22
-                                          : 0.09,
+    builder: (context, state, _) {
+      final tokens = WingTokens.of(context);
+      return SizedBox(
+        key: const ValueKey('profile-selector'),
+        height: 48 + (MediaQuery.textScalerOf(context).scale(14) - 14),
+        child: SingleChildScrollView(
+          scrollDirection: Axis.horizontal,
+          padding: widget.padding,
+          child: Row(
+            children: [
+              for (final profile in widget.profiles)
+                Padding(
+                  padding: const EdgeInsets.only(right: 8),
+                  child: Center(
+                    child: Builder(
+                      builder: (anchor) {
+                        final isSelected =
+                            widget.selectedProfile == profile.name;
+                        final pill = ProfilePillStyle.resolve(
+                          tokens: tokens,
+                          profileName: profile.name,
+                          choice: state.profiles[profile.name]?.displayChoice,
+                          selected: isSelected,
+                        );
+                        return GestureDetector(
+                          onLongPress: () => _chooseColor(anchor, profile),
+                          child: StudioButtonPress(
+                            child: TextButton(
+                              key: ValueKey('profile-${profile.name}'),
+                              style:
+                                  TextButton.styleFrom(
+                                    minimumSize: const Size(48, 36),
+                                    tapTargetSize: MaterialTapTargetSize.padded,
+                                    visualDensity: VisualDensity.standard,
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 12,
                                     ),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: WingRadius.control,
+                                    foregroundColor: pill.foreground,
+                                    backgroundColor: pill.background,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: WingRadius.control,
+                                    ),
+                                  ).copyWith(
+                                    side: WidgetStateProperty.resolveWith((
+                                      states,
+                                    ) {
+                                      if (states.contains(
+                                        WidgetState.focused,
+                                      )) {
+                                        return BorderSide(
+                                          color: Theme.of(
+                                            context,
+                                          ).colorScheme.primary,
+                                          width: 3,
+                                        );
+                                      }
+                                      return pill.side;
+                                    }),
+                                  ),
+                              onPressed: widget.onSelected == null
+                                  ? null
+                                  : () => widget.onSelected!(profile.name),
+                              child: Semantics(
+                                key: isSelected ? _selected : null,
+                                selected: isSelected,
+                                child: Text(
+                                  profile.label,
+                                  style: const TextStyle(
+                                    fontWeight: FontWeight.w600,
+                                    fontSize: 14,
+                                  ),
                                 ),
-                              ).copyWith(
-                                side: WidgetStateProperty.resolveWith((states) {
-                                  if (states.contains(WidgetState.focused)) {
-                                    return BorderSide(
-                                      color: Theme.of(
-                                        context,
-                                      ).colorScheme.primary,
-                                      width: 3,
-                                    );
-                                  }
-                                  return BorderSide(
-                                    color: _profileColor(
-                                      profile.name,
-                                    ).withValues(alpha: 0.28),
-                                  );
-                                }),
-                              ),
-                          onPressed: widget.onSelected == null
-                              ? null
-                              : () => widget.onSelected!(profile.name),
-                          child: Semantics(
-                            key: widget.selectedProfile == profile.name
-                                ? _selected
-                                : null,
-                            selected: widget.selectedProfile == profile.name,
-                            child: Text(
-                              profile.label,
-                              style: const TextStyle(
-                                fontWeight: FontWeight.w600,
-                                fontSize: 14,
                               ),
                             ),
                           ),
-                        ),
-                      ),
+                        );
+                      },
                     ),
                   ),
                 ),
-              ),
-            if (widget.trailing != null) Center(child: widget.trailing!),
-          ],
+              if (widget.trailing != null) Center(child: widget.trailing!),
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
-
-  Color _profileColor(String name) {
-    final color = profileChoiceColor(
-      name,
-      _colors.state.value.profiles[name]?.displayChoice,
-    );
-    if (color == null) return WingTokens.of(context).muted;
-    final hsl = HSLColor.fromColor(color);
-    return hsl
-        .withLightness(
-          Theme.of(context).brightness == Brightness.dark ? .68 : .34,
-        )
-        .toColor();
-  }
 }

@@ -390,39 +390,78 @@ class _ConnectionScheduledTasksPageState
                         children: [
                           Padding(
                             padding: const EdgeInsets.only(right: 8),
-                            child: StudioButtonPress(
-                              child: ChoiceChip(
-                                key: const ValueKey('routines-filter-all'),
-                                showCheckmark: false,
-                                label: const Text('All agents'),
-                                selected: _session.selectedProfile == null,
-                                onSelected: (_) => _session.selectProfile(null),
-                              ),
+                            child: Builder(
+                              builder: (context) {
+                                final pill = ProfilePillStyle.resolve(
+                                  tokens: tokens,
+                                  profileName: null,
+                                  selected: _session.selectedProfile == null,
+                                );
+                                return StudioButtonPress(
+                                  child: ChoiceChip(
+                                    key: const ValueKey('routines-filter-all'),
+                                    showCheckmark: false,
+                                    backgroundColor: pill.background,
+                                    selectedColor: pill.background,
+                                    side: pill.side,
+                                    labelStyle: TextStyle(
+                                      fontFamily: WingTypography.sans,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: pill.foreground,
+                                    ),
+                                    label: const Text('All agents'),
+                                    selected: pill.selected,
+                                    onSelected: (_) =>
+                                        _session.selectProfile(null),
+                                  ),
+                                );
+                              },
                             ),
                           ),
                           for (final profile in _session.profiles)
                             Padding(
                               padding: const EdgeInsets.only(right: 8),
-                              child: StudioButtonPress(
-                                child: ChoiceChip(
-                                  key: ValueKey(
-                                    'routines-filter-${profile.name}',
-                                  ),
-                                  showCheckmark: false,
-                                  avatar: _ProfileSquare(
+                              child: Builder(
+                                builder: (context) {
+                                  final isSelected =
+                                      _session.selectedProfile == profile.name;
+                                  final pill = ProfilePillStyle.resolve(
+                                    tokens: tokens,
                                     profileName: profile.name,
-                                    profileLabel: profile.label,
-                                    isDefault: profile.isDefault,
-                                  ),
-                                  label: Text(profile.label),
-                                  selected:
-                                      _session.selectedProfile == profile.name,
-                                  onSelected: (_) => _session.selectProfile(
-                                    _session.selectedProfile == profile.name
-                                        ? null
-                                        : profile.name,
-                                  ),
-                                ),
+                                    selected: isSelected,
+                                  );
+                                  return StudioButtonPress(
+                                    child: ChoiceChip(
+                                      key: ValueKey(
+                                        'routines-filter-${profile.name}',
+                                      ),
+                                      showCheckmark: false,
+                                      backgroundColor: pill.background,
+                                      selectedColor: pill.background,
+                                      side: pill.side,
+                                      labelStyle: TextStyle(
+                                        fontFamily: WingTypography.sans,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w600,
+                                        color: pill.foreground,
+                                      ),
+                                      avatar: Opacity(
+                                        opacity: isSelected ? 1 : .65,
+                                        child: _ProfileSquare(
+                                          profileName: profile.name,
+                                          profileLabel: profile.label,
+                                          isDefault: profile.isDefault,
+                                        ),
+                                      ),
+                                      label: Text(profile.label),
+                                      selected: isSelected,
+                                      onSelected: (_) => _session.selectProfile(
+                                        isSelected ? null : profile.name,
+                                      ),
+                                    ),
+                                  );
+                                },
                               ),
                             ),
                         ],
