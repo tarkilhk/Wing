@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 
 import '../models/app_preferences.dart';
 import '../models/interactive_answer.dart';
+import '../services/connection_diagnostics.dart' show logConnectionDiagnostic;
 import '../services/connection_manager.dart' show DashboardHttpException;
 import '../services/web_preview.dart';
 import '../theme/wing_theme.dart';
@@ -77,8 +78,10 @@ final _wingChoicePicker = ComponentImplementation(
             child: Text(label, style: theme.textTheme.titleSmall),
           ),
         for (final option in options)
-          if ((option['value'], ComponentProps.asString(option['label']))
-              case (final String id, final String optionLabel))
+          if ((option['value'], ComponentProps.asString(option['label'])) case (
+            final String id,
+            final String optionLabel,
+          ))
             if (multiple)
               StudioSelectionTile(
                 title: Text(optionLabel),
@@ -132,11 +135,7 @@ final _answerCatalogV1 = CatalogImplementation(
   id: wingAnswerCatalog,
   protocolVersion: A2uiProtocolVersion.v1_0,
   definitions: BasicComponents.api.definitions,
-  components: [
-    BasicComponents.column,
-    BasicComponents.text,
-    _wingChoicePicker,
-  ],
+  components: [BasicComponents.column, BasicComponents.text, _wingChoicePicker],
 );
 
 Future<void> _openSurfaceUrl(BuildContext context, Uri uri) async {
@@ -190,6 +189,40 @@ const _nonChoiceInputTypes = {
   'Slider',
   'DateTimeInput',
 };
+
+const _legacyHeadingPrefixes = <String, String>{
+  'h1': '#',
+  'h2': '##',
+  'h3': '###',
+  'h4': '####',
+  'h5': '#####',
+};
+
+Map<String, dynamic> _normalizeDocumentForCatalog(
+  Map<String, dynamic> document,
+) {
+  final copy = _cloneJsonMap(document);
+  final createSurface = copy['createSurface'];
+  if (createSurface is! Map<String, dynamic>) return copy;
+  final components = createSurface['components'];
+  if (components is! List) return copy;
+  for (final component in components) {
+    if (component is! Map<String, dynamic>) continue;
+    if (component['component'] != 'Text') continue;
+    final variant = component['variant'];
+    if (variant is! String) continue;
+    final hashes = _legacyHeadingPrefixes[variant];
+    if (hashes == null) continue;
+    component.remove('variant');
+    final text = component['text'];
+    if (text is String &&
+        !text.contains('\n') &&
+        !text.trimLeft().startsWith('#')) {
+      component['text'] = '$hashes $text';
+    }
+  }
+  return copy;
+}
 
 Map<String, dynamic> _cloneJsonMap(Map<Object?, Object?> source) => {
   for (final entry in source.entries)
@@ -345,7 +378,9 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
         catalogs: [_answerCatalogV1, _answerCatalogV2(context)],
         onAction: _handleSurfaceAction,
       );
-      processor.processMessages([answer.document]);
+      processor.processMessages([
+        _normalizeDocumentForCatalog(answer.document),
+      ]);
       final surface = processor.model.getSurface(widget.id);
       if (surface == null) {
         throw const FormatException('Missing answer surface');
@@ -368,7 +403,15 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
         _event = event;
         _sent = answer.response?['admission_id'] is String;
       });
-    } catch (_) {
+    } catch (error, stackTrace) {
+      logConnectionDiagnostic(
+        'interactive_answer_load_failed',
+        details: {
+          if (error is DashboardHttpException) 'status_code': error.statusCode,
+        },
+        error: error,
+        stackTrace: stackTrace,
+      );
       if (mounted && generation == _generation) {
         setState(() => _error = 'Could not load this answer.');
       }
@@ -441,8 +484,7 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
             (error.statusCode == 400 || error.statusCode == 422)) {
           setState(() {
             _event = null;
-            _error =
-                error.serverMessage ?? 'Check your entries and try again.';
+            _error = error.serverMessage ?? 'Check your entries and try again.';
           });
         } else {
           setState(

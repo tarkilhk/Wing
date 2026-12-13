@@ -1,15 +1,30 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:url_launcher_platform_interface/link.dart';
 import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
+import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/interactive_answer.dart';
+import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/connection_diagnostics.dart'
+    show connectionDiagnosticSink;
 import 'package:wing/core/services/connection_manager.dart'
     show DashboardHttpException;
+import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/interactive_answer_card.dart';
+
+import 'profile_connection_identity_test.dart' show identityTestConnection;
+import 'support/composer_fixture.dart';
+import 'support/profile_history_fixture.dart';
+import 'support/wing_client_identity_fixture.dart';
 
 const id = 'ui_0123456789abcdef0123456789abcdef01234567';
 
@@ -443,7 +458,13 @@ void main() {
           {
             'id': 'root',
             'component': 'Column',
-            'children': ['blackout', 'pleats', 'installDate', 'fabric', 'extras'],
+            'children': [
+              'blackout',
+              'pleats',
+              'installDate',
+              'fabric',
+              'extras',
+            ],
           },
           {
             'id': 'blackout',
@@ -943,85 +964,432 @@ void main() {
   );
 
   for (final brightness in Brightness.values) {
-    testWidgets(
-      'v2 form renders cleanly at 1.6x text scale in $brightness',
-      (tester) async {
-        tester.view.physicalSize = const Size(360, 800);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
+    testWidgets('v2 form renders cleanly at 1.6x text scale in $brightness', (
+      tester,
+    ) async {
+      tester.view.physicalSize = const Size(360, 800);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
 
-        final responsiveDoc = _v2Surface(
-          components: [
-            {
-              'id': 'root',
-              'component': 'Column',
-              'children': ['intro', 'width', 'blackout', 'pleats', 'fabric'],
-            },
-            {
-              'id': 'intro',
-              'component': 'Text',
-              'text': 'Enter your window measurements below.',
-              'variant': 'body',
-            },
-            {
-              'id': 'width',
-              'component': 'TextField',
-              'label': 'Width (cm)',
-              'variant': 'number',
-              'value': {'@path': '/answers/width'},
-            },
-            {
-              'id': 'blackout',
-              'component': 'CheckBox',
-              'label': 'Include blackout lining',
-              'value': {'@path': '/answers/blackout'},
-            },
-            {
-              'id': 'pleats',
-              'component': 'Slider',
-              'label': 'Pleat fullness',
-              'min': 1,
-              'max': 5,
-              'value': {'@path': '/answers/pleats'},
-            },
-            {
-              'id': 'fabric',
-              'component': 'ChoicePicker',
-              'label': 'Fabric',
-              'variant': 'mutuallyExclusive',
-              'value': {'@path': '/answers/fabric'},
-              'options': [
-                {'label': 'Belgian linen', 'value': 'linen'},
-                {'label': 'Cotton velvet', 'value': 'velvet'},
+      final responsiveDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['intro', 'width', 'blackout', 'pleats', 'fabric'],
+          },
+          {
+            'id': 'intro',
+            'component': 'Text',
+            'text': 'Enter your window measurements below.',
+            'variant': 'body',
+          },
+          {
+            'id': 'width',
+            'component': 'TextField',
+            'label': 'Width (cm)',
+            'variant': 'number',
+            'value': {'@path': '/answers/width'},
+          },
+          {
+            'id': 'blackout',
+            'component': 'CheckBox',
+            'label': 'Include blackout lining',
+            'value': {'@path': '/answers/blackout'},
+          },
+          {
+            'id': 'pleats',
+            'component': 'Slider',
+            'label': 'Pleat fullness',
+            'min': 1,
+            'max': 5,
+            'value': {'@path': '/answers/pleats'},
+          },
+          {
+            'id': 'fabric',
+            'component': 'ChoicePicker',
+            'label': 'Fabric',
+            'variant': 'mutuallyExclusive',
+            'value': {'@path': '/answers/fabric'},
+            'options': [
+              {'label': 'Belgian linen', 'value': 'linen'},
+              {'label': 'Cotton velvet', 'value': 'velvet'},
+            ],
+          },
+        ],
+        dataModel: {
+          'answers': {
+            'width': '70.5',
+            'blackout': true,
+            'pleats': 3,
+            'fabric': ['linen'],
+          },
+        },
+      );
+
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Curtain setup',
+          brightness: brightness,
+          textScale: 1.6,
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': responsiveDoc}),
+          send: (_, _) async {},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Curtain setup'), findsOneWidget);
+      expect(find.text('Belgian linen'), findsOneWidget);
+      expect(find.byTooltip('Send choices'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets(
+    'v2 tabbed form normalizes legacy Text heading variants, preserves tab inputs, and submits partially',
+    (tester) async {
+      final tabbedDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Tabs',
+            'tabs': [
+              {'title': 'Corner', 'child': 'cornerCol'},
+              {'title': 'Mezzanine', 'child': 'mezzCol'},
+              {'title': 'Cabinet', 'child': 'cabCol'},
+            ],
+          },
+          {
+            'id': 'cornerCol',
+            'component': 'Column',
+            'children': ['cornerHeading', 'm1', 'photoCorner'],
+          },
+          {
+            'id': 'cornerHeading',
+            'component': 'Text',
+            'variant': 'h3',
+            'text': 'Corner measurements',
+          },
+          {
+            'id': 'm1',
+            'component': 'TextField',
+            'label': '1. Left return width (cm)',
+            'variant': 'number',
+            'value': {'@path': '/answers/m1'},
+          },
+          {
+            'id': 'photoCorner',
+            'component': 'CheckBox',
+            'label': 'Took corner photo',
+            'value': {'@path': '/answers/photoCorner'},
+          },
+          {
+            'id': 'mezzCol',
+            'component': 'Column',
+            'children': ['mezzHeading', 'm11'],
+          },
+          {
+            'id': 'mezzHeading',
+            'component': 'Text',
+            'variant': 'h2',
+            'text': 'Mezzanine drop',
+          },
+          {
+            'id': 'm11',
+            'component': 'TextField',
+            'label': '11. Mezzanine drop (cm)',
+            'variant': 'number',
+            'value': {'@path': '/answers/m11'},
+          },
+          {
+            'id': 'cabCol',
+            'component': 'Column',
+            'children': ['cabNote'],
+          },
+          {
+            'id': 'cabNote',
+            'component': 'TextField',
+            'label': 'Cabinet notes',
+            'variant': 'longText',
+            'value': {'@path': '/answers/cabNote'},
+          },
+        ],
+        dataModel: {
+          'answers': {'m1': '', 'photoCorner': false, 'm11': '', 'cabNote': ''},
+        },
+      );
+
+      Map<String, dynamic>? submitted;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                InteractiveAnswerScope(
+                  owner: id,
+                  enabled: true,
+                  read: (_) async =>
+                      InteractiveAnswer.fromJson(id, {'document': tabbedDoc}),
+                  send: (_, event) async => submitted = event,
+                  child: const InteractiveAnswerCard(
+                    id: id,
+                    summary: 'Flat visit · Curtain and cabinet measurements',
+                  ),
+                ),
               ],
-            },
-          ],
-          dataModel: {
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Could not load this answer.'), findsNothing);
+      expect(find.text('Corner'), findsOneWidget);
+      expect(find.text('Mezzanine'), findsOneWidget);
+      expect(find.text('Cabinet'), findsOneWidget);
+      expect(find.text('Corner measurements'), findsOneWidget);
+
+      await tester.enterText(find.byType(TextField), '245.5');
+      await tester.tap(find.text('Took corner photo'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Mezzanine'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mezzanine drop'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '310');
+      await tester.pumpAndSettle();
+
+      // Returning to the first tab restores dataModel-backed input values.
+      await tester.tap(find.text('Corner'));
+      await tester.pumpAndSettle();
+      expect(find.text('245.5'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Send choices'));
+      await tester.pumpAndSettle();
+
+      expect(submitted, isNotNull);
+      final action = submitted!['action'] as Map<String, dynamic>;
+      final answers =
+          (action['context'] as Map<String, dynamic>)['answers']
+              as Map<String, dynamic>;
+      expect(answers['m1'], '245.5');
+      expect(answers['photoCorner'], isTrue);
+      expect(answers['m11'], '310');
+      expect(answers['cabNote'], '');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('load failure records sanitized connection diagnostic', (
+    tester,
+  ) async {
+    final records = <Map<String, dynamic>>[];
+    final previousSink = connectionDiagnosticSink;
+    connectionDiagnosticSink = (raw) =>
+        records.add(jsonDecode(raw) as Map<String, dynamic>);
+    addTearDown(() => connectionDiagnosticSink = previousSink);
+
+    await tester.pumpWidget(
+      _harness(
+        read: (_) async => throw DashboardHttpException(
+          404,
+          'plugins/wing/answers/v1/secret-session/$id',
+        ),
+        send: (_, _) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Could not load this answer.'), findsOneWidget);
+    final entry = records.firstWhere(
+      (r) => r['event'] == 'interactive_answer_load_failed',
+    );
+    expect(entry['status_code'], 404);
+    expect(jsonEncode(entry), isNot(contains('secret-session')));
+  });
+
+  test(
+    'ProfileWorkspaceController resolves compacted historySessionId and falls back to logical sessionId',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final runtimes = WorkspaceRuntimeFixture();
+      final requestedGets = <String>[];
+      final requestedPosts = <String>[];
+      final answersBySession = <String, Map<String, dynamic>>{};
+
+      final host = _InteractiveAnswerHost(
+        answersBySession: answersBySession,
+        requestedGets: requestedGets,
+        requestedPosts: requestedPosts,
+      );
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'interactive-answer-compaction',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+        runtimeFactory: runtimes.create,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+
+      host.historySessionIdOverride = 'rotated-seg-2';
+      final chat = await openFixtureChat(
+        controller: controller,
+        key: ProfileSessionKey(controller.current!.scope, 'chat-0'),
+        title: 'Compacted curtain chat',
+      );
+      expect(chat.reading.historySessionId, 'rotated-seg-2');
+
+      // 1) Card stored under the rotated post-compaction segment loads & submits via rotated-seg-2.
+      answersBySession['rotated-seg-2/$id'] = {'document': document};
+      final rotated = await controller.readInteractiveAnswer(chat, id);
+      expect(rotated.document['createSurface']['surfaceId'], id);
+      expect(
+        requestedGets,
+        contains('plugins/wing/answers/v1/rotated-seg-2/$id'),
+      );
+
+      final submissionEvent = <String, dynamic>{
+        'version': '1.0',
+        'action': {
+          'name': 'submit',
+          'surfaceId': id,
+          'sourceComponentId': 'root',
+          'timestamp': '2026-12-13T08:15:00Z',
+          'context': {
             'answers': {
-              'width': '70.5',
-              'blackout': true,
-              'pleats': 3,
-              'fabric': ['linen'],
+              'cadence': ['daily'],
             },
           },
-        );
+        },
+      };
+      await controller.sendInteractiveAnswer(chat, id, submissionEvent);
+      expect(
+        requestedPosts,
+        contains('plugins/wing/answers/v1/rotated-seg-2/$id/action'),
+      );
+      expect(
+        requestedPosts,
+        contains('plugins/wing/answers/v1/rotated-seg-2/$id/receipt'),
+      );
 
-        await tester.pumpWidget(
-          _harness(
-            summary: 'Curtain setup',
-            brightness: brightness,
-            textScale: 1.6,
-            read: (_) async =>
-                InteractiveAnswer.fromJson(id, {'document': responsiveDoc}),
-            send: (_, _) async {},
-          ),
-        );
-        await tester.pumpAndSettle();
+      // 2) Pre-compaction card stored under original logical sessionId falls back on 404.
+      const olderId = 'ui_fedcba9876543210fedcba9876543210fedcba98';
+      final olderDoc = <String, dynamic>{
+        'version': '1.0',
+        'createSurface': {
+          ...(document['createSurface'] as Map<String, dynamic>),
+          'surfaceId': olderId,
+        },
+      };
+      answersBySession['chat-0/$olderId'] = {'document': olderDoc};
+      requestedGets.clear();
+      requestedPosts.clear();
 
-        expect(find.text('Curtain setup'), findsOneWidget);
-        expect(find.text('Belgian linen'), findsOneWidget);
-        expect(find.byTooltip('Send choices'), findsOneWidget);
-        expect(tester.takeException(), isNull);
+      final preCompaction = await controller.readInteractiveAnswer(
+        chat,
+        olderId,
+      );
+      expect(preCompaction.document['createSurface']['surfaceId'], olderId);
+      expect(
+        requestedGets,
+        containsAllInOrder([
+          'plugins/wing/answers/v1/rotated-seg-2/$olderId',
+          'plugins/wing/answers/v1/chat-0/$olderId',
+        ]),
+      );
+
+      final olderEvent = <String, dynamic>{
+        'version': '1.0',
+        'action': {
+          ...(submissionEvent['action'] as Map<String, dynamic>),
+          'surfaceId': olderId,
+        },
+      };
+      await controller.sendInteractiveAnswer(chat, olderId, olderEvent);
+      expect(
+        requestedPosts,
+        contains('plugins/wing/answers/v1/chat-0/$olderId/action'),
+      );
+      expect(
+        requestedPosts,
+        contains('plugins/wing/answers/v1/chat-0/$olderId/receipt'),
+      );
+    },
+  );
+}
+
+class _InteractiveAnswerHost extends ProfileHistoryFixture {
+  _InteractiveAnswerHost({
+    required this.answersBySession,
+    required this.requestedGets,
+    required this.requestedPosts,
+  });
+
+  final Map<String, Map<String, dynamic>> answersBySession;
+  final List<String> requestedGets;
+  final List<String> requestedPosts;
+
+  @override
+  ProfileGateway gateway(WorkspaceScope scope) {
+    final delegate = super.gateway(scope);
+    return ProfileGateway(
+      loadClientIdentity: loadTestWingClientIdentity,
+      scope: scope,
+      discover: delegate.discover,
+      get: (endpoint, query) async {
+        const prefix = 'plugins/wing/answers/v1/';
+        if (endpoint.startsWith(prefix)) {
+          requestedGets.add(endpoint);
+          final key = endpoint.substring(prefix.length);
+          final stored = answersBySession[key];
+          if (stored == null) {
+            throw DashboardHttpException(404, endpoint);
+          }
+          return stored;
+        }
+        return delegate.read(endpoint, query);
+      },
+      ownedPost: (endpoint, body, canDispatch, onDispatched) async {
+        final pathOnly = Uri.parse(endpoint).path;
+        const prefix = 'plugins/wing/answers/v1/';
+        if (pathOnly.startsWith(prefix)) {
+          requestedPosts.add(pathOnly);
+          final tail = pathOnly.substring(prefix.length);
+          if (tail.endsWith('/action')) {
+            final key = tail.substring(0, tail.length - '/action'.length);
+            if (!answersBySession.containsKey(key)) {
+              throw DashboardHttpException(404, pathOnly);
+            }
+            onDispatched();
+            final surfaceId = key.split('/').last;
+            return {
+              'submission_id': surfaceId,
+              'text': 'Report cadence: Daily',
+              'event': body,
+            };
+          }
+          if (tail.endsWith('/receipt')) {
+            onDispatched();
+            return {'admission_id': body['admission_id']};
+          }
+        }
+        throw DashboardHttpException(404, pathOnly);
+      },
+      rpc: (method, params) async {
+        if (method == 'chat.send') {
+          return {'admission_id': 'adm-1', 'status': 'accepted', 'sequence': 1};
+        }
+        return delegate.call(method, params);
       },
     );
   }

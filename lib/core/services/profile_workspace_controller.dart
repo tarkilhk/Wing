@@ -451,6 +451,7 @@ class ProfileWorkspaceData {
     _clientNamesRevision++;
     return true;
   }
+
   String? get selectedSession => _selectedSession;
   Map<String, dynamic>? get selectedProject => _selectedProject;
   List<Map<String, dynamic>> get projectSessions => _projectSessions;
@@ -640,9 +641,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     bool active() => !_closed && _current?.scope == scope && visible();
     if (!active() || !_initialized || initialBrowserLoading) return;
     if (!_usesRealGateway && (_healthSession?.ownsServer ?? true)) return;
-    await administration().profile(scope.profileName).inventory.warmUp(
-      stillActive: active,
-    );
+    await administration()
+        .profile(scope.profileName)
+        .inventory
+        .warmUp(stillActive: active);
   }
 
   /// One host-data owner per captured connection, shared by all surfaces.
@@ -684,7 +686,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         })
       >{};
   final _wingSessionsInFlight =
-      <WorkspaceScope, ({Future<void> future, List<bool Function()> callers})>{};
+      <
+        WorkspaceScope,
+        ({Future<void> future, List<bool Function()> callers})
+      >{};
   int _initialBrowserLoads = 0;
   bool get initialBrowserLoading => _initialBrowserLoads > 0;
   int? _startupBrowserReadyGeneration;
@@ -739,6 +744,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     });
     return _discoveringProfiles = request;
   }
+
   final AttachmentDraftService attachments;
   late final ComposerDraftStore _drafts;
   late final DeletedDraftCleanupStore _deletedDrafts;
@@ -774,6 +780,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   final _timelineIndices = <Object, _CachedTimelineIndex>{};
   final _timelineInflight = <Object>{};
   final _timelineFailed = <Object>{};
+  static const _maxInteractiveAnswerSessionCache = 64;
+  final _interactiveAnswerSessionIds = <(ProfileSessionKey, String), String>{};
   int _timelineJumpGeneration = 0;
   ({ProfileSessionKey key, int rowId})? _timelineJumpBusy;
   String? _pendingProfile;
@@ -1889,7 +1897,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
               title: chat._title,
               source: chat._source,
               clientName:
-                  chat._clientName ?? resource._clientNames[chat._key.sessionId],
+                  chat._clientName ??
+                  resource._clientNames[chat._key.sessionId],
               lastActive: time,
               messagePreview: preview,
               parentSessionId: chat._parentSessionId,
@@ -1959,7 +1968,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
               _resources[item.key.workspace]
                   ?._chats[item.key.sessionId]
                   ?._clientName ??
-              _resources[item.key.workspace]?._clientNames[item.key.sessionId] ??
+              _resources[item.key.workspace]?._clientNames[item
+                  .key
+                  .sessionId] ??
               item.clientName,
           lastActive: item.lastActive,
           activity: item.activity,
@@ -2141,7 +2152,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 browserProjects(
                       profile.name,
                       sessionLimit: ProfileGateway.projectSessionScanLimit,
-                      canRead: () => !_closed && generation == _recentsGeneration,
+                      canRead: () =>
+                          !_closed && generation == _recentsGeneration,
                       preferFresh: preferFreshProjects,
                     )
                     .then((projects) {
@@ -3829,7 +3841,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         await _resumeResource(current, networkChanged: networkChanged);
         if (_closed) return;
         final others = candidates
-            .where((resource) => resource != current && _needsLiveRecovery(resource))
+            .where(
+              (resource) => resource != current && _needsLiveRecovery(resource),
+            )
             .toList();
         if (others.isNotEmpty) {
           await Future.wait(
@@ -3951,9 +3965,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           preloadedDiscovery != null &&
           target._offlineSnapshot &&
           target._hasPersistedProjects;
-      if (preloadedDiscovery != null &&
-          !_closed &&
-          generation == _generation) {
+      if (preloadedDiscovery != null && !_closed && generation == _generation) {
         _pendingInitialProjects = (
           profile: name,
           generation: generation,
@@ -4917,11 +4929,47 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
-  String _interactiveAnswerPath(ProfileChat chat, String id) {
+  String _interactiveAnswerPath(String sessionId, String id) {
     if (interactiveAnswerId({'id': id}, id) == null) {
       throw const FormatException('Invalid interactive answer reference');
     }
-    return 'plugins/wing/answers/v1/${Uri.encodeComponent(chat.key.sessionId)}/$id';
+    return 'plugins/wing/answers/v1/${Uri.encodeComponent(sessionId)}/$id';
+  }
+
+  List<String> _interactiveAnswerSessionCandidates(
+    ProfileChat chat,
+    String id,
+  ) {
+    final candidates = <String>[];
+    void add(String? sessionId) {
+      if (sessionId != null &&
+          sessionId.isNotEmpty &&
+          !candidates.contains(sessionId)) {
+        candidates.add(sessionId);
+      }
+    }
+
+    add(_interactiveAnswerSessionIds[(chat.key, id)]);
+    add(chat.reading.historySessionId);
+    add(chat.runtime.runtimeId);
+    add(chat.key.sessionId);
+    return candidates;
+  }
+
+  void _rememberInteractiveAnswerSession(
+    ProfileSessionKey key,
+    String id,
+    String sessionId,
+  ) {
+    final cacheKey = (key, id);
+    _interactiveAnswerSessionIds.remove(cacheKey);
+    _interactiveAnswerSessionIds[cacheKey] = sessionId;
+    while (_interactiveAnswerSessionIds.length >
+        _maxInteractiveAnswerSessionCache) {
+      _interactiveAnswerSessionIds.remove(
+        _interactiveAnswerSessionIds.keys.first,
+      );
+    }
   }
 
   Future<InteractiveAnswer> readInteractiveAnswer(
@@ -4929,10 +4977,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String id,
   ) async {
     final resource = _owned(chat);
-    final result = await resource.gateway.read(
-      _interactiveAnswerPath(chat, id),
-    );
-    return InteractiveAnswer.fromJson(id, result);
+    final candidates = _interactiveAnswerSessionCandidates(chat, id);
+    DashboardHttpException? lastNotFound;
+    for (final sessionId in candidates) {
+      try {
+        final result = await resource.gateway.read(
+          _interactiveAnswerPath(sessionId, id),
+        );
+        _rememberInteractiveAnswerSession(chat.key, id, sessionId);
+        return InteractiveAnswer.fromJson(id, result);
+      } on DashboardHttpException catch (error) {
+        if (error.statusCode == 404) {
+          lastNotFound = error;
+          continue;
+        }
+        rethrow;
+      }
+    }
+    throw lastNotFound ??
+        const FormatException('Missing interactive answer session');
   }
 
   Future<void> sendInteractiveAnswer(
@@ -4943,7 +5006,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final resource = _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
     final key = chat.key;
-    final path = _interactiveAnswerPath(chat, id);
+    final candidates = _interactiveAnswerSessionCandidates(chat, id);
     final gateway = resource.gateway;
     bool current() =>
         !_closed &&
@@ -4962,12 +5025,33 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
 
     requireCurrent();
-    final recorded = await gateway.postOwned(
-      '$path/action',
-      event,
-      canDispatch: current,
-      onDispatched: () {},
-    );
+    Map<String, dynamic>? recorded;
+    String? ownerPath;
+    DashboardHttpException? lastNotFound;
+    for (final sessionId in candidates) {
+      final candidatePath = _interactiveAnswerPath(sessionId, id);
+      try {
+        recorded = await gateway.postOwned(
+          '$candidatePath/action',
+          event,
+          canDispatch: current,
+          onDispatched: () {},
+        );
+        ownerPath = candidatePath;
+        _rememberInteractiveAnswerSession(key, id, sessionId);
+        break;
+      } on DashboardHttpException catch (error) {
+        if (error.statusCode == 404) {
+          lastNotFound = error;
+          continue;
+        }
+        rethrow;
+      }
+    }
+    if (recorded == null || ownerPath == null) {
+      throw lastNotFound ??
+          const FormatException('Missing interactive answer session');
+    }
     final text = recorded['text'];
     if (recorded['submission_id'] != id ||
         text is! String ||
@@ -4985,7 +5069,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       text: text,
     );
     await gateway.postOwned(
-      '$path/receipt',
+      '$ownerPath/receipt',
       {'admission_id': receipt.id},
       canDispatch: current,
       onDispatched: () {},
@@ -8513,10 +8597,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Retries a retryable or rate-limit-recovered failed turn by re-submitting
   /// the last user prompt (or `'continue'` when continuation is offered)
   /// without disturbing the user's current composer draft.
-  Future<void> retryFailedTurn(
-    ProfileChat chat,
-    TurnFailure expected,
-  ) async {
+  Future<void> retryFailedTurn(ProfileChat chat, TurnFailure expected) async {
     final gateway = _commandOwner(chat).gateway;
     if (!identical(chat.runtime.failure, expected) ||
         gateway.canonical.session(chat.runtime.runtimeId)?.pending.isNotEmpty ==
@@ -13071,6 +13152,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         if (applied) resumedChats.add(chat);
       }
+
       if (chatsToResume.length == 1) {
         await resumeOne(chatsToResume.single);
       } else if (chatsToResume.length > 1) {
@@ -13862,9 +13944,9 @@ final class _WorkspaceLibrarySource implements WorkspaceLibrarySource {
       final profileName = resource.scope.profileName;
       for (final chat in resource._chats.values) {
         if (!SessionVisibility.chats.includes(chat._source)) continue;
-        final latest = _controller._recentReadingSummary(
-          chat.reading.messages,
-        ).time;
+        final latest = _controller
+            ._recentReadingSummary(chat.reading.messages)
+            .time;
         record(
           profileName: profileName,
           sessionId: chat._key.sessionId,
