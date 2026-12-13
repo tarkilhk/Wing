@@ -3932,6 +3932,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "android/app/src/test/kotlin/com/tarkilhk/wing/CaptureActivityTest.kt",
+      "area": "android",
+      "provenance": "tracked"
+    },
+    {
       "path": "android/app/src/test/kotlin/com/tarkilhk/wing/DiagnosticJournalTest.kt",
       "area": "android",
       "provenance": "intentional-untracked"
