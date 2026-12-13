@@ -59,14 +59,24 @@ and **Auto-apply plugin updates** controls, search field, and single-row
 horizontal filter strip (**All**, **Custom**, **Enabled**, **Updates**,
 **Bundled**) anchored while static placeholders reserve the auto-update detail
 and plugin list slots until reads settle in place under the shared header Wing.
-The **Installed** tab groups user-installed plugins above a collapsible
-**Bundled with Hermes** section, and clamps multiline descriptions to two lines
-in the list (tap a row to read the full description, settings, tools and
-provenance). An empty installed list offers direct **Browse plugin Market** and
-**Install from Git URL** actions. When a Market or Git URL install is blocked by
-Hermes's security scan, Wing presents the shared security-scan findings dialog
-and allows retrying with explicit confirmation (`force: true`) only for a
+The **Installed** tab groups user-installed plugins (including git-cloned
+installs reporting `source: "git"`) above a collapsible **Bundled with Hermes**
+section, and clamps multiline descriptions to two lines in the list (tap a row
+to read the full description, settings, tools and provenance). An empty
+installed list offers direct **Browse plugin Market** and **Install from Git
+URL** actions. Confirming a Market or Git URL install opens the dedicated
+**Installing plugin** destination immediately with live progress and elapsed
+time (and keeps a pinned status banner on **Agent plugins** if you navigate
+back). When Hermes blocks an install on a security scan, Wing presents the
+shared security-scan findings dialog with severity filters and allows retrying
+with explicit amber download-caution confirmation (`force: true`) only for a
 `caution` verdict; `dangerous` verdicts remain blocked and cannot be forced.
+When an installed plugin bundles skills, Wing transitions directly into the
+**Choose skills** bundle picker (also reachable later from **Included skills**
+on the plugin detail page), letting you filter, select/deselect individual
+skills, open each skill's full `SKILL.md` in `SkillDocumentViewer` via its
+icon-only eye action, and persist only changed toggles through stock
+`PUT /api/skills/toggle`.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
 items remain individually visible beside successful updates in a compact,

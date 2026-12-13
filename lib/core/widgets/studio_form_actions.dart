@@ -170,7 +170,9 @@ class StudioFormActions extends StatelessWidget {
     this.cancelKey,
     this.confirmKey,
     this.confirmIcon = Icons.check,
+    this.confirmIconWidget,
     this.destructive = false,
+    this.caution = false,
     this.leadingActions = const [],
   });
 
@@ -185,8 +187,15 @@ class StudioFormActions extends StatelessWidget {
 
   /// Non-draft decisions name their operation with its own glyph.
   final IconData confirmIcon;
+  final Widget? confirmIconWidget;
   final bool destructive;
+  final bool caution;
   final List<Widget> leadingActions;
+
+  static Color cautionForeground(BuildContext context) =>
+      WingTokens.of(context).brightness == Brightness.dark
+      ? const Color(0xFF1B1406)
+      : Colors.white;
 
   @override
   Widget build(BuildContext context) => Align(
@@ -220,12 +229,20 @@ class StudioFormActions extends StatelessWidget {
                           ? null
                           : Theme.of(context).colorScheme.error,
                     )
+                  : caution
+                  ? WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.disabled)
+                          ? null
+                          : WingTokens.of(context).warning,
+                    )
                   : null,
               foregroundColor: WidgetStateProperty.resolveWith(
                 (states) => states.contains(WidgetState.disabled)
                     ? null
                     : destructive
                     ? Theme.of(context).colorScheme.onError
+                    : caution
+                    ? cautionForeground(context)
                     : Theme.of(context).colorScheme.onPrimary,
               ),
             ),
@@ -240,7 +257,7 @@ class StudioFormActions extends StatelessWidget {
                       semanticsLabel: progressLabel,
                     ),
                   )
-                : Icon(confirmIcon),
+                : confirmIconWidget ?? Icon(confirmIcon),
           ),
         ),
       ],
@@ -261,6 +278,8 @@ class StudioFormActions extends StatelessWidget {
                   color: filled
                       ? destructive
                             ? Theme.of(context).colorScheme.onError
+                            : caution
+                            ? cautionForeground(context)
                             : Theme.of(context).colorScheme.onPrimary
                       : Theme.of(context).colorScheme.primary,
                   width: 2,

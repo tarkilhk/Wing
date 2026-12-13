@@ -916,6 +916,11 @@
       "feature": "administration-connectors",
       "library": "lib/core/screens/administration/admin_plugin_detail_page.dart"
     },
+    "lib/core/screens/administration/admin_plugin_skills_page.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_plugin_skills_page.dart"
+    },
     "lib/core/screens/administration/admin_plugins_page.dart": {
       "role": "view",
       "feature": "administration-connectors",

@@ -1,8 +1,12 @@
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 
 import '../models/profile_plugins.dart';
+import '../models/profile_skills.dart';
+import '../models/skill_reader.dart';
 import 'administration_repository.dart';
 import 'mcp_error.dart';
+import 'skill_reader_session.dart';
 import 'workspace_connection_failure.dart';
 import 'ws_client.dart';
 
@@ -72,6 +76,8 @@ class ProfilePluginsSession extends ChangeNotifier {
     String? catalogError,
     bool clearCatalogError = false,
     Map<String, PluginActivationReceipt>? activations,
+    ActivePluginInstall? activeInstall,
+    bool clearActiveInstall = false,
   }) => ProfilePluginsState(
     hasObservation: hasObservation ?? _state.hasObservation,
     rows: rows ?? _state.rows,
@@ -91,6 +97,9 @@ class ProfilePluginsSession extends ChangeNotifier {
         ? null
         : (catalogError ?? _state.catalogError),
     activations: activations ?? _state.activations,
+    activeInstall: clearActiveInstall
+        ? null
+        : (activeInstall ?? _state.activeInstall),
   );
 
   String _readError(Object error) {
@@ -764,6 +773,15 @@ class ProfilePluginsSession extends ChangeNotifier {
     final previousVerified = _state.verified;
     var dispatched = false;
     PluginInstallOutcome? outcome;
+    final activeInstall = ActivePluginInstall(
+      displayName: fallbackName,
+      sourceLabel: trimmedRepo != null && trimmedRepo.isNotEmpty
+          ? trimmedRepo
+          : trimmedCatalog!,
+      startedAt: DateTime.now(),
+      inspectedSha: inspectedSha,
+      cautionAccepted: force,
+    );
     _profile.server.retain();
     try {
       _publish(
@@ -772,6 +790,7 @@ class ProfilePluginsSession extends ChangeNotifier {
           verified: false,
           clearError: true,
           retryable: false,
+          activeInstall: activeInstall,
         ),
       );
       if (!_active(generation)) return null;
@@ -811,6 +830,7 @@ class ProfilePluginsSession extends ChangeNotifier {
               verified: previousVerified,
               clearError: true,
               retryable: false,
+              clearActiveInstall: true,
             ),
           );
           return scanOutcome;
@@ -834,6 +854,7 @@ class ProfilePluginsSession extends ChangeNotifier {
             verified: previousVerified,
             clearError: true,
             retryable: false,
+            clearActiveInstall: true,
           ),
         );
         return outcome;
@@ -885,6 +906,7 @@ class ProfilePluginsSession extends ChangeNotifier {
           retryable: false,
           catalog: updatedCatalog,
           activations: _withActivation(activationKey, outcome.activation),
+          clearActiveInstall: true,
         ),
       );
       return outcome;
@@ -903,6 +925,7 @@ class ProfilePluginsSession extends ChangeNotifier {
               verified: previousVerified,
               clearError: true,
               retryable: false,
+              clearActiveInstall: true,
             ),
           );
           return scanOutcome;
@@ -924,6 +947,7 @@ class ProfilePluginsSession extends ChangeNotifier {
           verified: false,
           error: message,
           retryable: false,
+          clearActiveInstall: true,
         ),
       );
       return outcome;
@@ -1056,6 +1080,249 @@ class ProfilePluginsSession extends ChangeNotifier {
     } finally {
       _profile.server.release();
     }
+  }
+
+  /// Reader session for viewing a plugin-bundled skill's references and metadata.
+  SkillReaderSession skillReader(SkillReaderTarget document) =>
+      _profile.server.skillReader(document, profileName);
+
+  /// Loads the skills bundled by [plugin] together with their live enabled
+  /// state from `skills.disabled` and whether a same-name local skill exists.
+  Future<List<PluginBundledSkill>> loadBundledSkills(
+    ProfilePlugin plugin, {
+    PluginActivationReceipt? activation,
+  }) async {
+    if (_disposed) return const [];
+    _profile.server.retain();
+    try {
+      final disabledFuture = _readDisabledSkillNames();
+      final localNamesFuture = _readLocalSkillNames();
+
+      final rawSkills = <(String qualified, String bare, String desc, String? path)>[];
+      final live = activation?.liveSkills ?? const <PluginLiveSkill>[];
+      final installDir = plugin.installDir.trim();
+      final skillsRoot = installDir.isNotEmpty
+          ? p.posix.join(installDir, 'skills')
+          : null;
+
+      if (live.isNotEmpty) {
+        for (final entry in live) {
+          final qualified = entry.name.trim();
+          if (qualified.isEmpty) continue;
+          final colon = qualified.indexOf(':');
+          final bare = colon >= 0 ? qualified.substring(colon + 1) : qualified;
+          final sourcePath = skillsRoot != null && bare.isNotEmpty
+              ? p.posix.join(skillsRoot, bare, 'SKILL.md')
+              : null;
+          rawSkills.add((qualified, bare, entry.description.trim(), sourcePath));
+        }
+      } else if (skillsRoot != null) {
+        final listing = await _profile.read('fs/list', {'path': skillsRoot});
+        final entries = listing['entries'];
+        if (entries is List) {
+          final dirs = entries
+              .whereType<Map>()
+              .where(
+                (e) =>
+                    e['isDirectory'] == true &&
+                    e['name'] is String &&
+                    (e['name'] as String).isNotEmpty &&
+                    !(e['name'] as String).startsWith('.'),
+              )
+              .map((e) => e['name'] as String)
+              .toList()
+            ..sort();
+          final namespace = _portableSkillNamespace(plugin.name);
+          for (var i = 0; i < dirs.length; i += 4) {
+            if (_disposed) return const [];
+            final batch = dirs.skip(i).take(4);
+            final readBatch = await Future.wait(
+              batch.map((bare) async {
+                final skillMd = p.posix.join(skillsRoot, bare, 'SKILL.md');
+                final desc = await _readSkillFrontmatterDescription(skillMd);
+                if (desc == null) return null;
+                return ('$namespace:$bare', bare, desc, skillMd);
+              }),
+            );
+            for (final item in readBatch) {
+              if (item != null) rawSkills.add(item);
+            }
+          }
+        }
+      }
+
+      final disabled = await disabledFuture;
+      final localNames = await localNamesFuture;
+
+      final result = <PluginBundledSkill>[
+        for (final (qualified, bare, desc, sourcePath) in rawSkills)
+          PluginBundledSkill(
+            qualifiedName: qualified,
+            bareName: bare,
+            description: desc,
+            enabled:
+                !disabled.contains(qualified) && !disabled.contains(bare),
+            sourcePath: sourcePath,
+            hasLocalCopy: localNames.contains(bare),
+          ),
+      ]..sort((a, b) => a.bareName.compareTo(b.bareName));
+      return List.unmodifiable(result);
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Reads the raw `SKILL.md` content for one plugin-bundled skill via stock
+  /// `/api/fs/read-text` (or `/api/skills/content` fallback) for `SkillDocumentViewer`.
+  Future<SkillInstructions> readBundledSkillDocument(
+    PluginBundledSkill skill,
+  ) async {
+    _profile.server.retain();
+    try {
+      final path = skill.sourcePath;
+      if (path != null && path.isNotEmpty) {
+        final response = await _profile.read('fs/read-text', {'path': path});
+        if (response['binary'] != false || response['text'] is! String) {
+          throw const AdministrationFailure(
+            'Skill instructions are unavailable.',
+          );
+        }
+        return SkillInstructions(
+          skill.qualifiedName,
+          response['text'] as String,
+          path,
+        );
+      }
+      return SkillInstructions.decode(
+        await _profile.read('skills/content', {'name': skill.qualifiedName}),
+        skill.qualifiedName,
+      );
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Persists enable/disable changes for a plugin's bundled skills using stock
+  /// `PUT /api/skills/toggle`, sending only skills whose enabled state changed.
+  Future<int> applyBundledSkillSelection(
+    List<PluginBundledSkill> initial,
+    Set<String> enabledQualifiedNames,
+  ) async {
+    if (_disposed) return 0;
+    final changes = <(String qualified, bool target)>[
+      for (final skill in initial)
+        if (enabledQualifiedNames.contains(skill.qualifiedName) != skill.enabled)
+          (skill.qualifiedName, enabledQualifiedNames.contains(skill.qualifiedName)),
+    ];
+    if (changes.isEmpty) return 0;
+    _profile.server.retain();
+    try {
+      for (final (qualified, target) in changes) {
+        if (_disposed) break;
+        final result = await _profile.write('PUT', 'skills/toggle', {
+          'name': qualified,
+          'enabled': target,
+        });
+        if (result['ok'] != true) {
+          throw AdministrationFailure(
+            'Hermes refused to update skill "$qualified".',
+            serverError: result['error'] is String
+                ? result['error'] as String
+                : null,
+          );
+        }
+      }
+      return changes.length;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  Future<Set<String>> _readDisabledSkillNames() async {
+    try {
+      final response = await _profile.read('config');
+      final root = response['config'] is Map
+          ? response['config'] as Map
+          : response;
+      final skills = root['skills'];
+      if (skills is Map) {
+        final disabled = skills['disabled'];
+        if (disabled is List) {
+          return disabled.whereType<String>().toSet();
+        }
+        if (disabled is String && disabled.isNotEmpty) {
+          return {disabled};
+        }
+      }
+    } catch (_) {
+      // Best-effort read; defaults to enabled if config is unavailable.
+    }
+    return const {};
+  }
+
+  Future<Set<String>> _readLocalSkillNames() async {
+    try {
+      final response = await _profile.read('skills');
+      final rows = response['data'];
+      if (rows is List) {
+        return {
+          for (final row in rows)
+            if (row is Map &&
+                row['name'] is String &&
+                (row['name'] as String).isNotEmpty)
+              row['name'] as String,
+        };
+      }
+    } catch (_) {
+      // Local-duplicate badge is advisory; ignore if unavailable.
+    }
+    return const {};
+  }
+
+  Future<String?> _readSkillFrontmatterDescription(String skillMdPath) async {
+    try {
+      final response = await _profile.read('fs/read-text', {
+        'path': skillMdPath,
+      });
+      if (response['binary'] != false || response['text'] is! String) {
+        return null;
+      }
+      final text = (response['text'] as String).replaceFirst('\uFEFF', '');
+      if (!text.startsWith('---')) return '';
+      final end = RegExp(r'\r?\n---\s*(\r?\n|$)').firstMatch(text.substring(3));
+      if (end == null) return '';
+      final fm = text.substring(3, 3 + end.start);
+      final desc = RegExp(
+        r'^description:\s*(.+)$',
+        multiLine: true,
+      ).firstMatch(fm);
+      if (desc == null) return '';
+      var value = desc.group(1)!.trim();
+      if ((value.startsWith('"') && value.endsWith('"')) ||
+          (value.startsWith("'") && value.endsWith("'"))) {
+        if (value.length >= 2) {
+          value = value.substring(1, value.length - 1);
+        }
+      }
+      return value;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static String _portableSkillNamespace(String name) {
+    final buf = StringBuffer();
+    for (final code in name.toLowerCase().codeUnits) {
+      final ch = String.fromCharCode(code);
+      final valid =
+          (code >= 97 && code <= 122) ||
+          (code >= 48 && code <= 57) ||
+          ch == '_' ||
+          ch == '-';
+      buf.write(valid ? ch : '-');
+    }
+    final cleaned = buf.toString().replaceAll(RegExp(r'^[-_]+|[-_]+$'), '');
+    return cleaned.isEmpty ? 'plugin' : cleaned;
   }
 
   @override

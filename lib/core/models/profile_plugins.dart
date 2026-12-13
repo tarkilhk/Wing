@@ -345,7 +345,7 @@ final class ProfilePlugin {
   final List<String> tools;
 
   bool get enabled => status == ProfilePluginStatus.enabled;
-  bool get isUserInstall => source == 'user';
+  bool get isUserInstall => source == 'user' || source == 'git';
   bool get hasSettings => settingsSchema.isNotEmpty;
   bool get isWingCompanion =>
       key == 'wing' || name == 'wing' || catalogName == 'wing-companion';
@@ -1176,6 +1176,56 @@ final class PluginMaintenanceResult {
   }
 }
 
+/// One skill provided by an installed plugin bundle, with its live profile
+/// enabled state and optional on-disk SKILL.md path for viewing.
+final class PluginBundledSkill {
+  const PluginBundledSkill({
+    required this.qualifiedName,
+    required this.bareName,
+    required this.description,
+    required this.enabled,
+    this.sourcePath,
+    this.hasLocalCopy = false,
+  });
+
+  final String qualifiedName;
+  final String bareName;
+  final String description;
+  final bool enabled;
+  final String? sourcePath;
+  final bool hasLocalCopy;
+
+  bool matches(String normalizedQuery) =>
+      normalizedQuery.isEmpty ||
+      bareName.toLowerCase().contains(normalizedQuery) ||
+      qualifiedName.toLowerCase().contains(normalizedQuery) ||
+      description.toLowerCase().contains(normalizedQuery);
+}
+
+/// Active in-flight plugin installation state observed by both the dedicated
+/// Installing screen and Agent plugins' pinned fallback banner.
+final class ActivePluginInstall {
+  const ActivePluginInstall({
+    required this.displayName,
+    required this.sourceLabel,
+    required this.startedAt,
+    this.inspectedSha,
+    this.cautionAccepted = false,
+  });
+
+  final String displayName;
+  final String sourceLabel;
+  final DateTime startedAt;
+  final String? inspectedSha;
+  final bool cautionAccepted;
+
+  String get shortSha => inspectedSha == null
+      ? ''
+      : (inspectedSha!.length > 7
+            ? inspectedSha!.substring(0, 7)
+            : inspectedSha!);
+}
+
 enum ProfilePluginsPhase {
   idle,
   loading,
@@ -1204,6 +1254,7 @@ final class ProfilePluginsState {
     this.catalogLoading = false,
     this.catalogError,
     Map<String, PluginActivationReceipt> activations = const {},
+    this.activeInstall,
   }) : rows = List.unmodifiable(rows),
        catalog = List.unmodifiable(catalog),
        activations = Map.unmodifiable(activations);
@@ -1223,6 +1274,7 @@ final class ProfilePluginsState {
   final bool catalogLoading;
   final String? catalogError;
   final Map<String, PluginActivationReceipt> activations;
+  final ActivePluginInstall? activeInstall;
 
   bool get busy => phase != ProfilePluginsPhase.idle;
   bool get canToggle => verified && !busy;

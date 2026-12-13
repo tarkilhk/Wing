@@ -6042,6 +6042,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/administration/admin_plugin_skills_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/administration/admin_plugins_page.dart",
       "area": "lib",
       "provenance": "intentional-untracked"

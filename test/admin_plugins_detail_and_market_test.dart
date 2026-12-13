@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/profile_plugins.dart';
+import 'package:wing/core/screens/administration/admin_plugin_detail_page.dart';
 import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/services/ws_client.dart';
@@ -22,6 +23,11 @@ class _FullPluginsFixture {
   String? scanBlockedVerdict;
   String? installScanBlockedMessage;
   Completer<void>? holdForcedInstall;
+  List<Map<String, dynamic>> installLiveSkills = const [];
+  bool installPortable = false;
+  final Set<String> disabledSkills = <String>{};
+  final List<Map<String, dynamic>> skillToggleCalls = [];
+  final Map<String, String> skillFiles = <String, String>{};
   bool clearedMemoryOnRemove = false;
   bool inspectDesktopHalf = true;
   bool inspectOk = true;
@@ -185,6 +191,52 @@ class _FullPluginsFixture {
           'removed': [],
           'generated_at': '2026-12-10T12:00:00Z',
         };
+      }
+      if (path == 'config') {
+        return {
+          'skills': {'disabled': disabledSkills.toList()},
+        };
+      }
+      if (path == 'skills') {
+        return {
+          'data': [
+            {
+              'name': 'gitea-delegation',
+              'description': 'Local copy',
+              'provenance': 'agent',
+              'usage': 1,
+              'enabled': true,
+              'locked': false,
+            },
+          ],
+        };
+      }
+      if (path == 'skills/toggle' && method == 'PUT') {
+        final name = body?['name'] as String;
+        final enabled = body?['enabled'] as bool;
+        skillToggleCalls.add({'name': name, 'enabled': enabled});
+        if (enabled) {
+          disabledSkills.remove(name);
+        } else {
+          disabledSkills.add(name);
+        }
+        return {'ok': true, 'name': name, 'enabled': enabled};
+      }
+      if (path == 'fs/list') {
+        return {'entries': const []};
+      }
+      if (path == 'fs/read-text') {
+        final filePath = query['path'] ?? '';
+        final text = skillFiles[filePath];
+        if (text != null) {
+          return {
+            'binary': false,
+            'truncated': false,
+            'path': filePath,
+            'text': text,
+          };
+        }
+        throw StateError('Missing fixture file: $filePath');
       }
       throw StateError('Unexpected HTTP $method $path');
     };
@@ -360,10 +412,12 @@ class _FullPluginsFixture {
         installed.add({
           'key': name,
           'name': name,
-          'source': 'user',
+          'source': params['repo'] != null ? 'git' : 'user',
           'description': 'Newly installed plugin',
           'status': 'enabled',
           'version': '2.1.0',
+          'portable': installPortable,
+          'install_dir': '/home/hermes/.hermes/plugins/$name',
           'catalog_name': params['catalog_name'],
           'installed_sha': params['inspected_sha'],
         });
@@ -380,6 +434,8 @@ class _FullPluginsFixture {
             'name': name,
             'key': name,
             'activated_now': {'gateway_commands': ['/notes']},
+            if (installLiveSkills.isNotEmpty)
+              'live_now': {'skills': installLiveSkills},
             'deferred': {'prompt': ['notes_prompt']},
           },
         };
@@ -1820,7 +1876,7 @@ Security scan blocked plugin install: Requires confirmation (caution verdict, 2 
 
 Scan: agent-skills (http://gitea:13684/Tarkil-Org/agent-skills.git/community)  Verdict: CAUTION
   HIGH     exfiltration   skills/git-native-trip-planning/SKILL.md:49 "When Robert asks what was discussed, read the canonical plan"
-  HIGH     privilege_escalation skills/homelab-proxmox-vm/SKILL.md:57 "users should enter that context with `sudo -iu <runtime-user"
+  MEDIUM   execution      skills/ssh-delegation/scripts/ssh-delegate.py:151 "result = subprocess.run("
 
 Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). Use --force to override.''';
 
@@ -1849,14 +1905,28 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         await tester.pumpAndSettle();
       }
 
-      // First attempt: caution dialog appears; Cancel keeps page clean without error banner.
+      // First attempt: caution dialog appears with Option A icon + severity filter chips; Cancel pops cleanly without error banner.
       await startGitInstall();
       expect(find.text('Security scan caution'), findsOneWidget);
-      expect(find.text('2 findings'), findsOneWidget);
+      expect(find.text('All (2)'), findsOneWidget);
+      expect(find.text('High (1)'), findsOneWidget);
+      expect(find.text('Medium (1)'), findsOneWidget);
       expect(
-        find.textContaining('HIGH · exfiltration (skills/git-native-trip-planning/SKILL.md:49)'),
+        find.textContaining('exfiltration (skills/git-native-trip-planning/SKILL.md:49)'),
         findsOneWidget,
       );
+      expect(
+        find.textContaining('execution (skills/ssh-delegation/scripts/ssh-delegate.py:151)'),
+        findsOneWidget,
+      );
+      // Filter to High only.
+      await tester.tap(find.text('High (1)'));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('execution (skills/ssh-delegation/scripts/ssh-delegate.py:151)'),
+        findsNothing,
+      );
+      expect(find.byType(PluginCautionDownloadIcon), findsOneWidget);
       expect(find.byTooltip('Install anyway'), findsOneWidget);
       await tester.tap(find.byTooltip('Cancel install'));
       await tester.pumpAndSettle();
@@ -1869,14 +1939,23 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       expect(installsAfterCancel, hasLength(1));
       expect(installsAfterCancel.single['force'], isNull);
 
-      // Second attempt: confirm Install anyway -> immediate progress, then retries with force: true.
+      // Second attempt: confirm Install anyway -> immediate dedicated Installing screen with ongoing cue.
       await startGitInstall();
       expect(find.text('Security scan caution'), findsOneWidget);
       await tester.tap(find.byTooltip('Install anyway'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(find.byType(StudioLoading), findsOneWidget);
+      expect(find.text('Installing custom-plugin'), findsOneWidget);
+      expect(
+        find.text('Security scan caution override accepted'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-install-elapsed')),
+        findsOneWidget,
+      );
+      expect(find.byType(StudioLoading), findsWidgets);
 
       fixture.holdForcedInstall!.complete();
       await tester.pumpAndSettle();
@@ -1892,6 +1971,204 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       );
       expect(allInstalls.last['repo'], 'http://gitea:13684/Tarkil-Org/agent-skills.git');
       expect(find.text('custom-plugin'), findsWidgets);
+      // Git-installed plugin must be classified as user-installed so Detail exposes Update/Remove.
+      expect(find.byTooltip('Update plugin'), findsOneWidget);
+      expect(find.byTooltip('Remove plugin'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'Git-sourced plugins appear under Custom filter and post-install Skill Bundle Picker toggles and previews skills',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = _FullPluginsFixture()
+        ..inspectDesktopHalf = false
+        ..installPortable = true
+        ..installLiveSkills = const [
+          {
+            'name': 'custom-plugin:gitea-delegation',
+            'description': 'Request temporary tarkil Gitea approval via broker.',
+          },
+          {
+            'name': 'custom-plugin:interface-craft',
+            'description': 'Coordinate UI design craft companions before editing.',
+          },
+          {
+            'name': 'custom-plugin:ssh-delegation',
+            'description': 'Request short-lived OpenSSH certificates for homelab hosts.',
+          },
+        ];
+      fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/interface-craft/SKILL.md'] =
+          '---\nname: interface-craft\ndescription: Coordinate UI design craft companions.\n---\n# Interface Craft\n\nRead the design charter first.';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginsPage(
+            createSession: () =>
+                ProfilePluginsSession(fixture.http.server.profile('work')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Initially 1 user plugin (meshy).
+      expect(find.text('Custom (1)'), findsOneWidget);
+
+      // Install portable Git skill bundle.
+      await tester.tap(find.byTooltip('Install plugin from Git URL'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('plugin-git-url-field')),
+        'http://gitea:13684/Tarkil-Org/agent-skills.git',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Inspect repository'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install plugin'));
+      await tester.pumpAndSettle();
+
+      // Lands directly on the Skill Bundle Picker with all 3 skills and readable descriptions.
+      expect(find.text('Choose skills'), findsOneWidget);
+      expect(find.text('3 of 3 skills selected'), findsOneWidget);
+      expect(
+        find.text('Request temporary tarkil Gitea approval via broker.'),
+        findsOneWidget,
+      );
+      expect(find.text('Also local'), findsOneWidget);
+
+      // Untick ssh-delegation directly on the row.
+      await tester.tap(find.byKey(const ValueKey('plugin-skill-row-ssh-delegation')));
+      await tester.pumpAndSettle();
+      expect(find.text('2 of 3 skills selected'), findsOneWidget);
+
+      // Open Eye viewer on interface-craft, read SKILL.md, and toggle it off in the viewer bottom bar.
+      await tester.tap(find.byKey(const ValueKey('plugin-skill-eye-interface-craft')));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Read the design charter first.'), findsOneWidget);
+      expect(find.text('Enabled in custom-plugin'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-skill-viewer-switch')));
+      await tester.pumpAndSettle();
+      expect(find.text('Disabled in custom-plugin'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      expect(find.text('1 of 3 skills selected'), findsOneWidget);
+
+      // Apply skill selection -> sends PUT /api/skills/toggle ONLY for the 2 disabled skills.
+      await tester.tap(find.byTooltip('Apply skill selection'));
+      await tester.pumpAndSettle();
+
+      expect(fixture.skillToggleCalls, [
+        {'name': 'custom-plugin:interface-craft', 'enabled': false},
+        {'name': 'custom-plugin:ssh-delegation', 'enabled': false},
+      ]);
+
+      // Lands on Plugin Detail with Included skills row; reopening reflects the saved state cleanly even at 200% text.
+      expect(find.byKey(const ValueKey('plugin-detail-skills-row')), findsOneWidget);
+      tester.view.physicalSize = const Size(320, 844);
+      tester.platformDispatcher.textScaleFactorTestValue = 2.0;
+      addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-skills-row')));
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 3 skills selected'), findsOneWidget);
+      expect(
+        find.text('Request temporary tarkil Gitea approval via broker.'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      tester.platformDispatcher.clearTextScaleFactorTestValue();
+      tester.view.physicalSize = const Size(390, 844);
+
+      // Pop back to Agent plugins -> git-installed plugin now counts in Custom (2)!
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Custom (2)'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'Going back while a plugin install runs keeps a live banner on Agent plugins until completion',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final holdInstall = Completer<void>();
+      final fixture = _FullPluginsFixture()
+        ..inspectDesktopHalf = false
+        ..holdForcedInstall = holdInstall
+        ..installScanBlockedMessage = '''
+Security scan blocked plugin install: Requires confirmation (caution verdict, 1 findings)
+
+Scan: agent-skills (http://gitea:13684/Tarkil-Org/agent-skills.git/community)  Verdict: CAUTION
+  HIGH     exfiltration   skills/example/SKILL.md:10 "example"
+
+Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). Use --force to override.''';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: AdminPluginsPage(
+            createSession: () =>
+                ProfilePluginsSession(fixture.http.server.profile('work')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Install plugin from Git URL'));
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('plugin-git-url-field')),
+        'http://gitea:13684/Tarkil-Org/agent-skills.git',
+      );
+      await tester.pump();
+      await tester.tap(find.byTooltip('Inspect repository'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install plugin'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Install anyway'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.text('Installing custom-plugin'), findsOneWidget);
+
+      // Navigate back to Agent plugins while Hermes is still installing.
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.byKey(const ValueKey('plugins-active-install-banner')),
+        findsOneWidget,
+      );
+      expect(find.text('Installing custom-plugin…'), findsOneWidget);
+      expect(
+        find.text('Caution override accepted · running on Hermes'),
+        findsOneWidget,
+      );
+
+      // Complete installation in the background -> banner clears and Custom increments.
+      holdInstall.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugins-active-install-banner')),
+        findsNothing,
+      );
+      expect(find.text('Custom (2)'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
