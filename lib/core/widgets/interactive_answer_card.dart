@@ -1,11 +1,18 @@
+import 'dart:async';
+
 import 'package:a2ui_core/a2ui_core.dart';
 import 'package:a2ui_flutter/a2ui_flutter.dart';
 import 'package:a2ui_flutter/basic_catalog.dart';
 import 'package:flutter/material.dart';
 
+import '../models/app_preferences.dart';
 import '../models/interactive_answer.dart';
+import '../services/connection_manager.dart' show DashboardHttpException;
+import '../services/web_preview.dart';
+import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'studio_selection_tile.dart';
+import 'web_link_scope.dart';
 
 class InteractiveAnswerScope extends InheritedWidget {
   const InteractiveAnswerScope({
@@ -27,69 +34,268 @@ class InteractiveAnswerScope extends InheritedWidget {
       owner != oldWidget.owner || enabled != oldWidget.enabled;
 }
 
-final _answerCatalog = CatalogImplementation(
+String? _checkHint(ComponentProps props) => [
+  for (final result in props.validationResults)
+    if (result.severity == 'warning' || result.severity == 'info')
+      ?result.message,
+].firstOrNull;
+
+final _wingChoicePicker = ComponentImplementation(
+  name: 'ChoicePicker',
+  schema: BasicComponents.choicePicker.schema,
+  allowedParents: BasicComponents.choicePicker.allowedParents,
+  allowedChildren: BasicComponents.choicePicker.allowedChildren,
+  builder: (context, node, props, buildChild) {
+    if (props.string('displayStyle') == 'chips' ||
+        (props.boolean('filterable') ?? false)) {
+      return BasicComponents.choicePicker.builder(
+        context,
+        node,
+        props,
+        buildChild,
+      );
+    }
+    final options = props.list('options').whereType<Map>();
+    final selected = switch (props.value('value')) {
+      final List<Object?> values => values.whereType<String>().toList(),
+      final String value => [value],
+      _ => const <String>[],
+    };
+    final binding = props.writable('value');
+    final multiple = props.string('variant') == 'multipleSelection';
+    final label = props.string('label') ?? '';
+    final error = props.validationErrors.firstOrNull;
+    final hint = _checkHint(props);
+    final theme = Theme.of(context);
+    final tiles = Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (label.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 8),
+            child: Text(label, style: theme.textTheme.titleSmall),
+          ),
+        for (final option in options)
+          if ((option['value'], ComponentProps.asString(option['label']))
+              case (final String id, final String optionLabel))
+            if (multiple)
+              StudioSelectionTile(
+                title: Text(optionLabel),
+                value: selected.contains(id),
+                onChanged: binding == null
+                    ? null
+                    : (checked) {
+                        binding.set([
+                          for (final item in selected)
+                            if (item != id) item,
+                          if (checked) id,
+                        ]);
+                      },
+              )
+            else
+              StudioRadioTile<String>(
+                title: Text(optionLabel),
+                value: id,
+                enabled: binding != null,
+              ),
+        if (error != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              error,
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+              ),
+            ),
+          )
+        else if (hint != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(hint, style: theme.textTheme.bodySmall),
+          ),
+      ],
+    );
+    return multiple
+        ? tiles
+        : RadioGroup<String>(
+            groupValue: selected.firstOrNull,
+            onChanged: (id) {
+              if (id != null) binding?.set([id]);
+            },
+            child: tiles,
+          );
+  },
+);
+
+final _answerCatalogV1 = CatalogImplementation(
   id: wingAnswerCatalog,
   protocolVersion: A2uiProtocolVersion.v1_0,
   definitions: BasicComponents.api.definitions,
   components: [
     BasicComponents.column,
     BasicComponents.text,
-    ComponentImplementation(
-      name: 'ChoicePicker',
-      schema: BasicComponents.choicePicker.schema,
-      builder: (context, node, props, buildChild) {
-        final options = props.list('options').whereType<Map>();
-        final selected = props.list('value').whereType<String>().toList();
-        final binding = props.writable('value');
-        final multiple = props.string('variant') == 'multipleSelection';
-        final tiles = Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(vertical: 8),
-              child: Text(
-                props.string('label') ?? '',
-                style: Theme.of(context).textTheme.titleSmall,
-              ),
-            ),
-            for (final option in options)
-              if ((option['value'], ComponentProps.asString(option['label']))
-                  case (final String id, final String label))
-                if (multiple)
-                  StudioSelectionTile(
-                    title: Text(label),
-                    value: selected.contains(id),
-                    onChanged: binding == null
-                        ? null
-                        : (checked) {
-                            binding.set([
-                              for (final item in selected)
-                                if (item != id) item,
-                              if (checked) id,
-                            ]);
-                          },
-                  )
-                else
-                  StudioRadioTile<String>(
-                    title: Text(label),
-                    value: id,
-                    enabled: binding != null,
-                  ),
-          ],
-        );
-        return multiple
-            ? tiles
-            : RadioGroup<String>(
-                groupValue: selected.firstOrNull,
-                onChanged: (id) {
-                  if (id != null) binding?.set([id]);
-                },
-                child: tiles,
-              );
-      },
-    ),
+    _wingChoicePicker,
   ],
 );
+
+Future<void> _openSurfaceUrl(BuildContext context, Uri uri) async {
+  final safe = externalWebLink(uri.toString());
+  if (safe == null) {
+    throw ArgumentError.value(uri, 'uri', 'Unsupported URL scheme');
+  }
+  if (context.mounted) {
+    final destination = WebLinkScope.destinationOf(context);
+    if (destination != null) {
+      await openWebLink(safe, destination);
+      return;
+    }
+  }
+  await openWebLink(safe, WebLinkDestination.externalBrowser);
+}
+
+CatalogImplementation _answerCatalogV2(BuildContext context) =>
+    CatalogImplementation(
+      id: wingAnswerCatalogV2,
+      protocolVersion: A2uiProtocolVersion.v1_0,
+      definitions: BasicComponents.api.definitions,
+      functions: BasicCatalog.v1_0(
+        openUrl: (uri) => _openSurfaceUrl(context, uri),
+      ).functions.values.toList(),
+      components: [
+        BasicComponents.column,
+        BasicComponents.row,
+        BasicComponents.list,
+        BasicComponents.card,
+        BasicComponents.tabs,
+        BasicComponents.modal,
+        BasicComponents.divider,
+        BasicComponents.text,
+        BasicComponents.icon,
+        BasicComponents.image,
+        BasicComponents.audioPlayer,
+        BasicComponents.video,
+        BasicComponents.textField,
+        BasicComponents.checkBox,
+        BasicComponents.slider,
+        BasicComponents.dateTimeInput,
+        BasicComponents.button,
+        _wingChoicePicker,
+      ],
+    );
+
+const _nonChoiceInputTypes = {
+  'TextField',
+  'CheckBox',
+  'Slider',
+  'DateTimeInput',
+};
+
+Map<String, dynamic> _cloneJsonMap(Map<Object?, Object?> source) => {
+  for (final entry in source.entries)
+    entry.key.toString(): _cloneJsonValue(entry.value),
+};
+
+Object? _cloneJsonValue(Object? value) => switch (value) {
+  final Map<Object?, Object?> map => _cloneJsonMap(map),
+  final List<Object?> list => [for (final item in list) _cloneJsonValue(item)],
+  _ => value,
+};
+
+bool _hasAnswerInputs(SurfaceModel<ComponentImplementation> surface) {
+  final answers = surface.dataModel.get('/answers');
+  if (answers is Map && answers.isNotEmpty) return true;
+  for (final component in surface.componentsModel.all) {
+    final value = component.properties['value'];
+    if (value is Map) {
+      final path = value['@path'] ?? value['path'];
+      if (path is String &&
+          (path == '/answers' || path.startsWith('/answers/'))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool _hasSubmitButton(SurfaceModel<ComponentImplementation> surface) {
+  for (final component in surface.componentsModel.all) {
+    if (component.type != 'Button') continue;
+    final action = component.properties['action'];
+    if (action is! Map) continue;
+    final event = action['event'];
+    final name = event is Map ? event['name'] : action['name'];
+    if (name == 'submit') return true;
+  }
+  return false;
+}
+
+bool _isChoiceOnlyForm(SurfaceModel<ComponentImplementation> surface) {
+  var hasChoice = false;
+  for (final component in surface.componentsModel.all) {
+    if (_nonChoiceInputTypes.contains(component.type)) return false;
+    if (component.type == 'ChoicePicker') hasChoice = true;
+  }
+  return hasChoice;
+}
+
+String? _validateSurface(
+  SurfaceModel<ComponentImplementation> surface, {
+  String? sourceComponentId,
+}) {
+  final answers = surface.dataModel.get('/answers');
+  if (surface.defaultCatalog?.id == wingAnswerCatalog) {
+    if (answers is! Map ||
+        answers.isEmpty ||
+        answers.values.any((v) => v is! List || v.isEmpty)) {
+      return 'Choose an answer for each question.';
+    }
+    return null;
+  }
+
+  for (final component in surface.componentsModel.all) {
+    if (component.type == 'Button' && component.id != sourceComponentId) {
+      continue;
+    }
+    final rawChecks =
+        component.properties['@checks'] ?? component.properties['checks'];
+    if (rawChecks is! List || rawChecks.isEmpty) continue;
+    final dataContext = ComponentContext(
+      surface,
+      component,
+      onError: (_) {},
+      onMissingData: (_) {},
+    ).dataContext;
+    for (final rawRule in rawChecks) {
+      if (rawRule is! Map) continue;
+      final condition = rawRule.containsKey('condition')
+          ? rawRule['condition']
+          : rawRule;
+      final evaluated = dataContext.resolveDynamicValue(condition);
+      final result = ValidationResult.fromEvaluation(evaluated);
+      if (!result.valid && (result.severity ?? 'error') == 'error') {
+        return 'Complete the required fields.';
+      }
+    }
+  }
+
+  if (_isChoiceOnlyForm(surface)) {
+    if (answers is! Map ||
+        answers.isEmpty ||
+        answers.values.any((v) => v is! List || v.isEmpty)) {
+      return 'Choose an answer for each question.';
+    }
+  }
+  return null;
+}
+
+Map<String, dynamic>? _snapshotAnswers(
+  SurfaceModel<ComponentImplementation> surface,
+) {
+  final raw = surface.dataModel.get('/answers');
+  if (raw is! Map || raw.isEmpty) return null;
+  return _cloneJsonMap(raw);
+}
 
 class InteractiveAnswerCard extends StatefulWidget {
   const InteractiveAnswerCard({
@@ -136,7 +342,8 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
       final answer = await _scope!.read(widget.id);
       if (!mounted || generation != _generation) return;
       final processor = _processor = MessageProcessor<ComponentImplementation>(
-        catalogs: [_answerCatalog],
+        catalogs: [_answerCatalogV1, _answerCatalogV2(context)],
+        onAction: _handleSurfaceAction,
       );
       processor.processMessages([answer.document]);
       final surface = processor.model.getSurface(widget.id);
@@ -145,10 +352,16 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
       }
       final event = answer.response?['event'] as Map<String, dynamic>?;
       if (event != null) {
-        surface.dataModel.set(
-          '/answers',
-          event['action']['context']['answers'],
-        );
+        final action = event['action'];
+        final contextMap = action is Map ? action['context'] : null;
+        final restored = contextMap is Map ? contextMap['answers'] : null;
+        if (restored is Map) {
+          final existing = surface.dataModel.get('/answers');
+          surface.dataModel.set('/answers', <String, dynamic>{
+            if (existing is Map) ..._cloneJsonMap(existing),
+            ..._cloneJsonMap(restored),
+          });
+        }
       }
       setState(() {
         _surface = surface;
@@ -164,25 +377,56 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
     }
   }
 
-  Future<void> _submit() async {
+  void _handleSurfaceAction(A2uiRendererAction action) {
+    if (_busy || _sent || _event != null || _surface == null) return;
+    if (action.surfaceId != widget.id) return;
+    unawaited(_submit(surfaceAction: action));
+  }
+
+  Future<void> _submit({A2uiRendererAction? surfaceAction}) async {
     if (_busy || _sent || _surface == null) return;
-    final choices = _surface!.dataModel.get('/answers');
-    if (choices is! Map ||
-        choices.isEmpty ||
-        choices.values.any((v) => v is! List || v.isEmpty)) {
-      setState(() => _error = 'Choose an answer for each question.');
-      return;
+    final surface = _surface!;
+    late final Map<String, dynamic> event;
+    if (_event != null) {
+      event = _event!;
+    } else {
+      final actionName = surfaceAction?.name ?? 'submit';
+      final sourceComponentId =
+          surfaceAction != null && surfaceAction.sourceComponentId.isNotEmpty
+          ? surfaceAction.sourceComponentId
+          : 'root';
+      if (actionName == 'submit') {
+        final validationError = _validateSurface(
+          surface,
+          sourceComponentId: sourceComponentId,
+        );
+        if (validationError != null) {
+          setState(() => _error = validationError);
+          return;
+        }
+      }
+      final answers = _snapshotAnswers(surface);
+      final mergedContext = <String, dynamic>{
+        if (surfaceAction != null) ..._cloneJsonMap(surfaceAction.context),
+        if (answers != null)
+          'answers': answers
+        else if (actionName == 'submit' && _hasAnswerInputs(surface))
+          'answers': <String, dynamic>{},
+      };
+      event = _event = ActionMessage(
+        version: '1.0',
+        action: A2uiRendererAction(
+          name: actionName,
+          surfaceId: widget.id,
+          sourceComponentId: sourceComponentId,
+          timestamp: surfaceAction?.timestamp ?? DateTime.now().toUtc(),
+          context: mergedContext,
+          userMessage: surfaceAction?.userMessage,
+          catalogId: surfaceAction?.catalogId,
+          metadata: surfaceAction?.metadata,
+        ),
+      ).toJson();
     }
-    final event = _event ??= ActionMessage(
-      version: '1.0',
-      action: A2uiRendererAction(
-        name: 'submit',
-        surfaceId: widget.id,
-        sourceComponentId: 'root',
-        timestamp: DateTime.now().toUtc(),
-        context: {'answers': choices},
-      ),
-    ).toJson();
     final generation = _generation;
     setState(() {
       _busy = true;
@@ -191,12 +435,21 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
     try {
       await _scope!.send(widget.id, event);
       if (mounted && generation == _generation) setState(() => _sent = true);
-    } catch (_) {
+    } catch (error) {
       if (mounted && generation == _generation) {
-        setState(
-          () => _error =
-              'Could not confirm delivery. Retry to send these choices.',
-        );
+        if (error is DashboardHttpException &&
+            (error.statusCode == 400 || error.statusCode == 422)) {
+          setState(() {
+            _event = null;
+            _error =
+                error.serverMessage ?? 'Check your entries and try again.';
+          });
+        } else {
+          setState(
+            () => _error =
+                'Could not confirm delivery. Retry to send these choices.',
+          );
+        }
       }
     } finally {
       if (mounted && generation == _generation) setState(() => _busy = false);
@@ -213,6 +466,12 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
   @override
   Widget build(BuildContext context) {
     final surface = _surface;
+    final showFooter =
+        _busy ||
+        _sent ||
+        surface == null ||
+        _event != null ||
+        (_hasAnswerInputs(surface) && !_hasSubmitButton(surface));
     return Card(
       child: Padding(
         padding: const EdgeInsets.all(12),
@@ -232,47 +491,50 @@ class _InteractiveAnswerCardState extends State<InteractiveAnswerCard> {
                 ),
               ),
             if (_error case final error?) StudioError(error),
-            Align(
-              alignment: AlignmentDirectional.centerEnd,
-              child: _busy
-                  ? Padding(
-                      padding: const EdgeInsets.all(12),
-                      child: SizedBox.square(
-                        dimension: 24,
-                        child: MediaQuery.disableAnimationsOf(context)
-                            ? Icon(
-                                Icons.hourglass_empty,
-                                semanticLabel: surface == null
-                                    ? 'Loading interactive answer'
-                                    : 'Sending choices',
-                              )
-                            : CircularProgressIndicator(
-                                strokeWidth: 2,
-                                semanticsLabel: surface == null
-                                    ? 'Loading interactive answer'
-                                    : 'Sending choices',
-                              ),
+            if (showFooter)
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: _busy
+                    ? Padding(
+                        padding: const EdgeInsets.all(12),
+                        child: SizedBox.square(
+                          dimension: 24,
+                          child: MediaQuery.disableAnimationsOf(context)
+                              ? Icon(
+                                  Icons.hourglass_empty,
+                                  semanticLabel: surface == null
+                                      ? 'Loading interactive answer'
+                                      : 'Sending choices',
+                                )
+                              : CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  semanticsLabel: surface == null
+                                      ? 'Loading interactive answer'
+                                      : 'Sending choices',
+                                ),
+                        ),
+                      )
+                    : _sent
+                    ? const Tooltip(
+                        message: 'Choices sent',
+                        child: Icon(Icons.check, semanticLabel: 'Choices sent'),
+                      )
+                    : StudioButtonPress(
+                        child: IconButton(
+                          tooltip: surface == null
+                              ? 'Retry loading answer'
+                              : _event == null
+                              ? 'Send choices'
+                              : 'Retry sending choices',
+                          onPressed: surface == null ? _load : _submit,
+                          icon: Icon(
+                            surface == null || _event != null
+                                ? Icons.refresh
+                                : Icons.send_outlined,
+                          ),
+                        ),
                       ),
-                    )
-                  : _sent
-                  ? const Tooltip(
-                      message: 'Choices sent',
-                      child: Icon(Icons.check, semanticLabel: 'Choices sent'),
-                    )
-                  : IconButton(
-                      tooltip: surface == null
-                          ? 'Retry loading answer'
-                          : _event == null
-                          ? 'Send choices'
-                          : 'Retry sending choices',
-                      onPressed: surface == null ? _load : _submit,
-                      icon: Icon(
-                        surface == null || _event != null
-                            ? Icons.refresh
-                            : Icons.send_outlined,
-                      ),
-                    ),
-            ),
+              ),
           ],
         ),
       ),

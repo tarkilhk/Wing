@@ -86,12 +86,9 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
   ThemeData? _markdownTheme;
   Map<String, MarkdownElementBuilder>? _markdownBuilders;
   final _parsers = <int, MarkdownInlineParser>{};
-  final _deliverableSyntaxes = <md.InlineSyntax>[
-    MediaReferenceSyntax(),
-    DeliverableLinkSyntax(),
-    LiteralCodeSyntax(guard: markdownQaVariant != MarkdownQaVariant.baseline),
-    HtmlFilePathSyntax(),
-  ];
+  final _deliverableSyntaxes = deliverableInlineSyntaxes(
+    guardLiteralCode: markdownQaVariant != MarkdownQaVariant.baseline,
+  );
   final _headingKeys = <String, GlobalKey>{};
 
   @override

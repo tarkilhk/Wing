@@ -4,10 +4,17 @@ import '../theme/wing_theme.dart';
 import 'session_origin_cues.dart';
 
 class ChatStatusDot extends StatelessWidget {
-  const ChatStatusDot(this.status, {super.key, this.detail, this.source});
+  const ChatStatusDot(
+    this.status, {
+    super.key,
+    this.detail,
+    this.source,
+    this.clientName,
+  });
   final ChatListStatus status;
   final String? detail;
   final String? source;
+  final String? clientName;
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
@@ -19,7 +26,7 @@ class ChatStatusDot extends StatelessWidget {
     };
     final hollow = status == ChatListStatus.draft;
     final label = detail == null ? status.label : '${status.label} · $detail';
-    if (SessionSourceCue.isVisible(source)) {
+    if (SessionSourceCue.isVisible(source, clientName: clientName)) {
       final showStatusPip = status != ChatListStatus.idle;
       return Semantics(
         label: label,
@@ -32,6 +39,7 @@ class ChatStatusDot extends StatelessWidget {
             children: [
               SessionSourceCue(
                 source: source,
+                clientName: clientName,
                 size: 16,
                 color: showStatusPip ? color : tokens.muted,
               ),

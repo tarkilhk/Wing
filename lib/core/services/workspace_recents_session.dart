@@ -280,6 +280,7 @@ class WorkspaceRecentsSession extends ChangeNotifier
           item.chat?.key,
           item.chat?.title,
           item.chat?.source,
+          item.chat?.clientName,
           item.chat?.parentSessionId,
           item.chat?.inbox,
           item.lastMessage,

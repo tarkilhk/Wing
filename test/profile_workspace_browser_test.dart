@@ -21,7 +21,9 @@ import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/screens/profile_workspace_browser.dart';
 import 'package:wing/core/services/composer_draft_store.dart';
+import 'package:wing/core/services/workspace_recents_session.dart';
 import 'package:wing/core/widgets/context_ring.dart';
+import 'package:wing/core/widgets/recent_identity_card.dart';
 import 'package:wing/core/widgets/session_origin_cues.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/theme/wing_icons.dart';
@@ -1852,10 +1854,279 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'renders WingMarkIcon for server-confirmed Wing client origin while plain gui stays Desktop',
+    (tester) async {
+      fixture.sessionOverrides[('personal', 'pinned')] = {
+        'source': 'gui',
+        'client': {'name': 'wing', 'kind': 'mobile'},
+      };
+      fixture.sessionOverrides[('personal', 'pin-two')] = {'source': 'gui'};
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => BotsSession((_) async => const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final wingRow = find.byKey(const ValueKey('chat-personal-pinned'));
+      expect(
+        find.descendant(of: wingRow, matching: find.byType(WingMarkIcon)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: wingRow, matching: find.byTooltip('Source: Wing')),
+        findsOneWidget,
+      );
+
+      final desktopRow = find.byKey(const ValueKey('chat-personal-pin-two'));
+      expect(
+        find.descendant(of: desktopRow, matching: find.byType(WingMarkIcon)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: desktopRow,
+          matching: find.byIcon(Icons.desktop_windows_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: desktopRow,
+          matching: find.byTooltip('Source: Desktop'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
+
+  test(
+    'records server-confirmed info.client.name from session.resume and session.create without fabricating',
+    () async {
+      fixture.sessionOverrides[('personal', 'pinned')] = {'source': 'gui'};
+      fixture.sessionOverrides[('personal', 'pin-two')] = {'source': 'gui'};
+      fixture.resumeClientOverrides['pinned'] = {
+        'name': 'wing',
+        'kind': 'mobile',
+      };
+      fixture.createClientOverride = {'name': 'wing', 'kind': 'mobile'};
+
+      await controller.initialize();
+      final pinnedKey = ProfileSessionKey(controller.current!.scope, 'pinned');
+      final resumed = await controller.openSession(pinnedKey);
+      expect(resumed?.clientName, 'wing');
+      expect(controller.current!.clientNameFor('pinned'), 'wing');
+
+      // Sessions without server-confirmed client metadata stay null.
+      final plainKey = ProfileSessionKey(controller.current!.scope, 'pin-two');
+      final plain = await controller.openSession(plainKey);
+      expect(plain?.clientName, isNull);
+      expect(controller.current!.clientNameFor('pin-two'), isNull);
+
+      // New Wing-created chat captures confirmed client.name from session.create.
+      final created = await controller.createChat(canDispatch: () => true);
+      expect(created.clientName, 'wing');
+      expect(controller.current!.clientNameFor(created.key.sessionId), 'wing');
+    },
+  );
+
+  testWidgets(
+    'optional plugins/wing/sessions/v1 attributes unopened gui sessions as Wing in Chats and Recents while non-listed gui stays Desktop and coalesces concurrent syncs',
+    (tester) async {
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      fixture.sessionOverrides[('personal', 'pinned')] = {
+        'source': 'gui',
+        'last_active': now - 30,
+      };
+      fixture.sessionOverrides[('personal', 'pin-two')] = {
+        'source': 'gui',
+        'last_active': now - 60,
+      };
+      fixture.recoveryHistory = [
+        {
+          'id': 1,
+          'role': 'assistant',
+          'content': 'Recent message',
+          'timestamp': now - 30,
+        },
+      ];
+      final wingGate = Completer<void>();
+      fixture.wingSessionsByProfile['personal'] = ['pinned'];
+      fixture.wingSessionsGate = wingGate;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => BotsSession((_) async => const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Before optional enrichment resolves, both unopened gui sessions render
+      // as Desktop without blocking the Chats list.
+      final wingRow = find.byKey(const ValueKey('chat-personal-pinned'));
+      final desktopRow = find.byKey(const ValueKey('chat-personal-pin-two'));
+      expect(
+        find.descendant(of: wingRow, matching: find.byTooltip('Source: Desktop')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: desktopRow,
+          matching: find.byTooltip('Source: Desktop'),
+        ),
+        findsOneWidget,
+      );
+
+      // Start Recents while the personal Wing-session sync is still in flight;
+      // concurrent syncs for the same profile must coalesce onto one request.
+      final bots = BotsSession((_) async => const []);
+      final recents = WorkspaceRecentsSession(
+        controller,
+        bots,
+        foreground: true,
+      );
+      addTearDown(() {
+        recents.dispose();
+        bots.dispose();
+      });
+      await recents.refresh(force: true);
+      expect(fixture.wingSessionsRequests['personal'], 1);
+
+      // Release optional attribution and verify Chats rows update in place.
+      wingGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(fixture.wingSessionsRequests['personal'], 1);
+      expect(
+        find.descendant(of: wingRow, matching: find.byType(WingMarkIcon)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: wingRow, matching: find.byTooltip('Source: Wing')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: desktopRow, matching: find.byType(WingMarkIcon)),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: desktopRow,
+          matching: find.byIcon(Icons.desktop_windows_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: desktopRow,
+          matching: find.byTooltip('Source: Desktop'),
+        ),
+        findsOneWidget,
+      );
+
+      // Verify Recents session also published the updated clientName and renders
+      // WingMarkIcon for the listed session while non-listed gui stays Desktop.
+      final recentItems = recents.items();
+      final recentWing = recentItems.singleWhere(
+        (item) => item.chat?.key.sessionId == 'pinned',
+      );
+      final recentDesktop = recentItems.singleWhere(
+        (item) => item.chat?.key.sessionId == 'pin-two',
+      );
+      expect(recentWing.chat?.clientName, 'wing');
+      expect(recentDesktop.chat?.clientName, isNull);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(
+            body: Column(
+              children: [
+                KeyedSubtree(
+                  key: const ValueKey('recent-wing'),
+                  child: RecentIdentityCard(
+                    item: recentWing,
+                    bots: const [],
+                    now: DateTime.now(),
+                    profileChoice: null,
+                    isDefault: false,
+                    onTap: () {},
+                  ),
+                ),
+                KeyedSubtree(
+                  key: const ValueKey('recent-desktop'),
+                  child: RecentIdentityCard(
+                    item: recentDesktop,
+                    bots: const [],
+                    now: DateTime.now(),
+                    profileChoice: null,
+                    isDefault: false,
+                    onTap: () {},
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final recentWingCard = find.byKey(const ValueKey('recent-wing'));
+      final recentDesktopCard = find.byKey(const ValueKey('recent-desktop'));
+      expect(
+        find.descendant(of: recentWingCard, matching: find.byType(WingMarkIcon)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: recentWingCard,
+          matching: find.byTooltip('Source: Wing'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: recentDesktopCard,
+          matching: find.byType(WingMarkIcon),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: recentDesktopCard,
+          matching: find.byIcon(Icons.desktop_windows_outlined),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: recentDesktopCard,
+          matching: find.byTooltip('Source: Desktop'),
+        ),
+        findsOneWidget,
+      );
+    },
+  );
 }
 
 class _ProjectFilterFixture extends ProfileBrowserFixture {
   final sessionOverrides = <(String, String), Map<String, dynamic>>{};
+  final resumeClientOverrides = <String, Map<String, dynamic>>{};
+  final wingSessionsByProfile = <String, List<String>>{};
+  final wingSessionsRequests = <String, int>{};
+  Completer<void>? wingSessionsGate;
+  Map<String, dynamic>? createClientOverride;
   Completer<void>? resumeGate;
   Completer<void>? projectGate;
   Completer<void>? heldListRead;
@@ -1893,6 +2164,16 @@ class _ProjectFilterFixture extends ProfileBrowserFixture {
       scope: scope,
       discover: base.discover,
       get: (path, query) async {
+        if (path == 'plugins/wing/sessions/v1') {
+          wingSessionsRequests[scope.profileName] =
+              (wingSessionsRequests[scope.profileName] ?? 0) + 1;
+          await wingSessionsGate?.future;
+          final ids = wingSessionsByProfile[scope.profileName];
+          if (ids == null) {
+            throw const DashboardHttpException(404, 'plugins/wing/sessions/v1');
+          }
+          return {'session_ids': ids};
+        }
         if (scope.profileName == 'work' && path == 'sessions') {
           workListReads++;
           final held = heldListRead;
@@ -1910,7 +2191,30 @@ class _ProjectFilterFixture extends ProfileBrowserFixture {
       rpc: (method, params) async {
         if (method == 'session.resume') await resumeGate?.future;
         if (method == 'projects.tree') await projectGate?.future;
-        return base.call(method, params);
+        final result = await base.call(method, params);
+        if (method == 'session.resume') {
+          final id = params['session_id'];
+          final client = id is String ? resumeClientOverrides[id] : null;
+          if (client != null) {
+            final info = result['info'] is Map
+                ? Map<String, dynamic>.from(result['info'] as Map)
+                : <String, dynamic>{};
+            return {
+              ...result,
+              'info': {...info, 'client': client},
+            };
+          }
+        }
+        if (method == 'session.create' && createClientOverride != null) {
+          final info = result['info'] is Map
+              ? Map<String, dynamic>.from(result['info'] as Map)
+              : <String, dynamic>{};
+          return {
+            ...result,
+            'info': {...info, 'client': createClientOverride},
+          };
+        }
+        return result;
       },
       connect: () async {
         if (connectUnavailable) {

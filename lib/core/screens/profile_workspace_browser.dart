@@ -666,7 +666,11 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
               minVerticalPadding: largeText ? 6 : 0,
               horizontalTitleGap: 8,
               minLeadingWidth: 20,
-              leading: ChatStatusDot(e.status, source: e.source),
+              leading: ChatStatusDot(
+                e.status,
+                source: e.source,
+                clientName: e.clientName,
+              ),
               title: largeText || !hasMetrics
                   ? titleWithInlineFork
                   : Row(

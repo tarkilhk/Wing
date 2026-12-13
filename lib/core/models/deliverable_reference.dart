@@ -5,6 +5,39 @@ import 'media_reference.dart';
 
 const deliverableElementTag = 'wing-deliverable';
 
+const previewDirectivePattern = r'::preview\{([^}\n]+)\}';
+
+final _previewFileAttr = RegExp(
+  r'''(?:^|\s)file\s*=\s*(?:"([^"\n]+)"|'([^'\n]+)'|([^\s}\n]+))''',
+  caseSensitive: false,
+);
+
+/// Extracts the `file=` attribute target from a `::preview{...}` directive body,
+/// or null if absent or blank.
+String? previewDirectiveFileTarget(String attributes) {
+  final match = _previewFileAttr.firstMatch(attributes);
+  if (match == null) return null;
+  final raw = (match.group(1) ?? match.group(2) ?? match.group(3))?.trim();
+  return raw == null || raw.isEmpty ? null : raw;
+}
+
+/// Shared inline syntaxes for Wing deliverable rendering and inline parsing.
+///
+/// Order matters: [LiteralCodeSyntax] precedes [PreviewDirectiveSyntax] and
+/// [HtmlFilePathSyntax] so backticked examples stay literal code, and
+/// [PreviewDirectiveSyntax] precedes [HtmlFilePathSyntax] so
+/// `::preview{file="/path/to/file.html"}` is consumed whole rather than split
+/// at the inner path.
+List<md.InlineSyntax> deliverableInlineSyntaxes({
+  bool guardLiteralCode = true,
+}) => <md.InlineSyntax>[
+  MediaReferenceSyntax(),
+  DeliverableLinkSyntax(),
+  LiteralCodeSyntax(guard: guardLiteralCode),
+  PreviewDirectiveSyntax(),
+  HtmlFilePathSyntax(),
+];
+
 md.Element _fileElement(ChatOutput output) =>
     md.Element.empty(deliverableElementTag)
       ..attributes['path'] = output.path!
@@ -50,6 +83,40 @@ class LiteralCodeSyntax extends md.CodeSyntax {
     // CodeSyntax owns delimiter-run handling and uses parser.pos, including
     // when a caller supplies startMatchPos. Preserve that behavior exactly.
     return super.tryMatch(parser, startMatchPos);
+  }
+}
+
+/// Preview directives (`::preview{file="..."}`) render as a single file
+/// deliverable chip instead of leaking wrapper syntax around the inner path.
+class PreviewDirectiveSyntax extends md.InlineSyntax {
+  PreviewDirectiveSyntax()
+    : super(previewDirectivePattern, caseSensitive: false);
+
+  @override
+  bool tryMatch(md.InlineParser parser, [int? startMatchPos]) {
+    final start = startMatchPos ?? parser.pos;
+    final source = parser.source;
+    if (start < 0 || start > source.length) {
+      return super.tryMatch(parser, startMatchPos);
+    }
+    if (start + 1 >= source.length) return false;
+    if (source.codeUnitAt(start) != 0x3a ||
+        source.codeUnitAt(start + 1) != 0x3a) {
+      return false;
+    }
+    return super.tryMatch(parser, startMatchPos);
+  }
+
+  @override
+  bool onMatch(md.InlineParser parser, Match match) {
+    final target = previewDirectiveFileTarget(match.group(1)!);
+    final output = target == null
+        ? null
+        : explicitRemoteFileOutput(target) ?? mediaRemoteFileOutput(target);
+    parser.addNode(
+      output == null ? md.Text(match.group(0)!) : _fileElement(output),
+    );
+    return true;
   }
 }
 

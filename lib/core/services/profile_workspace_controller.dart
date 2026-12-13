@@ -129,6 +129,7 @@ class ProfileChat {
   ProfileSessionKey _key;
   String _title;
   String _source;
+  String? _clientName;
   String? _cwd;
   String? _terminalBackend;
   String? _parentSessionId;
@@ -222,6 +223,7 @@ class ProfileChat {
   ProfileSessionKey get key => _key;
   String get title => _title;
   String get source => _source;
+  String? get clientName => _clientName;
   bool get _usesLocalTerminal => _terminalBackend == 'local';
   String? get parentSessionId => _parentSessionId;
   List<GitReviewWorktree> get worktrees => List.unmodifiable(_worktrees);
@@ -341,6 +343,7 @@ class ProfileChat {
     required this._runtime,
     required this._title,
     this._source = '',
+    this._clientName,
     this._parentSessionId,
     this._projectId,
     required ComposerSession composer,
@@ -403,6 +406,8 @@ class ProfileWorkspaceData {
   List<Map<String, dynamic>>? _projectTreeFreshSaved;
   ({String epoch, int sequence})? _projectSessionNotice;
   final Map<String, ProfileChat> _chats = {};
+  final Map<String, String> _clientNames = {};
+  int _clientNamesRevision = 0;
   String? _selectedSession;
   Map<String, dynamic>? _selectedProject;
   List<Map<String, dynamic>> _projectSessions = const [];
@@ -433,6 +438,18 @@ class ProfileWorkspaceData {
   bool get creatingProject => _creatingProject;
   String? get projectsError => _projectsError;
   Map<String, ProfileChat> get chats => Map.unmodifiable(_chats);
+  Map<String, String> get clientNames => Map.unmodifiable(_clientNames);
+  int get clientNamesRevision => _clientNamesRevision;
+  String? clientNameFor(String sessionId) => _clientNames[sessionId];
+  bool _recordClientName(String sessionId, String clientName) {
+    final normalized = clientName.trim();
+    if (normalized.isEmpty || _clientNames[sessionId] == normalized) {
+      return false;
+    }
+    _clientNames[sessionId] = normalized;
+    _clientNamesRevision++;
+    return true;
+  }
   String? get selectedSession => _selectedSession;
   Map<String, dynamic>? get selectedProject => _selectedProject;
   List<Map<String, dynamic>> get projectSessions => _projectSessions;
@@ -468,6 +485,7 @@ class ProfileRecentChat {
   final ProfileSessionKey key;
   final String title;
   final String? source;
+  final String? clientName;
   final double lastActive;
   final ProfileLiveActivity? activity;
   final bool unread;
@@ -480,6 +498,7 @@ class ProfileRecentChat {
     required this.key,
     required this.title,
     required this.source,
+    this.clientName,
     required this.lastActive,
     this.activity,
     this.unread = false,
@@ -663,6 +682,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
           Future<List<Map<String, dynamic>>> future,
         })
       >{};
+  final _wingSessionsInFlight =
+      <WorkspaceScope, ({Future<void> future, List<bool Function()> callers})>{};
   int _initialBrowserLoads = 0;
   bool get initialBrowserLoading => _initialBrowserLoads > 0;
   int? _startupBrowserReadyGeneration;
@@ -1866,6 +1887,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
               key: chat._key,
               title: chat._title,
               source: chat._source,
+              clientName:
+                  chat._clientName ?? resource._clientNames[chat._key.sessionId],
               lastActive: time,
               messagePreview: preview,
               parentSessionId: chat._parentSessionId,
@@ -1890,6 +1913,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         key: key,
         title: live.title,
         source: live.source,
+        clientName:
+            previous?.clientName ??
+            _resources[key.workspace]?._chats[key.sessionId]?._clientName ??
+            _resources[key.workspace]?._clientNames[key.sessionId],
         lastActive: previous?.lastActive ?? _recentMessageTimes[key] ?? 0,
         activity: live,
         messagePreview:
@@ -1908,6 +1935,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         key: key,
         title: inbox.title,
         source: items[key]?.source ?? 'cron',
+        clientName: items[key]?.clientName,
         lastActive: inbox.deliveredAt,
         unread: inbox.unread,
         messagePreview: recentMessageExcerpt(inbox.preview),
@@ -1926,6 +1954,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   ?.title ??
               item.title,
           source: item.source,
+          clientName:
+              _resources[item.key.workspace]
+                  ?._chats[item.key.sessionId]
+                  ?._clientName ??
+              _resources[item.key.workspace]?._clientNames[item.key.sessionId] ??
+              item.clientName,
           lastActive: item.lastActive,
           activity: item.activity,
           unread: item.inbox?.unread ?? _recentChatUnread(item.key),
@@ -2085,6 +2119,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final results = await Future.wait(
         profiles.profiles.map((profile) async {
           final resource = _resource(profile.name);
+          unawaited(
+            syncWingSessions(
+              resource,
+              isActive: () => !_closed && generation == _recentsGeneration,
+            ),
+          );
           final inbox = _readRecentsInbox(
             resource.scope,
             canRead: () => !_closed && generation == _recentsGeneration,
@@ -2224,12 +2264,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   _recentMessageTimes[key] = time;
                   _recentMessagePreviews[key] = result.preview;
                   final title = row['title'] as String?;
+                  final rowClientName = parseSessionClientName(row);
+                  if (rowClientName != null) {
+                    resource._recordClientName(key.sessionId, rowClientName);
+                  }
                   items[key] = ProfileRecentChat(
                     key: key,
                     title: title == null || title.trim().isEmpty
                         ? 'Chat'
                         : title.trim(),
                     source: row['source'] as String?,
+                    clientName:
+                        rowClientName ?? resource._clientNames[key.sessionId],
                     lastActive: time,
                     messagePreview: result.preview,
                     parentSessionId: _serverParent(
@@ -2303,10 +2349,20 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 rows[observation.key] = {...row, 'unread': observation.unread};
                 _recentMessageTimes[observation.key] = time;
                 _recentMessagePreviews[observation.key] = observation.preview;
+                final rowClientName = parseSessionClientName(row);
+                if (rowClientName != null) {
+                  resource._recordClientName(
+                    observation.key.sessionId,
+                    rowClientName,
+                  );
+                }
                 items[observation.key] = ProfileRecentChat(
                   key: observation.key,
                   title: row['title'] as String? ?? 'Chat',
                   source: row['source'] as String?,
+                  clientName:
+                      rowClientName ??
+                      resource._clientNames[observation.key.sessionId],
                   lastActive: time,
                   messagePreview: observation.preview,
                   parentSessionId: _serverParent(
@@ -2731,14 +2787,30 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (name is! String) continue;
       final resource = _resource(name).._offlineSnapshot = true;
       resource._archivedOnly = saved['archived'] == true;
+      final savedClientNames = saved['client_names'];
+      if (savedClientNames is Map) {
+        for (final entry in savedClientNames.entries) {
+          final sessionId = entry.key;
+          final clientName = entry.value;
+          if (sessionId is String &&
+              clientName is String &&
+              clientName.trim().isNotEmpty &&
+              !resource.blocksSession(sessionId)) {
+            resource._recordClientName(sessionId, clientName);
+          }
+        }
+      }
       resource._sessions = _readonlyWorkspaceRows(
-        _snapshotRecords(saved['sessions'])
-            .where(
-              (row) =>
-                  row['id'] is String &&
-                  !resource.blocksSession(row['id'] as String),
-            )
-            .toList(),
+        _enrichClientNames(
+          resource,
+          _snapshotRecords(saved['sessions'])
+              .where(
+                (row) =>
+                    row['id'] is String &&
+                    !resource.blocksSession(row['id'] as String),
+              )
+              .toList(),
+        ),
       );
       resource._projects = _readonlyWorkspaceRows(
         _snapshotRecords(saved['projects']),
@@ -2747,12 +2819,18 @@ class ProfileWorkspaceController extends ChangeNotifier {
       for (final row in _snapshotRecords(saved['chats'])) {
         final id = row['id'];
         if (id is! String || resource.blocksSession(id)) continue;
+        final chatClientName =
+            parseSessionClientName(row) ?? resource._clientNames[id];
+        if (chatClientName != null) {
+          resource._recordClientName(id, chatClientName);
+        }
         resource._chats[id] =
             _createChatRecord(
                 key: ProfileSessionKey(resource.scope, id),
                 runtimeId: id,
                 title: row['title'] is String ? row['title'] as String : 'Chat',
                 source: row['source'] is String ? row['source'] as String : '',
+                clientName: chatClientName,
                 projectId: row['project'] is String
                     ? row['project'] as String
                     : null,
@@ -2827,6 +2905,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
               'archived': resource._archivedOnly,
               'sessions': resource._sessions.take(200).toList(),
               'projects': resource._projects.take(100).toList(),
+              if (resource._clientNames.isNotEmpty)
+                'client_names': Map<String, String>.from(resource._clientNames),
               'chats': [
                 for (final chat
                     in (resource._chats.values.toList()..sort(
@@ -2838,6 +2918,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     'title': chat._title,
                     'history_session': chat.reading.historySessionId,
                     'source': chat._source,
+                    if (chat._clientName != null)
+                      'client_name': chat._clientName,
                     'project': chat._projectId,
                     'archived': chat._archived,
                     'messages': chat.reading.captureSnapshot().messages,
@@ -2881,6 +2963,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         key: key,
         runtimeId: key.sessionId,
         title: title ?? row?['title'] as String? ?? 'Chat',
+        clientName:
+            (row == null ? null : parseSessionClientName(row)) ??
+            resource._clientNames[key.sessionId],
       ).._runtime.installOfflineReading(),
     );
     if (title != null) chat._title = title;
@@ -3030,6 +3115,95 @@ class ProfileWorkspaceController extends ChangeNotifier {
       throw StateError('Profile is no longer available');
     }
     return _resource(name);
+  }
+
+  /// Quietly syncs optional Wing plugin 0.6.0+ session attribution for [name].
+  Future<void> syncWingSessionsForProfile(
+    String name, {
+    bool Function()? isActive,
+  }) {
+    if (_closed || (isActive != null && !isActive())) {
+      return Future<void>.value();
+    }
+    if (_discovery?.named(name) == null) return Future<void>.value();
+    return syncWingSessions(_resource(name), isActive: isActive);
+  }
+
+  /// Quietly enriches profile session attribution from Hermes Wing plugin
+  /// 0.6.0+ (`GET plugins/wing/sessions/v1`). Concurrent callers for the same
+  /// profile coalesce onto one in-flight read; missing or failing endpoints
+  /// are no-ops.
+  Future<void> syncWingSessions(
+    ProfileWorkspaceData resource, {
+    bool Function()? isActive,
+  }) async {
+    if (_closed ||
+        (isActive != null && !isActive()) ||
+        !identical(_resources[resource.scope], resource)) {
+      return;
+    }
+    final check = isActive ?? () => true;
+    final existing = _wingSessionsInFlight[resource.scope];
+    if (existing != null) {
+      existing.callers.add(check);
+      try {
+        await existing.future;
+      } finally {
+        existing.callers.remove(check);
+      }
+      return;
+    }
+    final callers = <bool Function()>[check];
+    bool anyActive() =>
+        !_closed &&
+        identical(_resources[resource.scope], resource) &&
+        callers.any((candidate) => candidate());
+    late final Future<void> pending;
+    pending = (() async {
+      try {
+        final ids = await resource.gateway.optionalWingSessionIds();
+        if (ids == null || ids.isEmpty || !anyActive()) return;
+        var changed = false;
+        for (final id in ids) {
+          if (resource.blocksSession(id)) continue;
+          if (resource._recordClientName(id, 'wing')) {
+            changed = true;
+          }
+          final chat = resource._chats[id];
+          if (chat != null && chat._clientName != 'wing') {
+            chat._clientName = 'wing';
+            changed = true;
+          }
+        }
+        List<Map<String, dynamic>> tagged(List<Map<String, dynamic>> rows) {
+          if (!rows.any(
+            (row) =>
+                ids.contains(row['id']) &&
+                parseSessionClientName(row) != 'wing',
+          )) {
+            return rows;
+          }
+          changed = true;
+          return _readonlyWorkspaceRows([
+            for (final row in rows)
+              ids.contains(row['id']) ? {...row, 'client_name': 'wing'} : row,
+          ]);
+        }
+
+        resource._sessions = tagged(resource._sessions);
+        resource._projectSessions = tagged(resource._projectSessions);
+        if (changed) {
+          _readingSnapshotDirty = true;
+          _changed();
+        }
+      } finally {
+        if (identical(_wingSessionsInFlight[resource.scope]?.future, pending)) {
+          _wingSessionsInFlight.remove(resource.scope);
+        }
+      }
+    })();
+    _wingSessionsInFlight[resource.scope] = (future: pending, callers: callers);
+    await pending;
   }
 
   /// Observe one retained runtime by its captured identity. Streaming row
@@ -5834,14 +6008,35 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileSessionPage page,
   ) {
     resource._sessions = _readonlyWorkspaceRows(
-      _mergeSessionRows(
-        [],
-        page.rows,
-      ).where((row) => !resource.blocksSession(row['id'] as String)).toList(),
+      _enrichClientNames(
+        resource,
+        _mergeSessionRows(
+          [],
+          page.rows,
+        ).where((row) => !resource.blocksSession(row['id'] as String)).toList(),
+      ),
     );
     resource._nextSessionOffset = page.nextOffset;
     resource._sessionsPageError = null;
   }
+
+  List<Map<String, dynamic>> _enrichClientNames(
+    ProfileWorkspaceData resource,
+    List<Map<String, dynamic>> rows,
+  ) => [
+    for (final row in rows)
+      () {
+        final id = row['id'];
+        if (id is! String) return row;
+        final confirmed = parseSessionClientName(row);
+        if (confirmed != null) {
+          resource._recordClientName(id, confirmed);
+          return row;
+        }
+        final known = resource._clientNames[id];
+        return known == null ? row : {...row, 'client_name': known};
+      }(),
+  ];
 
   List<Map<String, dynamic>> _mergeSessionRows(
     List<Map<String, dynamic>> previous,
@@ -5881,7 +6076,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
       if (!valid()) return;
       resource._sessions = _readonlyWorkspaceRows(
-        _mergeSessionRows(resource._sessions, page.rows),
+        _enrichClientNames(
+          resource,
+          _mergeSessionRows(resource._sessions, page.rows),
+        ),
       );
       resource._nextSessionOffset = page.nextOffset;
     } catch (_) {
@@ -6020,12 +6218,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (id is! String || id.isEmpty) {
       throw const FormatException('Missing durable session identity');
     }
+    final createdInfo = response['info'] is Map
+        ? response['info'] as Map
+        : null;
+    final createdClientName =
+        (createdInfo == null ? null : parseSessionClientName(createdInfo)) ??
+        parseSessionClientName(response);
+    final createdSource =
+        createdInfo?['source'] is String &&
+            (createdInfo!['source'] as String).trim().isNotEmpty
+        ? (createdInfo['source'] as String).trim()
+        : 'desktop';
+    if (createdClientName != null) {
+      resource._recordClientName(id, createdClientName);
+    }
     final chat =
         _createChatRecord(
             key: ProfileSessionKey(resource.scope, id),
             runtimeId: response['session_id'] as String,
             title: 'New chat',
-            source: 'desktop',
+            source: createdSource,
+            clientName: createdClientName,
             projectId: project?['id'] as String?,
           )
           .._replaceableUnsubmittedRuntime = true
@@ -6067,7 +6280,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource._selectedSession = id;
     }
     _browserMutated(
-      SessionBrowserMutation(resource.scope, id, projectId: chat._projectId),
+      SessionBrowserMutation(
+        resource.scope,
+        id,
+        changes: {'client_name': ?createdClientName},
+        projectId: chat._projectId,
+      ),
     );
     await refreshHistory(chat);
     return chat;
@@ -6484,10 +6702,24 @@ class ProfileWorkspaceController extends ChangeNotifier {
             response!['parent_session_id'],
           );
         }
+        final responseInfo = response?['info'] is Map
+            ? response!['info'] as Map
+            : null;
+        final confirmedClient =
+            (responseInfo == null
+                ? null
+                : parseSessionClientName(responseInfo)) ??
+            (response == null ? null : parseSessionClientName(response)) ??
+            (sessionRow == null ? null : parseSessionClientName(sessionRow)) ??
+            resource._clientNames[key.sessionId];
+        if (confirmedClient != null) {
+          resource._recordClientName(key.sessionId, confirmedClient);
+        }
         chat = _createChatRecord(
           key: key,
           runtimeId: response?['session_id'] as String? ?? key.sessionId,
           source: sessionRow?['source']?.toString() ?? '',
+          clientName: confirmedClient,
           title: sessionRow?['title']?.toString() ?? 'Chat',
           parentSessionId: _serverParent(
             response?.containsKey('parent_session_id') == true
@@ -6840,6 +7072,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
         .._intelligenceRuntime = preserveIntelligence ? newRuntime : null
         ..reading.resetHistorySegment()
         .._runtime.replaceRuntime(newRuntime);
+      final replacementInfo = created['info'] is Map
+          ? created['info'] as Map
+          : null;
+      final replacementClient =
+          (replacementInfo == null
+              ? null
+              : parseSessionClientName(replacementInfo)) ??
+          parseSessionClientName(created) ??
+          chat._clientName;
+      if (replacementClient != null) {
+        chat._clientName = replacementClient;
+        resource._recordClientName(newSessionId, replacementClient);
+      }
       resource._chats[newSessionId] = chat;
       _recoveredDraftTargets[oldKey] = chat;
       if (resource._selectedSession == oldKey.sessionId) {
@@ -7759,6 +8004,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required String runtimeId,
     required String title,
     String source = '',
+    String? clientName,
     String? parentSessionId,
     String? projectId,
   }) {
@@ -7776,6 +8022,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       runtime: runtime,
       title: title,
       source: source,
+      clientName: clientName,
       parentSessionId: parentSessionId,
       projectId: projectId,
       composer: composer,
@@ -8715,6 +8962,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!info.containsKey('stored_session_id') ||
           info['stored_session_id'] == chat._key.sessionId) {
         _hydrateTitle(chat, info['title']);
+        _hydrateClientName(chat, parseSessionClientName(info));
       }
       routeChanged = _updateEffectiveRoute(
         chat,
@@ -8788,6 +9036,39 @@ class ProfileWorkspaceController extends ChangeNotifier {
         confirmed,
       );
     }
+  }
+
+  void _hydrateClientName(ProfileChat chat, String? clientName) {
+    if (clientName == null || clientName.trim().isEmpty) return;
+    final confirmed = clientName.trim();
+    var changed = chat._clientName != confirmed;
+    chat._clientName = confirmed;
+    final resource = _resources[chat.key.workspace];
+    if (resource != null) {
+      if (resource._recordClientName(chat.key.sessionId, confirmed)) {
+        changed = true;
+      }
+      List<Map<String, dynamic>> tagged(List<Map<String, dynamic>> rows) {
+        if (!rows.any(
+          (row) =>
+              row['id'] == chat.key.sessionId &&
+              parseSessionClientName(row) != confirmed,
+        )) {
+          return rows;
+        }
+        changed = true;
+        return _readonlyWorkspaceRows([
+          for (final row in rows)
+            row['id'] == chat.key.sessionId
+                ? {...row, 'client_name': confirmed}
+                : row,
+        ]);
+      }
+
+      resource._sessions = tagged(resource._sessions);
+      resource._projectSessions = tagged(resource._projectSessions);
+    }
+    if (changed) _readingSnapshotDirty = true;
   }
 
   ModelChoice? modelObservation(ProfileChat chat) {

@@ -424,6 +424,97 @@ void main() {
   });
 
   testWidgets(
+    '::preview{file="..."} renders as a single file chip without leaking directive text',
+    (tester) async {
+      const cases = <(String, String, String)>[
+        (
+          '::preview{file="/home/tarkil/projects/curtain-project/curtain-readings-v8.html"}',
+          '/home/tarkil/projects/curtain-project/curtain-readings-v8.html',
+          'curtain-readings-v8.html',
+        ),
+        (
+          '::preview{file="curtain-readings-v8.html"}',
+          'curtain-readings-v8.html',
+          'curtain-readings-v8.html',
+        ),
+        (
+          "::preview{file='/home/tarkil/curtain-readings-v8.html'}",
+          '/home/tarkil/curtain-readings-v8.html',
+          'curtain-readings-v8.html',
+        ),
+        (
+          '::preview{title="Readings" file="/srv/curtain-readings-v8.html" height="400"}',
+          '/srv/curtain-readings-v8.html',
+          'curtain-readings-v8.html',
+        ),
+        (
+          '::preview{file=/srv/curtain-readings-v8.html}',
+          '/srv/curtain-readings-v8.html',
+          'curtain-readings-v8.html',
+        ),
+      ];
+      for (final (directive, expectedPath, expectedLabel) in cases) {
+        String? opened;
+        await tester.pumpMarkdownWidget(
+          message(
+            'Here is the preview:\n\n$directive\n\nDone.',
+            open: (output) async => opened = output.path,
+          ),
+        );
+        expect(find.byType(DeliverableAttachment), findsOneWidget, reason: directive);
+        expect(find.text(expectedLabel), findsOneWidget, reason: directive);
+        expect(
+          find.textContaining('::preview', findRichText: true),
+          findsNothing,
+          reason: directive,
+        );
+        expect(
+          find.textContaining('file=', findRichText: true),
+          findsNothing,
+          reason: directive,
+        );
+        expect(
+          find.textContaining('"}', findRichText: true),
+          findsNothing,
+          reason: directive,
+        );
+        await tester.tap(find.byTooltip('Open preview'));
+        await tester.pumpAndSettle();
+        expect(opened, expectedPath, reason: directive);
+        expect(tester.takeException(), isNull, reason: directive);
+      }
+    },
+  );
+
+  testWidgets('backticked and fenced ::preview{file="..."} stay literal code', (
+    tester,
+  ) async {
+    const source =
+        'Use `::preview{file="/a.html"}` inline or:\n\n'
+        '```markdown\n::preview{file="/b.html"}\n```';
+    await tester.pumpMarkdownWidget(
+      message(
+        source,
+        open: (_) async => fail('Literal preview code opened a file'),
+      ),
+    );
+    expect(find.byType(DeliverableAttachment), findsNothing);
+    expect(
+      find.textContaining('::preview{file="/a.html"}', findRichText: true),
+      findsOneWidget,
+    );
+    expect(
+      find.byWidgetPredicate(
+        (widget) =>
+            widget is SourceCodeText &&
+            widget.text.contains('::preview{file="/b.html"}'),
+      ),
+      findsOneWidget,
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
     'prose, lists, code, web links, and images retain their semantics',
     (tester) async {
       await tester.pumpMarkdownWidget(

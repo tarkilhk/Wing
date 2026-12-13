@@ -137,6 +137,29 @@ String? _parentSessionId(Object? raw, String id) {
   return trimmed.isEmpty || trimmed == id ? null : trimmed;
 }
 
+/// Extracts a server-confirmed client name from a session wire map or info map.
+String? parseSessionClientName(Map<Object?, Object?> row) {
+  final client = row['client'];
+  if (client is Map) {
+    final name = client['name'];
+    if (name is String && name.trim().isNotEmpty) return name.trim();
+  }
+  final clientName = row['client_name'];
+  if (clientName is String && clientName.trim().isNotEmpty) {
+    return clientName.trim();
+  }
+  return null;
+}
+
+/// Resolves the effective session origin from server-confirmed `source` and
+/// optional server-confirmed `client.name`.
+String? effectiveSessionOrigin(String? source, {String? clientName}) {
+  if (clientName != null && clientName.trim().toLowerCase() == 'wing') {
+    return 'wing';
+  }
+  return source;
+}
+
 final class ChatListEntry {
   const ChatListEntry({
     required this.scope,
@@ -146,6 +169,7 @@ final class ChatListEntry {
     this.preview = '',
     this.snippet,
     this.source,
+    this.clientName,
     this.cwd,
     this.parentSessionId,
     this.pinned = false,
@@ -169,9 +193,14 @@ final class ChatListEntry {
     required ChatListStatus status,
     BrowserProject? project,
     String? runtimeLabel,
+    String? clientName,
     bool isBotChat = false,
   }) {
     final id = row['id'] as String;
+    final resolvedClientName =
+        clientName != null && clientName.trim().isNotEmpty
+        ? clientName.trim()
+        : parseSessionClientName(row);
     return ChatListEntry(
       scope: scope,
       id: id,
@@ -180,6 +209,7 @@ final class ChatListEntry {
       preview: row['preview']?.toString() ?? '',
       snippet: row['snippet']?.toString(),
       source: row['source'] as String?,
+      clientName: resolvedClientName,
       cwd: row['cwd'] as String?,
       parentSessionId: _parentSessionId(row['parent_session_id'], id),
       pinned: row['pinned'] == true,
@@ -200,7 +230,7 @@ final class ChatListEntry {
   }
   final WorkspaceScope scope;
   final String id, title, preview;
-  final String? snippet, source, cwd, parentSessionId, runtimeLabel;
+  final String? snippet, source, clientName, cwd, parentSessionId, runtimeLabel;
   final bool pinned, archived, unread, hidden, isBotChat;
   final num startedAt, updatedAt, tokens, inputTokens, outputTokens, cost;
   final int? messageCount;
@@ -210,6 +240,8 @@ final class ChatListEntry {
   String get key => '${scope.storageNamespace}/$id';
   String get projectKey => '$profile/${project?.id ?? 'home'}';
   ProfileSessionKey get sessionKey => ProfileSessionKey(scope, id);
+  String? get effectiveSource =>
+      effectiveSessionOrigin(source, clientName: clientName);
   ChatListEntry withRuntime(ChatListStatus status, String? runtimeLabel) =>
       ChatListEntry(
         scope: scope,
@@ -219,6 +251,7 @@ final class ChatListEntry {
         preview: preview,
         snippet: snippet,
         source: source,
+        clientName: clientName,
         cwd: cwd,
         parentSessionId: parentSessionId,
         pinned: pinned,
@@ -245,6 +278,7 @@ final class ChatListEntry {
       preview == other.preview &&
       snippet == other.snippet &&
       source == other.source &&
+      clientName == other.clientName &&
       cwd == other.cwd &&
       parentSessionId == other.parentSessionId &&
       pinned == other.pinned &&
@@ -270,6 +304,7 @@ final class ChatListEntry {
     preview,
     snippet,
     source,
+    clientName,
     cwd,
     parentSessionId,
     pinned,

@@ -36,6 +36,27 @@ class StudioWingMark extends StatelessWidget {
   );
 }
 
+/// Static 24×24 monochrome three-feather Wing mark for inline icons.
+class WingMarkIcon extends StatelessWidget {
+  const WingMarkIcon({super.key, this.size = 14, this.color});
+
+  final double size;
+  final Color? color;
+
+  @override
+  Widget build(BuildContext context) => CustomPaint(
+    size: Size.square(size),
+    painter: _Feathers(
+      color:
+          color ??
+          IconTheme.of(context).color ??
+          Theme.of(context).colorScheme.primary,
+      pulse: const AlwaysStoppedAnimation<double>(0),
+      animate: false,
+    ),
+  );
+}
+
 /// A Wing-only mark for confirmed work. Callers render non-working states
 /// separately; the conversation pulse takes priority over nested work.
 class StudioWorkingIndicator extends StatefulWidget {

@@ -82,7 +82,8 @@ class RecentIdentityCard extends StatelessWidget {
     WingTokens t,
   ) {
     final showSource =
-        chat.inbox == null && SessionSourceCue.isVisible(chat.source);
+        chat.inbox == null &&
+        SessionSourceCue.isVisible(chat.source, clientName: chat.clientName);
     final showFork = SessionForkCue.isVisible(chat.parentSessionId);
     return ConstrainedBox(
       constraints: const BoxConstraints(minHeight: 20),
@@ -117,7 +118,11 @@ class RecentIdentityCard extends StatelessWidget {
             Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (showSource) SessionSourceCue(source: chat.source),
+                if (showSource)
+                  SessionSourceCue(
+                    source: chat.source,
+                    clientName: chat.clientName,
+                  ),
                 if (showSource && showFork) const SizedBox(width: 4),
                 if (showFork)
                   SessionForkCue(parentSessionId: chat.parentSessionId),

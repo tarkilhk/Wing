@@ -4,6 +4,7 @@ import 'package:markdown/markdown.dart' as md;
 
 import 'answer_versions.dart';
 import 'chat_output.dart';
+import 'deliverable_reference.dart';
 import 'media_reference.dart';
 import 'user_message_content.dart';
 
@@ -128,6 +129,17 @@ void _collectText(String text, _AddOutput add) {
       return;
     }
     if (node is! md.Element || node.tag == 'code' || node.tag == 'pre') return;
+    if (node.tag == deliverableElementTag) {
+      final path = node.attributes['path'];
+      if (path != null) {
+        add(
+          path,
+          explicit: true,
+          image: node.attributes['kind'] == ChatOutputKind.image.name,
+        );
+      }
+      return;
+    }
     final target = switch (node.tag) {
       'a' => node.attributes['href'],
       'img' => node.attributes['src'],
@@ -140,6 +152,7 @@ void _collectText(String text, _AddOutput add) {
   }
 
   final document = md.Document(
+    inlineSyntaxes: [LiteralCodeSyntax(), PreviewDirectiveSyntax()],
     extensionSet: md.ExtensionSet.gitHubFlavored,
     encodeHtml: false,
   );

@@ -3,9 +3,14 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_list_status.dart';
 import 'package:wing/core/models/chat_list_view.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/profile_session_key.dart';
+import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/theme/wing_icons.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/chat_status_dot.dart';
+import 'package:wing/core/widgets/recent_identity_card.dart';
 import 'package:wing/core/widgets/session_origin_cues.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 
 void main() {
   Future<void> pumpCue(
@@ -36,7 +41,6 @@ void main() {
 
     final knownMappings = <(String, IconData, String)>[
       ('mobile', Icons.smartphone_outlined, 'Source: Mobile'),
-      ('  WING  ', Icons.smartphone_outlined, 'Source: Mobile'),
       ('gui', Icons.desktop_windows_outlined, 'Source: Desktop'),
       ('Desktop', Icons.desktop_windows_outlined, 'Source: Desktop'),
       ('web', Icons.language_outlined, 'Source: Web'),
@@ -75,6 +79,101 @@ void main() {
         expect(find.byType(Text), findsNothing);
       });
     }
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'maps "  WING  " to WingMarkIcon in ${brightness.name} theme',
+        (tester) async {
+          await pumpCue(
+            tester,
+            const SessionSourceCue(source: '  WING  '),
+            brightness: brightness,
+          );
+          final mark = tester.widget<WingMarkIcon>(find.byType(WingMarkIcon));
+          expect(mark.size, 14);
+          expect(mark.color, WingTokens.forBrightness(brightness).muted);
+          expect(find.byType(Icon), findsNothing);
+          expect(find.byTooltip('Source: Wing'), findsOneWidget);
+          expect(find.bySemanticsLabel('Source: Wing'), findsOneWidget);
+          expect(find.byType(Text), findsNothing);
+        },
+      );
+    }
+
+    testWidgets(
+      'clientName "wing" overrides source "gui" to WingMarkIcon while plain "gui" stays Desktop',
+      (tester) async {
+        expect(
+          SessionSourceCue.effectiveSource('gui', clientName: 'wing'),
+          'wing',
+        );
+        expect(
+          SessionSourceCue.effectiveSource('gui', clientName: '  WING  '),
+          'wing',
+        );
+        expect(
+          SessionSourceCue.isVisible(null, clientName: 'wing'),
+          isTrue,
+        );
+        expect(SessionSourceCue.effectiveSource('gui'), 'gui');
+
+        await pumpCue(
+          tester,
+          const SessionSourceCue(source: 'gui', clientName: 'wing'),
+        );
+        expect(find.byType(WingMarkIcon), findsOneWidget);
+        expect(find.byType(Icon), findsNothing);
+        expect(find.byTooltip('Source: Wing'), findsOneWidget);
+        expect(find.bySemanticsLabel('Source: Wing'), findsOneWidget);
+
+        await pumpCue(tester, const SessionSourceCue(source: 'gui'));
+        expect(find.byType(WingMarkIcon), findsNothing);
+        expect(
+          tester.widget<Icon>(find.byType(Icon)).icon,
+          Icons.desktop_windows_outlined,
+        );
+        expect(find.byTooltip('Source: Desktop'), findsOneWidget);
+
+        await pumpCue(
+          tester,
+          const ChatStatusDot(
+            ChatListStatus.unread,
+            source: 'gui',
+            clientName: 'wing',
+          ),
+        );
+        expect(find.byType(WingMarkIcon), findsOneWidget);
+        expect(find.byTooltip('Source: Wing'), findsOneWidget);
+
+        final recentScope = WorkspaceScope(
+          connectionId: 'conn-id',
+          connectionIdentity: 'conn',
+          profileName: 'personal',
+        );
+        await pumpCue(
+          tester,
+          RecentIdentityCard(
+            item: WorkspaceRecentItem.chat(
+              ProfileRecentChat(
+                key: ProfileSessionKey(recentScope, 'wing-recent'),
+                title: 'Recent Wing chat',
+                source: 'gui',
+                clientName: 'wing',
+                lastActive: 1700000000,
+              ),
+              null,
+            ),
+            bots: const [],
+            now: DateTime.fromMillisecondsSinceEpoch(1700000060 * 1000),
+            profileChoice: null,
+            isDefault: false,
+            onTap: () {},
+          ),
+        );
+        expect(find.byType(WingMarkIcon), findsOneWidget);
+        expect(find.byTooltip('Source: Wing'), findsOneWidget);
+      },
+    );
 
     testWidgets(
       'preserves exact trimmed label for unknown sources without misclassifying',
@@ -194,6 +293,77 @@ void main() {
         id: 'child-1',
         status: ChatListStatus.idle,
         parentSessionId: null,
+      );
+      expect(a, equals(b));
+      expect(a.hashCode, equals(b.hashCode));
+      expect(a, isNot(equals(c)));
+    });
+  });
+
+  group('ChatListEntry.clientName', () {
+    final scope = WorkspaceScope(
+      connectionId: 'conn-id',
+      connectionIdentity: 'conn',
+      profileName: 'personal',
+    );
+
+    test('parses server client map and client_name and computes effectiveSource', () {
+      final fromMap = ChatListEntry.fromWire(
+        scope: scope,
+        row: const {
+          'id': 'wing-1',
+          'title': 'Wing chat',
+          'source': 'gui',
+          'client': {'name': '  wing  ', 'kind': 'mobile'},
+        },
+        status: ChatListStatus.idle,
+      );
+      expect(fromMap.clientName, 'wing');
+      expect(fromMap.effectiveSource, 'wing');
+      expect(fromMap.withRuntime(ChatListStatus.working, 'Live').clientName, 'wing');
+
+      final fromFlat = ChatListEntry.fromWire(
+        scope: scope,
+        row: const {
+          'id': 'wing-2',
+          'title': 'Wing cached chat',
+          'source': 'gui',
+          'client_name': 'wing',
+        },
+        status: ChatListStatus.idle,
+      );
+      expect(fromFlat.clientName, 'wing');
+      expect(fromFlat.effectiveSource, 'wing');
+
+      final plainGui = ChatListEntry.fromWire(
+        scope: scope,
+        row: const {'id': 'gui-1', 'title': 'Desktop chat', 'source': 'gui'},
+        status: ChatListStatus.idle,
+      );
+      expect(plainGui.clientName, isNull);
+      expect(plainGui.effectiveSource, 'gui');
+    });
+
+    test('participates in equality and hashCode', () {
+      final a = ChatListEntry(
+        scope: scope,
+        id: 'wing-1',
+        status: ChatListStatus.idle,
+        source: 'gui',
+        clientName: 'wing',
+      );
+      final b = ChatListEntry(
+        scope: scope,
+        id: 'wing-1',
+        status: ChatListStatus.idle,
+        source: 'gui',
+        clientName: 'wing',
+      );
+      final c = ChatListEntry(
+        scope: scope,
+        id: 'wing-1',
+        status: ChatListStatus.idle,
+        source: 'gui',
       );
       expect(a, equals(b));
       expect(a.hashCode, equals(b.hashCode));

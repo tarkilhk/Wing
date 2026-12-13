@@ -8,7 +8,7 @@ Feature ID: `markdown`.
 
 - `markdown.render` — Read partial and completed formatted content.
 - `markdown.tables` — Tables open as a wrapped grid, with horizontal scrolling when too wide; use the icon controls to choose stacked header/value rows or the table. The latest explicit choice stays with the table through message updates, completion and rotation. Full screen enters the containing conversation’s reading mode.
-- `markdown.links` — Tap a web link to open it in the destination chosen in App settings → Open links in. Hold or right-click to select its displayed text or choose a destination for that link. Explicitly linked Hermes files open their file preview. Inline code preserves its full text without file actions, including API routes ending in `.md`. Email addresses open Android’s email app chooser, preserving recipients and any subject/body supplied by the link.
+- `markdown.links` — Tap a web link to open it in the destination chosen in App settings → Open links in. Hold or right-click to select its displayed text or choose a destination for that link. Explicitly linked Hermes files, `MEDIA:` references, and `::preview{file="..."}` directives render as clean file deliverable cards that open their file preview. Inline code preserves its full text without file actions, including API routes ending in `.md` and backticked `::preview{...}` examples. Email addresses open Android’s email app chooser, preserving recipients and any subject/body supplied by the link.
 - Historical `wing-email-draft` fences open their exact saved versions from
   the originating conversation. New drafts arrive as native Hermes cards in
   [`conversation.email-draft`](conversation.md#structured-email-draft-verification).

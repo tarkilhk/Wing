@@ -64,9 +64,9 @@ operation Wing needs for external voice turns. Installing the plugin does not
 remove this limitation. Hermes saves its delegated task results normally.
 See the [upstream proposals and their status](VOICE.md#why-the-full-spoken-conversation-is-not-saved). See the [voice guide](VOICE.md) for details and controls.
 
-## Make a choice in chat
+## Make a choice or fill a form in chat
 
-Open **App settings → Hermes → Wing plugin → Profiles**. Install or enable Wing plugin 0.5.0 or later beside the profile you use for chat. The manager shows the number of profiles with cards permission. Use its chat icon to ask **default** to set up profiles missing permission. The prepared request names those profiles. Review it and tap **Send**. Reopen the manager to check the results.
+Open **App settings → Hermes → Wing plugin → Profiles**. Install or enable Wing plugin 0.5.0 or later beside the profile you use for chat (0.6.0 with Wing 1.6.0+ unlocks the full 18-component A2UI v1.0 catalog including text/number inputs, checkboxes, sliders, date/time pickers, tabs, cards, modals, and action buttons). The manager shows the number of profiles with cards permission. Use its chat icon to ask **default** to set up profiles missing permission. The prepared request names those profiles. Review it and tap **Send**. Reopen the manager to check the results.
 
 For a single profile, open **Profiles**. Under **Interactive cards**, tap the power icon if the answers toolset is off. If permission is missing, tap the chat icon. Wing opens a new chat in that profile with a request to grant `conversation.cards`. Review it and tap **Send**. Hermes uses its local interactive terminal to run the enable command and check the grant. This requires terminal and process tools on the Hermes host. Return to Profiles to see the saved permission.
 

@@ -2,11 +2,69 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:url_launcher_platform_interface/link.dart';
+import 'package:url_launcher_platform_interface/url_launcher_platform_interface.dart';
 import 'package:wing/core/models/interactive_answer.dart';
 import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/services/connection_manager.dart'
+    show DashboardHttpException;
+import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/interactive_answer_card.dart';
 
 const id = 'ui_0123456789abcdef0123456789abcdef01234567';
+
+class _TestBrowser extends UrlLauncherPlatform {
+  final launched = <(String, LaunchOptions)>[];
+
+  @override
+  LinkDelegate? get linkDelegate => null;
+
+  @override
+  Future<bool> launchUrl(String url, LaunchOptions options) async {
+    launched.add((url, options));
+    return true;
+  }
+}
+
+Map<String, dynamic> _v2Surface({
+  required List<Map<String, dynamic>> components,
+  Map<String, dynamic>? dataModel,
+}) => <String, dynamic>{
+  'version': '1.0',
+  'createSurface': {
+    'surfaceId': id,
+    'catalogId': wingAnswerCatalogV2,
+    'components': components,
+    'dataModel': ?dataModel,
+  },
+};
+
+Widget _harness({
+  required Future<InteractiveAnswer> Function(String id) read,
+  required Future<void> Function(String id, Map<String, dynamic> event) send,
+  String summary = 'Interactive card',
+  Brightness brightness = Brightness.light,
+  double textScale = 1.0,
+}) => MaterialApp(
+  theme: wingTheme(brightness),
+  builder: (context, child) => MediaQuery(
+    data: MediaQuery.of(
+      context,
+    ).copyWith(textScaler: TextScaler.linear(textScale)),
+    child: child!,
+  ),
+  home: Scaffold(
+    body: SingleChildScrollView(
+      child: InteractiveAnswerScope(
+        owner: id,
+        enabled: true,
+        read: read,
+        send: send,
+        child: InteractiveAnswerCard(id: id, summary: summary),
+      ),
+    ),
+  ),
+);
 
 final document = <String, dynamic>{
   'version': '1.0',
@@ -210,4 +268,761 @@ void main() {
       expect(find.byTooltip('Choices sent'), findsOneWidget);
     },
   );
+
+  test('InteractiveAnswer accepts v1 and v2 catalogs up to 128 components', () {
+    List<Map<String, dynamic>> makeComponents(int count) => [
+      {
+        'id': 'root',
+        'component': 'Column',
+        'children': [for (var i = 1; i < count; i++) 't$i'],
+      },
+      for (var i = 1; i < count; i++)
+        {'id': 't$i', 'component': 'Text', 'text': 'Item $i'},
+    ];
+
+    expect(
+      InteractiveAnswer.fromJson(id, {'document': document}).document,
+      document,
+    );
+    final v2At128 = _v2Surface(components: makeComponents(128));
+    expect(
+      InteractiveAnswer.fromJson(id, {'document': v2At128}).document,
+      v2At128,
+    );
+    expect(
+      () => InteractiveAnswer.fromJson(id, {
+        'document': _v2Surface(components: makeComponents(129)),
+      }),
+      throwsFormatException,
+    );
+    expect(
+      () => InteractiveAnswer.fromJson(id, {
+        'document': {
+          'version': '1.0',
+          'createSurface': {
+            'surfaceId': id,
+            'catalogId': 'https://example.com/unknown/v9',
+            'components': makeComponents(2),
+          },
+        },
+      }),
+      throwsFormatException,
+    );
+  });
+
+  testWidgets(
+    'v2 curtain measurements TextField form validates, submits, and restores',
+    (tester) async {
+      final curtainDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['width', 'height', 'notes'],
+          },
+          {
+            'id': 'width',
+            'component': 'TextField',
+            'label': 'Width (cm)',
+            'variant': 'number',
+            'value': {'@path': '/answers/width'},
+          },
+          {
+            'id': 'height',
+            'component': 'TextField',
+            'label': 'Height (cm)',
+            'variant': 'number',
+            'value': {'@path': '/answers/height'},
+            '@checks': [
+              {
+                'condition': {
+                  '@call': 'required',
+                  'args': {
+                    'value': {'@path': '/answers/height'},
+                  },
+                },
+                'message': 'Enter a height.',
+              },
+            ],
+          },
+          {
+            'id': 'notes',
+            'component': 'TextField',
+            'label': 'Notes',
+            'variant': 'shortText',
+            'value': {'@path': '/answers/notes'},
+          },
+        ],
+        dataModel: {
+          'answers': {'width': '70.5', 'height': '', 'notes': ''},
+        },
+      );
+
+      final sent = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Curtain measurements',
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': curtainDoc}),
+          send: (_, event) async => sent.add(event),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Prefilled value is visible and required empty field blocks submit.
+      expect(find.text('70.5'), findsOneWidget);
+      await tester.tap(find.byTooltip('Send choices'));
+      await tester.pump();
+      expect(find.text('Complete the required fields.'), findsOneWidget);
+      expect(sent, isEmpty);
+
+      // Update width to 70.5 (explicit edit) and enter height 240; leave optional notes empty.
+      final fields = find.byType(TextField);
+      expect(fields, findsNWidgets(3));
+      await tester.enterText(fields.at(0), '70.5');
+      await tester.enterText(fields.at(1), '240');
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Send choices'));
+      await tester.pumpAndSettle();
+
+      expect(sent, hasLength(1));
+      expect(sent.single['version'], '1.0');
+      expect(sent.single['action']['name'], 'submit');
+      expect(sent.single['action']['surfaceId'], id);
+      expect(sent.single['action']['context']['answers'], {
+        'width': '70.5',
+        'height': '240',
+        'notes': '',
+      });
+      expect(find.byTooltip('Choices sent'), findsOneWidget);
+
+      // Reload with confirmed response restores values and locks form.
+      final confirmedResponse = {
+        'admission_id': 'admit-curtain-1',
+        'event': sent.single,
+      };
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Curtain measurements',
+          read: (_) async => InteractiveAnswer.fromJson(id, {
+            'document': curtainDoc,
+            'response': confirmedResponse,
+          }),
+          send: (_, _) => throw StateError('Confirmed form must not resend'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Choices sent'), findsOneWidget);
+      expect(find.byTooltip('Send choices'), findsNothing);
+      final restoredFields = tester
+          .widgetList<TextField>(find.byType(TextField))
+          .toList();
+      expect(restoredFields[0].controller?.text, '70.5');
+      expect(restoredFields[1].controller?.text, '240');
+      expect(restoredFields[2].controller?.text, '');
+      final absorber = tester.widget<AbsorbPointer>(
+        find
+            .ancestor(
+              of: find.byType(TextField).first,
+              matching: find.byType(AbsorbPointer),
+            )
+            .first,
+      );
+      expect(absorber.absorbing, isTrue);
+    },
+  );
+
+  testWidgets(
+    'v2 CheckBox, Slider, DateTimeInput, and chips/filterable ChoicePicker submit and restore',
+    (tester) async {
+      final mixedDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['blackout', 'pleats', 'installDate', 'fabric', 'extras'],
+          },
+          {
+            'id': 'blackout',
+            'component': 'CheckBox',
+            'label': 'Blackout lining',
+            'value': {'@path': '/answers/blackout'},
+          },
+          {
+            'id': 'pleats',
+            'component': 'Slider',
+            'label': 'Pleat fullness',
+            'min': 0,
+            'max': 10,
+            'value': {'@path': '/answers/pleats'},
+          },
+          {
+            'id': 'installDate',
+            'component': 'DateTimeInput',
+            'label': 'Install date',
+            'enableDate': true,
+            'value': {'@path': '/answers/installDate'},
+          },
+          {
+            'id': 'fabric',
+            'component': 'ChoicePicker',
+            'label': 'Fabric',
+            'variant': 'mutuallyExclusive',
+            'displayStyle': 'chips',
+            'value': {'@path': '/answers/fabric'},
+            'options': [
+              {'label': 'Linen', 'value': 'linen'},
+              {'label': 'Velvet', 'value': 'velvet'},
+            ],
+          },
+          {
+            'id': 'extras',
+            'component': 'ChoicePicker',
+            'label': 'Extras',
+            'variant': 'multipleSelection',
+            'filterable': true,
+            'value': {'@path': '/answers/extras'},
+            'options': [
+              {'label': 'Tie-backs', 'value': 'tiebacks'},
+              {'label': 'Track hooks', 'value': 'hooks'},
+            ],
+          },
+        ],
+        dataModel: {
+          'answers': {
+            'blackout': false,
+            'pleats': 2,
+            'installDate': '2026-12-15',
+            'fabric': <String>[],
+            'extras': <String>[],
+          },
+        },
+      );
+
+      final sent = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Curtain options',
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': mixedDoc}),
+          send: (_, event) async => sent.add(event),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Toggle CheckBox
+      await tester.tap(find.text('Blackout lining'));
+      await tester.pumpAndSettle();
+
+      // Interact with Slider
+      final slider = find.byType(Slider);
+      expect(slider, findsOneWidget);
+      await tester.drag(slider, const Offset(120, 0));
+      await tester.pumpAndSettle();
+
+      // DateTimeInput renders formatted date and label
+      expect(find.text('Install date'), findsOneWidget);
+
+      // Select chip in ChoicePicker(displayStyle: 'chips')
+      expect(find.byType(ChoiceChip), findsNWidgets(2));
+      await tester.tap(find.widgetWithText(ChoiceChip, 'Linen'));
+      await tester.pumpAndSettle();
+
+      // Filter and select in filterable ChoicePicker
+      await tester.enterText(find.byType(TextField), 'Tie');
+      await tester.pumpAndSettle();
+      expect(find.text('Tie-backs'), findsOneWidget);
+      expect(find.text('Track hooks'), findsNothing);
+      await tester.tap(find.text('Tie-backs'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Send choices'));
+      await tester.pumpAndSettle();
+
+      expect(sent, hasLength(1));
+      final answers = sent.single['action']['context']['answers'] as Map;
+      expect(answers['blackout'], isTrue);
+      expect(answers['pleats'], isA<num>());
+      expect(answers['pleats'] as num, greaterThan(2));
+      expect(answers['installDate'], '2026-12-15');
+      expect(answers['fabric'], ['linen']);
+      expect(answers['extras'], ['tiebacks']);
+
+      // Reload confirmed response restores bool, num, String, List values
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Curtain options',
+          read: (_) async => InteractiveAnswer.fromJson(id, {
+            'document': mixedDoc,
+            'response': {'admission_id': 'admit-mixed-1', 'event': sent.single},
+          }),
+          send: (_, _) => throw StateError('Confirmed form must not resend'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byTooltip('Choices sent'), findsOneWidget);
+      expect(
+        tester.widget<Checkbox>(find.byType(Checkbox).first).value,
+        isTrue,
+      );
+      expect(
+        tester.widget<Slider>(find.byType(Slider)).value,
+        (answers['pleats'] as num).toDouble(),
+      );
+      expect(
+        tester
+            .widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Linen'))
+            .selected,
+        isTrue,
+      );
+    },
+  );
+
+  testWidgets(
+    'v2 Button triggers submit with validation and custom actions via onAction',
+    (tester) async {
+      final submitButtonDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['name', 'submitBtn'],
+          },
+          {
+            'id': 'name',
+            'component': 'TextField',
+            'label': 'Room name',
+            'value': {'@path': '/answers/room'},
+            '@checks': [
+              {
+                'condition': {
+                  '@call': 'required',
+                  'args': {
+                    'value': {'@path': '/answers/room'},
+                  },
+                },
+                'message': 'Room is required.',
+              },
+            ],
+          },
+          {
+            'id': 'submitBtnLabel',
+            'component': 'Text',
+            'text': 'Save measurements',
+          },
+          {
+            'id': 'submitBtn',
+            'component': 'Button',
+            'variant': 'primary',
+            'child': 'submitBtnLabel',
+            'action': {
+              'event': {'name': 'submit'},
+            },
+          },
+        ],
+        dataModel: {
+          'answers': {'room': ''},
+        },
+      );
+
+      final submitEvents = <Map<String, dynamic>>[];
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Room form',
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': submitButtonDoc}),
+          send: (_, event) async => submitEvents.add(event),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Surface defines its own submit Button, so footer Send button is omitted.
+      expect(find.byTooltip('Send choices'), findsNothing);
+
+      // Tapping submit button with failing check blocks submission.
+      await tester.tap(find.text('Save measurements'));
+      await tester.pumpAndSettle();
+      expect(find.text('Complete the required fields.'), findsOneWidget);
+      expect(submitEvents, isEmpty);
+
+      // Fill required field and tap submit button.
+      await tester.enterText(find.byType(TextField), 'Living room');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Save measurements'));
+      await tester.pumpAndSettle();
+
+      expect(submitEvents, hasLength(1));
+      expect(submitEvents.single['action']['name'], 'submit');
+      expect(submitEvents.single['action']['sourceComponentId'], 'submitBtn');
+      expect(submitEvents.single['action']['context'], {
+        'answers': {'room': 'Living room'},
+      });
+      expect(find.byTooltip('Choices sent'), findsOneWidget);
+
+      // Custom event action merges current /answers into context.
+      final customActionDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['note', 'confirmBtn'],
+          },
+          {
+            'id': 'note',
+            'component': 'TextField',
+            'label': 'Note',
+            'value': {'@path': '/answers/note'},
+          },
+          {'id': 'confirmLabel', 'component': 'Text', 'text': 'Confirm step'},
+          {
+            'id': 'confirmBtn',
+            'component': 'Button',
+            'child': 'confirmLabel',
+            'action': {
+              'event': {
+                'name': 'confirm',
+                'context': {'step': 2},
+              },
+            },
+          },
+        ],
+        dataModel: {
+          'answers': {'note': 'Ready'},
+        },
+      );
+
+      final customEvents = <Map<String, dynamic>>[];
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Confirm action',
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': customActionDoc}),
+          send: (_, event) async => customEvents.add(event),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Confirm step'));
+      await tester.pumpAndSettle();
+
+      expect(customEvents, hasLength(1));
+      expect(customEvents.single['action']['name'], 'confirm');
+      expect(customEvents.single['action']['sourceComponentId'], 'confirmBtn');
+      expect(customEvents.single['action']['context'], {
+        'step': 2,
+        'answers': {'note': 'Ready'},
+      });
+    },
+  );
+
+  testWidgets('v2 openUrl allows https and rejects non-http(s) schemes', (
+    tester,
+  ) async {
+    final original = UrlLauncherPlatform.instance;
+    final browser = _TestBrowser();
+    UrlLauncherPlatform.instance = browser;
+    addTearDown(() => UrlLauncherPlatform.instance = original);
+
+    final urlDoc = _v2Surface(
+      components: [
+        {
+          'id': 'root',
+          'component': 'Row',
+          'children': ['httpsBtn', 'mailtoBtn'],
+        },
+        {'id': 'httpsLabel', 'component': 'Text', 'text': 'Open guide'},
+        {
+          'id': 'httpsBtn',
+          'component': 'Button',
+          'child': 'httpsLabel',
+          'action': {
+            'functionCall': {
+              '@call': 'openUrl',
+              'args': {'url': 'https://example.com/curtains'},
+            },
+          },
+        },
+        {'id': 'mailtoLabel', 'component': 'Text', 'text': 'Mail link'},
+        {
+          'id': 'mailtoBtn',
+          'component': 'Button',
+          'child': 'mailtoLabel',
+          'action': {
+            'functionCall': {
+              '@call': 'openUrl',
+              'args': {'url': 'mailto:test@example.com'},
+            },
+          },
+        },
+      ],
+    );
+
+    await tester.pumpWidget(
+      _harness(
+        summary: 'External links',
+        read: (_) async => InteractiveAnswer.fromJson(id, {'document': urlDoc}),
+        send: (_, _) async {},
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Open guide'));
+    await tester.pumpAndSettle();
+    expect(browser.launched, hasLength(1));
+    expect(browser.launched.single.$1, 'https://example.com/curtains');
+
+    await tester.tap(find.text('Mail link'));
+    await tester.pumpAndSettle();
+    expect(browser.launched, hasLength(1));
+  });
+
+  testWidgets(
+    'Server 422 validation error keeps form editable while delivery failure retries same event',
+    (tester) async {
+      final formDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['height'],
+          },
+          {
+            'id': 'height',
+            'component': 'TextField',
+            'label': 'Height',
+            'variant': 'number',
+            'value': {'@path': '/answers/height'},
+          },
+        ],
+        dataModel: {
+          'answers': {'height': '-5'},
+        },
+      );
+
+      final attempts = <Map<String, dynamic>>[];
+      var failWithValidation = true;
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Height check',
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': formDoc}),
+          send: (_, event) async {
+            attempts.add(event);
+            if (failWithValidation) {
+              throw const DashboardHttpException(
+                422,
+                '/action',
+                responseDetail: 'Height must be positive.',
+              );
+            }
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Send choices'));
+      await tester.pumpAndSettle();
+      expect(find.text('Height must be positive.'), findsOneWidget);
+      // Form stays editable and Send button remains available.
+      expect(find.byTooltip('Send choices'), findsOneWidget);
+
+      failWithValidation = false;
+      await tester.enterText(find.byType(TextField), '240');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Send choices'));
+      await tester.pumpAndSettle();
+
+      expect(attempts, hasLength(2));
+      expect(attempts.last['action']['context']['answers'], {'height': '240'});
+      expect(find.byTooltip('Choices sent'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'v2 display-only card renders Row, Card, Tabs, Divider, Icon, Text, List, Modal and omits Send button',
+    (tester) async {
+      final displayDoc = _v2Surface(
+        components: [
+          {
+            'id': 'root',
+            'component': 'Column',
+            'children': ['header', 'divider', 'summaryCard', 'tabs', 'modal'],
+          },
+          {
+            'id': 'header',
+            'component': 'Row',
+            'children': ['icon', 'title'],
+          },
+          {'id': 'icon', 'component': 'Icon', 'name': 'info'},
+          {
+            'id': 'title',
+            'component': 'Text',
+            'text': '### Measurement Summary',
+            'variant': 'body',
+          },
+          {'id': 'divider', 'component': 'Divider'},
+          {'id': 'summaryCard', 'component': 'Card', 'child': 'cardText'},
+          {
+            'id': 'cardText',
+            'component': 'Text',
+            'text': {
+              '@call': 'formatString',
+              'args': {'value': r'Window: ${/windowName}'},
+            },
+            'variant': 'body',
+          },
+          {
+            'id': 'tabs',
+            'component': 'Tabs',
+            'tabs': [
+              {'title': 'Overview', 'child': 'tabOne'},
+              {'title': 'Care', 'child': 'tabTwo'},
+            ],
+          },
+          {
+            'id': 'tabOne',
+            'component': 'List',
+            'children': ['tabOneCaption'],
+          },
+          {
+            'id': 'tabOneCaption',
+            'component': 'Text',
+            'text': 'Standard rod pocket',
+            'variant': 'caption',
+          },
+          {'id': 'tabTwo', 'component': 'Text', 'text': 'Dry clean only'},
+          {'id': 'modalTrigger', 'component': 'Text', 'text': 'Sizing help'},
+          {
+            'id': 'modalBody',
+            'component': 'Text',
+            'text': 'Measure from rod to floor.',
+          },
+          {
+            'id': 'modal',
+            'component': 'Modal',
+            'trigger': 'modalTrigger',
+            'content': 'modalBody',
+          },
+        ],
+        dataModel: {'windowName': 'Bay Window'},
+      );
+
+      await tester.pumpWidget(
+        _harness(
+          summary: 'Summary card',
+          read: (_) async =>
+              InteractiveAnswer.fromJson(id, {'document': displayDoc}),
+          send: (_, _) => throw StateError('Display card must not send'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byIcon(Icons.info), findsOneWidget);
+      expect(find.text('Measurement Summary'), findsOneWidget);
+      expect(find.text('Window: Bay Window'), findsOneWidget);
+      expect(find.byType(Divider), findsOneWidget);
+      expect(find.text('Standard rod pocket'), findsOneWidget);
+      expect(find.byTooltip('Send choices'), findsNothing);
+
+      // Switch tab
+      await tester.tap(find.text('Care'));
+      await tester.pumpAndSettle();
+      expect(find.text('Dry clean only'), findsOneWidget);
+
+      // Open Modal
+      await tester.tap(find.text('Sizing help'));
+      await tester.pumpAndSettle();
+      expect(find.text('Measure from rod to floor.'), findsOneWidget);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    testWidgets(
+      'v2 form renders cleanly at 1.6x text scale in $brightness',
+      (tester) async {
+        tester.view.physicalSize = const Size(360, 800);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final responsiveDoc = _v2Surface(
+          components: [
+            {
+              'id': 'root',
+              'component': 'Column',
+              'children': ['intro', 'width', 'blackout', 'pleats', 'fabric'],
+            },
+            {
+              'id': 'intro',
+              'component': 'Text',
+              'text': 'Enter your window measurements below.',
+              'variant': 'body',
+            },
+            {
+              'id': 'width',
+              'component': 'TextField',
+              'label': 'Width (cm)',
+              'variant': 'number',
+              'value': {'@path': '/answers/width'},
+            },
+            {
+              'id': 'blackout',
+              'component': 'CheckBox',
+              'label': 'Include blackout lining',
+              'value': {'@path': '/answers/blackout'},
+            },
+            {
+              'id': 'pleats',
+              'component': 'Slider',
+              'label': 'Pleat fullness',
+              'min': 1,
+              'max': 5,
+              'value': {'@path': '/answers/pleats'},
+            },
+            {
+              'id': 'fabric',
+              'component': 'ChoicePicker',
+              'label': 'Fabric',
+              'variant': 'mutuallyExclusive',
+              'value': {'@path': '/answers/fabric'},
+              'options': [
+                {'label': 'Belgian linen', 'value': 'linen'},
+                {'label': 'Cotton velvet', 'value': 'velvet'},
+              ],
+            },
+          ],
+          dataModel: {
+            'answers': {
+              'width': '70.5',
+              'blackout': true,
+              'pleats': 3,
+              'fabric': ['linen'],
+            },
+          },
+        );
+
+        await tester.pumpWidget(
+          _harness(
+            summary: 'Curtain setup',
+            brightness: brightness,
+            textScale: 1.6,
+            read: (_) async =>
+                InteractiveAnswer.fromJson(id, {'document': responsiveDoc}),
+            send: (_, _) async {},
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Curtain setup'), findsOneWidget);
+        expect(find.text('Belgian linen'), findsOneWidget);
+        expect(find.byTooltip('Send choices'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 }

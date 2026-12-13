@@ -72,12 +72,7 @@ class _CachingDocument extends md.Document {
   _CachingDocument(this.owner)
     : super(
         inlineSyntaxes: owner.deliverables
-            ? [
-                MediaReferenceSyntax(),
-                DeliverableLinkSyntax(),
-                LiteralCodeSyntax(guard: owner.guardCode),
-                HtmlFilePathSyntax(),
-              ]
+            ? deliverableInlineSyntaxes(guardLiteralCode: owner.guardCode)
             : null,
         extensionSet: md.ExtensionSet.gitHubFlavored,
         encodeHtml: false,

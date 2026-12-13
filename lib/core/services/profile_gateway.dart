@@ -836,6 +836,7 @@ class ProfileGateway {
   bool reportsLiveChat = true;
   bool _closed = false;
   bool _transportAdmitted = false;
+  bool _wingSessionsUnsupported = false;
   int _connectionGeneration = 0;
   void _liveChanged(bool connected) {
     _transportAdmitted = connected;
@@ -1320,6 +1321,7 @@ class ProfileGateway {
 
   void disconnect() {
     _transportAdmitted = false;
+    _wingSessionsUnsupported = false;
     _rememberReplayCursors();
     canonical.clear();
     _resumeVersions.updateAll((_, version) => version + 1);
@@ -1338,6 +1340,7 @@ class ProfileGateway {
     if (_closed) return;
     _closed = true;
     _transportAdmitted = false;
+    _wingSessionsUnsupported = false;
     _connectionGeneration++;
     canonical.clear();
     _replayCursors.clear();
@@ -1359,6 +1362,33 @@ class ProfileGateway {
     String endpoint, [
     Map<String, String> query = const {},
   ]) => _get(endpoint, {...query, 'profile': scope.profileName});
+
+  /// Optional server-side attribution from Hermes Wing plugin 0.6.0+
+  /// (`GET plugins/wing/sessions/v1`). Bypasses [_get] so missing-plugin
+  /// 404/405 responses never degrade [connectionStatus] or log
+  /// `gateway.read_failed` diagnostics.
+  Future<Set<String>?> optionalWingSessionIds() async {
+    if (_closed || _wingSessionsUnsupported) return null;
+    try {
+      final result = await _getRequest('plugins/wing/sessions/v1', {
+        'profile': scope.profileName,
+      });
+      if (_closed) return null;
+      final list = result['session_ids'];
+      if (list is! List) return null;
+      return {
+        for (final item in list)
+          if (item is String && item.trim().isNotEmpty) item.trim(),
+      };
+    } on DashboardHttpException catch (error) {
+      if (!_closed && (error.statusCode == 404 || error.statusCode == 405)) {
+        _wingSessionsUnsupported = true;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
 
   /// Sends a correlated JSON-RPC response, never an RPC into another registry.
   Future<void> respondToRequest(String requestId, Map<String, dynamic> result) {

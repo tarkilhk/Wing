@@ -620,6 +620,7 @@ final class ChatBrowserData extends ChangeNotifier {
             'id': key.sessionId,
             'title': chat?.title ?? raw?['title'] ?? '',
           },
+          clientName: chat?.clientName ?? resource.clientNameFor(key.sessionId),
           status: ChatListStatus.idle,
         );
     return _issue(resource, entry: entry);
@@ -992,6 +993,7 @@ final class ChatBrowserData extends ChangeNotifier {
         owner.offlineSnapshot,
         owner.deletedSessions.length,
         owner.quarantinedSessions.length,
+        owner.clientNamesRevision,
       ));
       chats.addAll(owner.chats.values.map((chat) => chat.key));
     }
@@ -1019,6 +1021,7 @@ final class ChatBrowserData extends ChangeNotifier {
             project: before.project,
             status: status,
             runtimeLabel: _runtimeLabel(chat),
+            clientName: chat.clientName ?? before.clientName,
             isBotChat: before.isBotChat,
           )
         : before.withRuntime(status, _runtimeLabel(chat));
@@ -1096,6 +1099,7 @@ final class ChatBrowserData extends ChangeNotifier {
     'id': chat.key.sessionId,
     'title': chat.title,
     'source': chat.source,
+    if (chat.clientName != null) 'client_name': chat.clientName,
     'parent_session_id': chat.parentSessionId,
     'message_count': chat.reading.messages.length,
     'last_active': chat.lastActive,
@@ -1450,6 +1454,9 @@ final class ChatBrowserData extends ChangeNotifier {
             savedProjectSnapshot != null;
         try {
           if (!active()) return;
+          unawaited(
+            _controller.syncWingSessionsForProfile(profile, isActive: active),
+          );
           if (pendingInitialTree == null &&
               !canReuseInitialProjects &&
               !deferProjectFetchUpfront) {
@@ -2058,6 +2065,7 @@ final class ChatBrowserData extends ChangeNotifier {
                 ? null
                 : BrowserProject.fromWire(members[id]!),
             runtimeLabel: _runtimeLabel(owner.chats[id]),
+            clientName: owner.chats[id]?.clientName ?? owner.clientNameFor(id),
             isBotChat:
                 canonical != null &&
                 (id == canonical.row['id'] || id == canonical.tipId),

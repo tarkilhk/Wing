@@ -6,7 +6,7 @@ Feature ID: `conversation`.
 
 ## Sub-features
 
-- `conversation.interactive-answers` — Check card setup for your profile in [Wing plugin settings](app-preferences-backup.md). In a private Wing chat, Hermes can ask you to choose one or several options. Select an answer for each question and tap the send icon on the card. The card shows delivery progress, confirmation or a retry action. Reopening restores confirmed choices.
+- `conversation.interactive-answers` — Check card setup for your profile in [Wing plugin settings](app-preferences-backup.md). In a private Wing chat, Hermes can present native A2UI v1.0 interactive cards and forms (choices, text/number inputs, checkboxes, sliders, date/time pickers, layout/media, and action buttons with Wing plugin 0.6.0+ and Wing 1.6.0+, while remaining compatible with v1 choice-only cards). Fill or select your answers and tap the card's send icon or submit button. The card shows delivery progress, validation or retry errors, and confirmation. Reopening restores confirmed answers. Display-only cards omit the send footer.
 
 - `conversation.read` — Reconcile live and saved messages. Steering becomes a normal user bubble when it appears in saved history, including on reopen and cached reading; see the [steering recipe](chat-inputs.md#gotchas). Saved history opens independently of runtime attachment; an attachment refusal keeps messages and drafts visible, with Retry to enable sending.
   Wing retries temporary reopen failures while the conversation remains visible.
@@ -338,7 +338,7 @@ voice entry. Correlation uses native IDs, never matching prose.
 
 ### Interactive answer verification
 
-Run the focused Flutter test for incomplete selections and an uncertain receipt.
+Run the focused Flutter test for incomplete selections, v1/v2 A2UI components (text/number fields, checkboxes, sliders, date/time pickers, chips/filterable pickers, buttons, display-only layouts), validation recovery, and an uncertain receipt.
 The reading test checks that opening a menu preserves the mounted transcript and draft.
 The Android test renders the same catalog with Wing's native selection controls.
 

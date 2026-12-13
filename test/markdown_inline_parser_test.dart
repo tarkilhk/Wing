@@ -24,12 +24,7 @@ List<md.Node> _stock(
   bool guardCode = true,
 }) => md.Document(
   inlineSyntaxes: deliverables
-      ? [
-          MediaReferenceSyntax(),
-          DeliverableLinkSyntax(),
-          LiteralCodeSyntax(guard: guardCode),
-          HtmlFilePathSyntax(),
-        ]
+      ? deliverableInlineSyntaxes(guardLiteralCode: guardCode)
       : null,
   extensionSet: md.ExtensionSet.gitHubFlavored,
   encodeHtml: false,
@@ -204,6 +199,8 @@ void main() {
 Ordinary **bold** and [site](https://example.com "title").
 
 Report [open](/tmp/report.html), `/tmp/chart.png`, MEDIA:/tmp/chart.png.
+
+Preview ::preview{file="/tmp/curtain-readings-v8.html"} and `::preview{file="/tmp/literal.html"}`.
 
 Read [late][report] and [^first], [^second], [^first].
 

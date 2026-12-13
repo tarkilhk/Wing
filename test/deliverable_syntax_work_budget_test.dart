@@ -58,6 +58,12 @@ class _ObservedCode extends LiteralCodeSyntax {
   RegExp get pattern => probe;
 }
 
+class _ObservedPreview extends PreviewDirectiveSyntax {
+  late final probe = _RegexProbe(super.pattern);
+  @override
+  RegExp get pattern => probe;
+}
+
 // Preserve the original unguarded matcher as the differential oracle, while
 // retaining the production conversion grammar and onMatch behavior.
 class _UnguardedMedia extends md.InlineSyntax {
@@ -77,17 +83,29 @@ class _UnguardedHtml extends md.InlineSyntax {
       syntax.onMatch(parser, match);
 }
 
-md.Document _document(md.InlineSyntax media, md.InlineSyntax html) =>
-    md.Document(
-      inlineSyntaxes: [
-        media,
-        DeliverableLinkSyntax(),
-        LiteralCodeSyntax(),
-        html,
-      ],
-      extensionSet: md.ExtensionSet.gitHubFlavored,
-      encodeHtml: false,
-    );
+class _UnguardedPreview extends md.InlineSyntax {
+  _UnguardedPreview() : super(previewDirectivePattern, caseSensitive: false);
+  final syntax = PreviewDirectiveSyntax();
+  @override
+  bool onMatch(md.InlineParser parser, Match match) =>
+      syntax.onMatch(parser, match);
+}
+
+md.Document _document(
+  md.InlineSyntax media,
+  md.InlineSyntax html, {
+  md.InlineSyntax? preview,
+}) => md.Document(
+  inlineSyntaxes: [
+    media,
+    DeliverableLinkSyntax(),
+    LiteralCodeSyntax(),
+    preview ?? PreviewDirectiveSyntax(),
+    html,
+  ],
+  extensionSet: md.ExtensionSet.gitHubFlavored,
+  encodeHtml: false,
+);
 
 Object _ast(md.Node node) {
   if (node is md.Text) return ['text', node.text];
@@ -129,24 +147,36 @@ void main() {
     test('${fixture.key} avoid impossible deliverable regex probes', () {
       final media = _ObservedMedia();
       final html = _ObservedHtml();
+      final preview = _ObservedPreview();
       final source = fixture.value * 100;
-      final actual = _document(media, html).parse(source).map(_ast).toList();
+      final actual = _document(
+        media,
+        html,
+        preview: preview,
+      ).parse(source).map(_ast).toList();
       final reference = _document(
         _UnguardedMedia(),
         _UnguardedHtml(),
+        preview: _UnguardedPreview(),
       ).parse(source).map(_ast).toList();
       expect(actual, reference);
       debugPrint(
         '${fixture.key}: ${media.probe.prefixCalls} MEDIA regex probes, '
+        '${preview.probe.prefixCalls} preview regex probes, '
         '${html.probe.prefixCalls} HTML-path regex probes',
       );
-      // The fixtures contain none of either syntax's possible start characters.
-      // Current production reaches its regex at every parser candidate instead.
+      // The fixtures contain none of any syntax's possible start sequences.
       expect(
         media.probe.prefixCalls,
         0,
         reason:
             'MEDIA regex must not scan words/identifiers that cannot start MEDIA markup.',
+      );
+      expect(
+        preview.probe.prefixCalls,
+        0,
+        reason:
+            'Preview directive regex must not scan prose without :: prefix.',
       );
       expect(
         html.probe.prefixCalls,
@@ -157,12 +187,33 @@ void main() {
     });
   }
 
+  test('preview directive avoids regex probes on single colons in prose', () {
+    final preview = _ObservedPreview();
+    final source = 'Note: ordinary prose: nothing here ' * 100;
+    final actual = _document(
+      MediaReferenceSyntax(),
+      HtmlFilePathSyntax(),
+      preview: preview,
+    ).parse(source).map(_ast).toList();
+    final reference = _document(
+      MediaReferenceSyntax(),
+      HtmlFilePathSyntax(),
+      preview: _UnguardedPreview(),
+    ).parse(source).map(_ast).toList();
+    expect(actual, reference);
+    expect(preview.probe.prefixCalls, 0);
+  });
+
   test(
-    'complete MEDIA and HTML paths produce exact deliverable attributes',
+    'complete MEDIA, preview directive and HTML paths produce exact deliverable attributes',
     () {
       for (final fixture in {
         'MEDIA:/srv/report.md': '/srv/report.md',
         '"media:/srv/report.md"': '/srv/report.md',
+        '::preview{file="/srv/curtain-readings-v8.html"}':
+            '/srv/curtain-readings-v8.html',
+        '::preview{file="curtain-readings-v8.html"}':
+            'curtain-readings-v8.html',
         '/srv/report.html': '/srv/report.html',
         './report.htm': './report.htm',
       }.entries) {
@@ -204,6 +255,9 @@ void main() {
     r'C:\reports\report.html',
     'c:/reports/report.htm',
     r'\\server\report.html',
+    '::preview{file="/srv/curtain-readings-v8.html"}',
+    '::preview{file="curtain-readings-v8.html"}',
+    "::preview{title='V8' file='/srv/curtain.html'}",
   ];
   const boundaries = [
     '',
@@ -236,10 +290,12 @@ void main() {
               _document(
                 MediaReferenceSyntax(),
                 HtmlFilePathSyntax(),
+                preview: PreviewDirectiveSyntax(),
               ).parse(source).map(_ast).toList(),
               _document(
                 _UnguardedMedia(),
                 _UnguardedHtml(),
+                preview: _UnguardedPreview(),
               ).parse(source).map(_ast).toList(),
               reason: 'Boundary=$boundary, positive=$positive, length=$length',
             );
@@ -276,16 +332,23 @@ void main() {
     },
   );
 
-  for (final syntax in [MediaReferenceSyntax(), HtmlFilePathSyntax()]) {
+  for (final syntax in [
+    MediaReferenceSyntax(),
+    PreviewDirectiveSyntax(),
+    HtmlFilePathSyntax(),
+  ]) {
     test(
       '${syntax.runtimeType} honors explicit match positions and empty input',
       () {
-        final source = syntax is MediaReferenceSyntax
-            ? 'x MEDIA:/srv/report.md'
-            : 'x /srv/report.html';
+        final source = switch (syntax) {
+          MediaReferenceSyntax() => 'x MEDIA:/srv/report.md',
+          PreviewDirectiveSyntax() => 'x ::preview{file="/srv/report.html"}',
+          _ => 'x /srv/report.html',
+        };
         final parser = md.InlineParser(source, md.Document());
         expect(syntax.tryMatch(parser, 2), isTrue);
         expect(syntax.tryMatch(md.InlineParser('', md.Document())), isFalse);
+        expect(syntax.tryMatch(md.InlineParser(':', md.Document())), isFalse);
         expect(
           syntax.tryMatch(md.InlineParser('x', md.Document()), 1),
           isFalse,

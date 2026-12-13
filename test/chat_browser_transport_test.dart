@@ -20,8 +20,10 @@ import 'package:wing/core/models/chat_browser_preferences.dart';
 import 'package:wing/core/services/bots_repository.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
+import 'package:wing/core/services/connection_diagnostics.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/services/workspace_recents_session.dart';
 
 class _StartupTransportMetrics {
@@ -589,6 +591,10 @@ void main() {
               'limit': int.parse(request.uri.queryParameters['limit']!),
               'total': 0,
             },
+            '/api/plugins/wing/sessions/v1' => () {
+              request.response.statusCode = HttpStatus.notFound;
+              return {'detail': 'Not Found'};
+            }(),
             _ => throw StateError('Unexpected fixture route'),
           };
         }
@@ -1655,6 +1661,282 @@ void main() {
         1,
         reason: 'In-flight live connect must prevent a duplicate read-only WS',
       );
+    },
+  );
+
+  test(
+    'optionalWingSessionIds parses 200 ids, suppresses repeat 404/405 probes without status or read_failed diagnostics, and resets on disconnect',
+    () async {
+      final diagnostics = <String>[];
+      final previousSink = connectionDiagnosticSink;
+      connectionDiagnosticSink = diagnostics.add;
+      addTearDown(() => connectionDiagnosticSink = previousSink);
+
+      var mode = '200';
+      var probes = 0;
+      final status = ServerConnectionStatus('Fixture');
+      addTearDown(status.dispose);
+      final gateway = ProfileGateway(
+        loadClientIdentity: loadTestWingClientIdentity,
+        scope: WorkspaceScope(connectionId: 'wing-opt', profileName: 'personal'),
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'personal')],
+          currentName: 'personal',
+          activeName: 'personal',
+        ),
+        get: (endpoint, query) async {
+          expect(endpoint, 'plugins/wing/sessions/v1');
+          expect(query, {'profile': 'personal'});
+          probes++;
+          return switch (mode) {
+            '200' => {
+              'session_ids': ['  s-1  ', 's-2', '', '   ', 42, null, 's-1'],
+            },
+            'malformed' => {'session_ids': 'not-a-list'},
+            '404' => throw const DashboardHttpException(
+              404,
+              'plugins/wing/sessions/v1',
+            ),
+            '405' => throw const DashboardHttpException(
+              405,
+              'plugins/wing/sessions/v1',
+            ),
+            _ => throw StateError('unexpected mode'),
+          };
+        },
+        rpc: (_, _) async => const {},
+      )..connectionStatus = status;
+      addTearDown(gateway.close);
+
+      expect(await gateway.optionalWingSessionIds(), {'s-1', 's-2'});
+      expect(probes, 1);
+
+      mode = 'malformed';
+      expect(await gateway.optionalWingSessionIds(), isNull);
+      expect(probes, 2);
+
+      // Missing plugin returns 404: returns null, suppresses repeat probes,
+      // and never degrades ServerConnectionStatus or logs gateway.read_failed.
+      mode = '404';
+      expect(await gateway.optionalWingSessionIds(), isNull);
+      expect(await gateway.optionalWingSessionIds(), isNull);
+      expect(probes, 3);
+      expect(status.access, ConnectionAvailability.unchecked);
+      expect(status.problem, isNull);
+      expect(
+        diagnostics.where((entry) => entry.contains('gateway.read_failed')),
+        isEmpty,
+      );
+
+      // Reconnect (disconnect) resets suppression so an upgraded server probes again.
+      gateway.disconnect();
+      mode = '405';
+      expect(await gateway.optionalWingSessionIds(), isNull);
+      expect(await gateway.optionalWingSessionIds(), isNull);
+      expect(probes, 4);
+
+      gateway.disconnect();
+      mode = '200';
+      expect(await gateway.optionalWingSessionIds(), {'s-1', 's-2'});
+      expect(probes, 5);
+
+      gateway.close();
+      expect(await gateway.optionalWingSessionIds(), isNull);
+      expect(probes, 5);
+    },
+  );
+
+  test(
+    'vanilla Hermes server returning 404 for plugins/wing/sessions/v1 loads Chats and Recents with zero errors and suppresses repeat probes',
+    () async {
+      final diagnostics = <String>[];
+      final previousSink = connectionDiagnosticSink;
+      connectionDiagnosticSink = diagnostics.add;
+      addTearDown(() => connectionDiagnosticSink = previousSink);
+
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final sockets = <WebSocket>[];
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      var wingSessionProbes = 0;
+
+      final subscription = server.listen((request) async {
+        if (WebSocketTransformer.isUpgradeRequest(request)) {
+          final socket = await WebSocketTransformer.upgrade(request);
+          sockets.add(socket);
+          gatewayApplicationRequests(socket).listen((raw) {
+            final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+            final method = frame['method'] as String?;
+            final id = frame['id'];
+            if (id != null) {
+              final result = switch (method) {
+                'projects.tree' => {'projects': <Object>[]},
+                'inbox.list' => {'items': <Object>[], 'unread_count': 0},
+                _ => {'sessions': <Object>[]},
+              };
+              socket.add(
+                jsonEncode({'jsonrpc': '2.0', 'id': id, 'result': result}),
+              );
+            }
+          });
+          socket.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        if (request.uri.path == '/auth/password-login') {
+          await request.drain<void>();
+          request.response.headers.add(
+            'set-cookie',
+            'hermes_session_at=vanilla; Path=/',
+          );
+          request.response.headers.contentType = ContentType.json;
+          request.response.write('{}');
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/plugins/wing/sessions/v1') {
+          wingSessionProbes++;
+          request.response.statusCode = HttpStatus.notFound;
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'detail': 'Not Found'}));
+          await request.response.close();
+          return;
+        }
+        final Object payload = switch (request.uri.path) {
+          '/api/profiles' => {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          },
+          '/api/profiles/active' => {
+            'current': 'personal',
+            'active': 'personal',
+          },
+          '/api/auth/ws-ticket' => {'ticket': 'vanilla-ticket'},
+          '/api/sessions' => {
+            'sessions': [
+              {
+                'id': 'gui-1',
+                'profile': 'personal',
+                'title': 'Desktop chat',
+                'source': 'gui',
+                'last_active': now - 60,
+                'message_count': 2,
+              },
+            ],
+            'offset': int.parse(request.uri.queryParameters['offset'] ?? '0'),
+            'limit': int.parse(request.uri.queryParameters['limit'] ?? '100'),
+            'total': 1,
+          },
+          '/api/sessions/gui-1/messages' => {
+            'session_id': 'gui-1',
+            'profile': 'personal',
+            'messages': [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content': 'Desktop reply',
+                'timestamp': now - 60,
+              },
+            ],
+            'pagination': {
+              'offset': 0,
+              'limit': int.parse(request.uri.queryParameters['limit'] ?? '1'),
+              'returned': 1,
+              'order': 'latest',
+              'has_more': false,
+              'next_cursor': null,
+            },
+          },
+          _ => throw StateError('Unexpected route: ${request.uri.path}'),
+        };
+        request.response.headers.contentType = ContentType.json;
+        request.response.write(jsonEncode(payload));
+        await request.response.close();
+      });
+
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      final access = ConnectionAccess(
+        connection: SavedConnection(
+          id: 'vanilla',
+          label: 'Vanilla',
+          host: '127.0.0.1',
+          port: server.port,
+          dashboardPortOverride: server.port,
+          apiKey: '',
+          dashboardUsername: 'fixture',
+          dashboardPassword: 'fixture',
+        ),
+        dashboardOAuth: null,
+      );
+      final gateways = ProfileGatewayConnection(
+        access,
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      final controller = ProfileWorkspaceController(
+        access: access,
+        gatewayFactory: gateways.create,
+        readOnlyGatewayFactory: gateways.createReadOnly,
+        connectionIdentity: 'vanilla',
+        preferences: preferences,
+        appPreferences: appPreferences,
+      );
+      final browser = ChatBrowserData(controller);
+      final bots = BotsSession((_) async => const []);
+      final recents = WorkspaceRecentsSession(
+        controller,
+        bots,
+        foreground: true,
+      );
+      addTearDown(() async {
+        recents.dispose();
+        bots.dispose();
+        browser.dispose();
+        controller.dispose();
+        gateways.close();
+        appPreferences.dispose();
+        for (final socket in sockets) {
+          await socket.close();
+        }
+        await subscription.cancel();
+        await server.close(force: true);
+      });
+
+      await controller.initialize();
+      await browser.refresh(archivedOnly: false);
+      await recents.refresh(force: true);
+      // Repeat refreshes must not re-probe the missing plugin endpoint.
+      await browser.refresh(archivedOnly: false);
+      await recents.refresh(force: true);
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(wingSessionProbes, 1);
+      expect(browser.readFailure, isNull);
+      expect(controller.recentsProfileErrors, isEmpty);
+      expect(recents.catalog.error, isNull);
+      expect(
+        controller.connectionStatus.access,
+        ConnectionAvailability.available,
+      );
+      expect(controller.connectionStatus.problem, isNull);
+      expect(
+        diagnostics.where((entry) => entry.contains('gateway.read_failed')),
+        isEmpty,
+      );
+      expect(browser.entries.single.id, 'gui-1');
+      expect(browser.entries.single.clientName, isNull);
+      expect(browser.entries.single.effectiveSource, 'gui');
+      expect(controller.recentChats().single.key.sessionId, 'gui-1');
+      expect(controller.recentChats().single.clientName, isNull);
     },
   );
 }
