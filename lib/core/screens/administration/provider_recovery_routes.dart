@@ -15,10 +15,8 @@ AdminProviderDetail providerRecoveryPage({
   createQuotaSession: () => ProfileQuotaSession(
     profiles: [profile.name],
     providerFilter: providerId,
-    readModelOptions: (_, {required refresh}) => profile.read(
-      'model/options',
-      refresh ? const {'refresh': '1'} : const {},
-    ),
+    cacheKey: '${profile.server.connectionIdentity}:${profile.name}:$providerId',
+    readModelOptions: (_, {required refresh}) => profile.read('model/options'),
     readPickerUsage: (_) => profile.read(
       'model/options',
       const {'picker_usage': '1'},

@@ -75,6 +75,13 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
       final names = effectiveName == null
           ? sortedProfiles.map((profile) => profile.name).toList()
           : [effectiveName];
+      // Provider subscriptions are shared across profiles on a host; when "All"
+      // is selected, read only the `default` profile (falling back to the first
+      // discovered profile) instead of fanning out across every profile.
+      final quotaProfile = effectiveName ??
+          (sortedProfiles.any((p) => p.name == 'default')
+              ? 'default'
+              : sortedProfiles.first.name);
       final scopeLabel = effectiveName == null
           ? (sortedProfiles.length > 1
                 ? 'All profiles'
@@ -103,12 +110,13 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
             UsageAnalyticsReader(_server.usageAnalytics, names),
           ),
           createQuotaSession: () => ProfileQuotaSession(
-            profiles: names,
+            profiles: [quotaProfile],
+            cacheKey: '${_server.connectionIdentity}:$quotaProfile',
+            // Never pass refresh=1 to model/options for quotas: in stock Hermes
+            // refresh=1 triggers a slow blocking catalog & pricing re-probe and
+            // does not change account_usage_cache.
             readModelOptions: (name, {required refresh}) =>
-                _server.profile(name).read(
-                  'model/options',
-                  refresh ? const {'refresh': '1'} : const {},
-                ),
+                _server.profile(name).read('model/options'),
             readPickerUsage: (name) => _server.profile(name).read(
               'model/options',
               const {'picker_usage': '1'},
@@ -152,11 +160,9 @@ class AnalyticsPage extends StatelessWidget {
       ),
       createQuotaSession: () => ProfileQuotaSession(
         profiles: [profile.name],
+        cacheKey: '${profile.server.connectionIdentity}:${profile.name}',
         readModelOptions: (name, {required refresh}) =>
-            profile.server.profile(name).read(
-              'model/options',
-              refresh ? const {'refresh': '1'} : const {},
-            ),
+            profile.server.profile(name).read('model/options'),
         readPickerUsage: (name) => profile.server.profile(name).read(
           'model/options',
           const {'picker_usage': '1'},

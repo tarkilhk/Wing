@@ -436,6 +436,10 @@ class ProfileWorkspaceData {
   Set<String> get deletedSessions => Set.unmodifiable(_deletedSessions);
   Set<String> get quarantinedSessions => Set.unmodifiable(_quarantinedSessions);
   List<Map<String, dynamic>> get projects => _projects;
+  bool confirmsUnassignedProject(String sessionId) =>
+      _projectMembership != null &&
+      _projectMembership!.containsKey(sessionId) &&
+      _projectMembership![sessionId] == null;
   bool get creatingProject => _creatingProject;
   String? get projectsError => _projectsError;
   Map<String, ProfileChat> get chats => Map.unmodifiable(_chats);
@@ -5496,10 +5500,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final profileName = chat.key.workspace.profileName;
     return ProfileQuotaSession(
       profiles: [profileName],
-      readModelOptions: (_, {required refresh}) => resource.gateway.read(
-        'model/options',
-        refresh ? const {'refresh': '1'} : const {},
-      ),
+      cacheKey: '${chat.key.workspace.connectionIdentity}:$profileName',
+      readModelOptions: (_, {required refresh}) =>
+          resource.gateway.read('model/options'),
       readPickerUsage: (_) => resource.gateway.read(
         'model/options',
         const {'picker_usage': '1'},

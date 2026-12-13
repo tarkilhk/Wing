@@ -184,10 +184,9 @@ final class ProfileInventory {
     final merged = ProviderQuotaSnapshot.hasOnDemandProviders(payload)
         ? ProviderQuotaSnapshot.mergeOnDemandPayload(
             payload,
-            await _profile.optionalRead(
-              'model/options',
-              const {'picker_usage': '1'},
-            ),
+            await _profile
+                .optionalRead('model/options', const {'picker_usage': '1'})
+                .timeout(const Duration(seconds: 6), onTimeout: () => null),
           )
         : payload;
     return Map<String, AppConnectionQuotaWindow>.unmodifiable(

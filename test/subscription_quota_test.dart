@@ -635,5 +635,94 @@ void main() {
       );
       expect(connWindows['google-ai-ultra']?.usedPercent, 10);
     });
+
+    test('publishes fast model/options before slow picker_usage and reuses warm cache', () async {
+      ProfileQuotaSession.clearWarmCache();
+      addTearDown(ProfileQuotaSession.clearWarmCache);
+
+      final pickerGate = Completer<Map<String, dynamic>>();
+      final historyGate = Completer<Map<String, dynamic>?>();
+      final session = ProfileQuotaSession(
+        profiles: const ['default'],
+        cacheKey: 'claw:default',
+        clock: () => now,
+        readModelOptions: (_, {required refresh}) async => {
+          'providers': [
+            {
+              'slug': 'openai-codex',
+              'name': 'ChatGPT or Codex Subscription',
+              'usage': {
+                'windows': [
+                  {
+                    'label': 'Weekly',
+                    'used_percent': 55,
+                    'resets_at': now.add(const Duration(days: 5)).toIso8601String(),
+                    'scope': 'account',
+                  },
+                ],
+              },
+            },
+            {
+              'slug': 'google-ai-ultra',
+              'name': 'Google AI Ultra plan',
+              'usage': {'on_demand': true},
+            },
+          ],
+        },
+        readPickerUsage: (_) => pickerGate.future,
+        readQuotaHistory: (_, {required days}) => historyGate.future,
+      );
+      addTearDown(session.dispose);
+
+      final loadFuture = session.load();
+      // Let microtasks run so fast model/options completes while picker_usage & history remain held.
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(session.state.loadedOnce, isTrue);
+      expect(session.state.snapshots.map((s) => s.providerSlug), ['openai-codex']);
+      expect(session.state.loading, isTrue);
+
+      pickerGate.complete({
+        'providers': [
+          {
+            'slug': 'google-ai-ultra',
+            'name': 'Google AI Ultra plan',
+            'usage': {
+              'on_demand': true,
+              'windows': [
+                {
+                  'label': 'Gemini Models · 5-hour',
+                  'used_percent': 12,
+                  'resets_at': now.add(const Duration(hours: 3)).toIso8601String(),
+                  'scope': 'account',
+                },
+              ],
+            },
+          },
+        ],
+      });
+      historyGate.complete(null);
+      expect(await loadFuture, isTrue);
+      expect(session.state.loading, isFalse);
+      expect(session.state.snapshots.map((s) => s.providerSlug), [
+        'openai-codex',
+        'google-ai-ultra',
+      ]);
+
+      // A newly created session with the same cacheKey paints warm data immediately on frame 0.
+      final reopened = ProfileQuotaSession(
+        profiles: const ['default'],
+        cacheKey: 'claw:default',
+        clock: () => now.add(const Duration(seconds: 30)),
+        readModelOptions: (_, {required refresh}) async => {'providers': []},
+      );
+      addTearDown(reopened.dispose);
+      expect(reopened.state.loadedOnce, isTrue);
+      expect(reopened.state.snapshots.map((s) => s.providerSlug), [
+        'openai-codex',
+        'google-ai-ultra',
+      ]);
+    });
   });
 }

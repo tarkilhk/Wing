@@ -794,7 +794,7 @@ class ProfileGateway {
         final onDemand = await _getRequest('model/options', {
           'profile': scope.profileName,
           'picker_usage': '1',
-        });
+        }).timeout(const Duration(seconds: 5));
         return ProviderQuotaSnapshot.mergeOnDemandPayload(payload, onDemand);
       } catch (_) {
         return payload;

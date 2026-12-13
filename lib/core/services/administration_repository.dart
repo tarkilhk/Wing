@@ -190,7 +190,7 @@ class AdministrationRepository {
           final onDemand = await optionalRead('model/options', {
             'profile': name,
             'picker_usage': '1',
-          });
+          }).timeout(const Duration(seconds: 5), onTimeout: () => null);
           return ProviderQuotaSnapshot.mergeOnDemandPayload(payload, onDemand);
         },
       ),
