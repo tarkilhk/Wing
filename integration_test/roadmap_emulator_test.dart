@@ -2276,6 +2276,7 @@ void main() {
     await _pumpUntil(
       tester,
       () =>
+          find.byKey(const ValueKey('project-name-field')).evaluate().isEmpty &&
           tester.view.viewInsets.bottom == 0 &&
           find.text('Roadmap renamed').evaluate().isNotEmpty,
     );
