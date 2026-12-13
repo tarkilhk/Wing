@@ -210,7 +210,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   BotsSession? _botsOwner;
   WorkspaceRecentsSession? _recentsOwner;
   WorkspaceLibrarySession? _librarySession;
-  String? _libraryInitialProfile;
   String? _routinesInitialProfile;
   int _routinesRevision = 0;
   BotsViewState _botsView = const BotsViewState();
@@ -5024,7 +5023,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   WorkspaceLibrarySession _ensureLibrarySession() =>
       _librarySession ??= controller.openLibrarySession(
-        initialProfile: _libraryInitialProfile,
         onOpenSourceMessage: _openLibrarySourceMessage,
       );
 
@@ -5053,12 +5051,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     _routinesInitialProfile = profileName;
     _routinesRevision++;
     _selectDestination(AppDestination.routines);
-  }
-
-  void _openLibrary({String? profileName}) {
-    _disposeLibrarySession();
-    _libraryInitialProfile = profileName;
-    _selectDestination(AppDestination.library);
   }
 
   ChatOverviewSnapshot _buildChatOverviewSnapshot(
@@ -5174,7 +5166,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
     if (destination != AppDestination.library) {
       _disposeLibrarySession();
-      _libraryInitialProfile = null;
     }
     if (destination != AppDestination.routines) {
       _routinesInitialProfile = null;
@@ -5380,10 +5371,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   onOpenRoutines: _openRoutines,
                 ),
                 AppDestination.library => WorkspaceLibraryScreen(
-                  key: ValueKey((
-                    controller.connectionIdentity,
-                    _libraryInitialProfile,
-                  )),
+                  key: ValueKey(controller.connectionIdentity),
                   session: _ensureLibrarySession(),
                   onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
                   connectionLabel: controller.connection.label,
@@ -5451,10 +5439,6 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       );
                     }),
                   ),
-                  onOpenRoutines: (profileName) =>
-                      _openRoutines(profileName: profileName),
-                  onOpenLibrary: (profileName) =>
-                      _openLibrary(profileName: profileName),
                   openCardsChat: (scope) =>
                       unawaited(_openCardsPermissionChat(scope)),
                   onRunPluginCommand: (owner, prompt) =>

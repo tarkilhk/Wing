@@ -20,9 +20,6 @@ class AdminProfileOverview extends StatefulWidget {
     required this.search,
     this.searchResults,
     required this.destinations,
-    this.onOpenBotChat,
-    this.onOpenRoutines,
-    this.onOpenLibrary,
   });
   final HermesProfile? metadata;
   final ProfileOverviewSession session;
@@ -31,9 +28,6 @@ class AdminProfileOverview extends StatefulWidget {
   final Widget? searchResults;
   final Map<ProfileOverviewDestination, FutureOr<void> Function()?>
   destinations;
-  final VoidCallback? onOpenBotChat;
-  final VoidCallback? onOpenRoutines;
-  final VoidCallback? onOpenLibrary;
 
   @override
   State<AdminProfileOverview> createState() => _AdminProfileOverviewState();
@@ -197,29 +191,6 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
     );
   }
 
-  Widget _quickRouteRow({
-    required Key key,
-    required IconData icon,
-    required String title,
-    required String subtitle,
-    required VoidCallback onTap,
-  }) {
-    final theme = Theme.of(context);
-    return StudioButtonPress(
-      child: ListTile(
-        key: key,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12),
-        minTileHeight: 56,
-        minVerticalPadding: 8,
-        leading: Icon(icon, size: 20),
-        title: Text(title, style: theme.textTheme.titleSmall),
-        subtitle: Text(subtitle, style: theme.textTheme.bodySmall),
-        trailing: const Icon(Icons.chevron_right, size: 20),
-        onTap: onTap,
-      ),
-    );
-  }
-
   Widget _modelBrief(BuildContext context, ProfileOverviewSummary summary) {
     final theme = Theme.of(context);
     final model = summary.modelTitle;
@@ -349,37 +320,6 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
                 const SizedBox(height: 16),
               ],
               _modelBrief(context, summary),
-              if (widget.onOpenBotChat != null ||
-                  widget.onOpenRoutines != null ||
-                  widget.onOpenLibrary != null) ...[
-                _heading('Active & upcoming'),
-                _group([
-                  if (widget.onOpenBotChat case final openBotChat?)
-                    _quickRouteRow(
-                      key: const ValueKey('overview-open-bot-chat'),
-                      icon: Icons.chat_bubble_outline,
-                      title: 'Open Bot Chat',
-                      subtitle: 'Continue this bot’s main conversation',
-                      onTap: openBotChat,
-                    ),
-                  if (widget.onOpenRoutines case final openRoutines?)
-                    _quickRouteRow(
-                      key: const ValueKey('overview-open-routines'),
-                      icon: Icons.event_repeat_outlined,
-                      title: 'Routines',
-                      subtitle: _text(summary.routinesSummary),
-                      onTap: openRoutines,
-                    ),
-                  if (widget.onOpenLibrary case final openLibrary?)
-                    _quickRouteRow(
-                      key: const ValueKey('overview-open-library'),
-                      icon: Icons.folder_copy_outlined,
-                      title: 'Recent outputs',
-                      subtitle: 'Files and deliverables from this profile',
-                      onTap: openLibrary,
-                    ),
-                ]),
-              ],
               _heading('Agent setup'),
               _group([
                 _row(summary.rows[ProfileOverviewDestination.identity]!),

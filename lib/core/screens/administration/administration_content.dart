@@ -64,8 +64,6 @@ class HermesAdministrationContent extends StatefulWidget {
   final Future<void> Function(ProfileSessionKey) onOpenSession;
   final ValueChanged<ScheduledTaskInvestigationRequest>? onInvestigate;
   final ValueChanged<String>? onOpenBotChat;
-  final ValueChanged<String>? onOpenRoutines;
-  final ValueChanged<String>? onOpenLibrary;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final void Function(WorkspaceScope owner, String prompt)? onOpenConnectionDraft;
@@ -79,8 +77,6 @@ class HermesAdministrationContent extends StatefulWidget {
     required this.onOpenSession,
     this.onInvestigate,
     this.onOpenBotChat,
-    this.onOpenRoutines,
-    this.onOpenLibrary,
     this.openCardsChat,
     this.onRunPluginCommand,
     this.onOpenConnectionDraft,
@@ -1258,15 +1254,6 @@ class _HermesAdministrationContentState
               for (final d in _destinations(profile))
                 ?d.overviewDestination: d.open,
             },
-            onOpenBotChat: widget.onOpenBotChat == null
-                ? null
-                : () => widget.onOpenBotChat!(profile.name),
-            onOpenRoutines: widget.onOpenRoutines == null
-                ? null
-                : () => widget.onOpenRoutines!(profile.name),
-            onOpenLibrary: widget.onOpenLibrary == null
-                ? null
-                : () => widget.onOpenLibrary!(profile.name),
           );
     final supportsInspector = windowLayout.supportsInspector;
     final isWideBehavior = supportsInspector && _wideDetailKey == 'behavior';

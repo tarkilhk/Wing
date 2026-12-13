@@ -15,7 +15,7 @@ Feature ID: `scheduled-tasks`.
 
 ## How to get to it (user POV)
 
-Choose **Routines** in the navigation drawer to scan scheduled tasks across all agents on the connected server in one grouped list (**Needs attention**, **Running**, **Scheduled**, **Paused**, **Finished**), filter by agent chip or search, tap any routine to open its profile-bound detail page, or tap the **New routine** icon to create one (choosing the target agent when viewing All agents). You can also open a single profile's tasks from **Hermes administration → Profile → Scheduled tasks**, **Bot overview**, or the in-chat **Chat overview** sheet.
+Choose **Routines** in the navigation drawer to scan scheduled tasks across all agents on the connected server in one grouped list (**Needs attention**, **Running**, **Scheduled**, **Paused**, **Finished**), filter by agent chip or search, tap any routine to open its profile-bound detail page, or tap the **New routine** icon to create one (choosing the target agent when viewing All agents). You can also open a single profile's tasks from **Hermes administration → Profile → Scheduled tasks** or the in-chat **Chat overview** sheet.
 
 In the routine editor, **Schedule timezone**, **Missed runs**, and **Late-run window** are grouped under a collapsible **Advanced** section (collapsed by default for new routines, and automatically expanded when editing existing tasks, non-default policies, or validation/conflict errors).
 

@@ -28,8 +28,8 @@ class ProfileOperationalAttention {
   final bool isError;
 }
 
-/// Passive overview summary including derived operational attention and
-/// routines status so the overview view never inspects wire or cache records.
+/// Passive overview summary including derived operational attention so the
+/// overview view never inspects wire or cache records.
 class ProfileOperationalOverviewSummary extends ProfileOverviewSummary {
   ProfileOperationalOverviewSummary({
     required super.modelTitle,
@@ -37,11 +37,9 @@ class ProfileOperationalOverviewSummary extends ProfileOverviewSummary {
     required super.modelAttention,
     required super.rows,
     required Iterable<ProfileOperationalAttention> operationalAttention,
-    required this.routinesSummary,
   }) : operationalAttention = List.unmodifiable(operationalAttention);
 
   final List<ProfileOperationalAttention> operationalAttention;
-  final OverviewText routinesSummary;
 }
 
 /// Owns one overview route's coordination and projection. The existing owners
@@ -399,39 +397,12 @@ class ProfileOverviewSession extends ChangeNotifier {
       activity,
       detail: upcoming?.firstOrNull?.title,
     );
-    var routinesSummary = tasks == null
-        ? OverviewText(
-            taskOwner.loading ? 'Loading routines…' : 'Routines unavailable',
-          )
-        : tasks.isEmpty
-        ? OverviewText('No routines scheduled')
-        : () {
-            final active = tasks
-                .where((task) => task.enabled && task.state != 'completed')
-                .length;
-            final failing = tasks.where((task) => task.needsAttention).length;
-            final parts = <OverviewTextPart>[
-              OverviewLiteral('$active active'),
-              if (running > 0) OverviewLiteral(' · $running running'),
-              if (failing > 0)
-                OverviewLiteral(' · $failing failing')
-              else if (upcoming != null && upcoming.isNotEmpty) ...[
-                const OverviewLiteral(' · Next '),
-                OverviewTaskTime(upcoming.first.nextRun!),
-              ],
-            ];
-            return OverviewText.parts(parts);
-          }();
-    if (tasks != null && taskOwner.error != null) {
-      routinesSummary = _stale(routinesSummary, taskOwner.checkedAt);
-    }
     return ProfileOperationalOverviewSummary(
       modelTitle: title,
       modelMetadata: metadata,
       modelAttention: _attention(ProfileOverviewDestination.models),
       rows: rows,
       operationalAttention: operationalAttention,
-      routinesSummary: routinesSummary,
     );
   }
 

@@ -25,7 +25,7 @@ void main() {
     preferences = await SharedPreferences.getInstance();
   });
 
-  group('AdminProfileOverview operational attention and quick routes', () {
+  group('AdminProfileOverview operational attention', () {
     testWidgets(
       'surfaces operational attention banner from existing observations and routes to owning destinations',
       (tester) async {
@@ -87,8 +87,9 @@ void main() {
         expect(find.text('Routine needs attention'), findsOneWidget);
         expect(find.text('Expired provider sign-in'), findsOneWidget);
         expect(find.text('Tool requires setup'), findsOneWidget);
-        // Active & upcoming stays hidden when optional callbacks are omitted.
         expect(find.text('Active & upcoming'), findsNothing);
+        expect(find.text('Open Bot Chat'), findsNothing);
+        expect(find.text('Recent outputs'), findsNothing);
         expect(
           find.byKey(const ValueKey('Models and reasoning')),
           findsOneWidget,
@@ -117,7 +118,7 @@ void main() {
     );
 
     testWidgets(
-      'renders optional Active & upcoming group and preserves existing cards',
+      'keeps healthy overview focused on administration sections without non-admin jumps',
       (tester) async {
         final fixture = AdministrationFixture('Operational overview');
         fixture.override = (_, path, _, _) async => switch (path) {
@@ -147,9 +148,6 @@ void main() {
         );
         addTearDown(session.dispose);
 
-        var botChatOpened = 0;
-        var routinesOpened = 0;
-        var libraryOpened = 0;
         unawaited(session.load());
 
         await tester.pumpWidget(
@@ -162,38 +160,26 @@ void main() {
                 selector: const Text('Personal profile'),
                 search: const Text('Search settings'),
                 destinations: const {},
-                onOpenBotChat: () => botChatOpened++,
-                onOpenRoutines: () => routinesOpened++,
-                onOpenLibrary: () => libraryOpened++,
               ),
             ),
           ),
         );
         await tester.pumpAndSettle();
 
-        // Healthy observations show no operational attention banner.
+        // Healthy observations show no operational attention banner and no non-admin jumps.
         expect(
           find.byKey(const ValueKey('operational-attention-banner')),
           findsNothing,
         );
-        expect(find.text('Active & upcoming'), findsOneWidget);
-        expect(find.text('Open Bot Chat'), findsOneWidget);
-        expect(find.text('Routines'), findsOneWidget);
-        expect(find.textContaining('1 active'), findsOneWidget);
-        expect(find.text('Recent outputs'), findsOneWidget);
+        expect(find.text('Active & upcoming'), findsNothing);
+        expect(find.text('Open Bot Chat'), findsNothing);
+        expect(find.text('Recent outputs'), findsNothing);
         expect(
           find.byKey(const ValueKey('Models and reasoning')),
           findsOneWidget,
         );
-
-        await tester.tap(find.byKey(const ValueKey('overview-open-bot-chat')));
-        await tester.tap(find.byKey(const ValueKey('overview-open-routines')));
-        await tester.tap(find.byKey(const ValueKey('overview-open-library')));
-        await tester.pumpAndSettle();
-
-        expect(botChatOpened, 1);
-        expect(routinesOpened, 1);
-        expect(libraryOpened, 1);
+        expect(find.text('Agent setup'), findsOneWidget);
+        expect(find.text('Capabilities and automation'), findsOneWidget);
         expect(tester.takeException(), isNull);
       },
     );
