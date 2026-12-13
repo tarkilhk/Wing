@@ -4123,10 +4123,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 editUnavailableReason: (prompt) =>
                     chat.composer.queueActions(prompt.id).editUnavailableReason,
               ),
+              _composerQuotaCue(context, chat),
               ConversationComposer(
                 dock: _showLiveWorkDock(chat) ? _composerWorkDock(chat) : null,
                 beforeField: [
-                  _composerQuotaCue(context, chat),
                   if (chat.composer.observation.editingEntry != null)
                     Row(
                       children: [

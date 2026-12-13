@@ -60,11 +60,15 @@ class QuotaBarTrack extends StatelessWidget {
     required this.usedFraction,
     required this.fillColor,
     this.elapsedFraction,
+    this.barHeight = 4,
+    this.trackHeight = 10,
   });
 
   final double usedFraction;
   final Color fillColor;
   final double? elapsedFraction;
+  final double barHeight;
+  final double trackHeight;
 
   @override
   Widget build(BuildContext context) {
@@ -77,14 +81,14 @@ class QuotaBarTrack extends StatelessWidget {
             ? constraints.maxWidth
             : 120.0;
         return SizedBox(
-          height: 10,
+          height: trackHeight,
           child: Stack(
             alignment: Alignment.centerLeft,
             children: [
               ClipRRect(
                 borderRadius: BorderRadius.circular(999),
                 child: SizedBox(
-                  height: 4,
+                  height: barHeight,
                   width: width,
                   child: DecoratedBox(
                     decoration: BoxDecoration(color: tokens.border),
@@ -110,7 +114,7 @@ class QuotaBarTrack extends StatelessWidget {
                       color: tokens.onSurface.withValues(alpha: 0.78),
                       borderRadius: BorderRadius.circular(1),
                     ),
-                    child: const SizedBox(width: 2, height: 10),
+                    child: SizedBox(width: 2, height: trackHeight),
                   ),
                 ),
             ],
@@ -667,7 +671,7 @@ class ComposerQuotaPill extends StatelessWidget {
     }
 
     return Padding(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
       child: Semantics(
         button: true,
         label: 'Account quota: $primaryText ${trailingText.isEmpty ? '' : trailingText}. Tap to view details.',
@@ -684,69 +688,70 @@ class ComposerQuotaPill extends StatelessWidget {
               child: InkWell(
                 key: const ValueKey('composer-quota-pill'),
                 onTap: onTap,
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(minHeight: 40),
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: WingSpacing.sm,
-                      vertical: 6,
-                    ),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        Row(
-                          children: [
-                            Expanded(
-                              child: Text(
-                                primaryText,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tokens.typography.label.copyWith(
-                                  color: severity == QuotaSeverity.normal
-                                      ? tokens.onSurface
-                                      : accentColor,
-                                  fontWeight: FontWeight.w600,
-                                  letterSpacing: 0,
-                                  fontFeatures: const [
-                                    ui.FontFeature.tabularFigures(),
-                                  ],
-                                ),
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 10,
+                    vertical: 3,
+                  ),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              primaryText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.typography.label.copyWith(
+                                fontSize: 11,
+                                color: severity == QuotaSeverity.normal
+                                    ? tokens.onSurface
+                                    : accentColor,
+                                fontWeight: FontWeight.w600,
+                                letterSpacing: 0,
+                                fontFeatures: const [
+                                  ui.FontFeature.tabularFigures(),
+                                ],
                               ),
                             ),
-                            if (trailingText.isNotEmpty) ...[
-                              const SizedBox(width: WingSpacing.sm),
-                              Text(
-                                trailingText,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: tokens.typography.label.copyWith(
-                                  color: tokens.muted,
-                                  letterSpacing: 0,
-                                  fontFeatures: const [
-                                    ui.FontFeature.tabularFigures(),
-                                  ],
-                                ),
+                          ),
+                          if (trailingText.isNotEmpty) ...[
+                            const SizedBox(width: WingSpacing.sm),
+                            Text(
+                              trailingText,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: tokens.typography.label.copyWith(
+                                fontSize: 11,
+                                color: tokens.muted,
+                                letterSpacing: 0,
+                                fontFeatures: const [
+                                  ui.FontFeature.tabularFigures(),
+                                ],
                               ),
-                            ],
-                            const SizedBox(width: 2),
-                            Icon(
-                              Icons.chevron_right,
-                              size: 14,
-                              color: tokens.muted,
                             ),
                           ],
-                        ),
-                        if (barFraction != null) ...[
-                          const SizedBox(height: 2),
-                          QuotaBarTrack(
-                            usedFraction: barFraction,
-                            fillColor: accentColor,
-                            elapsedFraction: elapsedFraction,
+                          const SizedBox(width: 2),
+                          Icon(
+                            Icons.chevron_right,
+                            size: 13,
+                            color: tokens.muted,
                           ),
                         ],
+                      ),
+                      if (barFraction != null) ...[
+                        const SizedBox(height: 1),
+                        QuotaBarTrack(
+                          usedFraction: barFraction,
+                          fillColor: accentColor,
+                          elapsedFraction: elapsedFraction,
+                          barHeight: 3,
+                          trackHeight: 7,
+                        ),
                       ],
-                    ),
+                    ],
                   ),
                 ),
               ),
