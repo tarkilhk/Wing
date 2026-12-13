@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_catalog.dart';
+import 'package:wing/core/models/model_selection_preferences.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_intelligence_picker.dart';
@@ -331,6 +332,182 @@ void main() {
           await tester.pumpAndSettle();
           expect(result?.choice.model, 'gpt-5.6-luna-900k');
           expect(find.byType(BottomSheet), findsNothing);
+        },
+      );
+    }
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final (size, scale) in [
+      (const Size(390, 844), 1.0),
+      (const Size(320, 640), 2.0),
+    ]) {
+      testWidgets(
+        'deduplicated recent sheet $brightness $size text $scale',
+        (tester) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+          final catalog = ModelCatalog.fromOptions(
+            {
+              'providers': [
+                {
+                  'slug': 'openai-codex',
+                  'name': 'ChatGPT or Codex Subscription',
+                  'models': [
+                    'gpt-6.1-sol',
+                    'gpt-6.3-astra',
+                    'gpt-6.3-astra-900k',
+                    'gpt-6.1-terra',
+                  ],
+                  'capabilities': {
+                    for (final id in [
+                      'gpt-6.1-sol',
+                      'gpt-6.3-astra',
+                      'gpt-6.3-astra-900k',
+                      'gpt-6.1-terra',
+                    ])
+                      id: {'reasoning': true, 'fast': true},
+                  },
+                },
+                {
+                  'slug': 'google',
+                  'name': 'Google AI Ultra plan',
+                  'models': ['gemini-4-neon'],
+                },
+                {
+                  'slug': 'openrouter',
+                  'name': 'OpenRouter',
+                  'models': ['gpt-6.3-astra'],
+                },
+              ],
+            },
+            apiPrices: ModelsDevPrices.fromJson({
+              'openai': {
+                'models': {
+                  'gpt-6.1-sol': {
+                    'cost': {'input': 2, 'output': 10},
+                  },
+                  'gpt-6.3-astra': {
+                    'cost': {'input': 8, 'output': 40},
+                  },
+                  'gpt-6.1-terra': {
+                    'cost': {'input': 1, 'output': 5},
+                  },
+                },
+              },
+            }),
+          ).choices;
+          final active = catalog.firstWhere(
+            (c) => c.provider == 'openai-codex' && c.model == 'gpt-6.3-astra',
+          );
+          final prefs = ModelSelectionPreferences(
+            favorites: const [],
+            recents: const [
+              ModelRouteKey(provider: 'openai-codex', model: 'gpt-6.3-astra'),
+              ModelRouteKey(provider: 'google', model: 'gemini-4-neon'),
+            ],
+          );
+          final prefsNotifier = ValueNotifier(
+            ModelSelectionPreferencesFact(
+              validity: ModelSelectionPreferencesValidity.valid,
+              confirmed: prefs,
+              display: prefs,
+              busy: false,
+              error: null,
+            ),
+          );
+          addTearDown(prefsNotifier.dispose);
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: frame,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: Builder(
+                    builder: (context) => TextButton(
+                      onPressed: () {
+                        showChatIntelligencePicker(
+                          context: context,
+                          choices: catalog,
+                          initialChoice: active,
+                          initialReasoningEffort: 'high',
+                          initialFastMode: ChatFastMode.normal,
+                          defaultModel: 'gpt-6.1-sol',
+                          defaultProvider: 'openai-codex',
+                          profileName: 'butler',
+                          refreshModels: () async => catalog,
+                          reviewProviderAccess: () async {},
+                          onCommit: (_) async => true,
+                          modelPreferences: prefsNotifier,
+                          onToggleFavorite: (_) {},
+                        );
+                      },
+                      child: const Text('Open models'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.tap(find.text('Open models'));
+          await tester.pumpAndSettle();
+
+          expect(
+            find.byKey(const Key('model-recent-openai-codex-gpt-6.3-astra')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('model-openai-codex-gpt-6.3-astra')),
+            findsNothing,
+          );
+          expect(find.text('GPT-6.3 Astra'), findsOneWidget);
+          expect(
+            find.byTooltip('Apply model settings').hitTestable(),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+
+          if (capture) {
+            await tester.runAsync(() async {
+              final directory = Directory(
+                'build/design-previews/model-chooser-dedup',
+              )..createSync(recursive: true);
+              final image = await tester
+                  .renderObject<RenderRepaintBoundary>(find.byKey(frame))
+                  .toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              await File(
+                '${directory.path}/${brightness.name}-${size.width.toInt()}x${size.height.toInt()}-$scale.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+
+          await tester.scrollUntilVisible(
+            find.byKey(const Key('model-openai-codex-gpt-6.1-sol')),
+            120,
+            scrollable: find.byType(Scrollable).last,
+          );
+          expect(
+            find.byKey(const Key('model-openai-codex-gpt-6.1-sol')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const Key('model-openai-codex-gpt-6.3-astra')),
+            findsNothing,
+          );
+          expect(tester.takeException(), isNull);
         },
       );
     }

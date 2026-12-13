@@ -338,13 +338,15 @@ class _ModelChooserState extends State<ModelChooser> {
     );
   }
 
-  Widget _quickChoice(
+  Widget _choice(
     ModelChoice choice, {
-    required String section,
+    String? section,
+    bool missing = false,
     bool showInput = false,
     bool showOutput = false,
   }) {
     final selected = widget.selected == ModelSelection.model(choice);
+    final routeSuffix = '${choice.provider}-${choice.model}';
     return Material(
       color: selected
           ? Theme.of(context).colorScheme.primaryContainer
@@ -354,74 +356,11 @@ class _ModelChooserState extends State<ModelChooser> {
       child: Row(
         children: [
           Expanded(
-            child: MergeSemantics(
-              child: Semantics(
-                selected: selected,
-                enabled: widget.enabled,
-                button: true,
-                child: StudioButtonPress(
-                  child: InkWell(
-                    key: Key(
-                      '${widget.keyPrefix}-$section-${choice.provider}-${choice.model}',
-                    ),
-                    borderRadius: WingRadius.control,
-                    onTap: widget.enabled
-                        ? () => widget.onSelected(ModelSelection.model(choice))
-                        : null,
-                    child: ConstrainedBox(
-                      constraints: const BoxConstraints(minHeight: 36),
-                      child: Padding(
-                        padding: const EdgeInsets.fromLTRB(8, 2, 0, 2),
-                        child: _choiceContent(
-                          choice,
-                          selected: selected,
-                          showRouteLabel: true,
-                          showInput: showInput,
-                          showOutput: showOutput,
-                        ),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ),
-          if (widget.onToggleFavorite != null)
-            _favoriteButton(
-              choice,
-              key: Key(
-                '${widget.keyPrefix}-$section-favorite-${choice.provider}-${choice.model}',
-              ),
-            ),
-          _infoButton(
-            choice,
-            key: Key(
-              '${widget.keyPrefix}-$section-info-${choice.provider}-${choice.model}',
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _choice(
-    ModelChoice choice, {
-    bool missing = false,
-    bool showInput = false,
-    bool showOutput = false,
-  }) {
-    final selected = widget.selected == ModelSelection.model(choice);
-    return Material(
-      color: selected
-          ? Theme.of(context).colorScheme.primaryContainer
-          : Colors.transparent,
-      borderRadius: WingRadius.control,
-      child: Row(
-        children: [
-          Expanded(
             child: StudioRadioTile<ModelSelection>(
               key: Key(
-                '${widget.keyPrefix}-${choice.provider}-${choice.model}',
+                section == null
+                    ? '${widget.keyPrefix}-$routeSuffix'
+                    : '${widget.keyPrefix}-$section-$routeSuffix',
               ),
               value: ModelSelection.model(choice),
               enabled: widget.enabled,
@@ -432,6 +371,7 @@ class _ModelChooserState extends State<ModelChooser> {
                 choice,
                 selected: selected,
                 missing: missing,
+                showRouteLabel: section != null,
                 showInput: showInput,
                 showOutput: showOutput,
               ),
@@ -440,11 +380,19 @@ class _ModelChooserState extends State<ModelChooser> {
           if (widget.onToggleFavorite != null)
             _favoriteButton(
               choice,
-              key: Key('favorite-${choice.provider}-${choice.model}'),
+              key: Key(
+                section == null
+                    ? 'favorite-$routeSuffix'
+                    : '${widget.keyPrefix}-$section-favorite-$routeSuffix',
+              ),
             ),
           _infoButton(
             choice,
-            key: Key('info-${choice.provider}-${choice.model}'),
+            key: Key(
+              section == null
+                  ? 'info-$routeSuffix'
+                  : '${widget.keyPrefix}-$section-info-$routeSuffix',
+            ),
           ),
         ],
       ),
@@ -458,11 +406,38 @@ class _ModelChooserState extends State<ModelChooser> {
     final providers = <String, String>{
       for (final choice in _choices) choice.provider: choice.routeLabel,
     };
+    ModelChoice? resolveRoute(ModelRouteKey route) {
+      for (final choice in _choices) {
+        if (route.matches(choice)) return choice;
+      }
+      return null;
+    }
+
+    final quickRoutes = <ModelRouteKey>{};
+    final favoriteChoices = <ModelChoice>[];
+    final recentChoices = <ModelChoice>[];
+    if (query.isEmpty) {
+      for (final route in widget.favorites) {
+        final choice = resolveRoute(route);
+        if (choice != null &&
+            quickRoutes.add(ModelRouteKey.fromChoice(choice))) {
+          favoriteChoices.add(choice);
+        }
+      }
+      for (final route in widget.recents) {
+        final choice = resolveRoute(route);
+        if (choice != null &&
+            quickRoutes.add(ModelRouteKey.fromChoice(choice))) {
+          recentChoices.add(choice);
+        }
+      }
+    }
     final filtered = _choices
         .where(
           (c) =>
               (_provider == null || c.provider == _provider) &&
-              _matches(c, query),
+              _matches(c, query) &&
+              !quickRoutes.contains(ModelRouteKey.fromChoice(c)),
         )
         .toList();
     final selected = widget.selected?.choice;
@@ -501,25 +476,6 @@ class _ModelChooserState extends State<ModelChooser> {
         .toList();
     final enlarged = MediaQuery.textScalerOf(context).scale(1) > 1.3;
     final trailingSpacerWidth = widget.onToggleFavorite != null ? 72.0 : 36.0;
-    ModelChoice? resolveRoute(ModelRouteKey route) {
-      for (final choice in _choices) {
-        if (route.matches(choice)) return choice;
-      }
-      return null;
-    }
-
-    final favoriteChoices = query.isEmpty
-        ? [for (final route in widget.favorites) ?resolveRoute(route)]
-        : const <ModelChoice>[];
-    final favoriteRoutes = {
-      for (final choice in favoriteChoices) ModelRouteKey.fromChoice(choice),
-    };
-    final recentChoices = query.isEmpty
-        ? [
-            for (final route in widget.recents)
-              if (!favoriteRoutes.contains(route)) ?resolveRoute(route),
-          ]
-        : const <ModelChoice>[];
     final providerEntries = providers.entries.toList();
     final openingProvider = providerEntries.indexWhere(
       (entry) => entry.key == _openingChoice?.provider,
@@ -733,7 +689,7 @@ class _ModelChooserState extends State<ModelChooser> {
                       trailingSpacerWidth: trailingSpacerWidth,
                     ),
                     for (final choice in favoriteChoices)
-                      _quickChoice(
+                      _choice(
                         choice,
                         section: 'favorite',
                         showInput: _hasInput(favoriteChoices),
@@ -749,7 +705,7 @@ class _ModelChooserState extends State<ModelChooser> {
                       trailingSpacerWidth: trailingSpacerWidth,
                     ),
                     for (final choice in recentChoices)
-                      _quickChoice(
+                      _choice(
                         choice,
                         section: 'recent',
                         showInput: _hasInput(recentChoices),
@@ -883,7 +839,11 @@ class _ModelChooserState extends State<ModelChooser> {
                               c.prices?.free == true,
                         ),
                       ),
-                  if (filtered.isEmpty && specials.isEmpty && !showMissing)
+                  if (filtered.isEmpty &&
+                      favoriteChoices.isEmpty &&
+                      recentChoices.isEmpty &&
+                      specials.isEmpty &&
+                      !showMissing)
                     Padding(
                       padding: const EdgeInsets.all(16),
                       child: Text(

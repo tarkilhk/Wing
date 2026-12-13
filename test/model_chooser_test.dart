@@ -559,18 +559,22 @@ void main() {
         findsOneWidget,
       );
 
-      // Tapping a quick-access row selects that exact route without duplicate radio issues.
+      // Tapping a quick-access row selects that exact route without duplicating it below.
       await tester.tap(find.byKey(const Key('model-recent-gamma-fast-mini')));
       await tester.pumpAndSettle();
       expect(selected, const ModelSelection.model(gamma));
+      expect(find.byKey(const Key('model-gamma-fast-mini')), findsNothing);
+      expect(find.text('No models available for this profile'), findsNothing);
 
-      // Tapping the main-row star button toggles favorite state and updates tooltip.
-      final gammaStar = find.byKey(const Key('favorite-gamma-fast-mini'));
+      // Tapping the recent-row star button moves gamma to Favorites without leaving duplicates.
+      final gammaRecentStar = find.byKey(
+        const Key('model-recent-favorite-gamma-fast-mini'),
+      );
       expect(
-        tester.widget<IconButton>(gammaStar).tooltip,
+        tester.widget<IconButton>(gammaRecentStar).tooltip,
         'Favorite fast-mini',
       );
-      await tester.tap(gammaStar);
+      await tester.tap(gammaRecentStar);
       await tester.pumpAndSettle();
       expect(toggled, [gamma]);
       expect(
@@ -578,17 +582,157 @@ void main() {
         findsOneWidget,
       );
       expect(find.byKey(const Key('model-section-recent')), findsNothing);
+      expect(find.byKey(const Key('model-gamma-fast-mini')), findsNothing);
       expect(
-        tester.widget<IconButton>(gammaStar).tooltip,
+        tester
+            .widget<IconButton>(
+              find.byKey(const Key('model-favorite-favorite-gamma-fast-mini')),
+            )
+            .tooltip,
         'Remove fast-mini from favorites',
       );
 
-      // Searching hides Favorites & Recent sections cleanly.
+      // Unstarring beta (which is in recents) returns it to Recent, still omitted from All/Beta below.
+      await tester.tap(
+        find.byKey(const Key('model-favorite-favorite-beta-shared')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('model-favorite-beta-shared')), findsNothing);
+      expect(find.byKey(const Key('model-recent-beta-shared')), findsOneWidget);
+      await tester.tap(find.byKey(const Key('model-filter-all')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('model-alpha-shared')), findsOneWidget);
+      expect(find.byKey(const Key('model-beta-shared')), findsNothing);
+      expect(find.byKey(const Key('model-gamma-fast-mini')), findsNothing);
+
+      // Searching hides Favorites & Recent sections and shows every matching route once.
       await tester.enterText(find.byKey(const Key('model-search')), 'shared');
       await tester.pumpAndSettle();
       expect(find.byKey(const Key('model-section-favorites')), findsNothing);
+      expect(find.byKey(const Key('model-section-recent')), findsNothing);
       expect(find.byKey(const Key('model-alpha-shared')), findsOneWidget);
       expect(find.byKey(const Key('model-beta-shared')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'recent and favorite models are omitted from the active provider list without hiding siblings or same-ID other providers',
+    (tester) async {
+      const codexDefault = ModelChoice(
+        provider: 'openai-codex',
+        providerLabel: 'ChatGPT or Codex Subscription',
+        model: 'gpt-6.1-sol',
+        displayName: 'GPT-6.1 Sol',
+        prices: ModelPrices(input: r'$2.00', output: r'$10.00', free: false),
+      );
+      const codexAstra = ModelChoice(
+        provider: 'openai-codex',
+        providerLabel: 'ChatGPT or Codex Subscription',
+        model: 'gpt-6.3-astra',
+        displayName: 'GPT-6.3 Astra',
+        prices: ModelPrices(input: r'$8.00', output: r'$40.00', free: false),
+      );
+      const openRouterAstra = ModelChoice(
+        provider: 'openrouter',
+        providerLabel: 'OpenRouter',
+        model: 'gpt-6.3-astra',
+        displayName: 'GPT-6.3 Astra',
+        prices: ModelPrices(input: r'$9.00', output: r'$45.00', free: false),
+      );
+      const googleNeon = ModelChoice(
+        provider: 'google',
+        providerLabel: 'Google AI Ultra plan',
+        model: 'gemini-4-neon',
+        displayName: 'Gemini 4 Neon',
+      );
+      ModelSelection selected = const ModelSelection.model(codexAstra);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, update) => SizedBox(
+                height: 640,
+                child: ModelChooser(
+                  choices: const [
+                    codexDefault,
+                    codexAstra,
+                    openRouterAstra,
+                    googleNeon,
+                  ],
+                  selected: selected,
+                  onSelected: (value) => update(() => selected = value),
+                  defaultRoute: ModelRouteKey.fromChoice(codexDefault),
+                  recents: [
+                    ModelRouteKey.fromChoice(codexAstra),
+                    ModelRouteKey.fromChoice(googleNeon),
+                  ],
+                  scopeLabel: 'Models deduplication',
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Active provider tab starts on openai-codex: GPT-6.3 Astra appears once (in Recent).
+      expect(
+        find.byKey(const Key('model-recent-openai-codex-gpt-6.3-astra')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('model-openai-codex-gpt-6.3-astra')),
+        findsNothing,
+      );
+      expect(find.text('GPT-6.3 Astra'), findsOneWidget);
+      expect(
+        find.byKey(const Key('model-openai-codex-gpt-6.1-sol')),
+        findsOneWidget,
+      );
+
+      // Arrow key moves from the selected Recent row to the next Recent row,
+      // and switching back to openai-codex traverses into the remaining provider list.
+      await focusModelRow(
+        tester,
+        const Key('model-recent-openai-codex-gpt-6.3-astra'),
+      );
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+      await tester.pumpAndSettle();
+      expect(selected, const ModelSelection.model(googleNeon));
+      expect(
+        find.byKey(const Key('model-google-gemini-4-neon')),
+        findsNothing,
+      );
+      expect(find.text('No models available for this profile'), findsNothing);
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(selected, const ModelSelection.model(codexAstra));
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
+      await tester.pumpAndSettle();
+      expect(selected, const ModelSelection.model(codexDefault));
+
+      // Switching to OpenRouter still shows OpenRouter's GPT-6.3 Astra (different provider).
+      await tester.tap(find.byKey(const Key('model-filter-openrouter')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('model-openrouter-gpt-6.3-astra')),
+        findsOneWidget,
+      );
+
+      // Switching to Google (whose only model is already in Recent) shows no duplicate and no empty notice.
+      await tester.tap(find.byKey(const Key('model-filter-google')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('model-recent-google-gemini-4-neon')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const Key('model-google-gemini-4-neon')),
+        findsNothing,
+      );
+      expect(find.text('No models available for this profile'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );
