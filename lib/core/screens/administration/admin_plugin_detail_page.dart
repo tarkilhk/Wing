@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/material.dart';
@@ -516,6 +517,19 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     super.initState();
     _syncDraftFromPlugin(_plugin, force: true);
     widget.session.addListener(_onSessionChanged);
+    _loadDetailMetadata();
+  }
+
+  void _loadDetailMetadata() {
+    final plugin = _plugin;
+    if (plugin == null) return;
+    if (plugin.isUserInstall) {
+      unawaited(widget.session.loadPluginOrigin(plugin));
+    }
+    final activation = widget.session.state.activationFor(widget.pluginKey);
+    if (plugin.portable || (activation?.liveSkills.isNotEmpty ?? false)) {
+      unawaited(widget.session.loadDisabledSkills());
+    }
   }
 
   @override
@@ -712,16 +726,24 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
       );
 
   Future<void> _removePlugin(ProfilePlugin plugin) async {
-    final confirmed = await adminConfirm(
+    final outcome = await adminConfirmAction<PluginRemoveOutcome>(
       context,
       'Remove ${plugin.name}?',
       'Uninstall this user plugin from ${widget.session.profileName}. Bundled plugins cannot be removed.',
       action: 'Remove plugin',
       actionIcon: Icons.delete_outline,
       destructive: true,
+      progressLabel: 'Removing ${plugin.name}',
+      onConfirm: () async {
+        final result = await widget.session.removePlugin(plugin);
+        if (result == null) {
+          return AdminActionResult.failed(
+            widget.session.state.error ?? 'Could not remove ${plugin.name}.',
+          );
+        }
+        return AdminActionResult.completed(result);
+      },
     );
-    if (!mounted || !confirmed) return;
-    final outcome = await widget.session.removePlugin(plugin);
     if (!mounted || outcome == null) return;
     ScaffoldMessenger.of(context).clearSnackBars();
     adminMessage(
@@ -794,7 +816,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                   children: [
                     if (state.error != null) AdminNotice.error(state.error!),
                     if (activation != null) ...[
-                      _ActivationReceiptBanner(receipt: activation),
+                      _ActivationReceiptBanner(
+                        receipt: activation,
+                        isSkillDisabled: state.isSkillDisabled,
+                      ),
                       const SizedBox(height: WingSpacing.md),
                     ],
                     if (plugin.isWingCompanion &&
@@ -959,7 +984,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                       ),
                     ],
                     const SizedBox(height: WingSpacing.md),
-                    _ProvenanceSection(plugin: plugin),
+                    _ProvenanceSection(
+                      plugin: plugin,
+                      originUrl: state.originFor(plugin),
+                    ),
                     if (plugin.servers.isNotEmpty) ...[
                       const SizedBox(height: WingSpacing.lg),
                       Text(
@@ -1248,14 +1276,16 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
 }
 
 class _ProvenanceSection extends StatelessWidget {
-  const _ProvenanceSection({required this.plugin});
+  const _ProvenanceSection({required this.plugin, this.originUrl});
 
   final ProfilePlugin plugin;
+  final String? originUrl;
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
+    final trimmedOrigin = originUrl?.trim();
     return Card(
       margin: EdgeInsets.zero,
       child: Padding(
@@ -1268,6 +1298,20 @@ class _ProvenanceSection extends StatelessWidget {
               const SizedBox(height: WingSpacing.md),
             ],
             _MetaRow(label: 'Source', value: plugin.source),
+            if (trimmedOrigin != null && trimmedOrigin.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text('Installed from', style: theme.textTheme.labelMedium),
+              const SizedBox(height: 2),
+              viewportSelection(
+                SelectableText(
+                  trimmedOrigin,
+                  key: const ValueKey('plugin-detail-origin-url'),
+                  style: tokens.typography.mono.copyWith(color: tokens.muted),
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+              const SizedBox(height: WingSpacing.sm),
+            ],
             if (plugin.version.isNotEmpty)
               _MetaRow(label: 'Version', value: plugin.version),
             if (plugin.catalogName case final name? when name.isNotEmpty)
@@ -1347,9 +1391,20 @@ class _MetaRow extends StatelessWidget {
 }
 
 class _ActivationReceiptBanner extends StatelessWidget {
-  const _ActivationReceiptBanner({required this.receipt});
+  const _ActivationReceiptBanner({
+    required this.receipt,
+    required this.isSkillDisabled,
+  });
 
   final PluginActivationReceipt receipt;
+  final bool Function(String qualifiedName) isSkillDisabled;
+
+  static String _displaySkillName(String qualifiedName) {
+    final colon = qualifiedName.indexOf(':');
+    return colon >= 0 && colon + 1 < qualifiedName.length
+        ? qualifiedName.substring(colon + 1)
+        : qualifiedName;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -1365,9 +1420,17 @@ class _ActivationReceiptBanner extends StatelessWidget {
         server.connected
             ? 'MCP ${server.name}: connected (${server.tools.length} ${server.tools.length == 1 ? 'tool' : 'tools'})'
             : 'MCP ${server.name}: ${server.error ?? 'not connected'}',
-      for (final skill in receipt.liveSkills)
-        'Skill: ${skill.name}',
     ];
+    final activeSkills = <PluginLiveSkill>[
+      for (final skill in receipt.liveSkills)
+        if (!isSkillDisabled(skill.name)) skill,
+    ];
+    final disabledSkills = <PluginLiveSkill>[
+      for (final skill in receipt.liveSkills)
+        if (isSkillDisabled(skill.name)) skill,
+    ];
+    final hasLiveSection =
+        liveLines.isNotEmpty || receipt.liveSkills.isNotEmpty;
 
     final deferredLines = <String>[
       for (final entry in receipt.deferred.entries)
@@ -1396,7 +1459,7 @@ class _ActivationReceiptBanner extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            if (liveLines.isNotEmpty) ...[
+            if (hasLiveSection) ...[
               Text(
                 'Live now',
                 style: theme.textTheme.titleSmall?.copyWith(
@@ -1407,9 +1470,104 @@ class _ActivationReceiptBanner extends StatelessWidget {
               const SizedBox(height: WingSpacing.xs),
               for (final line in liveLines)
                 Text('• $line', style: theme.textTheme.bodySmall),
+              if (receipt.liveSkills.isNotEmpty) ...[
+                if (liveLines.isNotEmpty) const SizedBox(height: WingSpacing.sm),
+                Text(
+                  disabledSkills.isEmpty
+                      ? 'Skills (${activeSkills.length} active)'
+                      : 'Skills (${activeSkills.length} of ${receipt.liveSkills.length} active)',
+                  key: const ValueKey('plugin-live-skills-summary'),
+                  style: theme.textTheme.labelMedium?.copyWith(
+                    color: tokens.muted,
+                  ),
+                ),
+                const SizedBox(height: WingSpacing.xs),
+                for (final skill in activeSkills)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            Icons.check_circle_outline,
+                            size: 15,
+                            color: tokens.success,
+                          ),
+                        ),
+                        const SizedBox(width: WingSpacing.xs),
+                        Expanded(
+                          child: Text(
+                            _displaySkillName(skill.name),
+                            key: ValueKey(
+                              'plugin-live-skill-active-${_displaySkillName(skill.name)}',
+                            ),
+                            style: theme.textTheme.bodySmall,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                for (final skill in disabledSkills)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 3),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 1),
+                          child: Icon(
+                            Icons.block_outlined,
+                            size: 15,
+                            color: tokens.muted,
+                          ),
+                        ),
+                        const SizedBox(width: WingSpacing.xs),
+                        Expanded(
+                          child: Wrap(
+                            spacing: WingSpacing.xs,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              Text(
+                                _displaySkillName(skill.name),
+                                key: ValueKey(
+                                  'plugin-live-skill-disabled-${_displaySkillName(skill.name)}',
+                                ),
+                                style: theme.textTheme.bodySmall?.copyWith(
+                                  color: tokens.muted,
+                                  decoration: TextDecoration.lineThrough,
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 5,
+                                  vertical: 1,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: tokens.surface,
+                                  borderRadius: BorderRadius.circular(4),
+                                  border: Border.all(color: tokens.border),
+                                ),
+                                child: Text(
+                                  'Disabled',
+                                  style: tokens.typography.label.copyWith(
+                                    color: tokens.muted,
+                                    fontSize: 10,
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
             ],
             if (deferredLines.isNotEmpty) ...[
-              if (liveLines.isNotEmpty) const SizedBox(height: WingSpacing.sm),
+              if (hasLiveSection) const SizedBox(height: WingSpacing.sm),
               Text(
                 'Next session',
                 style: theme.textTheme.titleSmall?.copyWith(

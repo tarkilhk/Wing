@@ -7,7 +7,6 @@ import '../../models/profile_skills.dart';
 import '../../presentation/skill_document.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../theme/wing_theme.dart';
-import '../../widgets/activity/activity_detail_actions.dart';
 import '../../widgets/activity/skill_document_viewer.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/selection_viewport.dart';
@@ -690,15 +689,6 @@ class _BundledSkillViewerPageState extends State<_BundledSkillViewerPage> {
                   description: widget.skill.description,
                 ).readerTarget,
               ),
-              actions: [
-                ActivityDetailAction(
-                  label: _enabled ? 'Disable skill' : 'Enable skill',
-                  icon: _enabled
-                      ? Icons.check_box_outlined
-                      : Icons.check_box_outline_blank,
-                  onPressed: () => setState(() => _enabled = !_enabled),
-                ),
-              ],
               bodyBuilder: (context, child) {
                 final tokens = WingTokens.of(context);
                 final theme = Theme.of(context);

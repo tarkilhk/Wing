@@ -226,14 +226,28 @@ class StudioFormActions extends StatelessWidget {
               backgroundColor: destructive
                   ? WidgetStateProperty.resolveWith(
                       (states) => states.contains(WidgetState.disabled)
-                          ? null
+                          ? busy
+                                ? Theme.of(
+                                    context,
+                                  ).colorScheme.error.withValues(alpha: 0.16)
+                                : null
                           : Theme.of(context).colorScheme.error,
                     )
                   : caution
                   ? WidgetStateProperty.resolveWith(
                       (states) => states.contains(WidgetState.disabled)
-                          ? null
+                          ? busy
+                                ? WingTokens.of(
+                                    context,
+                                  ).warning.withValues(alpha: 0.18)
+                                : null
                           : WingTokens.of(context).warning,
+                    )
+                  : busy
+                  ? WidgetStatePropertyAll(
+                      Theme.of(
+                        context,
+                      ).colorScheme.primary.withValues(alpha: 0.14),
                     )
                   : null,
               foregroundColor: WidgetStateProperty.resolveWith(
@@ -254,6 +268,11 @@ class StudioFormActions extends StatelessWidget {
                           ? 0.75
                           : null,
                       strokeWidth: 2,
+                      color: destructive
+                          ? Theme.of(context).colorScheme.error
+                          : caution
+                          ? WingTokens.of(context).warning
+                          : Theme.of(context).colorScheme.primary,
                       semanticsLabel: progressLabel,
                     ),
                   )

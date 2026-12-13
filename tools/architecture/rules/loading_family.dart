@@ -15,6 +15,7 @@ const workStatusOwners = {
   'lib/core/widgets/tool_activity_details.dart',
   'lib/core/widgets/recent_identity_card.dart',
   'lib/core/screens/bots/bots_content.dart',
+  'lib/core/screens/administration/admin_plugins_page.dart',
   'lib/core/screens/administration/scheduled_task_widgets.dart',
 };
 const headerOwners = {

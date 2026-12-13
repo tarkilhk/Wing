@@ -65,18 +65,29 @@ section, and clamps multiline descriptions to two lines in the list (tap a row
 to read the full description, settings, tools and provenance). An empty
 installed list offers direct **Browse plugin Market** and **Install from Git
 URL** actions. Confirming a Market or Git URL install opens the dedicated
-**Installing plugin** destination immediately with live progress and elapsed
-time (and keeps a pinned status banner on **Agent plugins** if you navigate
-back). When Hermes blocks an install on a security scan, Wing presents the
-shared security-scan findings dialog with severity filters and allows retrying
-with explicit amber download-caution confirmation (`force: true`) only for a
-`caution` verdict; `dangerous` verdicts remain blocked and cannot be forced.
+**Installing plugin** destination immediately with a single pulsating Wing on
+the active install step, elapsed time and step trace (and keeps a pinned
+pulsating-Wing status banner on **Agent plugins** if you navigate back). When Hermes blocks an install on a security
+scan, Wing presents the shared security-scan findings dialog with severity
+filters and allows retrying with explicit amber download-caution confirmation
+(`force: true`) only for a `caution` verdict; `dangerous` verdicts remain
+blocked and cannot be forced.
 When an installed plugin bundles skills, Wing transitions directly into the
 **Choose skills** bundle picker (also reachable later from **Included skills**
 on the plugin detail page), letting you filter, select/deselect individual
 skills, open each skill's full `SKILL.md` in `SkillDocumentViewer` via its
-icon-only eye action, and persist only changed toggles through stock
-`PUT /api/skills/toggle`.
+icon-only eye action (with a pinned bottom enable/disable switch and no
+three-dot overflow menu), and persist only changed toggles through stock
+`PUT /api/skills/toggle`. On the plugin detail page, the **Live now** receipt
+separates active skills (green check) from disabled skills (muted strikethrough
+with a `Disabled` pill), and provenance displays **Installed from** using stock
+Hermes's `plugins/.install-metadata.json` (with `.git/config` origin and
+catalog fallbacks). Removing a user-installed plugin from its detail page uses
+`adminConfirmAction` so the destructive confirmation dialog stays open with
+immediate pending progress (`StudioFormActions(busy: true)`) and locked
+dismissal through Hermes removal, keeping an inline error and retry inside the
+dialog on failure and returning to **Agent plugins** with a confirmation notice
+once removed.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
 items remain individually visible beside successful updates in a compact,

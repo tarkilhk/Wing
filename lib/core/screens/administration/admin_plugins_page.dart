@@ -317,7 +317,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         builder: (context, _) {
           final state = _session.state;
           final loadingActive =
-              state.busy ||
+              (state.busy &&
+                  !(state.phase == ProfilePluginsPhase.installing &&
+                      state.activeInstall != null)) ||
               (_tab == _PluginsTab.installed && state.autoUpdateLoading) ||
               (_tab == _PluginsTab.market && state.catalogLoading);
           final loadingLabel = switch (state.phase) {
@@ -1572,16 +1574,10 @@ class _ActiveInstallBanner extends StatelessWidget {
               child: SizedBox.square(
                 dimension: 36,
                 child: Center(
-                  child: SizedBox.square(
-                    dimension: 18,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2.2,
-                      value: MediaQuery.disableAnimationsOf(context)
-                          ? 0.75
-                          : null,
-                      color: tokens.accent,
-                      semanticsLabel: 'Installing ${install.displayName}',
-                    ),
+                  child: StudioWorkingIndicator(
+                    label: 'Installing ${install.displayName}',
+                    color: tokens.accent,
+                    size: 18,
                   ),
                 ),
               ),
@@ -1887,10 +1883,7 @@ class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
           ? 'Installing plugin'
           : widget.displayName,
       scope: widget.session.scopeLabel,
-      child: StudioPageLoading(
-        active: installing,
-        label: 'Installing ${widget.displayName}',
-        child: ListView(
+      child: ListView(
           padding: const EdgeInsets.all(WingSpacing.lg),
           children: [
             if (installing || awaitingCaution) ...[
@@ -1901,77 +1894,22 @@ class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Row(
-                        children: [
-                          DecoratedBox(
-                            decoration: BoxDecoration(
-                              color: (awaitingCaution
-                                      ? tokens.warning
-                                      : tokens.accent)
-                                  .withValues(alpha: 0.14),
-                              borderRadius: WingRadius.card,
-                              border: Border.all(
-                                color: (awaitingCaution
-                                        ? tokens.warning
-                                        : tokens.accent)
-                                    .withValues(alpha: 0.3),
-                              ),
-                            ),
-                            child: SizedBox.square(
-                              dimension: 44,
-                              child: Center(
-                                child: awaitingCaution
-                                    ? Icon(
-                                        Icons.shield_outlined,
-                                        size: 22,
-                                        color: tokens.warning,
-                                      )
-                                    : SizedBox.square(
-                                        dimension: 22,
-                                        child: CircularProgressIndicator(
-                                          strokeWidth: 2.4,
-                                          value:
-                                              MediaQuery.disableAnimationsOf(
-                                                context,
-                                              )
-                                              ? 0.75
-                                              : null,
-                                          color: tokens.accent,
-                                          semanticsLabel:
-                                              'Installing ${widget.displayName}',
-                                        ),
-                                      ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: WingSpacing.md),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  awaitingCaution
-                                      ? 'Review security scan'
-                                      : 'Installing ${widget.displayName}',
-                                  style: theme.textTheme.titleMedium,
-                                ),
-                                const SizedBox(height: 2),
-                                Text(
-                                  awaitingCaution
-                                      ? 'Waiting for your confirmation · nothing installed yet'
-                                      : '${_cautionAccepted ? 'Accepted · ' : ''}Running on Hermes · ${_formatElapsed(_elapsedSeconds)}',
-                                  key: const ValueKey('plugin-install-elapsed'),
-                                  style: theme.textTheme.bodySmall?.copyWith(
-                                    color: tokens.muted,
-                                    fontFeatures: const [
-                                      FontFeature.tabularFigures(),
-                                    ],
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ],
+                      Text(
+                        awaitingCaution
+                            ? 'Review security scan'
+                            : 'Installing ${widget.displayName}',
+                        style: theme.textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        awaitingCaution
+                            ? 'Waiting for your confirmation · nothing installed yet'
+                            : '${_cautionAccepted ? 'Accepted · ' : ''}Running on Hermes · ${_formatElapsed(_elapsedSeconds)}',
+                        key: const ValueKey('plugin-install-elapsed'),
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                       const SizedBox(height: WingSpacing.md),
                       Container(
@@ -2042,7 +1980,6 @@ class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
             ],
           ],
         ),
-      ),
     );
   }
 }
@@ -2070,10 +2007,12 @@ class _InstallStepRow extends StatelessWidget {
                     size: 18,
                     color: tokens.success,
                   )
-                : CircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
-                    color: tokens.accent,
+                : Center(
+                    child: StudioWorkingIndicator(
+                      label: label,
+                      color: tokens.accent,
+                      size: 18,
+                    ),
                   ),
           ),
         ),

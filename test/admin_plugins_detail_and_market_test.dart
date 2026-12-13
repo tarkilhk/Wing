@@ -9,6 +9,7 @@ import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
+import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/administration_fixture.dart';
@@ -23,6 +24,8 @@ class _FullPluginsFixture {
   String? scanBlockedVerdict;
   String? installScanBlockedMessage;
   Completer<void>? holdForcedInstall;
+  Completer<void>? holdRemove;
+  String? removeError;
   List<Map<String, dynamic>> installLiveSkills = const [];
   bool installPortable = false;
   final Set<String> disabledSkills = <String>{};
@@ -373,6 +376,12 @@ class _FullPluginsFixture {
         };
       }
       if (action == 'remove') {
+        if (holdRemove != null) {
+          await holdRemove!.future;
+        }
+        if (removeError != null) {
+          return {'ok': false, 'error': removeError};
+        }
         installed.removeWhere(
           (p) => p['key'] == params['name'] || p['name'] == params['name'],
         );
@@ -1955,7 +1964,9 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         find.byKey(const ValueKey('plugin-install-elapsed')),
         findsOneWidget,
       );
+      expect(find.byType(StudioWorkingIndicator), findsOneWidget);
       expect(find.byType(StudioLoading), findsWidgets);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
 
       fixture.holdForcedInstall!.complete();
       await tester.pumpAndSettle();
@@ -2049,10 +2060,11 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       await tester.pumpAndSettle();
       expect(find.text('2 of 3 skills selected'), findsOneWidget);
 
-      // Open Eye viewer on interface-craft, read SKILL.md, and toggle it off in the viewer bottom bar.
+      // Open Eye viewer on interface-craft, read SKILL.md, verify no 3-dot hamburger menu, and toggle in bottom bar.
       await tester.tap(find.byKey(const ValueKey('plugin-skill-eye-interface-craft')));
       await tester.pumpAndSettle();
       expect(find.textContaining('Read the design charter first.'), findsOneWidget);
+      expect(find.byTooltip('Skill actions'), findsNothing);
       expect(find.text('Enabled in custom-plugin'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('plugin-skill-viewer-switch')));
       await tester.pumpAndSettle();
@@ -2071,7 +2083,30 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         {'name': 'custom-plugin:ssh-delegation', 'enabled': false},
       ]);
 
-      // Lands on Plugin Detail with Included skills row; reopening reflects the saved state cleanly even at 200% text.
+      // Lands on Plugin Detail: Live now distinguishes active vs disabled skills,
+      // Installed from shows original repo URL, and Included skills row reopens picker.
+      expect(find.text('Skills (1 of 3 active)'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-live-skill-active-gitea-delegation')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-live-skill-disabled-interface-craft')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-live-skill-disabled-ssh-delegation')),
+        findsOneWidget,
+      );
+      expect(find.text('Disabled'), findsNWidgets(2));
+      expect(find.text('Installed from'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-detail-origin-url')),
+          matching: find.text('http://gitea:13684/Tarkil-Org/agent-skills.git'),
+        ),
+        findsOneWidget,
+      );
       expect(find.byKey(const ValueKey('plugin-detail-skills-row')), findsOneWidget);
       tester.view.physicalSize = const Size(320, 844);
       tester.platformDispatcher.textScaleFactorTestValue = 2.0;
@@ -2269,6 +2304,169 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         await tester.pumpWidget(const SizedBox.shrink());
         fixture.http.server.close();
       }
+    },
+  );
+
+  testWidgets(
+    'Removing a plugin keeps confirmation dialog open with pending progress, blocks repeat/dismissal, recovers on error, and settles on success',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final firstHold = Completer<void>();
+      final fixture = _FullPluginsFixture()
+        ..holdRemove = firstHold
+        ..removeError = 'Plugin directory is locked by another process';
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginsPage(
+            createSession: () =>
+                ProfilePluginsSession(fixture.http.server.profile('work')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open meshy detail and tap Remove plugin.
+      await tester.tap(find.text('meshy'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Remove plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove meshy?'), findsOneWidget);
+
+      // Confirm while Hermes removal is held -> dialog MUST stay open with visible progress.
+      final dialogConfirm = find.byTooltip('Remove plugin').last;
+      final dialogCancel = find.byTooltip('Cancel');
+      await tester.tap(dialogConfirm);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('Remove meshy?'), findsOneWidget);
+      final spinnerFinder = find.byWidgetPredicate(
+        (w) =>
+            w is CircularProgressIndicator &&
+            w.semanticsLabel == 'Removing meshy',
+      );
+      expect(spinnerFinder, findsOneWidget);
+      expect(tester.widget<CircularProgressIndicator>(spinnerFinder).value, isNull);
+
+      // Cancel and confirm buttons are disabled, and barrier/Back dismissal is blocked while pending.
+      expect(
+        tester.widget<IconButton>(
+          find.ancestor(of: dialogCancel, matching: find.byType(IconButton)),
+        ).onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<IconButton>(
+          find.ancestor(of: dialogConfirm, matching: find.byType(IconButton)),
+        ).onPressed,
+        isNull,
+      );
+      await tester.tap(dialogConfirm, warnIfMissed: false);
+      await tester.tapAt(const Offset(5, 5)); // Barrier tap
+      await tester.pump();
+      expect(find.text('Remove meshy?'), findsOneWidget);
+      expect(
+        fixture.rpcCalls.where((c) => c['action'] == 'remove'),
+        hasLength(1),
+      );
+
+      // Failure settles progress, keeps the dialog open with inline error, and allows retry.
+      firstHold.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Remove meshy?'), findsOneWidget);
+      expect(spinnerFinder, findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(StudioDialog),
+          matching: find.textContaining(
+            'Plugin directory is locked by another process',
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      // Retry under reduced motion -> static progress ring (value: 0.75) while held, then settles cleanly.
+      final retryHold = Completer<void>();
+      fixture
+        ..holdRemove = retryHold
+        ..removeError = null;
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await tester.pump();
+
+      await tester.tap(dialogConfirm);
+      await tester.pump();
+      expect(find.text('Remove meshy?'), findsOneWidget);
+      expect(spinnerFinder, findsOneWidget);
+      expect(
+        tester.widget<CircularProgressIndicator>(spinnerFinder).value,
+        0.75,
+      );
+
+      retryHold.complete();
+      await tester.pumpAndSettle();
+
+      // Dialog closed, popped back to Agent plugins, meshy removed, toast shown.
+      expect(find.text('Remove meshy?'), findsNothing);
+      expect(find.text('Agent plugins'), findsOneWidget);
+      expect(find.text('meshy'), findsNothing);
+      expect(find.text('Removed meshy.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
+    },
+  );
+
+  test(
+    'ProfilePluginsSession.loadPluginOrigin reads .install-metadata.json and scrubs credentials from .git/config fallback',
+    () async {
+      final fixture = _FullPluginsFixture();
+      fixture.skillFiles['/home/hermes/.hermes/plugins/.install-metadata.json'] =
+          '{"meshy": {"source": "https://gitea.hollinger.asia/Tarkil-Org/meshy.git", "pinned": false}}';
+      fixture.installed.add({
+        'key': 'git-fallback',
+        'name': 'git-fallback',
+        'source': 'git',
+        'description': 'Git fallback plugin',
+        'status': 'enabled',
+        'version': '1.0.0',
+        'install_dir': '/home/hermes/.hermes/plugins/git-fallback',
+      });
+      fixture.skillFiles['/home/hermes/.hermes/plugins/git-fallback/.git/config'] =
+          '[core]\n\trepositoryformatversion = 0\n[remote "origin"]\n\turl = https://user:secret@gitea.hollinger.asia/Tarkil-Org/agent-skills.git\n';
+
+      final session = ProfilePluginsSession(fixture.http.server.profile('work'));
+      addTearDown(() {
+        session.dispose();
+        fixture.http.server.close();
+      });
+
+      await session.refresh();
+      final meshyOrigin = await session.loadPluginOrigin(
+        session.state.pluginByKey('meshy')!,
+      );
+      expect(meshyOrigin, 'https://gitea.hollinger.asia/Tarkil-Org/meshy.git');
+
+      final fallbackOrigin = await session.loadPluginOrigin(
+        session.state.pluginByKey('git-fallback')!,
+      );
+      expect(
+        fallbackOrigin,
+        'https://gitea.hollinger.asia/Tarkil-Org/agent-skills.git',
+      );
+      expect(
+        session.state.originFor(session.state.pluginByKey('git-fallback')!),
+        'https://gitea.hollinger.asia/Tarkil-Org/agent-skills.git',
+      );
     },
   );
 }

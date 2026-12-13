@@ -276,6 +276,13 @@ void revealAdminNotice(BuildContext context, GlobalKey anchor) {
   });
 }
 
+/// Synchronous boolean confirmation dialog.
+///
+/// Use only for local synchronous decisions (such as discarding an unsaved
+/// draft) or flows that push a dedicated live-progress destination immediately
+/// on the first frame after confirmation. For async mutations (such as remote
+/// delete/remove/reset), use [adminConfirmAction] so the dialog stays open with
+/// immediate component progress until settlement.
 Future<bool> adminConfirm(
   BuildContext context,
   String title,
@@ -302,6 +309,132 @@ Future<bool> adminConfirm(
       ),
     ) ??
     false;
+
+/// Result returned from an async operation owned by [adminConfirmAction].
+final class AdminActionResult<T> {
+  const AdminActionResult.completed(this.value) : error = null;
+  const AdminActionResult.failed(this.error) : value = null;
+
+  final T? value;
+  final String? error;
+  bool get succeeded => error == null;
+}
+
+/// Confirmation dialog for an async (often destructive) action.
+///
+/// Keeps the dialog open when the user confirms, immediately switching
+/// [StudioFormActions] to its pending progress indicator and locking Back,
+/// barrier dismissal and repeat taps until [onConfirm] completes. On failure,
+/// keeps the dialog open with an inline [StudioError] so the user can retry or
+/// cancel; on success, closes and returns the result.
+Future<T?> adminConfirmAction<T>(
+  BuildContext context,
+  String title,
+  String detail, {
+  required String action,
+  required IconData actionIcon,
+  required bool destructive,
+  required String progressLabel,
+  required Future<AdminActionResult<T>> Function() onConfirm,
+}) => showDialog<T>(
+  context: context,
+  builder: (context) => _AdminConfirmActionDialog<T>(
+    title: title,
+    detail: detail,
+    action: action,
+    actionIcon: actionIcon,
+    destructive: destructive,
+    progressLabel: progressLabel,
+    onConfirm: onConfirm,
+  ),
+);
+
+class _AdminConfirmActionDialog<T> extends StatefulWidget {
+  const _AdminConfirmActionDialog({
+    required this.title,
+    required this.detail,
+    required this.action,
+    required this.actionIcon,
+    required this.destructive,
+    required this.progressLabel,
+    required this.onConfirm,
+  });
+
+  final String title;
+  final String detail;
+  final String action;
+  final IconData actionIcon;
+  final bool destructive;
+  final String progressLabel;
+  final Future<AdminActionResult<T>> Function() onConfirm;
+
+  @override
+  State<_AdminConfirmActionDialog<T>> createState() =>
+      _AdminConfirmActionDialogState<T>();
+}
+
+class _AdminConfirmActionDialogState<T>
+    extends State<_AdminConfirmActionDialog<T>> {
+  bool _busy = false;
+  String? _error;
+
+  Future<void> _submit() async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final result = await widget.onConfirm();
+      if (!mounted) return;
+      if (result.succeeded) {
+        Navigator.pop(context, result.value);
+      } else {
+        setState(() {
+          _busy = false;
+          _error = result.error ?? 'Operation failed.';
+        });
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '$error';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !_busy,
+    child: StudioDialog(
+      scrollable: true,
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(widget.detail),
+          if (_error != null) ...[
+            const SizedBox(height: WingSpacing.md),
+            StudioError(_error!),
+          ],
+        ],
+      ),
+      actions: [
+        StudioFormActions(
+          onCancel: _busy ? null : () => Navigator.pop(context),
+          onConfirm: _busy ? null : _submit,
+          confirmLabel: widget.action,
+          confirmIcon: widget.actionIcon,
+          destructive: widget.destructive,
+          busy: _busy,
+          progressLabel: widget.progressLabel,
+        ),
+      ],
+    ),
+  );
+}
 
 void adminMessage(
   BuildContext context,

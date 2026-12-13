@@ -1255,9 +1255,13 @@ final class ProfilePluginsState {
     this.catalogError,
     Map<String, PluginActivationReceipt> activations = const {},
     this.activeInstall,
+    Set<String> disabledSkills = const {},
+    Map<String, String> pluginOrigins = const {},
   }) : rows = List.unmodifiable(rows),
        catalog = List.unmodifiable(catalog),
-       activations = Map.unmodifiable(activations);
+       activations = Map.unmodifiable(activations),
+       disabledSkills = Set.unmodifiable(disabledSkills),
+       pluginOrigins = Map.unmodifiable(pluginOrigins);
 
   final List<ProfilePlugin> rows;
   final ProfilePluginsPhase phase;
@@ -1275,6 +1279,8 @@ final class ProfilePluginsState {
   final String? catalogError;
   final Map<String, PluginActivationReceipt> activations;
   final ActivePluginInstall? activeInstall;
+  final Set<String> disabledSkills;
+  final Map<String, String> pluginOrigins;
 
   bool get busy => phase != ProfilePluginsPhase.idle;
   bool get canToggle => verified && !busy;
@@ -1298,4 +1304,25 @@ final class ProfilePluginsState {
       .firstOrNull;
 
   PluginActivationReceipt? activationFor(String key) => activations[key];
+
+  String? originFor(ProfilePlugin plugin) =>
+      pluginOrigins[plugin.key] ??
+      pluginOrigins[plugin.name] ??
+      (plugin.catalogName != null
+          ? catalog
+                .where((entry) => entry.name == plugin.catalogName)
+                .map((entry) => entry.repo)
+                .where((repo) => repo.isNotEmpty)
+                .firstOrNull
+          : null);
+
+  bool isSkillDisabled(String qualifiedName) {
+    if (disabledSkills.contains(qualifiedName)) return true;
+    final colon = qualifiedName.indexOf(':');
+    if (colon >= 0) {
+      final bare = qualifiedName.substring(colon + 1);
+      if (disabledSkills.contains(bare)) return true;
+    }
+    return false;
+  }
 }
