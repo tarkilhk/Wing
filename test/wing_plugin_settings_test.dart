@@ -81,6 +81,7 @@ class Fixture {
   bool scanCanForce = true;
   String refusal = 'Pinned installation';
   Completer<void>? readGate, writeGate, connectGate, releaseGate, readbackGate;
+  Future<void> Function(String profile)? onBeforeRead;
   Object? releaseFailure;
   bool failRelease = false, loseReceipt = false, closed = false;
   bool failDiscovery = false;
@@ -191,6 +192,7 @@ class Fixture {
               maxConcurrentReads = activeReads;
             }
             try {
+              await onBeforeRead?.call(name);
               await readGate?.future;
               if (writes.any((call) => call['profile'] == name)) {
                 await readbackGate?.future;
@@ -421,8 +423,12 @@ void main() {
   );
 
   test(
-    'Phase 1 runs profile version reads in parallel and unlocks updates before Phase 2 cards complete',
+    'Phase 1 serializes plugins.manage list reads (60s RPC timeout) and unlocks updates before Phase 2 cards complete',
     () async {
+      expect(
+        ProfileGateway.rpcTimeout('plugins.manage', const {'action': 'list'}),
+        const Duration(seconds: 60),
+      );
       final fixture = Fixture()
         ..readGate = Completer<void>()
         ..configGate = Completer<void>();
@@ -431,8 +437,9 @@ void main() {
       final refreshFuture = session.refresh();
       await Future<void>.delayed(Duration.zero);
       await Future<void>.delayed(Duration.zero);
-      // All 3 profile list RPCs are in flight concurrently.
-      expect(fixture.maxConcurrentReads, 3);
+      // Phase 1 sends one plugins.manage list RPC at a time so Hermes's
+      // process-global secret hydration lock cannot starve queued timeouts.
+      expect(fixture.maxConcurrentReads, 1);
       fixture.readGate!.complete();
       await Future<void>.delayed(const Duration(milliseconds: 20));
       // Phase 1 finished: versions observed and update unlocked while Phase 2 is still held!
@@ -444,6 +451,7 @@ void main() {
       await refreshFuture;
       expect(session.cardsLoading, isFalse);
       expect(session.loadingAny, isFalse);
+      expect(fixture.maxConcurrentReads, 1);
     },
   );
 
@@ -1491,7 +1499,7 @@ void main() {
   );
 
   testWidgets(
-    'automatic read stays quiet on card; header refresh shows 2s green check and update persists across back',
+    'automatic read stays quiet on card; header refresh pulses Wing without extra spinner and update persists across back',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
@@ -1503,30 +1511,47 @@ void main() {
       await tester.tap(find.text('Wing plugin'));
       await tester.pump();
       await tester.pump();
+      final refreshButton = find.byKey(
+        const ValueKey('wing-plugin-refresh-button'),
+      );
       expect(find.byTooltip(refreshTip), findsOneWidget);
       expect(find.byType(StudioLoading), findsOneWidget);
+      // No duplicate CircularProgressIndicator inside the refresh button.
+      expect(
+        find.descendant(
+          of: refreshButton,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: refreshButton,
+          matching: find.byIcon(Icons.refresh),
+        ),
+        findsOneWidget,
+      );
       fixture.readGate!.complete();
       fixture.readGate = null;
       await flush(tester);
 
-      // Explicit refresh shows progress then 2s green check confirmation.
+      // Explicit refresh pulses the header Wing without replacing Icons.refresh with a spinner.
       fixture.releaseGate = Completer<void>();
-      await tester.tap(find.byKey(const ValueKey('wing-plugin-refresh-button')));
+      await tester.tap(refreshButton);
       await tester.pump();
       await tester.pump();
       expect(find.byType(StudioLoading), findsOneWidget);
+      expect(
+        find.descendant(
+          of: refreshButton,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
       fixture.releaseGate!.complete();
       fixture.releaseGate = null;
       await flush(tester);
       expect(find.byType(StudioLoading), findsNothing);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('wing-plugin-refresh-button')),
-          matching: find.byIcon(Icons.check),
-        ),
-        findsOneWidget,
-      );
-      await tester.pump(const Duration(seconds: 3));
 
       // Update shows progress and persists across back navigation.
       fixture.writeGate = Completer<void>();
@@ -1544,6 +1569,77 @@ void main() {
       await flush(tester);
       expect(find.byType(StudioLoading), findsNothing);
       expect(session.profiles.every((row) => row.error == null), isTrue);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'checking state omits premature green check, labels pending rows Checking, and isolates failed reads with per-row retry',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final personalGate = Completer<void>();
+      final fixture = Fixture()
+        ..targetVersion = '0.6.0'
+        ..failedReads.add('work');
+      fixture.rows['default'] = plugin('0.6.0');
+      fixture.rows['personal'] = plugin('0.6.0');
+      fixture.cardGrants.addAll(['default', 'personal']);
+      fixture.onBeforeRead = (profile) async {
+        if (profile == 'personal' && !personalGate.isCompleted) {
+          await personalGate.future;
+        }
+      };
+
+      final session = fixture.session();
+      await frame(tester, session, brightness: Brightness.dark);
+      await openManager(tester);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // While `personal` is still held after `default` finished Ready:
+      // 1) Hero banner shows Checking versions with progress, NOT a green check.
+      expect(find.text('Checking versions…'), findsOneWidget);
+      expect(find.text('Checked 1 of 3 profiles…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.ancestor(
+            of: find.text('Checking versions…'),
+            matching: find.byType(Card),
+          ),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsNothing,
+      );
+      // 2) Pending profiles appear under CHECKING with "Checking…", never "Version unavailable" under NOT ENABLED.
+      expect(find.text('CHECKING (2)'), findsOneWidget);
+      expect(find.text('Checking…'), findsNWidgets(2));
+      expect(find.text('Version unavailable'), findsNothing);
+      expect(find.text('NOT ENABLED (2)'), findsNothing);
+
+      // Complete remaining reads: `personal` succeeds, `work` fails read.
+      personalGate.complete();
+      await flush(tester);
+
+      // Failed read appears in COULD NOT CHECK (not NOT ENABLED) with a working per-row Retry button.
+      expect(find.text('COULD NOT CHECK (1)'), findsOneWidget);
+      expect(find.text('NOT ENABLED (1)'), findsNothing);
+      final retryButton = find.byKey(
+        const ValueKey('wing-plugin-row-retry-work'),
+      );
+      expect(retryButton, findsOneWidget);
+
+      // Fix `work` and tap its per-row Retry button.
+      fixture.failedReads.remove('work');
+      await tester.ensureVisible(retryButton);
+      await tester.tap(retryButton);
+      await flush(tester);
+
+      expect(find.text('COULD NOT CHECK (1)'), findsNothing);
+      expect(find.text('NOT ENABLED (1)'), findsOneWidget);
+      expect(find.text('Up to date'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

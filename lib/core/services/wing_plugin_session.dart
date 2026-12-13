@@ -28,11 +28,13 @@ final Expando<_WingPluginSnapshot> _sessionSnapshots = Expando(
   'wingPluginSnapshots',
 );
 
-const int _kReadConcurrency = 4;
+const int _kCardsReadConcurrency = 3;
 
 /// One captured backend's Wing inventory and explicit maintenance owner.
-/// Reads run in two parallel phases (versions first, then cards permissions)
-/// so update controls unlock as soon as plugin inventory settles.
+/// Phase 1 runs `plugins.manage list` serially (enabled profiles first) so
+/// multiple profile reads never contend on Hermes's serial WebSocket lane and
+/// secret-hydration lock; Phase 2 then fetches HTTP cards permissions/toolsets
+/// concurrently without blocking plugin actions.
 class WingPluginSession extends ChangeNotifier {
   WingPluginSession(
     this.server, {
@@ -54,8 +56,17 @@ class WingPluginSession extends ChangeNotifier {
   List<WingPluginProfile> get profiles => List.unmodifiable(_profiles);
   List<WingPluginProfile> get enabledProfiles =>
       List.unmodifiable(_profiles.where((row) => row.isEnabled));
-  List<WingPluginProfile> get inactiveProfiles =>
-      List.unmodifiable(_profiles.where((row) => !row.isEnabled));
+  List<WingPluginProfile> get failedReadProfiles => List.unmodifiable(
+    _profiles.where((row) => row.error != null && !row.isEnabled),
+  );
+  List<WingPluginProfile> get inactiveProfiles => List.unmodifiable(
+    _profiles.where(
+      (row) => row.observed && row.error == null && !row.isEnabled,
+    ),
+  );
+  List<WingPluginProfile> get pendingProfiles => List.unmodifiable(
+    _profiles.where((row) => !row.observed && row.error == null),
+  );
 
   WingPluginRelease? _release;
   WingPluginRelease? get release => _release;
@@ -136,6 +147,16 @@ class WingPluginSession extends ChangeNotifier {
             row.observed &&
             (row.error == null || row.isRetryableFailure) &&
             row.plugin?.enabled == false,
+      );
+
+  bool canRetryProfile(String profileName) =>
+      !_disposed &&
+      !_busy &&
+      _profiles.any(
+        (row) =>
+            row.profile.name == profileName &&
+            row.error != null &&
+            !row.isRetryableFailure,
       );
 
   bool _canApplyScope(String? name) =>
@@ -294,11 +315,14 @@ class WingPluginSession extends ChangeNotifier {
     _notify();
   }
 
+  bool _retryingProfileRead = false;
   String? _cardsProfile;
   String get progressLabel => _restarting
       ? 'Restarting Hermes gateway'
       : _cardsProfile != null
       ? 'Updating interactive cards in $_cardsProfile'
+      : _retryingProfileRead && _activeProfile != null
+      ? 'Checking Wing plugin in $_activeProfile'
       : _operationProfileName != null && !_updating
       ? 'Enabling Wing in $_activeProfile'
       : _updating
@@ -750,7 +774,7 @@ class WingPluginSession extends ChangeNotifier {
     server.retain();
     _notify();
     try {
-      await _runBounded(discovered, _kReadConcurrency, (profile) async {
+      await _runBounded(discovered, _kCardsReadConcurrency, (profile) async {
         if (_disposed || generation != _refreshGeneration) return;
         final current = _profiles
             .where((row) => row.profile.name == profile.name)
@@ -804,6 +828,80 @@ class WingPluginSession extends ChangeNotifier {
     _notify();
   }
 
+  /// Retries reading plugin status (and cards permissions) for one profile
+  /// whose previous inventory read failed.
+  Future<bool> retryProfile(String profileName) async {
+    if (!canRetryProfile(profileName)) return false;
+    final row = _profiles.firstWhere((row) => row.profile.name == profileName);
+    final profile = row.profile;
+    final generation = ++_refreshGeneration;
+    _busy = true;
+    _explicit = true;
+    _retryingProfileRead = true;
+    _activeProfileName = profileName;
+    _activeProfile = profile.label;
+    server.retain();
+    var ok = false;
+    try {
+      _put(
+        WingPluginProfile(
+          profile: profile,
+          plugin: row.plugin,
+          observed: row.observed,
+          cards: row.cards,
+          cardsGranted: row.cardsGranted,
+          cardsError: row.cardsError,
+          restartRequired: row.restartRequired,
+          activation: row.activation,
+        ),
+      );
+      if (_disposed || generation != _refreshGeneration) return false;
+      final plugin = await _read(profile);
+      if (_disposed || generation != _refreshGeneration) return false;
+      _put(
+        await _observedProfile(
+          profile,
+          plugin,
+          restartRequired: row.restartRequired,
+          activation: row.activation,
+        ),
+      );
+      ok = true;
+    } catch (error) {
+      if (!_disposed && generation == _refreshGeneration) {
+        _put(
+          WingPluginProfile(
+            profile: profile,
+            plugin: row.plugin,
+            observed: row.observed,
+            error: _readError(error),
+            cards: row.cards,
+            cardsGranted: row.cardsGranted,
+            cardsError: row.cardsError,
+            restartRequired: row.restartRequired,
+            activation: row.activation,
+          ),
+        );
+      }
+    } finally {
+      server.release();
+      if (!_disposed && generation == _refreshGeneration) {
+        _busy = false;
+        _explicit = false;
+        _retryingProfileRead = false;
+        _activeProfileName = null;
+        _activeProfile = null;
+        _lastRefreshSucceeded =
+            _error == null &&
+            _releaseError == null &&
+            _profiles.every((item) => item.error == null);
+        _saveSnapshot();
+        _notify();
+      }
+    }
+    return ok;
+  }
+
   Future<List<HermesProfile>> _refreshPhase1Versions(int generation) async {
     try {
       final discovery = await server.discover();
@@ -824,12 +922,26 @@ class WingPluginSession extends ChangeNotifier {
       ];
       _notify();
 
-      await _runBounded(discovery.profiles, _kReadConcurrency, (profile) async {
-        if (_disposed || generation != _refreshGeneration) return;
+      // Check previously-enabled profiles first, then default, then the rest,
+      // serially so Hermes's per-profile secret hydration lock and serial WS
+      // lane never starve concurrent RPC timeouts.
+      final readOrder = [
+        for (final profile in discovery.profiles)
+          if (old[profile.name]?.isEnabled == true) profile,
+        for (final profile in discovery.profiles)
+          if (old[profile.name]?.isEnabled != true && profile.isDefault)
+            profile,
+        for (final profile in discovery.profiles)
+          if (old[profile.name]?.isEnabled != true && !profile.isDefault)
+            profile,
+      ];
+
+      for (final profile in readOrder) {
+        if (_disposed || generation != _refreshGeneration) return const [];
         final prior = old[profile.name];
         try {
           final plugin = await _read(profile);
-          if (_disposed || generation != _refreshGeneration) return;
+          if (_disposed || generation != _refreshGeneration) return const [];
           _put(
             WingPluginProfile(
               profile: profile,
@@ -843,7 +955,7 @@ class WingPluginSession extends ChangeNotifier {
             ),
           );
         } catch (error) {
-          if (_disposed || generation != _refreshGeneration) return;
+          if (_disposed || generation != _refreshGeneration) return const [];
           _put(
             WingPluginProfile(
               profile: profile,
@@ -856,8 +968,8 @@ class WingPluginSession extends ChangeNotifier {
             ),
           );
         }
-      });
-      return discovery.profiles;
+      }
+      return readOrder;
     } catch (error) {
       if (!_disposed && generation == _refreshGeneration) {
         _error = _readError(error);

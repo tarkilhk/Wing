@@ -8,7 +8,6 @@ import '../theme/wing_theme.dart';
 import 'compact_switch.dart';
 import 'gateway_restart_status_panel.dart';
 import 'server_connection_label.dart';
-import 'studio_action_label.dart';
 import 'studio_error.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
@@ -532,10 +531,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
 
     final targets = session.bulkUpdateTargets;
     final hasUpdate = session.canApply && targets.isNotEmpty;
-    final upToDate =
-        overview.enabledCount > 0 &&
-        overview.enabledBehindCount == 0 &&
-        overview.enabledReadyCount == overview.enabledCount;
+    final upToDate = overview.isUpToDate;
 
     final badgeColor = upToDate
         ? tokens.success.withValues(alpha: .14)
@@ -784,10 +780,33 @@ class _WingPluginPageState extends State<WingPluginPage> {
           ? '${prefix}Security scan (${row.scanVerdict ?? 'blocked'})'
           : '$prefix${row.error!}';
       statusColor = tokens.danger;
-      final canRetry = row.plugin?.enabled == false
-          ? session.canEnable(row.profile.name)
-          : session.canApplyTo(row.profile.name);
-      trailing = canRetry
+      final canRetryMutation =
+          row.observed &&
+          row.isRetryableFailure &&
+          (row.plugin?.enabled == false
+              ? session.canEnable(row.profile.name)
+              : session.canApplyTo(row.profile.name));
+      final canRetryRead =
+          !canRetryMutation && session.canRetryProfile(row.profile.name);
+      trailing = canRetryRead
+          ? StudioButtonPress(
+              child: IconButton(
+                key: ValueKey('wing-plugin-row-retry-${row.profile.name}'),
+                tooltip: 'Retry checking ${row.profile.label}',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(48),
+                  fixedSize: const Size.square(48),
+                  backgroundColor: tokens.danger.withValues(alpha: .18),
+                  foregroundColor: tokens.danger,
+                  shape: btnShape,
+                ),
+                onPressed: () => unawaited(
+                  session.retryProfile(row.profile.name),
+                ),
+                icon: const Icon(Icons.refresh),
+              ),
+            )
+          : canRetryMutation
           ? StudioButtonPress(
               child: IconButton(
                 key: ValueKey('wing-plugin-row-action-${row.profile.name}'),
@@ -814,7 +833,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
               child: Icon(Icons.error_outline, size: 20, color: tokens.danger),
             );
     } else if (!row.observed) {
-      statusText = 'Version unavailable';
+      statusText = session.busy ? 'Checking…' : 'Version unavailable';
     } else if (row.plugin == null) {
       statusText = 'Not installed';
       trailing = StudioButtonPress(
@@ -1032,7 +1051,14 @@ class _WingPluginPageState extends State<WingPluginPage> {
               _KeyValueLine(label: 'Installed commit', value: sha, mono: true),
               const SizedBox(height: 4),
             ],
-            if (!row.isEnabled)
+            if (!row.observed)
+              Text(
+                row.error != null
+                    ? 'Wing status could not be checked for this profile yet. Retry this profile or refresh.'
+                    : 'Checking installed Wing plugin status…',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else if (!row.isEnabled)
               Text(
                 row.plugin == null
                     ? 'Wing is not installed here. Bulk updates skip uninstalled profiles.'
@@ -1232,6 +1258,10 @@ class _WingPluginPageState extends State<WingPluginPage> {
             ? cmp
             : HermesProfile.compareForDisplay(a.profile, b.profile);
       });
+    final failedReads = session.failedReadProfiles.toList()
+      ..sort(
+        (a, b) => HermesProfile.compareForDisplay(a.profile, b.profile),
+      );
     final inactive = session.inactiveProfiles.toList()
       ..sort((a, b) {
         final cmp = _inactiveSortKey(a).compareTo(_inactiveSortKey(b));
@@ -1239,6 +1269,10 @@ class _WingPluginPageState extends State<WingPluginPage> {
             ? cmp
             : HermesProfile.compareForDisplay(a.profile, b.profile);
       });
+    final pending = session.pendingProfiles.toList()
+      ..sort(
+        (a, b) => HermesProfile.compareForDisplay(a.profile, b.profile),
+      );
 
     final release = session.release;
     final onLatest = release == null
@@ -1309,8 +1343,33 @@ class _WingPluginPageState extends State<WingPluginPage> {
             ),
           ),
         ],
-        if (inactive.isNotEmpty) ...[
+        if (failedReads.isNotEmpty) ...[
           if (enabled.isNotEmpty) const SizedBox(height: WingSpacing.lg),
+          _SectionHeader(
+            title: 'Could not check (${failedReads.length})',
+          ),
+          const SizedBox(height: WingSpacing.sm),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: WingRadius.card,
+              border: Border.all(color: tokens.danger.withValues(alpha: .45)),
+            ),
+            child: ClipRRect(
+              borderRadius: WingRadius.card,
+              child: Column(
+                children: [
+                  for (var i = 0; i < failedReads.length; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    _buildProfileRow(context, failedReads[i]),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+        if (inactive.isNotEmpty) ...[
+          if (enabled.isNotEmpty || failedReads.isNotEmpty)
+            const SizedBox(height: WingSpacing.lg),
           _SectionHeader(
             title: 'Not enabled (${inactive.length})',
             trailing: enabled.isNotEmpty ? 'Skipped by bulk update' : null,
@@ -1334,7 +1393,39 @@ class _WingPluginPageState extends State<WingPluginPage> {
             ),
           ),
         ],
-        if (enabled.isEmpty && inactive.isEmpty)
+        if (pending.isNotEmpty) ...[
+          if (enabled.isNotEmpty ||
+              failedReads.isNotEmpty ||
+              inactive.isNotEmpty)
+            const SizedBox(height: WingSpacing.lg),
+          _SectionHeader(
+            title: session.busy
+                ? 'Checking (${pending.length})'
+                : 'Not checked (${pending.length})',
+          ),
+          const SizedBox(height: WingSpacing.sm),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: WingRadius.card,
+              border: Border.all(color: tokens.border.withValues(alpha: .55)),
+            ),
+            child: ClipRRect(
+              borderRadius: WingRadius.card,
+              child: Column(
+                children: [
+                  for (var i = 0; i < pending.length; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    _buildProfileRow(context, pending[i]),
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ],
+        if (enabled.isEmpty &&
+            failedReads.isEmpty &&
+            inactive.isEmpty &&
+            pending.isEmpty)
           Padding(
             padding: const EdgeInsets.only(top: WingSpacing.sm),
             child: Text(
@@ -1356,31 +1447,15 @@ class _WingPluginPageState extends State<WingPluginPage> {
         contextRow: _buildContextRow(context),
         contextActions: [?_buildReleasePill(context)],
         actions: [
-          StudioCheckAction(
-            key: const ValueKey('wing-plugin-refresh-action'),
-            busy: session.busy,
-            enabled: !session.updating,
-            onCheck: () => session.refresh(explicit: true),
-            builder:
-                (
-                  context, {
-                  required busy,
-                  required confirmed,
-                  required onPressed,
-                }) => StudioButtonPress(
-                  child: IconButton(
-                    key: const ValueKey('wing-plugin-refresh-button'),
-                    tooltip: 'Refresh Wing plugin versions',
-                    onPressed: onPressed,
-                    icon: StudioCheckIcon(
-                      icon: Icons.refresh,
-                      busy: busy,
-                      confirmed: confirmed,
-                      busySemanticsLabel: 'Checking Wing plugin versions',
-                      confirmedSemanticsLabel: 'Wing plugin versions checked',
-                    ),
-                  ),
-                ),
+          StudioButtonPress(
+            child: IconButton(
+              key: const ValueKey('wing-plugin-refresh-button'),
+              tooltip: 'Refresh Wing plugin versions',
+              onPressed: session.busy || session.updating
+                  ? null
+                  : () => unawaited(session.refresh(explicit: true)),
+              icon: const Icon(Icons.refresh),
+            ),
           ),
           StudioButtonPress(
             child: PopupMenuButton<_PluginOverflowAction>(

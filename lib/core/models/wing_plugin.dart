@@ -384,6 +384,7 @@ final class WingPluginOverview {
     this.detail,
     this.summary,
     this.installedVersions, {
+    this.checking = false,
     this.needsAttention = false,
     this.enabledCount = 0,
     this.enabledReadyCount = 0,
@@ -396,6 +397,7 @@ final class WingPluginOverview {
 
   final String title, detail, summary;
   final String? installedVersions;
+  final bool checking;
   final bool needsAttention;
   final int enabledCount;
   final int enabledReadyCount;
@@ -404,6 +406,14 @@ final class WingPluginOverview {
   final int enabledFailedCount;
   final int enabledConsentCount;
   final int inactiveCount;
+
+  bool get isUpToDate =>
+      !checking &&
+      !needsAttention &&
+      enabledCount > 0 &&
+      enabledBehindCount == 0 &&
+      enabledFailedCount == 0 &&
+      enabledReadyCount == enabledCount;
 
   factory WingPluginOverview.fromProfiles(
     List<WingPluginProfile> rows,
@@ -499,11 +509,16 @@ final class WingPluginOverview {
       );
     }
     if (checking && (rows.isEmpty || unknown > 0)) {
+      final settled = rows.where((row) => row.observed || row.error != null).length;
+      final detail = rows.isEmpty
+          ? 'Reading plugin versions across profiles.'
+          : 'Checked $settled of ${rows.length} ${rows.length == 1 ? 'profile' : 'profiles'}…';
       return WingPluginOverview(
         'Checking versions…',
-        'Reading plugin versions across profiles.',
+        detail,
         'Checking versions…',
         installed,
+        checking: true,
         enabledCount: enabledCount,
         enabledReadyCount: enabledReady,
         enabledBehindCount: enabledBehind,

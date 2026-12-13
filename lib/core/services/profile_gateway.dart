@@ -726,6 +726,11 @@ class ProfileGateway {
           'toggle',
         }.contains(params['action']) =>
       const Duration(minutes: 5),
+    // Listing plugins hydrates profile secret scope (up to 30s on Hermes) and
+    // resolves the plugin catalog; give cold profiles headroom beyond 30s.
+    'plugins.manage' when params['action'] == 'list' => const Duration(
+      seconds: 60,
+    ),
     'session.mutate' when params['operation'] == 'compress' => const Duration(
       minutes: 11,
     ),
