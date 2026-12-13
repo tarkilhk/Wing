@@ -11,6 +11,7 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
@@ -21,6 +22,7 @@ import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/workspace_recents_session.dart';
 import 'package:wing/core/services/recent_conversation_session.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/widgets/app_drawer.dart';
@@ -3640,6 +3642,418 @@ void main() {
         second.recentChats().single.messagePreview,
         'Updated follow-up reply',
       );
+    },
+  );
+
+  test(
+    'forced Recents refresh adopts updated discovery so deleted profiles do not return on preferFreshProjects refresh',
+    () async {
+      final fixture = _RecentsFixture();
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      var activeProfiles = const [
+        HermesProfile(name: 'personal'),
+        HermesProfile(name: 'temp-qa'),
+      ];
+      final deletedQueries = <String>[];
+
+      fixture.messageRows[('personal', 'personal-chat')] = [
+        {'role': 'assistant', 'content': 'Latest personal reply', 'timestamp': now - 60},
+      ];
+      fixture.messageRows[('temp-qa', 'qa-chat')] = [
+        {'role': 'assistant', 'content': 'QA reply', 'timestamp': now - 30},
+      ];
+
+      ProfileGateway deletingGateway(WorkspaceScope scope) {
+        final delegate = fixture.gateway(scope);
+        return ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: scope,
+          connect: delegate.connect,
+          discover: () async => ProfileDiscovery(
+            profiles: activeProfiles,
+            currentName: 'personal',
+            activeName: 'personal',
+          ),
+          get: (path, query) async {
+            final exists = activeProfiles.any((p) => p.name == scope.profileName);
+            if (!exists) {
+              deletedQueries.add('get:${scope.profileName}:$path');
+              throw DashboardHttpException(404, path);
+            }
+            if (path == 'sessions') {
+              final rows = scope.profileName == 'personal'
+                  ? [
+                      {
+                        'id': 'personal-chat',
+                        'title': 'Personal thread',
+                        'source': 'web',
+                        'profile': 'personal',
+                        'last_active': now - 60,
+                        'message_count': 2,
+                      },
+                    ]
+                  : [
+                      {
+                        'id': 'qa-chat',
+                        'title': 'Temporary QA thread',
+                        'source': 'web',
+                        'profile': 'temp-qa',
+                        'last_active': now - 30,
+                        'message_count': 2,
+                      },
+                    ];
+              return {
+                'sessions': rows,
+                'total': rows.length,
+                'limit': int.parse(query['limit'] ?? '100'),
+                'offset': int.parse(query['offset'] ?? '0'),
+              };
+            }
+            if (path == 'sessions/personal-chat/messages') {
+              return {
+                'session_id': 'personal-chat',
+                'profile': 'personal',
+                'messages': [
+                  {
+                    'id': 2,
+                    'role': 'assistant',
+                    'content': 'Latest personal reply',
+                    'timestamp': now - 60,
+                  },
+                ],
+                'pagination': {
+                  'offset': 0,
+                  'limit': int.parse(query['limit'] ?? '1'),
+                  'returned': 1,
+                  'order': 'latest',
+                  'has_more': false,
+                  'next_cursor': null,
+                },
+              };
+            }
+            return delegate.read(path, query);
+          },
+          rpc: (method, params) async {
+            final target = (params['profile'] as String?) ?? scope.profileName;
+            final exists = activeProfiles.any((p) => p.name == target);
+            if (!exists) {
+              deletedQueries.add('rpc:$target:$method');
+              throw JsonRpcError(
+                method,
+                'Profile $target not found',
+                code: 4001,
+              );
+            }
+            return delegate.call(method, params);
+          },
+        );
+      }
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-deleted-profile-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: deletingGateway,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      expect(controller.discovery?.named('temp-qa'), isNotNull);
+
+      // Server deletes temp-qa after initialization.
+      activeProfiles = const [HermesProfile(name: 'personal')];
+
+      // Forced refresh discovers the new profile set without temp-qa.
+      await controller.refreshRecents();
+      expect(controller.recentsProfileErrors, isEmpty);
+      expect(controller.discovery?.named('temp-qa'), isNull);
+
+      // Subsequent non-forced refresh (e.g. app resume or revisiting Recents)
+      // must NOT resurrect temp-qa from a stale cached discovery.
+      deletedQueries.clear();
+      await controller.refreshRecents(preferFreshProjects: true);
+      expect(deletedQueries, isEmpty);
+      expect(controller.recentsProfileErrors, isEmpty);
+      expect(
+        controller.recentChats().map((c) => c.key.sessionId),
+        ['personal-chat'],
+      );
+    },
+  );
+
+  test(
+    'preferFreshProjects Recents refresh recovers when a deleted profile fails inside freshness window while real profile errors remain',
+    () async {
+      final fixture = _RecentsFixture();
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      var activeProfiles = const [
+        HermesProfile(name: 'personal'),
+        HermesProfile(name: 'temp-qa'),
+      ];
+      var failPersonalSessions = false;
+
+      fixture.messageRows[('personal', 'personal-chat')] = [
+        {'role': 'assistant', 'content': 'Latest personal reply', 'timestamp': now - 60},
+      ];
+
+      ProfileGateway deletingGateway(WorkspaceScope scope) {
+        final delegate = fixture.gateway(scope);
+        return ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: scope,
+          connect: delegate.connect,
+          discover: () async => ProfileDiscovery(
+            profiles: activeProfiles,
+            currentName: 'personal',
+            activeName: 'personal',
+          ),
+          get: (path, query) async {
+            final exists = activeProfiles.any((p) => p.name == scope.profileName);
+            if (!exists) {
+              throw DashboardHttpException(404, path);
+            }
+            if (path == 'sessions') {
+              if (failPersonalSessions && scope.profileName == 'personal') {
+                throw StateError('Temporary server failure');
+              }
+              final rows = scope.profileName == 'personal'
+                  ? [
+                      {
+                        'id': 'personal-chat',
+                        'title': 'Personal thread',
+                        'source': 'web',
+                        'profile': 'personal',
+                        'last_active': now - 60,
+                        'message_count': 2,
+                      },
+                    ]
+                  : <Map<String, dynamic>>[];
+              return {
+                'sessions': rows,
+                'total': rows.length,
+                'limit': int.parse(query['limit'] ?? '100'),
+                'offset': int.parse(query['offset'] ?? '0'),
+              };
+            }
+            if (path == 'sessions/personal-chat/messages') {
+              return {
+                'session_id': 'personal-chat',
+                'profile': 'personal',
+                'messages': [
+                  {
+                    'id': 2,
+                    'role': 'assistant',
+                    'content': 'Latest personal reply',
+                    'timestamp': now - 60,
+                  },
+                ],
+                'pagination': {
+                  'offset': 0,
+                  'limit': int.parse(query['limit'] ?? '1'),
+                  'returned': 1,
+                  'order': 'latest',
+                  'has_more': false,
+                  'next_cursor': null,
+                },
+              };
+            }
+            return delegate.read(path, query);
+          },
+          rpc: (method, params) async {
+            final target = (params['profile'] as String?) ?? scope.profileName;
+            final exists = activeProfiles.any((p) => p.name == target);
+            if (!exists) {
+              throw JsonRpcError(
+                method,
+                'Profile $target not found',
+                code: 4001,
+              );
+            }
+            return delegate.call(method, params);
+          },
+        );
+      }
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-deleted-fresh-window-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: deletingGateway,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      expect(controller.discovery?.named('temp-qa'), isNotNull);
+
+      // Server deletes temp-qa immediately (still inside discovery freshness window).
+      activeProfiles = const [HermesProfile(name: 'personal')];
+
+      await controller.refreshRecents(preferFreshProjects: true);
+      expect(controller.discovery?.named('temp-qa'), isNull);
+      expect(controller.recentsProfileErrors, isEmpty);
+      expect(
+        controller.recentChats().map((c) => c.key.sessionId),
+        ['personal-chat'],
+      );
+
+      // A genuine failure on a still-existing profile must still be reported.
+      failPersonalSessions = true;
+      await controller.refreshRecents(preferFreshProjects: true);
+      expect(controller.recentsProfileErrors, contains('personal'));
+    },
+  );
+
+  test(
+    'preferFreshProjects Recents refresh reuses fresh discovery and re-discovers after TTL expires',
+    () async {
+      final fixture = _RecentsFixture();
+      var clock = DateTime.utc(2026, 12, 13, 14, 40, 0);
+      final now = DateTime.now().millisecondsSinceEpoch / 1000;
+      var discoverCalls = 0;
+      var activeProfiles = const [
+        HermesProfile(name: 'personal'),
+        HermesProfile(name: 'temp-qa'),
+      ];
+      final deletedQueries = <String>[];
+
+      fixture.messageRows[('personal', 'personal-chat')] = [
+        {'role': 'assistant', 'content': 'Latest personal reply', 'timestamp': now - 60},
+      ];
+
+      ProfileGateway timedGateway(WorkspaceScope scope) {
+        final delegate = fixture.gateway(scope);
+        return ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: scope,
+          connect: delegate.connect,
+          discover: () async {
+            discoverCalls++;
+            return ProfileDiscovery(
+              profiles: activeProfiles,
+              currentName: 'personal',
+              activeName: 'personal',
+            );
+          },
+          get: (path, query) async {
+            final exists = activeProfiles.any((p) => p.name == scope.profileName);
+            if (!exists) {
+              deletedQueries.add('get:${scope.profileName}:$path');
+              throw DashboardHttpException(404, path);
+            }
+            if (path == 'sessions') {
+              final rows = scope.profileName == 'personal'
+                  ? [
+                      {
+                        'id': 'personal-chat',
+                        'title': 'Personal thread',
+                        'source': 'web',
+                        'profile': 'personal',
+                        'last_active': now - 60,
+                        'message_count': 2,
+                      },
+                    ]
+                  : <Map<String, dynamic>>[];
+              return {
+                'sessions': rows,
+                'total': rows.length,
+                'limit': int.parse(query['limit'] ?? '100'),
+                'offset': int.parse(query['offset'] ?? '0'),
+              };
+            }
+            if (path == 'sessions/personal-chat/messages') {
+              return {
+                'session_id': 'personal-chat',
+                'profile': 'personal',
+                'messages': [
+                  {
+                    'id': 2,
+                    'role': 'assistant',
+                    'content': 'Latest personal reply',
+                    'timestamp': now - 60,
+                  },
+                ],
+                'pagination': {
+                  'offset': 0,
+                  'limit': int.parse(query['limit'] ?? '1'),
+                  'returned': 1,
+                  'order': 'latest',
+                  'has_more': false,
+                  'next_cursor': null,
+                },
+              };
+            }
+            return delegate.read(path, query);
+          },
+          rpc: (method, params) async {
+            final target = (params['profile'] as String?) ?? scope.profileName;
+            final exists = activeProfiles.any((p) => p.name == target);
+            if (!exists) {
+              deletedQueries.add('rpc:$target:$method');
+              throw JsonRpcError(
+                method,
+                'Profile $target not found',
+                code: 4001,
+              );
+            }
+            return delegate.call(method, params);
+          },
+        );
+      }
+
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final appPrefs = AppPreferences(prefs);
+      addTearDown(appPrefs.dispose);
+
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'recents-discovery-ttl-test',
+        preferences: prefs,
+        appPreferences: appPrefs,
+        gatewayFactory: timedGateway,
+        now: () => clock,
+      );
+      addTearDown(controller.dispose);
+
+      await controller.initialize();
+      expect(discoverCalls, 1);
+
+      // Immediate warm-up / refresh within TTL reuses discovery without extra HTTP calls.
+      clock = clock.add(const Duration(seconds: 1));
+      await controller.refreshRecents(preferFreshProjects: true);
+      expect(discoverCalls, 1);
+      expect(controller.recentsProfileErrors, isEmpty);
+
+      // Once discovery ages past TTL, a deleted profile is discovered before any
+      // per-profile reads are attempted.
+      clock = clock.add(const Duration(seconds: 15));
+      activeProfiles = const [HermesProfile(name: 'personal')];
+      await controller.refreshRecents(preferFreshProjects: true);
+      expect(discoverCalls, 2);
+      expect(deletedQueries, isEmpty);
+      expect(controller.discovery?.named('temp-qa'), isNull);
+      expect(controller.recentsProfileErrors, isEmpty);
     },
   );
 }

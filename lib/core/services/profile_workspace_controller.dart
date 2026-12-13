@@ -733,15 +733,34 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  static const _freshDiscoveryMaxAge = Duration(seconds: 10);
+
+  ProfileDiscovery? get _freshDiscovery {
+    final discovered = _discovery;
+    final freshAt = _discoveryFreshAt;
+    if (discovered == null || freshAt == null) return null;
+    if (_now().difference(freshAt) >= _freshDiscoveryMaxAge) return null;
+    return discovered;
+  }
+
   Future<ProfileDiscovery> _discoverProfiles() {
     final pending = _discoveringProfiles;
     if (pending != null) return pending;
     late final Future<ProfileDiscovery> request;
-    request = _resource('default').gateway.discover().whenComplete(() {
-      if (identical(_discoveringProfiles, request)) {
-        _discoveringProfiles = null;
-      }
-    });
+    request = _resource('default')
+        .gateway
+        .discover()
+        .then((discovered) {
+          if (!_closed && _adoptDiscovery(discovered) && _initialized) {
+            _changed(saveReading: false);
+          }
+          return discovered;
+        })
+        .whenComplete(() {
+          if (identical(_discoveringProfiles, request)) {
+            _discoveringProfiles = null;
+          }
+        });
     return _discoveringProfiles = request;
   }
 
@@ -758,6 +777,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   _publishedDeletedDraftInputs = const {};
   final ProfileAttention? onAttention;
   final OperationalErrorReporter? _onOperationalError;
+  final DateTime Function() _now;
   final Future<void> Function(ProfileInputNotification)? onNotificationInputs;
   final Future<void> Function(ProfileSessionKey, String)? onNotificationRead;
   final NotificationFocus? Function(ProfileSessionKey)? notificationResultFor;
@@ -769,6 +789,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   final Set<ProfileSessionKey> _unrestoredPending = {};
   bool _pendingOwnersSeeded = false;
   ProfileDiscovery? _discovery;
+  DateTime? _discoveryFreshAt;
   ProfileDiscovery? get discovery => _discovery;
   ProfileWorkspaceData? _current;
   ProfileWorkspaceData? get current => _current;
@@ -1168,11 +1189,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     Future<void> Function(GroupInputNotification)? onGroupInputs,
     Future<void> Function(GroupNotificationTarget, int)? onGroupAnswerRead,
     List<NotificationInput> Function(ProfileSessionKey)? notificationInputsFor,
+    DateTime Function()? now,
     // Keep injected callbacks private behind the workspace boundary.
     // ignore: prefer_initializing_formals
   }) : _notificationInputsFor = notificationInputsFor,
        // ignore: prefer_initializing_formals
        _onOperationalError = onOperationalError,
+       _now = now ?? DateTime.now,
        _gatewayConnection =
            gatewayConnection ?? ProfileGatewayConnection(access),
        _ownsGatewayConnection = gatewayConnection == null,
@@ -2120,9 +2143,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _changed();
     Future<void>? liveRefresh;
     try {
-      final profiles = (preferFreshProjects && _discovery != null)
-          ? _discovery!
-          : await _discoverProfiles();
+      final cachedProfiles = preferFreshProjects ? _freshDiscovery : null;
+      final reusedDiscovery = cachedProfiles != null;
+      var profiles = cachedProfiles ?? await _discoverProfiles();
       if (_closed || generation != _recentsGeneration) return;
       liveRefresh = refreshActivity(discovery: profiles);
       final cutoff = DateTime.now().millisecondsSinceEpoch / 1000 - 86400;
@@ -2131,6 +2154,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final results = await Future.wait(
         profiles.profiles.map((profile) async {
           final resource = _resource(profile.name);
+          var mayBeMissingProfile = false;
           unawaited(
             syncWingSessions(
               resource,
@@ -2140,6 +2164,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           final inbox = _readRecentsInbox(
             resource.scope,
             canRead: () => !_closed && generation == _recentsGeneration,
+            onError: (error) {
+              if (_mayBeMissingProfileError(error)) {
+                mayBeMissingProfile = true;
+              }
+            },
           );
           final deferProjects =
               preferFreshProjects &&
@@ -2263,6 +2292,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                     rows: <ProfileSessionKey, Map<String, dynamic>>{},
                     error: null as String?,
                     inbox: await inbox,
+                    mayBeMissingProfile: mayBeMissingProfile,
                   );
                 }
                 for (final result in messages) {
@@ -2385,7 +2415,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 );
               }
             }
-          } catch (_) {
+          } catch (error) {
+            if (_mayBeMissingProfileError(error)) {
+              mayBeMissingProfile = true;
+            }
             profileError = 'Recent chats unavailable for ${profile.label}.';
           }
           if (projectsFuture != null) await projectsFuture;
@@ -2395,14 +2428,48 @@ class ProfileWorkspaceController extends ChangeNotifier {
             rows: rows,
             error: profileError,
             inbox: await inbox,
+            mayBeMissingProfile: mayBeMissingProfile,
           );
         }),
       );
+      if (_closed || generation != _recentsGeneration) return;
+      if (reusedDiscovery &&
+          results.any((result) => result.mayBeMissingProfile)) {
+        try {
+          final fresh = await _discoverProfiles();
+          if (_closed || generation != _recentsGeneration) return;
+          final currentNames = fresh.profiles.map((p) => p.name).toSet();
+          final staleFailure = results.any(
+            (result) =>
+                result.mayBeMissingProfile &&
+                !currentNames.contains(result.profile),
+          );
+          if (staleFailure) {
+            profiles = fresh;
+            await liveRefresh;
+            if (_closed || generation != _recentsGeneration) return;
+            liveRefresh = refreshActivity(discovery: fresh);
+          }
+        } catch (_) {
+          // Keep the observed profile errors when re-discovery fails.
+        }
+      }
+      final activeResults = [
+        for (final result in results)
+          if (profiles.named(result.profile) != null) result,
+      ];
+      final activeDeferredProjectProfiles = [
+        for (final profileName in deferredProjectProfiles)
+          if (profiles.named(profileName) != null) profileName,
+      ];
       if (!_closed &&
           generation == _recentsGeneration &&
-          deferredProjectProfiles.isNotEmpty) {
+          activeDeferredProjectProfiles.isNotEmpty) {
         unawaited(
-          _refreshDeferredRecentsProjects(deferredProjectProfiles, generation),
+          _refreshDeferredRecentsProjects(
+            activeDeferredProjectProfiles,
+            generation,
+          ),
         );
       }
       if (_closed || generation != _recentsGeneration) return;
@@ -2410,7 +2477,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final previousChats = _savedRecents;
       _recentSessionRows.clear();
       final retained = <ProfileSessionKey, ProfileRecentChat>{};
-      for (final result in results) {
+      for (final result in activeResults) {
         if (result.error != null) {
           for (final chat in previousChats) {
             if (chat.key.workspace.profileName != result.profile) continue;
@@ -2429,7 +2496,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _recentInbox.removeWhere(
         (key, _) => profiles.named(key.workspace.profileName) == null,
       );
-      for (final result in results) {
+      for (final result in activeResults) {
         final inbox = result.inbox;
         if (inbox == null) continue;
         final scope = _resource(result.profile).scope;
@@ -2457,14 +2524,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
         (key, _) => !_recentInbox.containsKey(key),
       );
       _recentsProfileErrors = {
-        for (final result in results) ...{
+        for (final result in activeResults) ...{
           if (result.error != null) result.profile: result.error!,
           if (result.inbox == null)
             'inbox:${result.profile}':
                 'Hermes Inbox unavailable for ${result.profile}.',
         },
       };
-      _recentsAvailableProfiles = results
+      _recentsAvailableProfiles = activeResults
           .where((result) => result.error == null)
           .length;
     } catch (_) {
@@ -2556,15 +2623,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  static bool _mayBeMissingProfileError(Object error) =>
+      (error is DashboardHttpException && error.statusCode == 404) ||
+      (error is JsonRpcError && error.code == 4001);
+
   Future<List<ProfileInboxItem>?> _readRecentsInbox(
     WorkspaceScope scope, {
     required bool Function() canRead,
+    void Function(Object error)? onError,
   }) async {
     final reader = _readOnlyFactory(scope);
     try {
       await reader.connect();
       return canRead() ? await reader.inbox() : null;
-    } catch (_) {
+    } catch (error) {
+      onError?.call(error);
       return null;
     } finally {
       reader.close();
@@ -3970,19 +4043,42 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
-  void _adoptDiscovery(ProfileDiscovery discovered) {
+  bool _adoptDiscovery(ProfileDiscovery discovered) {
+    _discoveryFreshAt = _now();
     final previous = _discovery;
     if (previous != null &&
         previous.currentName == discovered.currentName &&
         previous.activeName == discovered.activeName &&
         listEquals(previous.profiles, discovered.profiles)) {
-      return;
+      return false;
     }
     _discovery = ProfileDiscovery(
       profiles: List.unmodifiable(discovered.profiles),
       currentName: discovered.currentName,
       activeName: discovered.activeName,
     );
+    final names = _discovery!.profiles.map((profile) => profile.name).toSet();
+    _recentsProfileErrors = Map.unmodifiable({
+      for (final entry in _recentsProfileErrors.entries)
+        if (entry.key == 'recents' ||
+            (entry.key.startsWith('inbox:')
+                ? names.contains(entry.key.substring(6))
+                : names.contains(entry.key)))
+          entry.key: entry.value,
+    });
+    _activityProfileErrors = Map.unmodifiable({
+      for (final entry in _activityProfileErrors.entries)
+        if (entry.key == 'server' ||
+            entry.key == 'ownership' ||
+            names.contains(entry.key))
+          entry.key: entry.value,
+    });
+    _detachedWorkErrors = Map.unmodifiable({
+      for (final entry in _detachedWorkErrors.entries)
+        if (entry.key == 'detached' || names.contains(entry.key))
+          entry.key: entry.value,
+    });
+    return true;
   }
 
   Future<bool> switchProfile(String name, {bool resetNavigation = false}) =>
@@ -4261,6 +4357,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final generation = _detachedWorkGeneration;
     try {
       final profiles = discovery ?? await source.gateway.discover();
+      if (discovery == null &&
+          !_closed &&
+          _adoptDiscovery(profiles) &&
+          _initialized) {
+        _changed(saveReading: false);
+      }
       // Borrow the source socket. Passive observation must not open transport
       // or bypass the workspace's recovery backoff. Explicit refresh
       // and recovery establish it; an unavailable socket preserves uncertainty.
@@ -12692,6 +12794,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     };
     try {
       final profiles = discovery ?? await source.gateway.discover();
+      if (discovery == null &&
+          !_closed &&
+          _adoptDiscovery(profiles) &&
+          _initialized) {
+        _changed(saveReading: false);
+      }
       unawaited(_refreshDetachedWork(source, discovery: profiles));
       if (_closed) return;
       final response = await source.gateway.call('session.active_list');
@@ -13358,7 +13466,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (retry &&
           !connectionStatus.liveAvailable(resource.scope.profileName)) {
         try {
-          await resource.gateway.discover();
+          final discovered = await resource.gateway.discover();
+          if (!_closed && _adoptDiscovery(discovered) && _initialized) {
+            _changed(saveReading: false);
+          }
         } catch (_) {
           /* Observed by the shared connection state. */
         }
