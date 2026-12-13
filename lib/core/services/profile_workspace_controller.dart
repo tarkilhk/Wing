@@ -3242,6 +3242,94 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  static const _freshProjectTreeMaxAge = Duration(seconds: 10);
+
+  /// Returns the cached live `projects.tree` snapshot for [profile] only while
+  /// it is uninvalidated, within the freshness window, and covers at least
+  /// [minSessionLimit] sessions.
+  List<Map<String, dynamic>>? freshBrowserProjects(
+    String profile, {
+    required int minSessionLimit,
+  }) {
+    if (_closed) return null;
+    final resource = _resources[
+      WorkspaceScope(
+        connectionId: connection.id,
+        connectionIdentity: connectionIdentity,
+        profileName: profile,
+      )
+    ];
+    if (resource == null ||
+        resource._projectsError != null ||
+        resource._archivedOnly) {
+      return null;
+    }
+    final freshAt = resource._projectTreeFreshAt;
+    final freshSaved = resource._projectTreeFreshSaved;
+    if (freshAt == null || freshSaved == null) return null;
+    if (resource._projectTreeFreshLimit < minSessionLimit) return null;
+    if (DateTime.now().difference(freshAt) >= _freshProjectTreeMaxAge) {
+      return null;
+    }
+    return freshSaved;
+  }
+
+  void _rebindSelectedProject(ProfileWorkspaceData resource) {
+    final selectedId = resource._selectedProject?['id'];
+    if (selectedId != null) {
+      resource._selectedProject = _readonlyOptionalWorkspaceRow(
+        resource._projects
+                .where((project) => project['id'] == selectedId)
+                .firstOrNull ??
+            resource._selectedProject,
+      );
+    }
+  }
+
+  void _recordLocalProjectMembership(
+    ProfileWorkspaceData resource,
+    String sessionId,
+    String? projectId,
+  ) {
+    (resource._projectMembership ??= {})[sessionId] = projectId;
+    var changed = false;
+    final updated = <Map<String, dynamic>>[];
+    for (final project in resource._projects) {
+      final isTarget = projectId != null && project['id'] == projectId;
+      final existingIds = project['sessionIds'] is List
+          ? (project['sessionIds'] as List).whereType<String>().toList()
+          : null;
+      if (isTarget) {
+        if (existingIds == null) {
+          updated.add({
+            ...project,
+            'sessionIds': [sessionId],
+          });
+          changed = true;
+        } else if (!existingIds.contains(sessionId)) {
+          updated.add({
+            ...project,
+            'sessionIds': [...existingIds, sessionId],
+          });
+          changed = true;
+        } else {
+          updated.add(project);
+        }
+      } else if (existingIds != null && existingIds.contains(sessionId)) {
+        updated.add({
+          ...project,
+          'sessionIds': existingIds.where((id) => id != sessionId).toList(),
+        });
+        changed = true;
+      } else {
+        updated.add(project);
+      }
+    }
+    if (!changed) return;
+    resource._projects = _readonlyWorkspaceRows(updated);
+    _rebindSelectedProject(resource);
+  }
+
   /// Project browsing uses short-lived readers, never the conversation socket.
   /// Bound the caller's concurrency instead of retaining a socket per profile.
   Future<List<Map<String, dynamic>>> browserProjects(
@@ -3254,22 +3342,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final resource = browserResource(name);
     final generation = resource._projectMembershipGeneration;
     if (preferFresh) {
-      final freshAt = resource._projectTreeFreshAt;
-      final freshSaved = resource._projectTreeFreshSaved;
-      if (freshAt != null &&
-          freshSaved != null &&
-          resource._projectTreeFreshLimit >= sessionLimit &&
-          DateTime.now().difference(freshAt) < const Duration(seconds: 10)) {
-        return freshSaved;
-      }
-      if (resource._loaded &&
-          resource._projectsError == null &&
-          !resource._archivedOnly &&
-          resource._sessions.length <= 2000 &&
-          sessionLimit <= ProfileGateway.projectSessionScanLimit &&
-          resource._projects.isNotEmpty) {
-        return resource._projects;
-      }
+      final fresh = freshBrowserProjects(name, minSessionLimit: sessionLimit);
+      if (fresh != null) return fresh;
     }
     final existing = _browserProjectsInFlight[name];
     if (existing != null &&
@@ -3317,8 +3391,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 'primary_path': project['path'],
               };
             }).toList();
+            final savedList = projects
+                .where(ProfileGateway.isSavedProject)
+                .toList()
+              ..sort(
+                (a, b) => ((b['lastActive'] as num?) ?? 0).compareTo(
+                  (a['lastActive'] as num?) ?? 0,
+                ),
+              );
             final savedProjects = List<Map<String, dynamic>>.unmodifiable(
-              projects.where(ProfileGateway.isSavedProject).toList(),
+              savedList,
             );
             if (anyActive() &&
                 generation == resource._projectMembershipGeneration) {
@@ -3329,13 +3411,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
               resource._projectTreeFreshAt = DateTime.now();
               resource._projectTreeFreshLimit = sessionLimit;
               resource._projectTreeFreshSaved = savedProjects;
-              if (!resource._loaded ||
-                  resource._offlineSnapshot ||
-                  !resource._hasPersistedProjects) {
-                resource._projects = _readonlyWorkspaceRows(savedProjects);
-                resource._hasPersistedProjects = true;
-                unawaited(_saveReadingSnapshot());
-              }
+              resource._projects = _readonlyWorkspaceRows(savedProjects);
+              resource._hasPersistedProjects = true;
+              _rebindSelectedProject(resource);
+              unawaited(_saveReadingSnapshot());
               resource._projectMembershipLabels = {
                 for (final project in projects)
                   if (ProfileGateway.isSavedProject(project))
@@ -3996,7 +4075,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
               _invalidateProjectMembership(target);
               target._projectTreeFreshAt = DateTime.now();
               target._projectTreeFreshLimit =
-                  !target._offlineSnapshot && target._sessions.length <= 2000
+                  !target._offlineSnapshot && sessions.total <= 2000
                   ? ProfileGateway.projectSessionScanLimit
                   : 2000;
               target._projectTreeFreshSaved = target._projects;
@@ -4034,7 +4113,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         _invalidateProjectMembership(target);
         if (projects != null) {
           target._projectTreeFreshAt = DateTime.now();
-          target._projectTreeFreshLimit = target._sessions.length <= 2000
+          target._projectTreeFreshLimit = sessions.total <= 2000
               ? ProfileGateway.projectSessionScanLimit
               : 2000;
           target._projectTreeFreshSaved = target._projects;
@@ -6379,6 +6458,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           .._replaceableUnsubmittedRuntime = true
           .._hidden = false;
     resource._chats[id] = chat;
+    _recordLocalProjectMembership(resource, id, chat._projectId);
     _hydrateIntelligence(chat, response);
     unawaited(_observeModelControls(chat));
     _applyTodoSnapshot(chat, response['todo_state']);
@@ -7221,6 +7301,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         resource._recordClientName(newSessionId, replacementClient);
       }
       resource._chats[newSessionId] = chat;
+      _invalidateProjectMembership(resource);
+      _recordLocalProjectMembership(resource, newSessionId, chat._projectId);
       _recoveredDraftTargets[oldKey] = chat;
       if (resource._selectedSession == oldKey.sessionId) {
         resource._selectedSession = newSessionId;
@@ -7687,7 +7769,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         moved(resource._projectSessions),
       );
       _invalidateProjectMembership(resource);
-      (resource._projectMembership ??= {})[id] = project?['id'] as String?;
+      _recordLocalProjectMembership(resource, id, project?['id'] as String?);
       resource._chats[id]?._projectId = project?['id'] as String?;
       // Do not leave a moved row in its old folder while the tree reloads.
       if (project == null ||
@@ -8509,6 +8591,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // Hydration observes model controls through the canonical chat owner.
       // Register the durable child before any owner-checked observations.
       resource._chats[id] = child;
+      _invalidateProjectMembership(resource);
+      _recordLocalProjectMembership(resource, id, child._projectId);
       _hydrate(child, result);
       child.reading.installSavedHistory(
         answerHistoryRows(ProfileGateway.records(result['messages'])),

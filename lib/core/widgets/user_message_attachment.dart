@@ -4,7 +4,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../models/user_message_content.dart';
-import '../services/file_open_error_message.dart';
 import '../services/owned_remote_files.dart';
 import '../theme/wing_theme.dart';
 import 'chat_image_preview.dart';
@@ -288,7 +287,7 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
       }
     } catch (error) {
       if (mounted && generation == _downloadGeneration) {
-        setState(() => _downloadError = fileSaveErrorMessage(error));
+        setState(() => _downloadError = ownedRemoteFileSaveErrorMessage(error));
       }
     } finally {
       if (mounted && generation == _downloadGeneration) {

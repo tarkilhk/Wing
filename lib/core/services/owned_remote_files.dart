@@ -7,6 +7,10 @@ import 'remote_files_client.dart';
 import 'remote_file_saver.dart';
 import 'web_preview.dart';
 
+/// User-facing failure message for an owned remote file save attempt.
+String ownedRemoteFileSaveErrorMessage(Object error) =>
+    fileSaveErrorMessage(error);
+
 /// Binds requests and their transport lifetime to the chat or profile that exposed them.
 final class OwnedRemoteFiles {
   OwnedRemoteFiles({
