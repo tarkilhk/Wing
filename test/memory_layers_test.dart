@@ -527,6 +527,125 @@ void main() {
         expect(providerConfigGets, 2);
       },
     );
+
+    test(
+      'starts active provider config fetch in parallel from /config or overview hint and reconciles stale hints',
+      () async {
+        // Case A: fast /config launches provider config while /memory is held.
+        final fA = AdministrationFixture();
+        final memoryReadA = Completer<Map<String, dynamic>>();
+        final configReadA = Completer<Map<String, dynamic>>();
+        final providerConfigReadA = Completer<Map<String, dynamic>>();
+        var providerGetsA = 0;
+
+        fA.override = (method, path, query, body) {
+          if (method == 'GET' && path == 'memory') return memoryReadA.future;
+          if (method == 'GET' && path == 'config') return configReadA.future;
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            providerGetsA++;
+            return providerConfigReadA.future;
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        final sessionA = MemoryLayersSession(fA.server.profile('personal'));
+        addTearDown(sessionA.dispose);
+        final pendingA = sessionA.refresh();
+
+        configReadA.complete({
+          'memory': {
+            'memory_enabled': true,
+            'user_profile_enabled': true,
+            'provider': 'hindsight',
+          },
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(providerGetsA, 1);
+        expect(sessionA.state.snapshot, isNull);
+
+        providerConfigReadA.complete(_hindsightProviderConfig());
+        memoryReadA.complete(_hindsightMemoryStatus(active: 'hindsight'));
+        await pendingA;
+        expect(providerGetsA, 1);
+        expect(sessionA.state.activeConfig?.name, 'hindsight');
+
+        // Case B: overview config hint launches provider config at t=0 before
+        // either /memory or /config completes.
+        final fB = AdministrationFixture();
+        final profileB = fB.server.profile('personal');
+        profileB.inventory.noteConfigMemoryProvider({
+          'memory': {'provider': 'hindsight'},
+        });
+        final memoryReadB = Completer<Map<String, dynamic>>();
+        final configReadB = Completer<Map<String, dynamic>>();
+        var providerGetsB = 0;
+
+        fB.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'memory') return memoryReadB.future;
+          if (method == 'GET' && path == 'config') return configReadB.future;
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            providerGetsB++;
+            return _hindsightProviderConfig();
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        final sessionB = MemoryLayersSession(profileB);
+        addTearDown(sessionB.dispose);
+        final pendingB = sessionB.refresh();
+        await Future<void>.delayed(Duration.zero);
+        expect(providerGetsB, 1);
+        memoryReadB.complete(_hindsightMemoryStatus(active: 'hindsight'));
+        configReadB.complete({
+          'memory': {'memory_enabled': true, 'provider': 'hindsight'},
+        });
+        await pendingB;
+        expect(providerGetsB, 1);
+        expect(sessionB.state.activeConfig?.name, 'hindsight');
+
+        // Case C: stale overview hint is superseded by authoritative /memory.
+        final fC = AdministrationFixture();
+        final profileC = fC.server.profile('personal');
+        profileC.inventory.noteConfigMemoryProvider({
+          'memory': {'provider': 'retaindb'},
+        });
+        final staleConfigRead = Completer<Map<String, dynamic>>();
+        fC.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'memory') {
+            return _hindsightMemoryStatus(active: 'hindsight');
+          }
+          if (method == 'GET' && path == 'config') {
+            return {
+              'memory': {'memory_enabled': true, 'provider': 'hindsight'},
+            };
+          }
+          if (method == 'GET' && path == 'memory/providers/retaindb/config') {
+            return staleConfigRead.future;
+          }
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            return _hindsightProviderConfig(bankId: 'authoritative-bank');
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        final sessionC = MemoryLayersSession(profileC);
+        addTearDown(sessionC.dispose);
+        await sessionC.refresh();
+        expect(sessionC.state.snapshot?.effectiveExternalProvider, 'hindsight');
+        expect(
+          sessionC.state.activeConfig?.initialValues()['bank_id'],
+          'authoritative-bank',
+        );
+        // Complete the stale speculative read after refresh to drain its lease.
+        staleConfigRead.complete({
+          'name': 'retaindb',
+          'label': 'RetainDB',
+          'fields': const [],
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(sessionC.state.activeConfig?.name, 'hindsight');
+      },
+    );
   });
 
   group('AdminMemoryPage & AdminMemoryProviderConfigPage widgets', () {
@@ -924,6 +1043,145 @@ void main() {
         await tester.pump();
         await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
         heldOpen.complete(currentMemoryGraph());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    testWidgets(
+      'reopens instantaneously from per-profile cache with quiet background refresh and isolates other profiles',
+      (tester) async {
+        final f = AdministrationFixture();
+        Completer<Map<String, dynamic>>? heldGraph;
+        Completer<Map<String, dynamic>>? heldMemory;
+        Completer<Map<String, dynamic>>? heldConfig;
+        Completer<Map<String, dynamic>>? heldProviderConfig;
+        var bankId = 'hermes-main';
+
+        f.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'learning/graph') {
+            if (heldGraph != null) return heldGraph.future;
+            return currentMemoryGraph();
+          }
+          if (method == 'GET' && path == 'memory') {
+            if (heldMemory != null) return heldMemory.future;
+            return _hindsightMemoryStatus(active: 'hindsight');
+          }
+          if (method == 'GET' && path == 'config') {
+            if (heldConfig != null) return heldConfig.future;
+            return {
+              'memory': {
+                'memory_enabled': true,
+                'user_profile_enabled': true,
+                'provider': 'hindsight',
+              },
+            };
+          }
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            if (heldProviderConfig != null) return heldProviderConfig.future;
+            return _hindsightProviderConfig(bankId: bankId);
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        // First cold open populates the per-profile cache.
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMemoryPage(
+                key: const ValueKey('cold-visit'),
+                profile: f.server.profile('personal'),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(find.textContaining('Bank ID: hermes-main'), findsOneWidget);
+        expect(find.text('First memory'), findsOneWidget);
+
+        // Leave the page, then reopen the same profile while all reads are held.
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        heldGraph = Completer<Map<String, dynamic>>();
+        heldMemory = Completer<Map<String, dynamic>>();
+        heldConfig = Completer<Map<String, dynamic>>();
+        heldProviderConfig = Completer<Map<String, dynamic>>();
+        bankId = 'hermes-refreshed';
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMemoryPage(
+                key: const ValueKey('warm-visit'),
+                profile: f.server.profile('personal'),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+
+        // Frame 0: warm cached layers, facts, search and memories render
+        // immediately, and the background refresh stays quiet (no header Wing).
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('Built-in layer'), findsOneWidget);
+        expect(find.text('Hindsight'), findsOneWidget);
+        expect(find.textContaining('Bank ID: hermes-main'), findsOneWidget);
+        expect(find.text('First memory'), findsOneWidget);
+        final searchRectWarm = tester.getRect(
+          find.widgetWithText(TextField, 'Search memories'),
+        );
+
+        // Complete the quiet background refresh -> updated fact appears in place.
+        heldGraph.complete(currentMemoryGraph());
+        heldMemory.complete(_hindsightMemoryStatus(active: 'hindsight'));
+        heldConfig.complete({
+          'memory': {
+            'memory_enabled': true,
+            'user_profile_enabled': true,
+            'provider': 'hindsight',
+          },
+        });
+        heldProviderConfig.complete(_hindsightProviderConfig(bankId: bankId));
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('Bank ID: hermes-refreshed'),
+          findsOneWidget,
+        );
+        expect(
+          tester.getRect(find.widgetWithText(TextField, 'Search memories')),
+          searchRectWarm,
+        );
+
+        // A different profile on the same server stays isolated (starts cold).
+        heldGraph = Completer<Map<String, dynamic>>();
+        heldMemory = Completer<Map<String, dynamic>>();
+        heldConfig = Completer<Map<String, dynamic>>();
+        heldProviderConfig = Completer<Map<String, dynamic>>();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMemoryPage(
+                key: const ValueKey('other-profile'),
+                profile: f.server.profile('work'),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(find.text('Built-in layer'), findsNothing);
+        expect(find.text('First memory'), findsNothing);
+
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        heldGraph.complete(currentMemoryGraph());
+        heldMemory.complete(_hindsightMemoryStatus(active: ''));
+        heldConfig.complete({
+          'memory': {'memory_enabled': true},
+        });
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
       },

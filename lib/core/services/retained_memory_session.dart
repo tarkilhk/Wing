@@ -38,6 +38,7 @@ abstract class _MemoryReadSession<T> extends ChangeNotifier {
   String get _endpoint;
   Map<String, String> get _query;
   T _decode(Map<String, dynamic> data);
+  void _onDecoded(T value, DateTime checkedAt) {}
   void _changed() {
     if (!_disposed) {
       notifyListeners();
@@ -65,6 +66,7 @@ abstract class _MemoryReadSession<T> extends ChangeNotifier {
       }
       _value = decoded;
       _checkedAt = DateTime.now();
+      _onDecoded(decoded, _checkedAt!);
     } catch (failure) {
       if (_disposed || generation != _generation) {
         return;
@@ -96,7 +98,14 @@ abstract class _MemoryReadSession<T> extends ChangeNotifier {
 
 class RetainedMemoryCatalogSession
     extends _MemoryReadSession<RetainedMemoryGraph> {
-  RetainedMemoryCatalogSession(super.profile);
+  RetainedMemoryCatalogSession(super.profile) {
+    final inventory = profile.maybeInventory;
+    final cached = inventory?.cachedMemoryGraph;
+    if (cached != null) {
+      _value = cached;
+      _checkedAt = inventory?.cachedMemoryGraphAt;
+    }
+  }
   String _search = '';
   String get search => _search;
   List<RetainedMemoryCard> get cards => List.unmodifiable(
@@ -117,6 +126,10 @@ class RetainedMemoryCatalogSession
   @override
   RetainedMemoryGraph _decode(Map<String, dynamic> data) =>
       RetainedMemoryGraph.fromResponse(data);
+  @override
+  void _onDecoded(RetainedMemoryGraph value, DateTime checkedAt) {
+    profile.maybeInventory?.cacheMemoryGraph(value, checkedAt);
+  }
 }
 
 class RetainedMemoryDetailSession

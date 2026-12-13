@@ -25,12 +25,15 @@ class AdminMemoryPage extends StatefulWidget {
 class _AdminMemoryPageState extends State<AdminMemoryPage> {
   late final session = RetainedMemoryCatalogSession(widget.profile);
   late final layersSession = MemoryLayersSession(widget.profile);
-  bool _opening = true;
+  late bool _opening;
+  late bool _animateInitialReveal;
   bool _refreshing = false;
 
   @override
   void initState() {
     super.initState();
+    _opening = !(session.reading.value != null && layersSession.state.settled);
+    _animateInitialReveal = _opening;
     _loadInitial();
   }
 
@@ -38,7 +41,7 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
     try {
       await Future.wait([session.refresh(), layersSession.refresh()]);
     } finally {
-      if (mounted) {
+      if (mounted && _opening) {
         setState(() => _opening = false);
       }
     }
@@ -102,6 +105,21 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
     );
   }
 
+  Future<void> _openMemorySettings() async {
+    await adminPushProfile(
+      context,
+      session.profile,
+      (context, profile) => AdminSettingsPage(
+        profile: profile,
+        title: 'Memory settings',
+        fields: memoryFields,
+      ),
+    );
+    if (mounted) {
+      layersSession.refresh();
+    }
+  }
+
   @override
   Widget build(BuildContext context) => AdminPage(
     title: 'Memory',
@@ -111,15 +129,7 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
         child: IconButton(
           tooltip: 'Memory settings',
           icon: const Icon(Icons.tune),
-          onPressed: () => adminPushProfile(
-            context,
-            session.profile,
-            (context, profile) => AdminSettingsPage(
-              profile: profile,
-              title: 'Memory settings',
-              fields: memoryFields,
-            ),
-          ),
+          onPressed: _openMemorySettings,
         ),
       ),
     ],
@@ -154,8 +164,10 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
             child: _opening
                 ? const SizedBox.shrink()
                 : TweenAnimationBuilder<double>(
-                    tween: Tween(begin: 0, end: 1),
-                    duration: MediaQuery.disableAnimationsOf(context)
+                    tween: Tween(begin: _animateInitialReveal ? 0 : 1, end: 1),
+                    duration:
+                        !_animateInitialReveal ||
+                            MediaQuery.disableAnimationsOf(context)
                         ? Duration.zero
                         : const Duration(milliseconds: 150),
                     curve: Curves.easeOutCubic,
@@ -226,15 +238,7 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
                                 ),
                                 StudioButtonPress(
                                   child: TextButton(
-                                    onPressed: () => adminPushProfile(
-                                      context,
-                                      session.profile,
-                                      (context, profile) => AdminSettingsPage(
-                                        profile: profile,
-                                        title: 'Memory settings',
-                                        fields: memoryFields,
-                                      ),
-                                    ),
+                                    onPressed: _openMemorySettings,
                                     child: const Text('Memory settings'),
                                   ),
                                 ),

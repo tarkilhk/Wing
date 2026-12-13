@@ -46,6 +46,17 @@ class MemoryLayersState {
 class MemoryLayersSession extends ChangeNotifier {
   MemoryLayersSession(this.profile) {
     profile.server.retain();
+    final inventory = profile.maybeInventory;
+    final cached = inventory?.cachedMemoryLayers;
+    if (cached != null) {
+      _snapshot = cached;
+      _providerConfigs.addAll(inventory!.cachedMemoryProviderConfigs);
+      final active = cached.effectiveExternalProvider;
+      _settled =
+          !cached.memoryStatusVerified ||
+          !cached.hasExternalProvider ||
+          _providerConfigs.containsKey(active);
+    }
   }
 
   final ProfileAdministration profile;
@@ -114,9 +125,50 @@ class MemoryLayersSession extends ChangeNotifier {
       Object? memoryFailure;
       Map<String, dynamic>? config;
       Object? configFailure;
-      String? fetchedProviderName;
+      String? startedProvider;
+      Future<void>? providerConfigFuture;
       MemoryProviderConfig? fetchedProviderConfig;
       Object? fetchedConfigFailure;
+
+      void startProviderConfig(String? rawProvider) {
+        final normalized = normalizeExternalMemoryProvider(rawProvider);
+        if (normalized.isEmpty ||
+            startedProvider == normalized ||
+            !_owns(generation)) {
+          return;
+        }
+        startedProvider = normalized;
+        fetchedProviderConfig = null;
+        fetchedConfigFailure = null;
+        profile.server.retain();
+        providerConfigFuture = () async {
+          try {
+            final response = await profile.read(
+              'memory/providers/${Uri.encodeComponent(normalized)}/config',
+            );
+            if (_owns(generation) &&
+                _ownsConfig(configGeneration) &&
+                startedProvider == normalized) {
+              fetchedProviderConfig = MemoryProviderConfig.fromJson(response);
+            }
+          } catch (err) {
+            if (startedProvider == normalized) {
+              fetchedConfigFailure = err;
+            }
+          } finally {
+            profile.server.release();
+          }
+        }();
+      }
+
+      // Start the active external provider config fetch at t=0 when we already
+      // know the configured provider from an earlier read or Administration.
+      final hintedProvider =
+          _snapshot?.effectiveExternalProvider ??
+          profile.maybeInventory?.cachedConfiguredMemoryProvider;
+      if (isExternalMemoryProvider(hintedProvider)) {
+        startProviderConfig(hintedProvider);
+      }
 
       await Future.wait([
         () async {
@@ -124,26 +176,19 @@ class MemoryLayersSession extends ChangeNotifier {
             final status = await profile.read('memory');
             memoryStatus = status;
             if (!_owns(generation)) return;
-            // Validate status early so we can immediately overlap the active
-            // external provider config fetch with GET /api/config.
+            // Validate status early so we confirm or switch the provider
+            // config fetch as soon as /api/memory returns.
             final preliminary = MemoryLayersSnapshot.fromResponses(
               memoryStatus: status,
             );
             final activeExternal = preliminary.effectiveExternalProvider;
             if (isExternalMemoryProvider(activeExternal)) {
-              fetchedProviderName = activeExternal;
-              try {
-                final response = await profile.read(
-                  'memory/providers/${Uri.encodeComponent(activeExternal)}/config',
-                );
-                if (_owns(generation) && _ownsConfig(configGeneration)) {
-                  fetchedProviderConfig = MemoryProviderConfig.fromJson(
-                    response,
-                  );
-                }
-              } catch (err) {
-                fetchedConfigFailure = err;
-              }
+              startProviderConfig(activeExternal);
+            } else {
+              startedProvider = null;
+              providerConfigFuture = null;
+              fetchedProviderConfig = null;
+              fetchedConfigFailure = null;
             }
           } catch (err) {
             memoryFailure = err;
@@ -151,7 +196,23 @@ class MemoryLayersSession extends ChangeNotifier {
         }(),
         () async {
           try {
-            config = await profile.config();
+            final loadedConfig = await profile.config();
+            config = loadedConfig;
+            if (!_owns(generation)) return;
+            profile.maybeInventory?.noteConfigMemoryProvider(loadedConfig);
+            // Fast /api/config usually finishes well before /api/memory; use
+            // its configured provider to start the provider config fetch in
+            // parallel instead of waiting for /api/memory to finish first.
+            if (startedProvider == null) {
+              final memorySection = loadedConfig['memory'];
+              final configured = memorySection is Map
+                  ? memorySection['provider']
+                  : null;
+              if (configured is String &&
+                  isExternalMemoryProvider(configured)) {
+                startProviderConfig(configured);
+              }
+            }
           } catch (err) {
             configFailure = err;
           }
@@ -176,6 +237,21 @@ class MemoryLayersSession extends ChangeNotifier {
         decoded = MemoryLayersSnapshot.fromResponses(config: config);
       }
 
+      final activeExternal = decoded?.effectiveExternalProvider ?? '';
+      final needsProviderConfig =
+          decoded != null &&
+          decoded.memoryStatusVerified &&
+          isExternalMemoryProvider(activeExternal);
+      if (needsProviderConfig) {
+        startProviderConfig(activeExternal);
+        await providerConfigFuture;
+        if (!_owns(generation)) return;
+      } else {
+        startedProvider = null;
+        fetchedProviderConfig = null;
+        fetchedConfigFailure = null;
+      }
+
       // Commit snapshot, error, and active provider config atomically so views
       // never paint an intermediate height before provider facts arrive.
       if (decoded != null) {
@@ -194,15 +270,21 @@ class MemoryLayersSession extends ChangeNotifier {
         _retryable = isTemporaryWorkspaceFailure(primaryFailure);
       }
 
-      if (fetchedProviderName != null && _ownsConfig(configGeneration)) {
+      if (needsProviderConfig &&
+          startedProvider == activeExternal &&
+          _ownsConfig(configGeneration)) {
         if (fetchedProviderConfig != null) {
-          _providerConfigs[fetchedProviderName!] = fetchedProviderConfig!;
+          _providerConfigs[activeExternal] = fetchedProviderConfig!;
           _configError = null;
         } else if (fetchedConfigFailure != null) {
           _configError = _describeReadError(fetchedConfigFailure!);
         }
       } else if (_ownsConfig(configGeneration)) {
         _configError = null;
+      }
+
+      if (_snapshot != null) {
+        profile.maybeInventory?.cacheMemoryLayers(_snapshot!, _providerConfigs);
       }
     } catch (failure) {
       if (_owns(generation)) {
@@ -245,6 +327,9 @@ class MemoryLayersSession extends ChangeNotifier {
       if (!_ownsConfig(generation)) return null;
       final decoded = MemoryProviderConfig.fromJson(response);
       _providerConfigs[providerName] = decoded;
+      if (_snapshot != null) {
+        profile.maybeInventory?.cacheMemoryLayers(_snapshot!, _providerConfigs);
+      }
       return decoded;
     } catch (failure) {
       if (_ownsConfig(generation) && setGlobalConfigError) {

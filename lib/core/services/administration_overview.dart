@@ -406,6 +406,9 @@ class AdministrationOverview extends ChangeNotifier {
         if (_disposed || generation != _generations[key]) return;
         _inventoryChanged();
       }
+      if (key == 'config') {
+        profile.maybeInventory?.noteConfigMemoryProvider(data);
+      }
       _observations[key] = AdministrationObservation._retained(
         data,
         key == 'connectors' && !testConnectors && _connectorChecks.isNotEmpty
