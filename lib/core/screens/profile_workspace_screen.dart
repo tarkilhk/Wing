@@ -2790,6 +2790,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     }
   }
 
+  bool _ownsRenderedChat(
+    ProfileWorkspaceController workspace,
+    ProfileChat chat,
+    ProfileSessionKey owner,
+  ) =>
+      mounted &&
+      identical(controller, workspace) &&
+      identical(workspace.notificationChat ?? workspace.current?.chat, chat) &&
+      chat.key == owner;
+
   Future<bool> _downloadAnswerOutput(
     ProfileChat chat,
     ChatOutput output,
@@ -2801,10 +2811,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       return await files.files.downloadAndSave(
         output.path!,
         admitPresentation: () =>
-            mounted &&
-            identical(controller, capturedController) &&
-            identical(capturedController.current?.chat, chat) &&
-            chat.key == owner &&
+            _ownsRenderedChat(capturedController, chat, owner) &&
             ModalRoute.of(context)?.isCurrent == true,
       );
     } finally {
@@ -2820,10 +2827,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       await files.files.downloadAndShare(
         output.path!,
         admitPresentation: () =>
-            mounted &&
-            identical(controller, capturedController) &&
-            identical(capturedController.current?.chat, chat) &&
-            chat.key == owner &&
+            _ownsRenderedChat(capturedController, chat, owner) &&
             ModalRoute.of(context)?.isCurrent == true,
       );
     } finally {
@@ -2852,10 +2856,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final owner = (capturedController, chat, chat.key);
     if (_resourceCallbackOwner == owner) return _resourceCallbackBundle!;
     void requireOwner() {
-      if (!mounted ||
-          !identical(controller, capturedController) ||
-          !identical(capturedController.current?.chat, chat) ||
-          chat.key != owner.$3) {
+      if (!_ownsRenderedChat(capturedController, chat, owner.$3)) {
         throw StateError('This conversation resource owner is closed.');
       }
     }
@@ -3000,6 +3001,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     // Resolve only the captured immutable input used by existing runtime commands.
     // The ordinal itself never admits an execution or a replacement chat.
     final message = displayedHistory[entry.sourceIndex];
+    final attachmentImagesAvailable =
+        controller.connectionStatus.transportAvailability ==
+        ConnectionAvailability.available;
+    final attachmentImagesReconnecting =
+        !attachmentImagesAvailable &&
+        controller.connectionStatus.recoveryAttemptInProgress;
     if (entry.message.kind == TranscriptMessageKind.botMessage) {
       final handle = entry.message.senderHandle;
       final appearance = handle == null
@@ -3015,6 +3022,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           message: entry.message,
           senderAppearance: snapshot.data,
           loadAttachmentImage: _resourceCallbacks(chat).image,
+          attachmentImagesAvailable: attachmentImagesAvailable,
+          attachmentImagesReconnecting: attachmentImagesReconnecting,
           onOpenRemoteFile: _resourceCallbacks(chat).open,
           onDownloadRemoteFile: _resourceCallbacks(chat).save,
         ),
@@ -3067,11 +3076,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       readingAloud:
           _voiceOutput.owner == controller.voiceReplyKey(chat, message),
       loadAttachmentImage: _resourceCallbacks(chat).image,
-      attachmentImagesAvailable:
-          controller.connectionStatus.access ==
-              ConnectionAvailability.available &&
-          controller.connectionStatus.phase !=
-              ServerConnectionPhase.reconnecting,
+      attachmentImagesAvailable: attachmentImagesAvailable,
+      attachmentImagesReconnecting: attachmentImagesReconnecting,
       onOpenRemoteFile: _resourceCallbacks(chat).open,
       onShareRemoteFile: _resourceCallbacks(chat).share,
       onDownloadRemoteFile: _resourceCallbacks(chat).save,

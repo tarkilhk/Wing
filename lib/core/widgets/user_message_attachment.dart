@@ -87,6 +87,7 @@ class UserMessageAttachmentTile extends StatefulWidget {
   final bool loadImages;
   final Size? previewSize;
   final bool imageServerAvailable;
+  final bool imageServerReconnecting;
   final void Function(ImageProvider?)? onOpen;
   final ValueChanged<ImageProvider>? onImageReady;
   final int additionalImages;
@@ -99,6 +100,7 @@ class UserMessageAttachmentTile extends StatefulWidget {
     this.loadImages = true,
     this.previewSize,
     this.imageServerAvailable = true,
+    this.imageServerReconnecting = false,
     this.onOpen,
     this.onImageReady,
     this.additionalImages = 0,
@@ -113,6 +115,7 @@ class UserMessageAttachmentTile extends StatefulWidget {
 class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
     with WidgetsBindingObserver {
   bool _failed = false;
+  bool _failureShown = false;
   bool _downloading = false;
   String? _downloadError;
   int _downloadGeneration = 0;
@@ -128,6 +131,7 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
 
   Future<ImageProvider>? _load() {
     _failed = false;
+    _failureShown = false;
     _acquired = false;
     _generation++;
     _currentProvider = null;
@@ -195,6 +199,10 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
             widget.imageServerAvailable &&
             (_failed || !_acquired && _image != null))) {
       _image = _load();
+    } else if (oldWidget.imageServerReconnecting &&
+        !widget.imageServerReconnecting &&
+        _failed) {
+      _failureShown = true;
     }
   }
 
@@ -405,6 +413,10 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
 
   Widget _failure([ImageProvider? provider]) {
     _failed = true;
+    if (provider == null && widget.imageServerReconnecting && !_failureShown) {
+      return _loading();
+    }
+    _failureShown = true;
     final open = widget.onOpen;
     final overflow = widget.additionalImages > 0 && open != null;
     return _AttachmentPreviewFailure(
@@ -439,8 +451,11 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
     SizedBox(
       width: widget.previewSize?.width ?? 240,
       height: widget.previewSize?.height ?? 180,
-      child: const Center(
-        child: CircularProgressIndicator(semanticsLabel: 'Loading attachment'),
+      child: Center(
+        child: CircularProgressIndicator(
+          value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+          semanticsLabel: 'Loading attachment',
+        ),
       ),
     ),
     onTap: widget.additionalImages > 0 && widget.onOpen != null
@@ -458,6 +473,7 @@ class UserMessageAttachments extends StatefulWidget {
     this.loadImage,
     this.loadImages = true,
     this.imageServerAvailable = true,
+    this.imageServerReconnecting = false,
     this.onDownload,
   });
 
@@ -467,6 +483,7 @@ class UserMessageAttachments extends StatefulWidget {
   final UserAttachmentImageLoader? loadImage;
   final bool loadImages;
   final bool imageServerAvailable;
+  final bool imageServerReconnecting;
 
   @override
   State<UserMessageAttachments> createState() => _UserMessageAttachmentsState();
@@ -501,6 +518,7 @@ class _UserMessageAttachmentsState extends State<UserMessageAttachments> {
     loadImages: widget.loadImages,
     previewSize: size,
     imageServerAvailable: widget.imageServerAvailable,
+    imageServerReconnecting: widget.imageServerReconnecting,
     onDownload: widget.onDownload,
     onImageReady: (provider) {
       if (mounted) _previewProviders[attachment.target] = provider;

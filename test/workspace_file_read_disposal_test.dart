@@ -5,6 +5,8 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -17,6 +19,30 @@ import 'package:wing/core/services/remote_files_client.dart';
 
 import 'answer_versions_test.dart' show AnswerHost;
 import 'helpers/pump_markdown_widget.dart';
+
+final _samplePng = base64Decode(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
+);
+
+/// Holds each file download behind a completer so tests can observe slow loads.
+class _ControlledDownloadClient extends http.BaseClient {
+  final requests = <http.BaseRequest>[];
+  final pending = <String, List<Completer<Uint8List>>>{};
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    requests.add(request);
+    final path = request.url.queryParameters['path'] ?? '';
+    final completer = Completer<Uint8List>();
+    pending.putIfAbsent(path, () => []).add(completer);
+    final bytes = await completer.future;
+    return http.StreamedResponse(
+      Stream.value(bytes),
+      200,
+      contentLength: bytes.length,
+    );
+  }
+}
 
 /// Returns headers immediately, then stalls the response body indefinitely.
 /// Closing this fake client deliberately does not cancel its stream: the test
@@ -61,7 +87,7 @@ class _FileReadController extends ProfileWorkspaceController {
          gatewayFactory: host.gateway,
        );
 
-  final _StalledBodyClient transport;
+  final http.Client transport;
   final AnswerHost host;
 
   @override
@@ -166,4 +192,97 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'reopening a chat from Chats loads slow attachment and inline images without flashing an error',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final transport = _ControlledDownloadClient();
+      final host = AnswerHost();
+      host.histories['a/original'] = [
+        {
+          'role': 'user',
+          'text': '@image:/output/photo.png\nCheck this area',
+          'row_id': 1,
+        },
+        {
+          'role': 'assistant',
+          'text': 'Here is the diagram:\n\n![Diagram](/output/diagram.png)',
+          'row_id': 2,
+        },
+      ];
+      final controller = _FileReadController(
+        preferences,
+        host,
+        transport,
+        appPreferences: appPreferences,
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final key = ProfileSessionKey(controller.current!.scope, 'original');
+      await controller.openSession(key);
+      controller.showList();
+      expect(controller.current?.chat, isNull);
+
+      host.resumeDelay = Completer<void>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileWorkspaceScreen(
+            createBotsSession: () => BotsSession((_) async => const []),
+            controller: controller,
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final chatRow = find.text('Original chat').first;
+      expect(chatRow, findsOneWidget);
+      await tester.tap(chatRow);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.settleMarkdown();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Chat is mounted via notificationChat while resume is still held.
+      expect(controller.notificationChat, isNotNull);
+      expect(controller.current?.chat, isNull);
+      expect(transport.pending['/output/photo.png'], hasLength(1));
+      expect(transport.pending['/output/diagram.png'], hasLength(1));
+      expect(find.text('Can’t load image'), findsNothing);
+      expect(find.text('This image could not be previewed.'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsWidgets);
+
+      // Finishing chat open must keep slow in-flight downloads uninterrupted.
+      host.resumeDelay!.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+      await tester.settleMarkdown();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(controller.notificationChat, isNull);
+      expect(controller.current?.chat?.key, key);
+      expect(transport.requests, hasLength(2));
+      expect(find.text('Can’t load image'), findsNothing);
+      expect(find.text('This image could not be previewed.'), findsNothing);
+
+      // Deliver both slow image responses and confirm both render cleanly.
+      transport.pending['/output/photo.png']!.single.complete(_samplePng);
+      transport.pending['/output/diagram.png']!.single.complete(_samplePng);
+      await tester.pump();
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 30)),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.text('Can’t load image'), findsNothing);
+      expect(find.text('This image could not be previewed.'), findsNothing);
+      expect(find.byType(Image), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

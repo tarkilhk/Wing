@@ -74,6 +74,7 @@ class ProfileMessage extends StatelessWidget {
   /// Passive snapshots render resource labels without acquiring image bytes.
   final bool loadImages;
   final bool attachmentImagesAvailable;
+  final bool attachmentImagesReconnecting;
   final Future<void> Function(ChatOutput output)? onOpenRemoteFile;
   final Future<void> Function(ChatOutput output)? onShareRemoteFile;
   final Future<bool> Function(ChatOutput output)? onDownloadRemoteFile;
@@ -98,6 +99,7 @@ class ProfileMessage extends StatelessWidget {
     this.onSenderTap,
     this.loadImages = true,
     this.attachmentImagesAvailable = true,
+    this.attachmentImagesReconnecting = false,
     this.onOpenRemoteFile,
     this.onShareRemoteFile,
     this.onDownloadRemoteFile,
@@ -193,6 +195,8 @@ class ProfileMessage extends StatelessWidget {
                             loadImages: loadImages,
                             loadImage: loadAttachmentImage,
                             imageServerAvailable: attachmentImagesAvailable,
+                            imageServerReconnecting:
+                                attachmentImagesReconnecting,
                             onDownload: onDownloadRemoteFile == null
                                 ? null
                                 : _downloadAttachment,
@@ -345,6 +349,8 @@ class ProfileMessage extends StatelessWidget {
                               loadImages: loadImages,
                               loadImage: loadAttachmentImage,
                               imageServerAvailable: attachmentImagesAvailable,
+                              imageServerReconnecting:
+                                  attachmentImagesReconnecting,
                               onDownload: onDownloadRemoteFile == null
                                   ? null
                                   : _downloadAttachment,
@@ -886,6 +892,7 @@ class ProfileMessage extends StatelessWidget {
                 loadImages: loadImages,
                 loadImage: loadAttachmentImage,
                 imageServerAvailable: attachmentImagesAvailable,
+                imageServerReconnecting: attachmentImagesReconnecting,
                 onDownload: onDownloadRemoteFile == null
                     ? null
                     : _downloadAttachment,

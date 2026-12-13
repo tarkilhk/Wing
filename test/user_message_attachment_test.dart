@@ -758,6 +758,74 @@ void main() {
   );
 
   testWidgets(
+    'active reconnection defers attachment error without flickering on backoff',
+    (tester) async {
+      var requests = 0;
+      var serverOnline = false;
+      Future<Uint8List> loadImage(String path) async {
+        requests++;
+        if (!serverOnline) throw StateError('Reconnecting');
+        return bytes;
+      }
+
+      Widget app({
+        required bool available,
+        required bool reconnecting,
+        bool disableAnimations = false,
+      }) {
+        serverOnline = available;
+        return MaterialApp(
+          home: MediaQuery(
+            data: MediaQueryData(disableAnimations: disableAnimations),
+            child: Scaffold(
+              body: ProfileMessage(
+                message: TranscriptMessage.fromRow(
+                  saved(image: '/server/photo.png'),
+                ),
+                attachmentImagesAvailable: available,
+                attachmentImagesReconnecting: reconnecting,
+                loadAttachmentImage: loadImage,
+              ),
+            ),
+          ),
+        );
+      }
+
+      // Active reconnection keeps a transient failure in the loading state.
+      await tester.pumpWidget(
+        app(available: false, reconnecting: true, disableAnimations: true),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(requests, 1);
+      expect(find.text('Can’t load image'), findsNothing);
+      final reducedSpinner = tester.widget<CircularProgressIndicator>(
+        find.byType(CircularProgressIndicator),
+      );
+      expect(reducedSpinner.value, 0.75);
+
+      // Reconnection settles into backoff/offline: reveal failure once.
+      await tester.pumpWidget(app(available: false, reconnecting: false));
+      await tester.pump();
+      expect(find.text('Can’t load image'), findsOneWidget);
+      expect(find.byTooltip('Retry image preview'), findsOneWidget);
+
+      // Later background backoff retries must not flicker back to a spinner.
+      await tester.pumpWidget(app(available: false, reconnecting: true));
+      await tester.pump();
+      expect(find.text('Can’t load image'), findsOneWidget);
+
+      // Confirmed reconnection retries and renders the image cleanly.
+      await tester.pumpWidget(app(available: true, reconnecting: false));
+      await settleImages(tester);
+      expect(requests, 2);
+      expect(find.text('Can’t load image'), findsNothing);
+      expect(find.byType(Image), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
     'image grid keeps loading and failed previews compact and retryable',
     (tester) async {
       final pending = Completer<Uint8List>();
