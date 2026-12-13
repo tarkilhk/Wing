@@ -227,7 +227,7 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
                 ),
                 const SizedBox(height: 4),
                 if (summary.modelLoading)
-                  _OverviewPlaceholderLine(
+                  StudioSkeletonLine(
                     key: const ValueKey('overview-model-title-placeholder'),
                     style: titleStyle,
                     widthFactor: 0.52,
@@ -237,7 +237,7 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
                   Text(model, style: titleStyle),
                 const SizedBox(height: 4),
                 if (summary.modelMetadataLoading)
-                  _OverviewPlaceholderLine(
+                  StudioSkeletonLine(
                     key: const ValueKey('overview-model-metadata-placeholder'),
                     style: theme.textTheme.bodySmall,
                     widthFactor: 0.62,
@@ -372,59 +372,6 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
   );
 }
 
-class _OverviewPlaceholderLine extends StatelessWidget {
-  const _OverviewPlaceholderLine({
-    super.key,
-    required this.style,
-    required this.widthFactor,
-    required this.semanticsLabel,
-  });
-
-  final TextStyle? style;
-  final double widthFactor;
-  final String semanticsLabel;
-
-  @override
-  Widget build(BuildContext context) {
-    final tokens = WingTokens.of(context);
-    final fontSize =
-        style?.fontSize ?? DefaultTextStyle.of(context).style.fontSize ?? 14;
-    final barHeight = (MediaQuery.textScalerOf(context).scale(fontSize) * 0.62)
-        .clamp(10.0, 26.0);
-    return Semantics(
-      label: semanticsLabel,
-      excludeSemantics: true,
-      child: SizedBox(
-        width: double.infinity,
-        child: Stack(
-          alignment: AlignmentDirectional.centerStart,
-          children: [
-            // The real style's line box owns the placeholder's height across
-            // normal and enlarged text scales so settlement never shifts rows.
-            Visibility(
-              visible: false,
-              maintainSize: true,
-              maintainAnimation: true,
-              maintainState: true,
-              child: Text('M', maxLines: 1, style: style),
-            ),
-            FractionallySizedBox(
-              widthFactor: widthFactor,
-              child: DecoratedBox(
-                decoration: BoxDecoration(
-                  color: tokens.border.withValues(alpha: .45),
-                  borderRadius: BorderRadius.circular(4),
-                ),
-                child: SizedBox(width: double.infinity, height: barHeight),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
 /// Compact grouped rows keep changed observations visible without moving the
 /// destination, and let task details and large text grow naturally.
 class _ProfileOverviewRow extends StatefulWidget {
@@ -515,7 +462,7 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
               if (widget.detail case final detail?)
                 Text(detail, style: theme.textTheme.bodySmall),
               if (widget.loading)
-                _OverviewPlaceholderLine(
+                StudioSkeletonLine(
                   key: widget.placeholderKey,
                   style: theme.textTheme.bodySmall,
                   widthFactor: widget.placeholderWidthFactor,

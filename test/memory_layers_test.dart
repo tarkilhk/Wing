@@ -832,9 +832,15 @@ void main() {
           );
           await tester.pump();
 
-          // Frame 0: destination header is immediate, Wing pulses, body waits.
+          // Frame 0: destination header is immediate, Wing pulses, pulsing
+          // skeleton placeholders reserve the layout (never a blank black body).
           expect(find.text('Memory'), findsOneWidget);
           expect(find.byType(StudioLoading), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('memory-loading-placeholder')),
+            findsOneWidget,
+          );
+          expect(find.byType(StudioSkeletonBar), findsWidgets);
           expect(find.text('Search memories'), findsNothing);
           expect(find.text('Built-in layer'), findsNothing);
 
@@ -894,6 +900,11 @@ void main() {
 
           await tester.pumpAndSettle();
           expect(find.byType(StudioLoading), findsNothing);
+          expect(
+            find.byKey(const ValueKey('memory-loading-placeholder')),
+            findsNothing,
+          );
+          expect(find.byType(StudioSkeletonBar), findsNothing);
           expect(find.text('Built-in layer'), findsOneWidget);
           expect(find.text('Hindsight'), findsOneWidget);
           expect(find.text('Confirmed ready'), findsOneWidget);

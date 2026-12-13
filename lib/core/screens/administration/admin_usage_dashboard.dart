@@ -1848,7 +1848,7 @@ class _Stat extends StatelessWidget {
           height: height,
           width: double.infinity,
           child: pending && placeholder
-              ? _UsageSkeleton(height: height, fraction: .65)
+              ? StudioSkeletonBar(height: height, widthFactor: .65)
               : Text(text, style: style),
         );
       }
@@ -1873,7 +1873,10 @@ class _Stat extends StatelessWidget {
             ),
             width: double.infinity,
             child: pending
-                ? const _UsageSkeleton(height: double.infinity, fraction: .8)
+                ? const StudioSkeletonBar(
+                    height: double.infinity,
+                    widthFactor: .8,
+                  )
                 : Tooltip(
                     message: exact ?? value,
                     child: Text(
@@ -1972,22 +1975,25 @@ class _UsageChartSlotState extends State<_UsageChartSlot> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                const _UsageSkeleton(height: 16, fraction: 1),
+                const StudioSkeletonBar(height: 16, widthFactor: 1),
                 const SizedBox(height: 12),
                 if (widget.identity == 'breakdown')
                   for (var i = 0; i < 3; i++)
                     Expanded(
                       child: Align(
                         alignment: Alignment.centerLeft,
-                        child: _UsageSkeleton(
+                        child: StudioSkeletonBar(
                           height: 14,
-                          fraction: .8 - i * .15,
+                          widthFactor: .8 - i * .15,
                         ),
                       ),
                     )
                 else
                   const Expanded(
-                    child: _UsageSkeleton(height: double.infinity, fraction: 1),
+                    child: StudioSkeletonBar(
+                      height: double.infinity,
+                      widthFactor: 1,
+                    ),
                   ),
               ],
             ),
@@ -2000,27 +2006,6 @@ class _UsageChartSlotState extends State<_UsageChartSlot> {
               child: widget.child,
             ),
           ),
-  );
-}
-
-class _UsageSkeleton extends StatelessWidget {
-  const _UsageSkeleton({required this.height, required this.fraction});
-  final double height, fraction;
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: Align(
-      alignment: Alignment.centerLeft,
-      child: FractionallySizedBox(
-        widthFactor: fraction,
-        child: Container(
-          height: height,
-          decoration: BoxDecoration(
-            color: WingTokens.of(context).border.withValues(alpha: .45),
-            borderRadius: BorderRadius.circular(4),
-          ),
-        ),
-      ),
-    ),
   );
 }
 
@@ -2068,7 +2053,7 @@ class _UsageCalendarSlot extends StatelessWidget {
             SizedBox(
               height: textHeight,
               child: needsPlaceholder
-                  ? _UsageSkeleton(height: textHeight * .65, fraction: .7)
+                  ? StudioSkeletonBar(height: textHeight * .65, widthFactor: .7)
                   : const SizedBox.shrink(),
             ),
             const SizedBox(height: 8),

@@ -2106,6 +2106,53 @@ void main() {
       expect(p2['sessionIds'], contains('newest'));
     },
   );
+
+  test(
+    '0-message project chat omitted by projects.tree still groups under its saved project via cwd',
+    () async {
+      // Mirrors stock Hermes: GET /api/sessions lists a 0-message session with
+      // cwd='/Mobile app', while projects.tree omits it from all sessionIds.
+      host.addedSessions.putIfAbsent('personal', () => []).add({
+        'id': 'draft-in-p2',
+        'title': null,
+        'profile': 'personal',
+        'message_count': 0,
+        'cwd': '/Mobile app',
+        'last_active': host.now + 20,
+      });
+      host.projectChanges['personal/p2'] = {'sessionIds': <String>[]};
+      host.projectChanges['personal/home'] = {'sessionIds': <String>[]};
+      catalogChanged();
+
+      data.dispose();
+      data = ChatBrowserData(controller)..start();
+      for (
+        var i = 0;
+        i < 40 &&
+            (data.state.loading ||
+                !data.entries.any((e) => e.id == 'draft-in-p2'));
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+      for (var i = 0; i < 15; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(row('draft-in-p2').project?.id, 'p2');
+      expect(row('draft-in-p2').projectKey, 'personal/p2');
+
+      // Once projects.tree explicitly confirms the chat is unassigned in home,
+      // tree membership takes precedence over cwd.
+      host.projectChanges['personal/home'] = {
+        'sessionIds': ['draft-in-p2'],
+      };
+      catalogChanged();
+      await data.refresh(archivedOnly: false);
+      expect(row('draft-in-p2').project, isNull);
+      expect(row('draft-in-p2').projectKey, 'personal/home');
+    },
+  );
 }
 
 class _FailingDraftStore extends ComposerDraftStore {

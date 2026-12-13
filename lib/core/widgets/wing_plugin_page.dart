@@ -441,9 +441,9 @@ class _WingPluginPageState extends State<WingPluginPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    _SkeletonBar(widthFactor: .52, height: 15),
+                    StudioSkeletonBar(widthFactor: .52, height: 15),
                     const SizedBox(height: 8),
-                    _SkeletonBar(widthFactor: .78, height: 12),
+                    StudioSkeletonBar(widthFactor: .78, height: 12),
                   ],
                 ),
               ),
@@ -1098,7 +1098,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
           const SizedBox(height: WingSpacing.sm),
         ],
         if (checking)
-          const _SkeletonBar(widthFactor: .65, height: 12)
+          const StudioSkeletonBar(widthFactor: .65, height: 12)
         else ...[
           Row(
             children: [
@@ -1227,15 +1227,15 @@ class _WingPluginPageState extends State<WingPluginPage> {
                 padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
                 child: Row(
                   children: [
-                    _SkeletonBar(width: 24, height: 24, radius: 4),
+                    StudioSkeletonBar(width: 24, height: 24, radius: 4),
                     const SizedBox(width: WingSpacing.md),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: const [
-                          _SkeletonBar(widthFactor: .36, height: 13),
+                          StudioSkeletonBar(widthFactor: .36, height: 13),
                           SizedBox(height: 6),
-                          _SkeletonBar(widthFactor: .58, height: 11),
+                          StudioSkeletonBar(widthFactor: .58, height: 11),
                         ],
                       ),
                     ),
@@ -1635,39 +1635,5 @@ class _DialogDetailBox extends StatelessWidget {
         ),
       ),
     );
-  }
-}
-
-class _SkeletonBar extends StatelessWidget {
-  const _SkeletonBar({
-    this.width,
-    this.widthFactor,
-    required this.height,
-    this.radius = 4,
-  });
-
-  final double? width;
-  final double? widthFactor;
-  final double height;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final color = WingTokens.of(context).muted.withValues(alpha: .14);
-    final bar = DecoratedBox(
-      decoration: BoxDecoration(
-        color: color,
-        borderRadius: BorderRadius.all(Radius.circular(radius)),
-      ),
-      child: SizedBox(width: width ?? double.infinity, height: height),
-    );
-    if (widthFactor != null) {
-      return FractionallySizedBox(
-        alignment: Alignment.centerLeft,
-        widthFactor: widthFactor,
-        child: bar,
-      );
-    }
-    return bar;
   }
 }

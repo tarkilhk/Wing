@@ -516,7 +516,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           if (subtitleText != null)
             Text(subtitleText)
           else if (pending)
-            const _PluginSkeletonBar(
+            const StudioSkeletonBar(
               key: ValueKey('plugins-auto-update-placeholder'),
               height: 12,
               widthFactor: 0.72,
@@ -1324,40 +1324,6 @@ class _MaintenanceResults extends StatelessWidget {
   }
 }
 
-class _PluginSkeletonBar extends StatelessWidget {
-  const _PluginSkeletonBar({
-    super.key,
-    required this.height,
-    this.width,
-    this.widthFactor,
-    this.radius = 4,
-  });
-
-  final double height;
-  final double? width;
-  final double? widthFactor;
-  final double radius;
-
-  @override
-  Widget build(BuildContext context) {
-    final bar = DecoratedBox(
-      decoration: BoxDecoration(
-        color: WingTokens.of(context).border.withValues(alpha: .45),
-        borderRadius: BorderRadius.circular(radius),
-      ),
-      child: SizedBox(width: width ?? double.infinity, height: height),
-    );
-    return ExcludeSemantics(
-      child: widthFactor != null
-          ? Align(
-              alignment: AlignmentDirectional.centerStart,
-              child: FractionallySizedBox(widthFactor: widthFactor, child: bar),
-            )
-          : bar,
-    );
-  }
-}
-
 class _InstalledPluginsSkeleton extends StatelessWidget {
   const _InstalledPluginsSkeleton();
 
@@ -1393,9 +1359,9 @@ class _InstalledPluginsSkeleton extends StatelessWidget {
                 const Row(
                   children: [
                     Expanded(
-                      child: _PluginSkeletonBar(height: 12, widthFactor: 0.34),
+                      child: StudioSkeletonBar(height: 12, widthFactor: 0.34),
                     ),
-                    _PluginSkeletonBar(height: 12, width: 20),
+                    StudioSkeletonBar(height: 12, width: 20),
                   ],
                 ),
               ],
@@ -1409,7 +1375,7 @@ class _InstalledPluginsSkeleton extends StatelessWidget {
                     horizontal: WingSpacing.md,
                     vertical: WingSpacing.xs,
                   ),
-                  title: _PluginSkeletonBar(
+                  title: StudioSkeletonBar(
                     height: 15,
                     widthFactor: _titleFactors[i],
                   ),
@@ -1417,12 +1383,12 @@ class _InstalledPluginsSkeleton extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       const SizedBox(height: 6),
-                      _PluginSkeletonBar(
+                      StudioSkeletonBar(
                         height: 12,
                         widthFactor: _summaryFactors[i],
                       ),
                       const SizedBox(height: 6),
-                      const _PluginSkeletonBar(height: 10, widthFactor: 0.24),
+                      const StudioSkeletonBar(height: 10, widthFactor: 0.24),
                     ],
                   ),
                   trailing: const SizedBox(
@@ -1431,9 +1397,9 @@ class _InstalledPluginsSkeleton extends StatelessWidget {
                     child: Row(
                       mainAxisAlignment: MainAxisAlignment.end,
                       children: [
-                        _PluginSkeletonBar(height: 22, width: 38, radius: 11),
+                        StudioSkeletonBar(height: 22, width: 38, radius: 11),
                         SizedBox(width: 10),
-                        _PluginSkeletonBar(height: 14, width: 10, radius: 3),
+                        StudioSkeletonBar(height: 14, width: 10, radius: 3),
                       ],
                     ),
                   ),
@@ -1462,7 +1428,7 @@ class _MarketCatalogSkeleton extends StatelessWidget {
         child: Card(
           margin: EdgeInsets.zero,
           child: ListTile(
-            title: _PluginSkeletonBar(
+            title: StudioSkeletonBar(
               height: 15,
               widthFactor: _titleFactors[index],
             ),
@@ -1470,12 +1436,12 @@ class _MarketCatalogSkeleton extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 SizedBox(height: WingSpacing.sm),
-                _PluginSkeletonBar(height: 12, widthFactor: 0.86),
+                StudioSkeletonBar(height: 12, widthFactor: 0.86),
                 SizedBox(height: 6),
-                _PluginSkeletonBar(height: 11, widthFactor: 0.45),
+                StudioSkeletonBar(height: 11, widthFactor: 0.45),
               ],
             ),
-            trailing: const _PluginSkeletonBar(
+            trailing: const StudioSkeletonBar(
               height: 14,
               width: 10,
               radius: 3,

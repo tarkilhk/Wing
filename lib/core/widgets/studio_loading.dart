@@ -511,7 +511,256 @@ class _StudioPageLoadingState extends State<StudioPageLoading> {
   }
 
   @override
-  Widget build(BuildContext context) => widget.child;
+  Widget build(BuildContext context) =>
+      _StudioSkeletonPulseScope.maybeOf(context) != null
+      ? widget.child
+      : _StudioSkeletonPulseHost(child: widget.child);
+}
+
+/// Synchronizes one slow breathing pulse across all mounted skeleton bars on a
+/// page and stops its ticker the instant the last placeholder unmounts.
+class _StudioSkeletonPulseHost extends StatefulWidget {
+  const _StudioSkeletonPulseHost({required this.child});
+  final Widget child;
+  @override
+  State<_StudioSkeletonPulseHost> createState() =>
+      _StudioSkeletonPulseHostState();
+}
+
+class _StudioSkeletonPulseHostState extends State<_StudioSkeletonPulseHost>
+    with SingleTickerProviderStateMixin {
+  static const _cycle = Duration(milliseconds: 1600);
+  AnimationController? _pulse;
+  int _subscribers = 0;
+  bool _canAnimate = false;
+
+  AnimationController _ensureController() => _pulse ??= AnimationController(
+    vsync: this,
+    duration: _cycle,
+  );
+
+  Animation<double> get pulse => _ensureController();
+
+  void attach() {
+    _subscribers++;
+    _sync();
+  }
+
+  void detach() {
+    if (_subscribers > 0) _subscribers--;
+    _sync();
+  }
+
+  void _sync() {
+    final controller = _pulse;
+    if (_subscribers > 0 && _canAnimate) {
+      final active = _ensureController();
+      if (!active.isAnimating) active.repeat();
+    } else if (controller != null && controller.isAnimating) {
+      controller.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final next =
+        !MediaQuery.disableAnimationsOf(context) &&
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        TickerMode.valuesOf(context).enabled;
+    if (next != _canAnimate) {
+      _canAnimate = next;
+      _sync();
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulse?.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => _StudioSkeletonPulseScope(
+    host: this,
+    animating: _canAnimate,
+    child: widget.child,
+  );
+}
+
+class _StudioSkeletonPulseScope extends InheritedWidget {
+  const _StudioSkeletonPulseScope({
+    required this.host,
+    required this.animating,
+    required super.child,
+  });
+
+  final _StudioSkeletonPulseHostState host;
+  final bool animating;
+
+  static _StudioSkeletonPulseScope? maybeOf(BuildContext context) =>
+      context.dependOnInheritedWidgetOfExactType<_StudioSkeletonPulseScope>();
+
+  @override
+  bool updateShouldNotify(_StudioSkeletonPulseScope oldWidget) =>
+      host != oldWidget.host || animating != oldWidget.animating;
+}
+
+/// Wing's single shared loading placeholder bar. Reserves the exact final
+/// geometry while breathing slowly in unison with sibling placeholders on the
+/// page, and settles to a static neutral bar under reduced motion or when a
+/// route is covered.
+class StudioSkeletonBar extends StatefulWidget {
+  const StudioSkeletonBar({
+    super.key,
+    required this.height,
+    this.width,
+    this.widthFactor,
+    this.radius = 4,
+  });
+
+  final double height;
+  final double? width;
+  final double? widthFactor;
+  final double radius;
+
+  /// Alpha range used during the synchronized breathing pulse.
+  static const double minAlpha = 0.30;
+  static const double maxAlpha = 0.68;
+  static const double staticAlpha = 0.48;
+
+  static double alphaForPhase(double phase) =>
+      minAlpha +
+      (maxAlpha - minAlpha) * (0.5 - 0.5 * math.cos(2 * math.pi * phase));
+
+  @override
+  State<StudioSkeletonBar> createState() => _StudioSkeletonBarState();
+}
+
+class _StudioSkeletonBarState extends State<StudioSkeletonBar>
+    with SingleTickerProviderStateMixin {
+  _StudioSkeletonPulseHostState? _host;
+  AnimationController? _fallbackPulse;
+  bool _animate = false;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final scope = _StudioSkeletonPulseScope.maybeOf(context);
+    final nextHost = scope?.host;
+    if (!identical(_host, nextHost)) {
+      _host?.detach();
+      _host = nextHost;
+      _host?.attach();
+    }
+    if (_host != null) {
+      _animate = scope!.animating;
+      _fallbackPulse?.stop();
+    } else {
+      _animate =
+          !MediaQuery.disableAnimationsOf(context) &&
+          (ModalRoute.isCurrentOf(context) ?? true) &&
+          TickerMode.valuesOf(context).enabled;
+      if (_animate) {
+        final local = _fallbackPulse ??= AnimationController(
+          vsync: this,
+          duration: _StudioSkeletonPulseHostState._cycle,
+        );
+        if (!local.isAnimating) local.repeat();
+      } else {
+        _fallbackPulse?.stop();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _host?.detach();
+    _fallbackPulse?.dispose();
+    super.dispose();
+  }
+
+  Widget _box(Color color) => DecoratedBox(
+    decoration: BoxDecoration(
+      color: color,
+      borderRadius: BorderRadius.circular(widget.radius),
+    ),
+    child: SizedBox(width: widget.width ?? double.infinity, height: widget.height),
+  );
+
+  @override
+  Widget build(BuildContext context) {
+    final baseColor = WingTokens.of(context).border;
+    final pulse = _host?.pulse ?? _fallbackPulse;
+    final Widget bar = _animate && pulse != null
+        ? RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: pulse,
+              builder: (context, _) => _box(
+                baseColor.withValues(
+                  alpha: StudioSkeletonBar.alphaForPhase(pulse.value),
+                ),
+              ),
+            ),
+          )
+        : _box(baseColor.withValues(alpha: StudioSkeletonBar.staticAlpha));
+    return ExcludeSemantics(
+      child: widget.widthFactor != null
+          ? Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(
+                widthFactor: widget.widthFactor,
+                child: bar,
+              ),
+            )
+          : bar,
+    );
+  }
+}
+
+/// A [StudioSkeletonBar] sized to a text style's line box so normal and
+/// enlarged text scales reserve the exact settled row height.
+class StudioSkeletonLine extends StatelessWidget {
+  const StudioSkeletonLine({
+    super.key,
+    required this.style,
+    required this.widthFactor,
+    this.semanticsLabel,
+  });
+
+  final TextStyle? style;
+  final double widthFactor;
+  final String? semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final fontSize =
+        style?.fontSize ?? DefaultTextStyle.of(context).style.fontSize ?? 14;
+    final barHeight = (MediaQuery.textScalerOf(context).scale(fontSize) * 0.62)
+        .clamp(10.0, 26.0);
+    final line = SizedBox(
+      width: double.infinity,
+      child: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: Text('M', maxLines: 1, style: style),
+          ),
+          StudioSkeletonBar(height: barHeight, widthFactor: widthFactor),
+        ],
+      ),
+    );
+    if (semanticsLabel == null) return ExcludeSemantics(child: line);
+    return Semantics(
+      label: semanticsLabel,
+      excludeSemantics: true,
+      child: line,
+    );
+  }
 }
 
 /// Availability admits a page pulse; nested regions share the outer operation.

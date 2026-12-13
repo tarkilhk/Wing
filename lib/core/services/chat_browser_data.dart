@@ -1957,6 +1957,37 @@ final class ChatBrowserData extends ChangeNotifier {
     }
   }
 
+  static String? _normalizeProjectPath(Object? raw) {
+    if (raw is! String) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+    if (trimmed == '/') return '/';
+    return trimmed.replaceAll(RegExp(r'/+$'), '');
+  }
+
+  static Map<String, Map<String, dynamic>> _projectFoldersIndex(
+    Iterable<Map<String, dynamic>> projects,
+  ) {
+    final byPath = <String, Map<String, dynamic>>{};
+    void register(Object? raw, Map<String, dynamic> project) {
+      final normalized = _normalizeProjectPath(raw);
+      if (normalized != null) byPath.putIfAbsent(normalized, () => project);
+    }
+
+    for (final project in projects) {
+      if (project['isNoProject'] == true) continue;
+      register(project['primary_path'], project);
+      register(project['path'], project);
+      final folders = project['folders'];
+      if (folders is List) {
+        for (final folder in folders) {
+          if (folder is Map) register(folder['path'], project);
+        }
+      }
+    }
+    return byPath;
+  }
+
   List<ChatListEntry> _readEntries() {
     final result = <ChatListEntry>[];
     _localEntries.clear();
@@ -1968,12 +1999,16 @@ final class ChatBrowserData extends ChangeNotifier {
       final owner = _controller.browserResource(profile.name);
       final members = <String, Map<String, dynamic>>{};
       final effectiveProjects = _projectRows(profile.name);
+      final projectsById = <String, Map<String, dynamic>>{};
       for (final project in effectiveProjects) {
         if (project['isNoProject'] == true) continue;
+        final projectId = project['id'];
+        if (projectId is String) projectsById[projectId] = project;
         for (final id in (project['sessionIds'] as List?) ?? []) {
           if (id is String) members[id] = project;
         }
       }
+      final projectsByPath = _projectFoldersIndex(effectiveProjects);
       final merged = <String, Map<String, dynamic>>{
         for (final row
             in _rows[profile.name]?.wire ??
@@ -2070,13 +2105,31 @@ final class ChatBrowserData extends ChangeNotifier {
                     !_archived))) {
           continue;
         }
+        // Stock Hermes omits 0-message/draft sessions from projects.tree even
+        // while /api/sessions lists them with their project cwd. When a row is
+        // not explicitly placed in projects.tree (neither in a saved project
+        // nor confirmed unassigned), match its server project_id or cwd against
+        // saved projects only.
+        var assignedProject = members[id];
+        if (assignedProject == null && !owner.confirmsUnassignedProject(id)) {
+          final rowProjectId = row['project_id'];
+          if (rowProjectId is String) {
+            assignedProject = projectsById[rowProjectId];
+          }
+          if (assignedProject == null) {
+            final normalizedCwd = _normalizeProjectPath(row['cwd']);
+            if (normalizedCwd != null) {
+              assignedProject = projectsByPath[normalizedCwd];
+            }
+          }
+        }
         result.add(
           ChatListEntry.fromWire(
             scope: owner.scope,
             row: row,
-            project: members[id] == null
+            project: assignedProject == null
                 ? null
-                : BrowserProject.fromWire(members[id]!),
+                : BrowserProject.fromWire(assignedProject),
             runtimeLabel: _runtimeLabel(owner.chats[id]),
             clientName: owner.chats[id]?.clientName ?? owner.clientNameFor(id),
             isBotChat:

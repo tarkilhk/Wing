@@ -162,7 +162,7 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
             active: loadingActive,
             label: loadingLabel,
             child: _opening
-                ? const SizedBox.shrink()
+                ? const _MemoryLoadingSkeleton()
                 : TweenAnimationBuilder<double>(
                     tween: Tween(begin: _animateInitialReveal ? 0 : 1, end: 1),
                     duration:
@@ -327,6 +327,109 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
       },
     ),
   );
+}
+
+class _MemoryLoadingSkeleton extends StatelessWidget {
+  const _MemoryLoadingSkeleton();
+
+  static const _titleFactors = [0.42, 0.56, 0.36];
+  static const _previewLineOneFactors = [0.92, 0.84, 0.88];
+  static const _previewLineTwoFactors = [0.66, 0.74, 0.58];
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return ExcludeSemantics(
+      child: ListView(
+        key: const ValueKey('memory-loading-placeholder'),
+        padding: const EdgeInsets.all(16),
+        children: [
+          AdminGroup(
+            children: const [
+              ListTile(
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                leading: StudioSkeletonBar(width: 22, height: 22, radius: 5),
+                title: StudioSkeletonBar(height: 15, widthFactor: 0.38),
+                subtitle: Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: StudioSkeletonBar(height: 12, widthFactor: 0.68),
+                ),
+              ),
+              ListTile(
+                contentPadding: EdgeInsets.symmetric(
+                  horizontal: 12,
+                  vertical: 4,
+                ),
+                leading: StudioSkeletonBar(width: 22, height: 22, radius: 5),
+                title: StudioSkeletonBar(height: 15, widthFactor: 0.44),
+                subtitle: Padding(
+                  padding: EdgeInsets.only(top: 6),
+                  child: StudioSkeletonBar(height: 12, widthFactor: 0.76),
+                ),
+                trailing: StudioSkeletonBar(width: 20, height: 20, radius: 4),
+              ),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Container(
+            height: 52,
+            padding: const EdgeInsets.symmetric(horizontal: 14),
+            decoration: BoxDecoration(
+              border: Border.all(color: tokens.border),
+              borderRadius: WingRadius.control,
+            ),
+            child: const Row(
+              children: [
+                StudioSkeletonBar(width: 18, height: 18, radius: 9),
+                SizedBox(width: 12),
+                Expanded(
+                  child: StudioSkeletonBar(height: 14, widthFactor: 0.42),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(height: 14),
+          const Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: StudioSkeletonBar(height: 11, width: 72),
+          ),
+          const SizedBox(height: 8),
+          for (var i = 0; i < _titleFactors.length; i++)
+            ListTile(
+              title: StudioSkeletonBar(
+                height: 15,
+                widthFactor: _titleFactors[i],
+              ),
+              subtitle: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const SizedBox(height: 6),
+                  StudioSkeletonBar(
+                    height: 12,
+                    widthFactor: _previewLineOneFactors[i],
+                  ),
+                  const SizedBox(height: 6),
+                  StudioSkeletonBar(
+                    height: 12,
+                    widthFactor: _previewLineTwoFactors[i],
+                  ),
+                  const SizedBox(height: 6),
+                  const StudioSkeletonBar(height: 10, widthFactor: 0.26),
+                ],
+              ),
+              trailing: const StudioSkeletonBar(
+                height: 14,
+                width: 10,
+                radius: 3,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
 }
 
 class MemoryLayersCard extends StatelessWidget {

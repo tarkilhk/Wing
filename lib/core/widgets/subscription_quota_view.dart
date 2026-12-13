@@ -10,6 +10,7 @@ import '../services/profile_quota_session.dart';
 import '../theme/wing_theme.dart';
 import 'studio_action_label.dart';
 import 'studio_error.dart';
+import 'studio_loading.dart';
 
 Color _severityColor(WingTokens tokens, QuotaSeverity severity) =>
     switch (severity) {
@@ -891,43 +892,24 @@ class LiveQuotasPanel extends StatelessWidget {
 
 class _StableLoadingPlaceholder extends StatelessWidget {
   @override
-  Widget build(BuildContext context) {
-    final tokens = WingTokens.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(WingSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Container(
-              height: 16,
-              width: 140,
-              decoration: BoxDecoration(
-                color: tokens.border.withValues(alpha: 0.45),
-                borderRadius: WingRadius.control,
-              ),
-            ),
-            const SizedBox(height: WingSpacing.md),
-            Container(
-              height: 4,
-              decoration: BoxDecoration(
-                color: tokens.border.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-            const SizedBox(height: WingSpacing.md),
-            Container(
-              height: 4,
-              decoration: BoxDecoration(
-                color: tokens.border.withValues(alpha: 0.35),
-                borderRadius: BorderRadius.circular(999),
-              ),
-            ),
-          ],
-        ),
+  Widget build(BuildContext context) => const Card(
+    child: Padding(
+      padding: EdgeInsets.all(WingSpacing.md),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Align(
+            alignment: AlignmentDirectional.centerStart,
+            child: StudioSkeletonBar(height: 16, width: 140, radius: 6),
+          ),
+          SizedBox(height: WingSpacing.md),
+          StudioSkeletonBar(height: 4, radius: 999),
+          SizedBox(height: WingSpacing.md),
+          StudioSkeletonBar(height: 4, radius: 999),
+        ],
       ),
-    );
-  }
+    ),
+  );
 }
 
 /// Compact 7-day provider quota or credit drawdown chart backed by optional

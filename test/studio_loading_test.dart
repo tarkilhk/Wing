@@ -857,4 +857,109 @@ void main() {
       expect(tester.getTopLeft(find.text('Chats')), before);
     });
   }
+
+  testWidgets(
+    'StudioSkeletonBar shares one synchronized pulse per page, stops on unmount, and respects reduced motion',
+    (tester) async {
+      var showSkeletons = true;
+      var reduced = false;
+      var tickerEnabled = true;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(disableAnimations: reduced),
+                child: TickerMode(
+                  enabled: tickerEnabled,
+                  child: Scaffold(
+                    body: StudioPageLoading(
+                      active: false,
+                      label: 'Loading',
+                      child: showSkeletons
+                          ? const Column(
+                              children: [
+                                StudioSkeletonBar(
+                                  key: ValueKey('sk-1'),
+                                  height: 14,
+                                  widthFactor: 0.6,
+                                ),
+                                StudioSkeletonBar(
+                                  key: ValueKey('sk-2'),
+                                  height: 12,
+                                  widthFactor: 0.8,
+                                ),
+                                StudioSkeletonLine(
+                                  key: ValueKey('sk-line'),
+                                  style: TextStyle(fontSize: 16),
+                                  widthFactor: 0.5,
+                                  semanticsLabel: 'Loading title',
+                                ),
+                              ],
+                            )
+                          : const Text('Loaded'),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      await tester.pump();
+      // Three skeleton placeholders inside StudioPageLoading share one ticker.
+      expect(tester.binding.transientCallbackCount, 1);
+
+      double barAlpha(Key key) {
+        final box = tester.widget<DecoratedBox>(
+          find.descendant(of: find.byKey(key), matching: find.byType(DecoratedBox)),
+        );
+        return (box.decoration as BoxDecoration).color!.a;
+      }
+
+      final startAlpha1 = barAlpha(const ValueKey('sk-1'));
+      final startAlpha2 = barAlpha(const ValueKey('sk-2'));
+      expect(startAlpha1, closeTo(startAlpha2, 0.001));
+
+      // Half-cycle (800ms) peaks smoothly in unison across sibling bars.
+      await tester.pump(const Duration(milliseconds: 800));
+      final peakAlpha1 = barAlpha(const ValueKey('sk-1'));
+      final peakAlpha2 = barAlpha(const ValueKey('sk-2'));
+      expect(peakAlpha1, greaterThan(startAlpha1 + 0.15));
+      expect(peakAlpha1, closeTo(peakAlpha2, 0.001));
+
+      // Reduced motion stops the pulse and renders staticAlpha.
+      update(() => reduced = true);
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(
+        barAlpha(const ValueKey('sk-1')),
+        closeTo(StudioSkeletonBar.staticAlpha, 0.01),
+      );
+
+      // Re-enabling motion resumes the single shared ticker; hidden ticker stops it.
+      update(() => reduced = false);
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, 1);
+      update(() => tickerEnabled = false);
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, 0);
+      update(() => tickerEnabled = true);
+      await tester.pump();
+      expect(tester.binding.transientCallbackCount, 1);
+
+      // Unmounting all skeletons stops the shared ticker immediately.
+      update(() => showSkeletons = false);
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+      expect(find.text('Loaded'), findsOneWidget);
+    },
+  );
 }

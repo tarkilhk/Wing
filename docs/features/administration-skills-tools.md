@@ -57,7 +57,7 @@ and **Refresh plugins** actions in the top bar. Both tabs render their full
 layout from the first frame — keeping the tab bar, **Wing companion plugin**
 and **Auto-apply plugin updates** controls, search field, and single-row
 horizontal filter strip (**All**, **Custom**, **Enabled**, **Updates**,
-**Bundled**) anchored while static placeholders reserve the auto-update detail
+**Bundled**) anchored while shared pulsing skeleton placeholders reserve the auto-update detail
 and plugin list slots until reads settle in place under the shared header Wing.
 The **Installed** tab groups user-installed plugins (including git-cloned
 installs reporting `source: "git"`) above a collapsible **Bundled with Hermes**
