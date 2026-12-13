@@ -8,12 +8,13 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 concurrency:
-  # PR diffs accumulate from their base, so a newer run replaces the old one.
-  # Main diffs cover one push: retain each run so cancelled intermediate pushes
-  # cannot leave a changed family unverified.
-  group: native-impact-${{ github.event.pull_request.number || github.run_id }}
+  # PR diffs accumulate from their base; main push diffs accumulate from the
+  # last successful main push run, so a newer run can safely cancel superseded
+  # in-progress runs without leaving an intermediate change unverified.
+  group: native-impact-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 jobs:
@@ -40,8 +41,9 @@ jobs:
         run: flutter pub get --enforce-lockfile
       - id: catalog
         env:
+          GITHUB_TOKEN: ${{ github.token }}
           NATIVE_BASE_REF: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: python3 scripts/test_nightly_native.py --matrix --changed-since "$NATIVE_BASE_REF"
+        run: python3 scripts/test_nightly_native.py --matrix --changed-since "$NATIVE_BASE_REF" --resolve-push-base
       - name: Preserve selection and its reasons
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

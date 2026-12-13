@@ -9,6 +9,9 @@ import json
 import posixpath
 from pathlib import Path
 import subprocess
+import urllib.error
+import urllib.parse
+import urllib.request
 from urllib.parse import unquote, urlsplit
 
 
@@ -16,6 +19,8 @@ ROOT = Path(__file__).resolve().parents[1]
 DART_IMPORTS = 'tools/architecture/native_impact_imports.dart'
 DEV_BOOTSTRAP = 'integration_test/file_transfer_native_test.dart'
 SHARE_FIXTURES = 'integration_test/fixtures/external_share/'
+WORKFLOW_FILE = 'native-impact.yml'
+MAIN_BRANCH = 'main'
 
 # Include files opened as data or passed as targets to subprocesses. Python
 # imports alone identify imported helpers, not which commands their callers run.
@@ -198,6 +203,112 @@ def select(root: Path, paths, *, modified=()):
         for family in selected:
             reasons[family][name] = reason
     return {family: inputs for family, inputs in reasons.items() if inputs}, omitted
+
+
+def is_ancestor(root: Path, reference: str, head: str = 'HEAD') -> bool:
+    if not reference or set(reference) == {'0'}:
+        return False
+    try:
+        revision = subprocess.check_output(
+            ['git', 'rev-parse', '--verify', '--end-of-options', reference + '^{commit}'],
+            cwd=root, stderr=subprocess.DEVNULL, text=True).strip()
+        target = subprocess.check_output(
+            ['git', 'rev-parse', '--verify', '--end-of-options', head + '^{commit}'],
+            cwd=root, stderr=subprocess.DEVNULL, text=True).strip()
+        result = subprocess.run(
+            ['git', 'merge-base', '--is-ancestor', revision, target],
+            cwd=root, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return result.returncode == 0
+
+
+def successful_push_shas(
+    repository: str,
+    *,
+    workflow: str = WORKFLOW_FILE,
+    branch: str = MAIN_BRANCH,
+    token: str = '',
+    api_url: str = 'https://api.github.com',
+    current_run_id: str = '',
+    timeout: float = 15,
+    opener=urllib.request.urlopen,
+) -> list[str]:
+    parts = repository.split('/')
+    if len(parts) != 2 or not all(parts) or any(any(ch.isspace() for ch in part) for part in parts):
+        raise ValueError('Invalid GitHub repository: ' + repository)
+    owner, repo = (urllib.parse.quote(part, safe='') for part in parts)
+    workflow_id = urllib.parse.quote(workflow, safe='')
+    query = urllib.parse.urlencode({
+        'branch': branch,
+        'event': 'push',
+        'status': 'success',
+        'per_page': 10,
+    })
+    url = f'{api_url.rstrip("/")}/repos/{owner}/{repo}/actions/workflows/{workflow_id}/runs?{query}'
+    headers = {
+        'Accept': 'application/vnd.github+json',
+        'X-GitHub-Api-Version': '2022-11-28',
+        'User-Agent': 'wing-native-impact',
+    }
+    if token:
+        headers['Authorization'] = f'Bearer {token}'
+    request = urllib.request.Request(url, headers=headers)
+    with opener(request, timeout=timeout) as response:
+        payload = json.loads(response.read().decode('utf-8'))
+    if not isinstance(payload, dict) or not isinstance(payload.get('workflow_runs'), list):
+        raise ValueError('Unexpected workflow runs payload')
+    shas = []
+    for run in payload['workflow_runs']:
+        if not isinstance(run, dict):
+            continue
+        if (run.get('status') != 'completed' or run.get('conclusion') != 'success' or
+                run.get('event') != 'push' or run.get('head_branch') != branch):
+            continue
+        if current_run_id and str(run.get('id', '')) == str(current_run_id):
+            continue
+        sha = run.get('head_sha')
+        if isinstance(sha, str) and sha and sha not in shas:
+            shas.append(sha)
+    return shas
+
+
+def resolve_base_ref(
+    root: Path,
+    fallback: str,
+    *,
+    event_name: str = '',
+    ref: str = '',
+    repository: str = '',
+    workflow: str = WORKFLOW_FILE,
+    branch: str = MAIN_BRANCH,
+    token: str = '',
+    api_url: str = 'https://api.github.com',
+    current_run_id: str = '',
+    opener=urllib.request.urlopen,
+) -> tuple[str, str]:
+    if event_name != 'push' or ref != f'refs/heads/{branch}':
+        return fallback, 'event base'
+    if not repository:
+        return fallback, 'fallback (repository unavailable)'
+    try:
+        candidates = successful_push_shas(
+            repository,
+            workflow=workflow,
+            branch=branch,
+            token=token,
+            api_url=api_url or 'https://api.github.com',
+            current_run_id=current_run_id,
+            opener=opener,
+        )
+    except (OSError, ValueError, urllib.error.URLError):
+        return fallback, 'fallback (workflow run lookup failed)'
+    for sha in candidates:
+        if is_ancestor(root, sha):
+            return sha, f'last successful {branch} push run'
+    if candidates:
+        return fallback, 'fallback (no successful run is an ancestor of HEAD)'
+    return fallback, f'fallback (no prior successful {branch} push run)'
 
 
 def changed_paths(root: Path, reference: str):

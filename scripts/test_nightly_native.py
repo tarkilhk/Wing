@@ -25,7 +25,7 @@ from scripts.test_journeys import export_journey_frames, verdict  # noqa: E402
 from scripts.test_vanilla_hermes import cleanup_signals  # noqa: E402
 from scripts.test_native_bots import input_view_visible  # noqa: E402
 from tools.qa import run_notification_gate as android  # noqa: E402
-from scripts.native_impact import FAMILIES, plan as impact_plan  # noqa: E402
+from scripts.native_impact import FAMILIES, plan as impact_plan, resolve_base_ref  # noqa: E402
 
 DEV = 'com.tarkilhk.wing.dev'
 QA = 'com.tarkilhk.wing.notificationqa'
@@ -523,16 +523,38 @@ def main():
     parser.add_argument('family', choices=FAMILIES, nargs='?')
     parser.add_argument('--matrix', action='store_true', help='Publish every enrolled native family to CI')
     parser.add_argument('--changed-since', help='With --matrix, select affected families; an unknown base runs all')
+    parser.add_argument('--resolve-push-base', action='store_true',
+                        help='With --changed-since on main push events, diff from the last successful main push run')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/nightly-native')
     parser.add_argument('--hermes-source', type=Path)
     args = parser.parse_args()
     if args.changed_since is not None and not args.matrix:
         parser.error('--changed-since requires --matrix')
+    if args.resolve_push_base and args.changed_since is None:
+        parser.error('--resolve-push-base requires --changed-since')
     if args.matrix:
         if not FAMILIES or len(set(FAMILIES)) != len(FAMILIES):
             raise ValueError('Nightly native catalog must be nonempty with unique families')
-        selection = (impact_plan(ROOT, args.changed_since) if args.changed_since is not None
+        base_ref = args.changed_since
+        base_source = None
+        if base_ref is not None and args.resolve_push_base:
+            base_ref, base_source = resolve_base_ref(
+                ROOT,
+                base_ref,
+                event_name=os.environ.get('GITHUB_EVENT_NAME', ''),
+                ref=os.environ.get('GITHUB_REF', ''),
+                repository=os.environ.get('GITHUB_REPOSITORY', ''),
+                token=os.environ.get('GITHUB_TOKEN', ''),
+                api_url=os.environ.get('GITHUB_API_URL', 'https://api.github.com'),
+                current_run_id=os.environ.get('GITHUB_RUN_ID', ''),
+            )
+            print(f'Native impact base: {base_ref or "<unavailable>"} ({base_source})',
+                  file=sys.stderr, flush=True)
+        selection = (impact_plan(ROOT, base_ref) if base_ref is not None
                      else {'families': list(FAMILIES), 'reasons': {}, 'omitted': {}, 'changed': None})
+        if base_source is not None:
+            selection['base'] = base_ref
+            selection['base_source'] = base_source
         matrix = json.dumps(selection['families'])
         if 'GITHUB_OUTPUT' in os.environ:
             with Path(os.environ['GITHUB_OUTPUT']).open('a') as output:
@@ -540,6 +562,8 @@ def main():
         if 'GITHUB_STEP_SUMMARY' in os.environ:
             with Path(os.environ['GITHUB_STEP_SUMMARY']).open('a') as summary:
                 summary.write('### Native verification selection\n\n')
+                if base_source is not None:
+                    summary.write(f'Base revision: `{base_ref or "<unavailable>"}` ({base_source}).\n\n')
                 summary.write(f"Selected {len(selection['families'])} of {len(FAMILIES)} families.\n\n")
                 for family, paths in selection['reasons'].items():
                     summary.write(f'- **{family}**: ' + ', '.join(
