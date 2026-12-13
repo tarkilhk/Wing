@@ -1,11 +1,15 @@
+import 'dart:async';
+
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_form_actions.dart';
+import '../../widgets/subscription_quota_view.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../models/provider_recovery.dart';
 import '../../models/provider_inventory.dart';
+import '../../services/profile_quota_session.dart';
 import '../../services/provider_recovery.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
@@ -18,17 +22,21 @@ class AdminProviderDetail extends StatefulWidget {
     required this.createSession,
     required this.onDeviceSignIn,
     required this.onKeys,
+    this.createQuotaSession,
   });
   final ProviderRecovery Function() createSession;
   final Future<void> Function(BuildContext, ProviderSignInTarget)
   onDeviceSignIn;
   final Future<void> Function(BuildContext) onKeys;
+  final ProfileQuotaSession Function()? createQuotaSession;
   @override
   State<AdminProviderDetail> createState() => _AdminProviderDetailState();
 }
 
 class _AdminProviderDetailState extends State<AdminProviderDetail> {
   late final _recovery = widget.createSession();
+  late final ProfileQuotaSession? _quotaSession = widget.createQuotaSession
+      ?.call();
   ProviderRecoveryObservation? get _observation => _recovery.state.observation;
   bool get _isBusy => _recovery.state.busy;
   bool get _isRenewing => _recovery.state.renewing;
@@ -39,7 +47,9 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
   void initState() {
     super.initState();
     _recovery.addListener(_changed);
+    _quotaSession?.addListener(_changed);
     _check();
+    unawaited(_quotaSession?.load());
   }
 
   void _changed() {
@@ -52,12 +62,17 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
   void dispose() {
     _recovery.removeListener(_changed);
     _recovery.dispose();
+    _quotaSession?.removeListener(_changed);
+    _quotaSession?.dispose();
     super.dispose();
   }
 
   Future<void> _check() => _recovery.refresh();
   Future<bool> _checkManually() async {
-    await _recovery.refresh();
+    await Future.wait([
+      _recovery.refresh(),
+      if (_quotaSession != null) _quotaSession.refresh(),
+    ]);
     return _recovery.state.error == null;
   }
   Future<void> _renew() => _recovery.renewAccess(
@@ -231,6 +246,20 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                     ),
               ),
               const SizedBox(height: 16),
+              if (_quotaSession?.state case final quotaState?
+                  when quotaState.snapshots.isNotEmpty) ...[
+                ProviderQuotaCard(
+                  key: ValueKey(
+                    'provider-detail-quota-${quotaState.snapshots.first.providerSlug}',
+                  ),
+                  snapshot: quotaState.snapshots.first,
+                  now: DateTime.now(),
+                  historySeries: quotaState.historyFor(
+                    quotaState.snapshots.first,
+                  ),
+                ),
+                const SizedBox(height: 16),
+              ],
               const Divider(),
               if (access.canRemove)
                 StudioButtonPress(

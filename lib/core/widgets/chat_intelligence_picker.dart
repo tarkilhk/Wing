@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import '../models/chat_intelligence.dart';
 import '../models/model_choice.dart';
 import '../models/model_selection_preferences.dart';
+import '../models/subscription_quota.dart';
 import '../presentation/chat_model_labels.dart';
 import '../theme/wing_theme.dart';
 import 'chat_model_controls.dart';
@@ -153,9 +154,12 @@ Future<ChatIntelligenceSelection?> showChatIntelligencePicker({
   ValueChanged<ModelChoice>? onToggleFavorite,
   VoidCallback? onResetModelPreferences,
   Future<void> Function()? openProfileDefaults,
+  Future<void> Function()? openQuotas,
+  QuotaSeverity quotaSeverity = QuotaSeverity.normal,
 }) async {
   var reviewAccess = false;
   var openDefaults = false;
+  var viewQuotas = false;
   final selection = await showModalBottomSheet<ChatIntelligenceSelection>(
     context: context,
     showDragHandle: false,
@@ -188,11 +192,21 @@ Future<ChatIntelligenceSelection?> showChatIntelligencePicker({
               openDefaults = true;
               Navigator.pop(sheetContext);
             },
+      onOpenQuotas: openQuotas == null
+          ? null
+          : () {
+              viewQuotas = true;
+              Navigator.pop(sheetContext);
+            },
+      quotaSeverity: quotaSeverity,
     ),
   );
   if (reviewAccess && context.mounted) await reviewProviderAccess();
   if (openDefaults && context.mounted && openProfileDefaults != null) {
     await openProfileDefaults();
+  }
+  if (viewQuotas && context.mounted && openQuotas != null) {
+    await openQuotas();
   }
   return selection;
 }
@@ -216,6 +230,8 @@ class ChatIntelligenceSheet extends StatefulWidget {
     this.onToggleFavorite,
     this.onResetModelPreferences,
     this.onOpenProfileDefaults,
+    this.onOpenQuotas,
+    this.quotaSeverity = QuotaSeverity.normal,
     super.key,
   });
   final List<ModelChoice> choices;
@@ -234,6 +250,8 @@ class ChatIntelligenceSheet extends StatefulWidget {
   final ValueChanged<ModelChoice>? onToggleFavorite;
   final VoidCallback? onResetModelPreferences;
   final VoidCallback? onOpenProfileDefaults;
+  final VoidCallback? onOpenQuotas;
+  final QuotaSeverity quotaSeverity;
   @override
   State<ChatIntelligenceSheet> createState() => _ChatIntelligenceSheetState();
 }
@@ -408,6 +426,26 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                             ),
                           ),
                           const Spacer(),
+                          if (widget.onOpenQuotas != null)
+                            StudioButtonPress(
+                              child: IconButton(
+                                key: const Key('chat-model-open-quotas'),
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(36, 36),
+                                  padding: EdgeInsets.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.standard,
+                                ),
+                                tooltip: 'Open Usage › Providers',
+                                onPressed: _applying
+                                    ? null
+                                    : widget.onOpenQuotas,
+                                icon: _QuotaShortcutIcon(
+                                  severity: widget.quotaSeverity,
+                                ),
+                              ),
+                            ),
                           StudioButtonPress(
                             child: IconButton(
                               style: IconButton.styleFrom(
@@ -718,6 +756,44 @@ class _ManualModelDialogState extends State<_ManualModelDialog> {
                       ),
                 ),
           confirmLabel: 'Use model',
+        ),
+      ],
+    );
+  }
+}
+
+class _QuotaShortcutIcon extends StatelessWidget {
+  const _QuotaShortcutIcon({required this.severity});
+
+  final QuotaSeverity severity;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final dotColor = switch (severity) {
+      QuotaSeverity.danger => tokens.danger,
+      QuotaSeverity.warning => tokens.warning,
+      QuotaSeverity.normal => null,
+    };
+    if (dotColor == null) {
+      return const Icon(Icons.speed_outlined, size: 20);
+    }
+    return Stack(
+      clipBehavior: Clip.none,
+      children: [
+        const Icon(Icons.speed_outlined, size: 20),
+        Positioned(
+          top: -1,
+          right: -1,
+          child: Container(
+            width: 7,
+            height: 7,
+            decoration: BoxDecoration(
+              color: dotColor,
+              shape: BoxShape.circle,
+              border: Border.all(color: tokens.raised, width: 1),
+            ),
+          ),
         ),
       ],
     );

@@ -76,7 +76,9 @@ sources are loading.
 Tap a provider in **All** or **Providers** to open its account directly.
 Back returns to the same Connections view. Select **Providers** for OAuth
 providers, **Service keys** and the **Credential key pool** together.
-Quota details and channels appear as they arrive. DM pairing loads when you
+Quota details and channels appear as they arrive (with compact one-line quota
+and pace summaries in Connections, and full single-provider windows/credits on
+Provider detail). DM pairing loads when you
 open **Messaging**, and service keys plus the credential key pool load when you
 open **Providers**. Returning from an editor updates the affected list.
 Hosted app accounts live under **Apps** (and **Manage capabilities** in Skills

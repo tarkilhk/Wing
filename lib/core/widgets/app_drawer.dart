@@ -17,7 +17,7 @@ enum AppDestination {
   settings('App settings', Icons.tune_outlined),
   administration('Hermes administration', Icons.manage_accounts_outlined),
   health('Hermes health', Icons.health_and_safety_outlined),
-  analytics('Hermes analytics', Icons.bar_chart_outlined);
+  analytics('Usage', Icons.bar_chart_outlined);
 
   const AppDestination(this.label, this.icon);
   final String label;

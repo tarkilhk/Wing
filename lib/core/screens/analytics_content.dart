@@ -1,6 +1,9 @@
 import 'package:flutter/material.dart';
 
+import '../models/app_preferences.dart';
 import '../services/administration_repository.dart';
+import '../services/app_preferences.dart';
+import '../services/profile_quota_session.dart';
 import '../services/usage_analytics.dart';
 import '../services/usage_analytics_session.dart';
 import '../services/profile_workspace_controller.dart';
@@ -16,11 +19,13 @@ class HermesAnalyticsContent extends StatefulWidget {
     required this.controller,
     this.profileName,
     this.repository,
+    this.initialTab = UsageDashboardTab.history,
   });
 
   final ProfileWorkspaceController controller;
   final String? profileName;
   final AdministrationRepository? repository;
+  final UsageDashboardTab initialTab;
 
   @override
   State<HermesAnalyticsContent> createState() => _HermesAnalyticsContentState();
@@ -76,43 +81,81 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
                 : sortedProfiles.first.label)
           : (widget.controller.discovery?.named(effectiveName)?.label ??
                 effectiveName);
-      return UsageDashboard(
-        key: ValueKey((_server.connectionIdentity, names.join('\u0000'))),
-        availableProfiles: [
-          for (final profile in sortedProfiles)
-            UsageProfileScopeOption(name: profile.name, label: profile.label),
-        ],
-        selectedProfileName: effectiveName,
-        scopeLabel: scopeLabel,
-        onSelectProfile: sortedProfiles.length > 1
-            ? (next) => setState(() {
-                _localProfileName = next;
-                _hasLocalProfileOverride = true;
-              })
-            : null,
-        createSession: () => UsageAnalyticsSession(
-          UsageAnalyticsReader(_server.usageAnalytics, names),
+      return ValueListenableBuilder<AppPreferencesState>(
+        valueListenable: widget.controller.appPreferences.state,
+        builder: (context, prefState, _) => UsageDashboard(
+          key: ValueKey((_server.connectionIdentity, names.join('\u0000'))),
+          initialTab: widget.initialTab,
+          quotaOptions: prefState.quotaDisplayOptions,
+          availableProfiles: [
+            for (final profile in sortedProfiles)
+              UsageProfileScopeOption(name: profile.name, label: profile.label),
+          ],
+          selectedProfileName: effectiveName,
+          scopeLabel: scopeLabel,
+          onSelectProfile: sortedProfiles.length > 1
+              ? (next) => setState(() {
+                  _localProfileName = next;
+                  _hasLocalProfileOverride = true;
+                })
+              : null,
+          createSession: () => UsageAnalyticsSession(
+            UsageAnalyticsReader(_server.usageAnalytics, names),
+          ),
+          createQuotaSession: () => ProfileQuotaSession(
+            profiles: names,
+            readModelOptions: (name, {required refresh}) =>
+                _server.profile(name).read(
+                  'model/options',
+                  refresh ? const {'refresh': '1'} : const {},
+                ),
+            readQuotaHistory: (name, {required days}) => _server
+                .profile(name)
+                .optionalRead('plugins/wing/quota-history/v1', {
+                  'days': '$days',
+                }),
+          ),
         ),
       );
     },
   );
 }
 
-/// Profile-scoped entry from administration search.
+/// Profile-scoped entry from administration search or chat Models shortcut.
 class AnalyticsPage extends StatelessWidget {
-  const AnalyticsPage({super.key, required this.profile});
+  const AnalyticsPage({
+    super.key,
+    required this.profile,
+    this.initialTab = UsageDashboardTab.history,
+    this.quotaOptions = QuotaDisplayOptions.defaults,
+  });
   final ProfileAdministration profile;
+  final UsageDashboardTab initialTab;
+  final QuotaDisplayOptions quotaOptions;
 
   @override
   Widget build(BuildContext context) => AdminPage(
-    title: 'Hermes analytics',
+    title: 'Usage',
     scope: profile.label,
     pickerMode: WorkspacePickerMode.profiles,
     child: UsageDashboard(
-      key: ValueKey(profile.scope),
+      key: ValueKey((profile.scope, initialTab)),
       scopeLabel: profile.label,
+      initialTab: initialTab,
+      quotaOptions: quotaOptions,
       createSession: () => UsageAnalyticsSession(
         UsageAnalyticsReader(profile.server.usageAnalytics, [profile.name]),
+      ),
+      createQuotaSession: () => ProfileQuotaSession(
+        profiles: [profile.name],
+        readModelOptions: (name, {required refresh}) =>
+            profile.server.profile(name).read(
+              'model/options',
+              refresh ? const {'refresh': '1'} : const {},
+            ),
+        readQuotaHistory: (name, {required days}) => profile.server
+            .profile(name)
+            .optionalRead('plugins/wing/quota-history/v1', {'days': '$days'}),
       ),
     ),
   );

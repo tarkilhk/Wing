@@ -10,6 +10,7 @@ import '../models/interactive_answer.dart';
 import '../models/chat_account_usage.dart';
 import '../models/git_review.dart';
 import 'chat_account_usage_session.dart';
+import 'profile_quota_session.dart';
 import 'git_review_session.dart';
 import '../models/model_catalog_details.dart';
 import '../models/canonical_session.dart';
@@ -5187,6 +5188,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }),
       );
     });
+  }
+
+  /// Captures the chat's workspace gateway for reading live profile quotas.
+  ProfileQuotaSession openProfileQuotaSession(ProfileChat chat) {
+    final resource = _owned(chat);
+    final profileName = chat.key.workspace.profileName;
+    return ProfileQuotaSession(
+      profiles: [profileName],
+      readModelOptions: (_, {required refresh}) => resource.gateway.read(
+        'model/options',
+        refresh ? const {'refresh': '1'} : const {},
+      ),
+      readQuotaHistory: (_, {required days}) =>
+          resource.gateway.optionalWingQuotaHistory(days: days),
+    );
   }
 
   Future<void> refreshContext(

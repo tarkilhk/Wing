@@ -22,6 +22,44 @@ enum WebLinkDestination { wing, externalBrowser }
 
 enum ActivityDetailStyle { curated, technical, minimal }
 
+enum ComposerQuotaCueMode { off, nearOrFastPace, always }
+
+const quotaLowCreditFloorChoices = [2, 5, 10];
+const quotaPostpaidDailyTargetChoices = [0, 5, 10, 25];
+
+/// Immutable phone-local quota & pace display preferences.
+class QuotaDisplayOptions {
+  const QuotaDisplayOptions({
+    this.composerCue = ComposerQuotaCueMode.nearOrFastPace,
+    this.showPaceNotch = true,
+    this.lowCreditFloorUsd = 5,
+    this.postpaidDailyTargetUsd = 10,
+  });
+
+  static const defaults = QuotaDisplayOptions();
+
+  final ComposerQuotaCueMode composerCue;
+  final bool showPaceNotch;
+  final int lowCreditFloorUsd;
+  final int postpaidDailyTargetUsd;
+
+  @override
+  bool operator ==(Object other) =>
+      other is QuotaDisplayOptions &&
+      other.composerCue == composerCue &&
+      other.showPaceNotch == showPaceNotch &&
+      other.lowCreditFloorUsd == lowCreditFloorUsd &&
+      other.postpaidDailyTargetUsd == postpaidDailyTargetUsd;
+
+  @override
+  int get hashCode => Object.hash(
+    composerCue,
+    showPaceNotch,
+    lowCreditFloorUsd,
+    postpaidDailyTargetUsd,
+  );
+}
+
 /// Immutable phone-local Activity display preferences shared down the widget tree.
 class ActivityDisplayOptions {
   const ActivityDisplayOptions({
@@ -99,7 +137,11 @@ enum AppPreferenceField {
   voiceOutput('voice.output'),
   voiceLanguage('voice.android_language'),
   voice('voice.android_voice'),
-  voiceRate('voice.android_rate');
+  voiceRate('voice.android_rate'),
+  composerQuotaCue('quota.composer_cue'),
+  quotaPaceNotch('quota.pace_notch'),
+  quotaLowCreditFloorUsd('quota.low_credit_floor_usd'),
+  quotaPostpaidDailyTargetUsd('quota.postpaid_daily_target_usd');
 
   const AppPreferenceField(this.storageKey);
   final String storageKey;
@@ -126,6 +168,10 @@ class AppPreferencesSnapshot {
     required this.voiceLanguage,
     required this.voice,
     required this.voiceRate,
+    required this.composerQuotaCue,
+    required this.quotaPaceNotch,
+    required this.quotaLowCreditFloorUsd,
+    required this.quotaPostpaidDailyTargetUsd,
   });
 
   final AppThemePreference theme;
@@ -147,6 +193,10 @@ class AppPreferencesSnapshot {
   final String voiceLanguage;
   final String voice;
   final AppVoiceRate voiceRate;
+  final ComposerQuotaCueMode composerQuotaCue;
+  final bool quotaPaceNotch;
+  final int quotaLowCreditFloorUsd;
+  final int quotaPostpaidDailyTargetUsd;
 
   /// Product defaults apply only to absent settings, never malformed values.
   factory AppPreferencesSnapshot.freshInstall() => AppPreferencesSnapshot(
@@ -169,6 +219,10 @@ class AppPreferencesSnapshot {
     voiceLanguage: '',
     voice: '',
     voiceRate: AppVoiceRate.normal,
+    composerQuotaCue: ComposerQuotaCueMode.nearOrFastPace,
+    quotaPaceNotch: true,
+    quotaLowCreditFloorUsd: 5,
+    quotaPostpaidDailyTargetUsd: 10,
   );
 
   Map<String, Object> toStorage() => Map.unmodifiable({
@@ -195,6 +249,12 @@ class AppPreferencesSnapshot {
     AppPreferenceField.voiceLanguage.storageKey: voiceLanguage,
     AppPreferenceField.voice.storageKey: voice,
     AppPreferenceField.voiceRate.storageKey: voiceRate.storageValue,
+    AppPreferenceField.composerQuotaCue.storageKey: composerQuotaCue.name,
+    AppPreferenceField.quotaPaceNotch.storageKey: quotaPaceNotch,
+    AppPreferenceField.quotaLowCreditFloorUsd.storageKey:
+        quotaLowCreditFloorUsd,
+    AppPreferenceField.quotaPostpaidDailyTargetUsd.storageKey:
+        quotaPostpaidDailyTargetUsd,
   });
 }
 
@@ -279,6 +339,17 @@ class AppPreferencesValues {
           );
   }
 
+  ComposerQuotaCueMode? get composerQuotaCue => _named(
+    AppPreferenceField.composerQuotaCue,
+    ComposerQuotaCueMode.values,
+  );
+  bool? get quotaPaceNotch =>
+      _values[AppPreferenceField.quotaPaceNotch] as bool?;
+  int? get quotaLowCreditFloorUsd =>
+      _values[AppPreferenceField.quotaLowCreditFloorUsd] as int?;
+  int? get quotaPostpaidDailyTargetUsd =>
+      _values[AppPreferenceField.quotaPostpaidDailyTargetUsd] as int?;
+
   @override
   bool operator ==(Object other) =>
       other is AppPreferencesValues &&
@@ -317,7 +388,15 @@ class AppPreferencesSchema {
         AppPreferenceField.notificationPreviews ||
         AppPreferenceField.activityInlineDiffs ||
         AppPreferenceField.activityCollapseLiveThinking ||
-        AppPreferenceField.activityStepTimestamps => value is bool,
+        AppPreferenceField.activityStepTimestamps ||
+        AppPreferenceField.quotaPaceNotch => value is bool,
+        AppPreferenceField.composerQuotaCue => ComposerQuotaCueMode.values.any(
+          (choice) => choice.name == value,
+        ),
+        AppPreferenceField.quotaLowCreditFloorUsd =>
+          value is int && quotaLowCreditFloorChoices.contains(value),
+        AppPreferenceField.quotaPostpaidDailyTargetUsd =>
+          value is int && quotaPostpaidDailyTargetChoices.contains(value),
         AppPreferenceField.activityDetailStyle => ActivityDetailStyle.values
             .any((choice) => choice.name == value),
         AppPreferenceField.liveSubscriptionVoice =>

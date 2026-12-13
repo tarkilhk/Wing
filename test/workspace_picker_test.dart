@@ -443,7 +443,7 @@ void main() {
         find.descendant(of: analyticsPicker, matching: find.text('work')),
         findsOneWidget,
       );
-      expect(find.text('Hermes analytics'), findsOneWidget);
+      expect(find.text('Usage'), findsOneWidget);
       expect(find.byType(HermesAnalyticsContent), findsOneWidget);
       expect(find.byTooltip('Refresh profile status'), findsNothing);
       await tester.tap(analyticsPicker);
@@ -653,7 +653,7 @@ void main() {
     final before = administration.requests.length;
     await tester.tap(work);
     await tester.pumpAndSettle();
-    expect(find.text('Hermes analytics'), findsOneWidget);
+    expect(find.text('Usage'), findsOneWidget);
     expect(find.text('Claw / work'), findsOneWidget);
     expect(controller.current!.scope.profileName, 'work');
     expect(administration.requests.skip(before), isNotEmpty);

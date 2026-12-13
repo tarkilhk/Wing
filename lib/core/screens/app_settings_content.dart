@@ -24,6 +24,7 @@ import '../widgets/support_wing_section.dart';
 import '../widgets/text_size_settings_card.dart';
 import '../widgets/installed_app_version_card.dart';
 import '../widgets/activity_display_settings_card.dart';
+import '../widgets/quota_display_settings_card.dart';
 import '../widgets/composer_action_settings.dart';
 import '../widgets/voice_preferences_card.dart';
 import 'privacy_policy_screen.dart';
@@ -351,6 +352,8 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             ComposerActionSettings(preferences: widget.preferences),
+            const SizedBox(height: 12),
+            QuotaDisplaySettingsCard(state: state),
             const SizedBox(height: 12),
             ActivityDisplaySettingsCard(state: state),
           ],

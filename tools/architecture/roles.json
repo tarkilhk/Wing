@@ -616,6 +616,11 @@
       "feature": "conversation",
       "library": "lib/core/models/slash_command.dart"
     },
+    "lib/core/models/subscription_quota.dart": {
+      "role": "domain",
+      "feature": "usage-analytics",
+      "library": "lib/core/models/subscription_quota.dart"
+    },
     "lib/core/models/tool_payload.dart": {
       "role": "domain",
       "feature": "chat-activity",
@@ -1946,6 +1951,11 @@
       "feature": "administration-connectors",
       "library": "lib/core/services/profile_plugins_session.dart"
     },
+    "lib/core/services/profile_quota_session.dart": {
+      "role": "application",
+      "feature": "usage-analytics",
+      "library": "lib/core/services/profile_quota_session.dart"
+    },
     "lib/core/services/profile_skills_session.dart": {
       "role": "application",
       "feature": "administration-skills",
@@ -2836,6 +2846,11 @@
       "feature": "chat-browser",
       "library": "lib/core/widgets/project_icon_picker.dart"
     },
+    "lib/core/widgets/quota_display_settings_card.dart": {
+      "role": "view",
+      "feature": "app-preferences-backup",
+      "library": "lib/core/widgets/quota_display_settings_card.dart"
+    },
     "lib/core/widgets/read_recovery.dart": {
       "role": "view",
       "feature": "ui-foundations",
@@ -2995,6 +3010,11 @@
       "role": "view",
       "feature": "chat-activity",
       "library": "lib/core/widgets/subagent_timeline.dart"
+    },
+    "lib/core/widgets/subscription_quota_view.dart": {
+      "role": "view",
+      "feature": "usage-analytics",
+      "library": "lib/core/widgets/subscription_quota_view.dart"
     },
     "lib/core/widgets/support_wing_section.dart": {
       "role": "view",

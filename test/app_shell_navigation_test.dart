@@ -585,7 +585,7 @@ void main() {
         await tester.tap(analytics);
         await tester.pumpAndSettle();
         expect(find.byType(HermesAnalyticsContent), findsOneWidget);
-        expect(find.text('Hermes analytics'), findsOneWidget);
+        expect(find.text('Usage'), findsOneWidget);
         expect(find.byTooltip('Choose profile'), findsOneWidget);
         expect(find.byTooltip('Refresh profile status'), findsNothing);
         expect(fixture.calls.length, callsBefore);

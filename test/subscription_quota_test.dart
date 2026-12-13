@@ -1,0 +1,513 @@
+import 'dart:async';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/app_connections.dart';
+import 'package:wing/core/models/model_catalog.dart';
+import 'package:wing/core/models/model_catalog_details.dart';
+import 'package:wing/core/models/subscription_quota.dart';
+import 'package:wing/core/services/profile_quota_session.dart';
+
+void main() {
+  final now = DateTime.utc(2026, 12, 13, 12, 0, 0);
+
+  group('QuotaPaceAssessment linear-time pace and guardrails', () {
+    test('stays silent when untouched or early with modest usage', () {
+      // Untouched window -> no pace label clutter
+      final untouched = QuotaPaceAssessment.evaluate(
+        usedFraction: 0.0,
+        duration: const Duration(hours: 5),
+        resetsAt: now.add(const Duration(hours: 2)),
+        now: now,
+      );
+      expect(untouched, isNotNull);
+      expect(untouched!.band, isNull);
+      expect(untouched.statusLabel(exhausted: false), isNull);
+
+      // 5h window with 4h 45m remaining -> 5% elapsed, 15% used -> silent
+      final earlySmall = QuotaPaceAssessment.evaluate(
+        usedFraction: 0.15,
+        duration: const Duration(hours: 5),
+        resetsAt: now.add(const Duration(hours: 4, minutes: 45)),
+        now: now,
+      );
+      expect(earlySmall, isNotNull);
+      expect(earlySmall!.paceRatio, isNull);
+      expect(earlySmall.isAheadOfPace, isFalse);
+      expect(earlySmall.statusLabel(exhausted: false), isNull);
+    });
+
+    test('flags genuine early-window spikes as Ahead of pace without noisy multiplier', () {
+      // 7d window with 5d 22h remaining (~15.5% -> test 2h into 7d = 1.2% elapsed, 35% used)
+      final earlySpike = QuotaPaceAssessment.evaluate(
+        usedFraction: 0.35,
+        duration: const Duration(days: 7),
+        resetsAt: now.add(const Duration(days: 6, hours: 22)),
+        now: now,
+      );
+      expect(earlySpike, isNotNull);
+      expect(earlySpike!.paceRatio, isNull);
+      expect(earlySpike.isAheadOfPace, isTrue);
+      expect(earlySpike.band, QuotaPaceBand.aheadOfPace);
+      expect(earlySpike.statusLabel(exhausted: false), 'Ahead of pace');
+    });
+
+    test('distinguishes Under pace from On pace cleanly', () {
+      // 5h window with 2h 18m remaining -> 54% elapsed, 38% used -> 0.7x Under pace
+      final under = QuotaPaceAssessment.evaluate(
+        usedFraction: 0.38,
+        duration: const Duration(hours: 5),
+        resetsAt: now.add(const Duration(hours: 2, minutes: 18)),
+        now: now,
+      );
+      expect(under, isNotNull);
+      expect(under!.elapsedPercent, 54);
+      expect(under.isAheadOfPace, isFalse);
+      expect(under.band, QuotaPaceBand.underPace);
+      expect(under.compactPaceLabel, '0.7×');
+      expect(under.statusLabel(exhausted: false), 'Under pace (0.7×)');
+
+      // 5h window with 2h 30m remaining -> 50% elapsed, 50% used -> 1.0x On pace
+      final onPace = QuotaPaceAssessment.evaluate(
+        usedFraction: 0.50,
+        duration: const Duration(hours: 5),
+        resetsAt: now.add(const Duration(hours: 2, minutes: 30)),
+        now: now,
+      );
+      expect(onPace, isNotNull);
+      expect(onPace!.isAheadOfPace, isFalse);
+      expect(onPace.band, QuotaPaceBand.onPace);
+      expect(onPace.statusLabel(exhausted: false), 'On pace (1.0×)');
+    });
+
+    test('triggers ahead-of-pace alert and projected early exhaustion', () {
+      // 5h window with 3h 30m remaining -> 30% elapsed, 58% used -> ~1.9x
+      final pace = QuotaPaceAssessment.evaluate(
+        usedFraction: 0.58,
+        duration: const Duration(hours: 5),
+        resetsAt: now.add(const Duration(hours: 3, minutes: 30)),
+        now: now,
+      );
+      expect(pace, isNotNull);
+      expect(pace!.elapsedPercent, 30);
+      expect(pace.isAheadOfPace, isTrue);
+      expect(pace.band, QuotaPaceBand.aheadOfPace);
+      expect(pace.compactPaceLabel, '1.9×');
+      expect(pace.projectedEarlyBy, isNotNull);
+      expect(pace.projectedEarlyBy!.inMinutes, greaterThan(60));
+      expect(pace.statusLabel(exhausted: false), startsWith('Ahead of pace · 1.9×'));
+      expect(pace.statusLabel(exhausted: false), contains('runs out ~'));
+    });
+
+    test('returns null pace for unknown custom window labels', () {
+      expect(
+        knownQuotaWindowDuration(id: 'custom_bucket', label: 'Mystery tier'),
+        isNull,
+      );
+      final meter = QuotaMeterObservation(
+        id: 'custom_bucket',
+        label: 'Mystery tier',
+        usedFraction: 0.75,
+        resetsAt: now.add(const Duration(hours: 2)),
+      );
+      expect(meter.paceAt(now), isNull);
+    });
+  });
+
+  group('ProviderQuotaSnapshot decoding across all 4 patterns', () {
+    test('decodes rolling windows, pooled accounts, and stock left_fraction plan gauges', () {
+      final snapshots = ProviderQuotaSnapshot.decodeModelOptions({
+        'providers': [
+          {
+            'slug': 'openai-codex',
+            'name': 'OpenAI subscription',
+            'usage': {
+              'windows': [
+                {
+                  'label': 'Session',
+                  'used_percent': 58,
+                  'resets_at': now
+                      .add(const Duration(hours: 3, minutes: 30))
+                      .toIso8601String(),
+                  'scope': 'account',
+                },
+                {
+                  'label': 'Weekly',
+                  'used_percent': 30,
+                  'resets_at': now
+                      .add(const Duration(days: 4))
+                      .toIso8601String(),
+                  'scope': 'account',
+                },
+              ],
+            },
+          },
+          {
+            'slug': 'anthropic',
+            'name': 'Claude subscription',
+            'usage': {
+              'accounts': [
+                {
+                  'id': 'acct-1',
+                  'label': 'Personal Pro',
+                  'state': 'limited',
+                  'resets_at': now
+                      .add(const Duration(minutes: 42))
+                      .toIso8601String(),
+                  'windows': [
+                    {
+                      'label': 'Current session',
+                      'used_percent': 100,
+                      'resets_at': now
+                          .add(const Duration(minutes: 42))
+                          .toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+                {
+                  'id': 'acct-2',
+                  'label': 'Work Max',
+                  'state': 'ready',
+                  'windows': [
+                    {
+                      'label': 'Current session',
+                      'used_percent': 15,
+                      'resets_at': now
+                          .add(const Duration(hours: 3))
+                          .toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              ],
+            },
+          },
+          {
+            'slug': 'nous',
+            'name': 'Nous Portal',
+            'plan_usage': {
+              'kind': 'usage_window',
+              'plan': 'Plus',
+              'credits_pay': false,
+              'gauges': [
+                {
+                  'label': 'day',
+                  'left_fraction': 0.34,
+                  'scope': 'all',
+                  'resets_at_ms': now
+                      .add(const Duration(hours: 15, minutes: 20))
+                      .millisecondsSinceEpoch,
+                },
+              ],
+            },
+          },
+        ],
+      }, profileName: 'butler');
+
+      expect(snapshots, hasLength(3));
+
+      final codex = snapshots[0];
+      expect(codex.pattern, SubscriptionQuotaPattern.rollingWindow);
+      expect(codex.profileName, 'butler');
+      expect(codex.meters, hasLength(2));
+      expect(codex.overallSeverity(now), QuotaSeverity.warning);
+      expect(codex.shouldAlertComposer(now), isTrue);
+
+      final claude = snapshots[1];
+      expect(claude.isPooled, isTrue);
+      expect(claude.accounts, hasLength(2));
+      expect(claude.accounts.first.state, AccountUsageState.limited);
+      expect(claude.compactSummary(now), '1 of 2 limited');
+
+      // Stock left_fraction=0.34 -> 66% used consistently across all providers.
+      final nous = snapshots[2];
+      expect(nous.pattern, SubscriptionQuotaPattern.planAllowance);
+      expect(nous.planName, 'Plus');
+      expect(nous.creditsPay, isFalse);
+      expect(nous.meters.single.usedFraction, closeTo(0.66, 0.001));
+      expect(nous.meters.single.valueLabel, '66% used');
+
+      // AppConnectionQuotaWindow shares the exact same left_fraction fix.
+      final connWindows = AppConnectionQuotaWindow.decodeModelOptions({
+        'providers': [
+          {
+            'slug': 'nous',
+            'plan_usage': {
+              'kind': 'usage_window',
+              'gauges': [
+                {
+                  'label': 'day',
+                  'left_fraction': 0.25,
+                  'scope': 'all',
+                  'resets_at_ms': now
+                      .add(const Duration(hours: 12))
+                      .millisecondsSinceEpoch,
+                },
+              ],
+            },
+          },
+        ],
+      }, now: now);
+      expect(connWindows['nous']?.usedPercent, closeTo(75.0, 0.01));
+    });
+
+    test('filters free/exempt models and model-scoped windows for active chat route', () {
+      final catalog = ModelCatalog.fromOptions({
+        'providers': [
+          {
+            'slug': 'nous',
+            'name': 'Nous',
+            'models': ['hermes-free', 'hermes-large'],
+            'usage_levels': {'hermes-free': 'free', 'hermes-large': 'top_tier'},
+            'plan_usage': {
+              'kind': 'usage_window',
+              'plan': 'Plus',
+              'gauges': [
+                {'label': 'day', 'left_fraction': 0.5, 'scope': 'all'},
+                {'label': 'top_tier', 'left_fraction': 0.2, 'scope': 'top_tier'},
+              ],
+            },
+          },
+          {
+            'slug': 'anthropic',
+            'name': 'Claude',
+            'models': ['claude-sonnet-4-6', 'claude-opus-4-6'],
+            'usage': {
+              'windows': [
+                {'label': 'Current session', 'used_percent': 30, 'scope': 'account'},
+                {'label': 'Opus week', 'used_percent': 80, 'scope': 'model'},
+                {'label': 'Sonnet week', 'used_percent': 20, 'scope': 'model'},
+              ],
+            },
+          },
+        ],
+      });
+
+      // Free model gets no paid allowance cue.
+      expect(
+        ProviderQuotaSnapshot.fromModelProvider(
+          catalog.provider('nous')!,
+          activeModel: 'hermes-free',
+        ),
+        isNull,
+      );
+      // Large model receives both all + top_tier gauges.
+      expect(
+        ProviderQuotaSnapshot.fromModelProvider(
+          catalog.provider('nous')!,
+          activeModel: 'hermes-large',
+        )!.meters,
+        hasLength(2),
+      );
+
+      // Sonnet model omits Opus week and keeps Current session + Sonnet week.
+      final sonnetSnap = ProviderQuotaSnapshot.fromModelProvider(
+        catalog.provider('anthropic')!,
+        activeModel: 'claude-sonnet-4-6',
+      )!;
+      expect(
+        sonnetSnap.meters.map((m) => m.label),
+        ['Current session', 'Sonnet week'],
+      );
+    });
+
+    test('parses OpenRouter credit balance, daily spend, runway, and floor alerts', () {
+      final parsed = ProviderQuotaSnapshot.parseCreditLines(const [
+        'Credits balance: \$8.40',
+        'API key usage: \$36.20 total • \$5.20 today • \$18.10 this week',
+      ]);
+      expect(parsed.balanceUsd, 8.40);
+      expect(parsed.todaySpendUsd, 5.20);
+
+      final snap = ProviderQuotaSnapshot(
+        providerSlug: 'openrouter',
+        providerName: 'OpenRouter',
+        pattern: SubscriptionQuotaPattern.prepaidCredits,
+        remainingCreditsUsd: parsed.balanceUsd,
+        todaySpendUsd: parsed.todaySpendUsd,
+      );
+      expect(snap.estimatedRunwayDays, closeTo(1.615, 0.01));
+      expect(snap.overallSeverity(now, lowCreditFloorUsd: 5), QuotaSeverity.warning);
+      expect(snap.overallSeverity(now, lowCreditFloorUsd: 10), QuotaSeverity.danger);
+      expect(snap.compactSummary(now, lowCreditFloorUsd: 5), '\$8.40 left · ~1.6d runway');
+    });
+  });
+
+  group('ProfileQuotaSession lifecycle', () {
+    test('coalesces load, forwards refresh=1, retains data on error, and fences disposal', () async {
+      final calls = <(String, bool)>[];
+      Completer<Map<String, dynamic>>? gate;
+      var fail = false;
+      final session = ProfileQuotaSession(
+        profiles: const ['default'],
+        clock: () => now,
+        readModelOptions: (profile, {required refresh}) async {
+          calls.add((profile, refresh));
+          if (gate case final g?) return g.future;
+          if (fail) throw StateError('network down');
+          return {
+            'providers': [
+              {
+                'slug': 'openai-codex',
+                'name': 'OpenAI subscription',
+                'usage': {
+                  'windows': [
+                    {
+                      'label': 'Session',
+                      'used_percent': 42,
+                      'resets_at': now
+                          .add(const Duration(hours: 2))
+                          .toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        },
+      );
+
+      gate = Completer();
+      final first = session.load();
+      final second = session.load();
+      expect(identical(first, second), isTrue);
+      expect(session.state.loading, isTrue);
+      gate.complete({
+        'providers': [
+          {
+            'slug': 'openai-codex',
+            'name': 'OpenAI subscription',
+            'usage': {
+              'windows': [
+                {'label': 'Session', 'used_percent': 42, 'scope': 'account'},
+              ],
+            },
+          },
+        ],
+      });
+      expect(await first, isTrue);
+      expect(calls, [('default', false)]);
+      expect(session.state.snapshots, hasLength(1));
+      expect(session.state.checkedAt, now);
+
+      // Failed explicit refresh retains prior snapshot and sets error.
+      gate = null;
+      fail = true;
+      expect(await session.refresh(), isFalse);
+      expect(calls.last, ('default', true));
+      expect(session.state.snapshots, hasLength(1));
+      expect(session.state.error, contains('last received reading'));
+
+      // Disposal fences in-flight completion without notifying.
+      fail = false;
+      gate = Completer();
+      var notifiedAfterDispose = false;
+      session.addListener(() => notifiedAfterDispose = true);
+      final lateRefresh = session.refresh();
+      notifiedAfterDispose = false;
+      session.dispose();
+      gate.complete({'providers': []});
+      await lateRefresh;
+      expect(notifiedAfterDispose, isFalse);
+    });
+
+    test('decodes quota-history/v1 series, resets, credit burn, and optional 404 caching', () async {
+      final now = DateTime.utc(2026, 12, 13, 12, 0);
+      final reset1 = now.subtract(const Duration(days: 2));
+      final reset2 = now.add(const Duration(days: 5));
+      final payload = {
+        'contractVersion': 1,
+        'days': 7,
+        'series': [
+          {
+            'provider': 'openai-codex',
+            'window_label': 'Weekly',
+            'scope': 'account',
+            'plan': 'Plus',
+            'points': [
+              {
+                'ts_ms': now.subtract(const Duration(days: 5)).millisecondsSinceEpoch,
+                'used_fraction': 0.35,
+                'resets_at_ms': reset1.millisecondsSinceEpoch,
+              },
+              {
+                'ts_ms': now.subtract(const Duration(days: 3)).millisecondsSinceEpoch,
+                'used_fraction': 0.84,
+                'resets_at_ms': reset1.millisecondsSinceEpoch,
+              },
+              {
+                'ts_ms': now.subtract(const Duration(days: 1)).millisecondsSinceEpoch,
+                'used_fraction': 0.12,
+                'resets_at_ms': reset2.millisecondsSinceEpoch,
+              },
+              {
+                'ts_ms': now.millisecondsSinceEpoch,
+                'used_fraction': 0.44,
+                'resets_at_ms': reset2.millisecondsSinceEpoch,
+              },
+            ],
+          },
+          {
+            'provider': 'openrouter',
+            'window_label': '__credits__',
+            'scope': 'account',
+            'points': [
+              {
+                'ts_ms': now.subtract(const Duration(days: 4)).millisecondsSinceEpoch,
+                'credits_remaining_usd': 20.0,
+              },
+              {
+                'ts_ms': now.subtract(const Duration(days: 2)).millisecondsSinceEpoch,
+                'credits_remaining_usd': 14.0,
+              },
+              {
+                'ts_ms': now.millisecondsSinceEpoch,
+                'credits_remaining_usd': 8.0,
+              },
+            ],
+          },
+        ],
+      };
+
+      final series = QuotaHistorySeries.decodePayload(payload);
+      expect(series, hasLength(2));
+      final codex = series[0];
+      expect(codex.resetBoundaryIndices, [2]);
+      expect(codex.peakBeforeLastReset, closeTo(0.84, 0.001));
+      expect(codex.activeLinearWindow(now), isNotNull);
+
+      final openrouter = series[1];
+      expect(openrouter.isCreditsSeries, isTrue);
+      expect(openrouter.averageDailyCreditBurnUsd, closeTo(3.0, 0.05));
+
+      // Missing plugin (returns null) is cached so subsequent refreshes skip it.
+      var historyCalls = 0;
+      final session = ProfileQuotaSession(
+        profiles: const ['default'],
+        readModelOptions: (_, {required refresh}) async => {
+          'providers': [
+            {
+              'slug': 'openai-codex',
+              'name': 'OpenAI',
+              'usage': {
+                'windows': [
+                  {'label': 'Weekly', 'used_percent': 44, 'scope': 'account'},
+                ],
+              },
+            },
+          ],
+        },
+        readQuotaHistory: (_, {required days}) async {
+          historyCalls++;
+          return null;
+        },
+      );
+      addTearDown(session.dispose);
+      expect(await session.load(), isTrue);
+      expect(await session.refresh(), isTrue);
+      expect(historyCalls, 1);
+      expect(session.state.error, isNull);
+    });
+  });
+}

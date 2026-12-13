@@ -659,7 +659,8 @@ class _QuotaRow extends StatelessWidget {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final active = quota.isActiveAt(now);
-    final color = quota.isExhausted && active
+    final hot = active && (quota.isExhausted || quota.isAheadOfPaceAt(now));
+    final color = hot
         ? tokens.warning
         : active
         ? tokens.muted
@@ -678,7 +679,7 @@ class _QuotaRow extends StatelessWidget {
         _Badge(
           label: quota.summaryLabel(now),
           color: color,
-          filled: !active || quota.isExhausted,
+          filled: !active || hot,
         ),
       ],
     );

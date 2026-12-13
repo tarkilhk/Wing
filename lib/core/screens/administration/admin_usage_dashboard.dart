@@ -1,16 +1,25 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
-import '../../widgets/adaptive_inspector_pane.dart';
-import '../../widgets/studio_error.dart';
-import '../../widgets/studio_loading.dart';
+import '../../models/app_preferences.dart';
+import '../../models/subscription_quota.dart';
 import '../../models/usage_analytics.dart';
 import '../../models/usage_cost.dart';
+import '../../services/profile_quota_session.dart';
 import '../../services/usage_analytics_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../theme/wing_window_class.dart';
+import '../../widgets/adaptive_inspector_pane.dart';
 import '../../widgets/read_recovery.dart';
+import '../../widgets/studio_action_label.dart';
+import '../../widgets/studio_error.dart';
+import '../../widgets/studio_loading.dart';
+import '../../widgets/subscription_quota_view.dart';
 import 'usage_charts.dart';
+
+/// Top-level Analytics view tab when live quotas are available.
+enum UsageDashboardTab { history, live }
 
 /// Profile scope option presented in the wide DeX Analytics scope rail.
 @immutable
@@ -23,6 +32,10 @@ class UsageProfileScopeOption {
 
 class UsageDashboard extends StatefulWidget {
   final UsageAnalyticsSession Function() createSession;
+  final ProfileQuotaSession Function()? createQuotaSession;
+  final UsageDashboardTab initialTab;
+  final QuotaDisplayOptions quotaOptions;
+  final DateTime Function()? clock;
   final List<UsageProfileScopeOption> availableProfiles;
   final String? selectedProfileName;
   final ValueChanged<String?>? onSelectProfile;
@@ -31,6 +44,10 @@ class UsageDashboard extends StatefulWidget {
   const UsageDashboard({
     super.key,
     required this.createSession,
+    this.createQuotaSession,
+    this.initialTab = UsageDashboardTab.history,
+    this.quotaOptions = QuotaDisplayOptions.defaults,
+    this.clock,
     this.availableProfiles = const [],
     this.selectedProfileName,
     this.onSelectProfile,
@@ -42,6 +59,8 @@ class UsageDashboard extends StatefulWidget {
 
 class _UsageDashboardState extends State<UsageDashboard> {
   late final UsageAnalyticsSession _session;
+  ProfileQuotaSession? _quotaSession;
+  late UsageDashboardTab _tab;
   final _modelColors = <String, int>{};
   String? _selected;
   bool _breakdownModels = true;
@@ -53,18 +72,27 @@ class _UsageDashboardState extends State<UsageDashboard> {
   bool _inspectorOpen = true;
   Object? _periodWait;
   int get _days => _session.state.days;
+  DateTime _now() => widget.clock?.call() ?? DateTime.now();
 
   @override
   void initState() {
     super.initState();
+    _tab = widget.createQuotaSession == null
+        ? UsageDashboardTab.history
+        : widget.initialTab;
     _session = widget.createSession();
+    _quotaSession = widget.createQuotaSession?.call();
     final cached = _session.state;
     _opening =
         cached.data?.models == null &&
         cached.data?.daily == null &&
         cached.year == null;
     _session.addListener(_changed);
+    _quotaSession?.addListener(_changed);
     _loadInitial();
+    if (_tab == UsageDashboardTab.live) {
+      unawaited(_quotaSession?.load());
+    }
   }
 
   Future<void> _loadInitial() async {
@@ -79,10 +107,20 @@ class _UsageDashboardState extends State<UsageDashboard> {
     if (mounted) setState(() {});
   }
 
+  void _selectTab(UsageDashboardTab next) {
+    if (_tab == next) return;
+    setState(() => _tab = next);
+    if (next == UsageDashboardTab.live) {
+      unawaited(_quotaSession?.load());
+    }
+  }
+
   @override
   void dispose() {
     _session.removeListener(_changed);
     _session.dispose();
+    _quotaSession?.removeListener(_changed);
+    _quotaSession?.dispose();
     super.dispose();
   }
 
@@ -106,10 +144,67 @@ class _UsageDashboardState extends State<UsageDashboard> {
     if (_refreshing) return;
     setState(() => _refreshing = true);
     try {
-      await _session.refresh();
+      await Future.wait([
+        _session.refresh(),
+        if (_tab == UsageDashboardTab.live && _quotaSession != null)
+          _quotaSession!.refresh(),
+      ]);
     } finally {
       if (mounted) setState(() => _refreshing = false);
     }
+  }
+
+  Future<bool> _refreshQuotasOnly() async {
+    final quota = _quotaSession;
+    if (quota == null) return false;
+    return quota.refresh();
+  }
+
+  /// Derives Pattern 4 (postpaid pay-as-you-go API spend) from already-loaded
+  /// historical analytics data without adding extra backend requests.
+  List<ProviderQuotaSnapshot> _postpaidSnapshots(
+    UsageAnalyticsState observation,
+  ) {
+    final targetUsd = widget.quotaOptions.postpaidDailyTargetUsd;
+    final models = observation.data?.models;
+    if (targetUsd <= 0 || models == null || models.rows.isEmpty) {
+      return const [];
+    }
+    var periodSpend = 0.0;
+    var hasPostpaid = false;
+    for (final row in models.rows) {
+      if (row.isApiEquivalent) continue;
+      final amount = row.amount;
+      if (amount == null || amount <= 0) continue;
+      periodSpend += amount;
+      hasPostpaid = true;
+    }
+    if (!hasPostpaid || periodSpend <= 0) return const [];
+
+    final now = _now();
+    final estimatedToday = _days == 1 ? periodSpend : (periodSpend / _days);
+    final dayReset = DateTime(now.year, now.month, now.day + 1);
+    final usedFrac = (estimatedToday / targetUsd).clamp(0.0, 1.0);
+    return [
+      ProviderQuotaSnapshot(
+        providerSlug: 'postpaid-api',
+        providerName: 'Pay-as-you-go API spend',
+        pattern: SubscriptionQuotaPattern.postpaidSpend,
+        planName: 'Estimated spend',
+        todaySpendUsd: estimatedToday,
+        weekSpendUsd: _days == 7 ? periodSpend : null,
+        dailyTargetUsd: targetUsd.toDouble(),
+        meters: [
+          QuotaMeterObservation(
+            id: 'postpaid-daily-target',
+            label: 'Local daily target (\$$targetUsd/day)',
+            usedFraction: usedFrac,
+            resetsAt: dayReset,
+            windowDuration: const Duration(hours: 24),
+          ),
+        ],
+      ),
+    ];
   }
 
   void _toggleInspector() => setState(() => _inspectorOpen = !_inspectorOpen);
@@ -189,11 +284,17 @@ class _UsageDashboardState extends State<UsageDashboard> {
         ? 'API-equivalent cost'
         : 'Estimated cost';
     final windowLayout = WingWindowLayout.of(context);
+    final quotaLoading =
+        _tab == UsageDashboardTab.live && _quotaSession?.state.loading == true;
     return StudioPageLoading(
-      active: _opening || _refreshing || _periodWait != null,
-      label: _opening || _periodWait != null || data == null
-          ? 'Loading usage'
-          : 'Refreshing usage',
+      active: _tab == UsageDashboardTab.live
+          ? quotaLoading
+          : (_opening || _refreshing || _periodWait != null),
+      label: _tab == UsageDashboardTab.live
+          ? 'Loading provider quotas'
+          : (_opening || _periodWait != null || data == null
+                ? 'Loading usage'
+                : 'Refreshing usage'),
       child: windowLayout.supportsInspector
           ? AdaptiveInspectorShortcutScope(
               onToggle: _toggleInspector,
@@ -229,6 +330,114 @@ class _UsageDashboardState extends State<UsageDashboard> {
     );
   }
 
+  Widget _buildTabSwitcher(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final colors = Theme.of(context).colorScheme;
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.raised,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Row(
+        children: [
+          for (final entry in const [
+            (UsageDashboardTab.history, 'Hermes'),
+            (UsageDashboardTab.live, 'Providers'),
+          ])
+            Expanded(
+              child: StudioButtonPress(
+                child: InkWell(
+                  key: ValueKey('usage-tab-${entry.$1.name}'),
+                  borderRadius: WingRadius.control,
+                  onTap: () => _selectTab(entry.$1),
+                  child: Container(
+                    constraints: const BoxConstraints(minHeight: 40),
+                    alignment: Alignment.center,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.sm,
+                      vertical: WingSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: _tab == entry.$1
+                          ? colors.primaryContainer
+                          : Colors.transparent,
+                      borderRadius: WingRadius.control,
+                    ),
+                    child: Text(
+                      entry.$2,
+                      textAlign: TextAlign.center,
+                      style: Theme.of(context).textTheme.labelLarge?.copyWith(
+                        color: _tab == entry.$1 ? tokens.accent : tokens.muted,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildLiveQuotasBody(
+    BuildContext context,
+    UsageAnalyticsState observation, {
+    required bool showSwitcher,
+  }) {
+    final quota = _quotaSession!;
+    final qState = quota.state;
+    final postpaid = _postpaidSnapshots(observation);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        if (showSwitcher)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+            child: Row(
+              children: [
+                Expanded(child: _buildTabSwitcher(context)),
+                const SizedBox(width: WingSpacing.xs),
+                StudioCheckAction(
+                  key: const ValueKey('usage-live-refresh'),
+                  busy: qState.loading,
+                  onCheck: _refreshQuotasOnly,
+                  builder:
+                      (
+                        context, {
+                        required busy,
+                        required confirmed,
+                        required onPressed,
+                      }) => StudioButtonPress(
+                        child: IconButton(
+                          tooltip: 'Refresh provider quotas',
+                          onPressed: onPressed,
+                          icon: StudioCheckIcon(
+                            icon: Icons.refresh,
+                            busy: busy,
+                            confirmed: confirmed,
+                            busySemanticsLabel: 'Refreshing provider quotas',
+                          ),
+                        ),
+                      ),
+                ),
+              ],
+            ),
+          ),
+        Expanded(
+          child: LiveQuotasPanel(
+            state: qState,
+            now: _now(),
+            onRefresh: _refreshQuotasOnly,
+            options: widget.quotaOptions,
+            extraSnapshots: postpaid,
+          ),
+        ),
+      ],
+    );
+  }
+
   Widget _buildCompactLayout({
     required BuildContext context,
     required UsageAnalyticsState observation,
@@ -242,32 +451,40 @@ class _UsageDashboardState extends State<UsageDashboard> {
     required bool showBreakdown,
     required bool showTrend,
     required String costTitle,
-  }) => ListView(
-    padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
-    children: [
-      Wrap(
-        spacing: 4,
-        runSpacing: 4,
-        children: [
-          for (final days in usagePeriods)
-            _Choice(
-              key: ValueKey('usage-period-$days'),
-              label: '${days}D',
-              selected: _days == days,
-              neutral: true,
-              onPressed: () => _period(days),
-            ),
+  }) {
+    if (_quotaSession != null && _tab == UsageDashboardTab.live) {
+      return _buildLiveQuotasBody(context, observation, showSwitcher: true);
+    }
+    return ListView(
+      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+      children: [
+        if (_quotaSession != null) ...[
+          _buildTabSwitcher(context),
+          const SizedBox(height: 12),
         ],
-      ),
-      const SizedBox(height: 12),
-      _buildStatRow(
-        context: context,
-        observation: observation,
-        models: models,
-        summary: summary,
-        costTitle: costTitle,
-        framed: false,
-      ),
+        Wrap(
+          spacing: 4,
+          runSpacing: 4,
+          children: [
+            for (final days in usagePeriods)
+              _Choice(
+                key: ValueKey('usage-period-$days'),
+                label: '${days}D',
+                selected: _days == days,
+                neutral: true,
+                onPressed: () => _period(days),
+              ),
+          ],
+        ),
+        const SizedBox(height: 12),
+        _buildStatRow(
+          context: context,
+          observation: observation,
+          models: models,
+          summary: summary,
+          costTitle: costTitle,
+          framed: false,
+        ),
       const SizedBox(height: 24),
       Wrap(
         alignment: WrapAlignment.spaceBetween,
@@ -392,7 +609,8 @@ class _UsageDashboardState extends State<UsageDashboard> {
         ],
       ),
     ],
-  );
+    );
+  }
 
   Widget _buildStatRow({
     required BuildContext context,
@@ -514,6 +732,30 @@ class _UsageDashboardState extends State<UsageDashboard> {
               child: ListView(
                 padding: const EdgeInsets.all(14),
                 children: [
+                  if (_quotaSession != null) ...[
+                    AdaptiveInspectorSection(
+                      title: 'View',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _DesktopRailOption(
+                            key: const ValueKey('usage-tab-history'),
+                            label: 'Hermes',
+                            selected: _tab == UsageDashboardTab.history,
+                            onTap: () => _selectTab(UsageDashboardTab.history),
+                          ),
+                          const SizedBox(height: 4),
+                          _DesktopRailOption(
+                            key: const ValueKey('usage-tab-live'),
+                            label: 'Providers',
+                            selected: _tab == UsageDashboardTab.live,
+                            onTap: () => _selectTab(UsageDashboardTab.live),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(height: 18),
+                  ],
                   AdaptiveInspectorSection(
                     title: 'Time period',
                     child: Wrap(
@@ -759,8 +1001,14 @@ class _UsageDashboardState extends State<UsageDashboard> {
                 ),
               ),
               Expanded(
-                child: ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
+                child: _quotaSession != null && _tab == UsageDashboardTab.live
+                    ? _buildLiveQuotasBody(
+                        context,
+                        observation,
+                        showSwitcher: false,
+                      )
+                    : ListView(
+                        padding: const EdgeInsets.fromLTRB(20, 16, 20, 28),
                   children: [
                     _buildStatRow(
                       context: context,

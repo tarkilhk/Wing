@@ -95,6 +95,10 @@ class AppPreferencesState {
     required this.voiceLanguage,
     required this.voice,
     required this.voiceRate,
+    required this.composerQuotaCue,
+    required this.quotaPaceNotch,
+    required this.quotaLowCreditFloorUsd,
+    required this.quotaPostpaidDailyTargetUsd,
     required this.reloadControl,
   }) : issues = List.unmodifiable(issues),
        pending = Set.unmodifiable(pending),
@@ -129,6 +133,10 @@ class AppPreferencesState {
   final AppPreferenceControl<String> voiceLanguage;
   final AppPreferenceControl<String> voice;
   final AppPreferenceControl<AppVoiceRate> voiceRate;
+  final AppPreferenceControl<ComposerQuotaCueMode> composerQuotaCue;
+  final AppPreferenceControl<bool> quotaPaceNotch;
+  final AppPreferenceControl<int> quotaLowCreditFloorUsd;
+  final AppPreferenceControl<int> quotaPostpaidDailyTargetUsd;
   final AppPreferencesReloadControl reloadControl;
 
   bool isFieldCurrent(AppPreferenceField field) =>
@@ -162,6 +170,21 @@ class AppPreferencesState {
     stepTimestamps: isFieldCurrent(AppPreferenceField.activityStepTimestamps)
         ? (values.activityStepTimestamps ?? false)
         : false,
+  );
+  QuotaDisplayOptions get quotaDisplayOptions => QuotaDisplayOptions(
+    composerCue: isFieldCurrent(AppPreferenceField.composerQuotaCue)
+        ? (values.composerQuotaCue ?? ComposerQuotaCueMode.nearOrFastPace)
+        : ComposerQuotaCueMode.nearOrFastPace,
+    showPaceNotch: isFieldCurrent(AppPreferenceField.quotaPaceNotch)
+        ? (values.quotaPaceNotch ?? true)
+        : true,
+    lowCreditFloorUsd: isFieldCurrent(AppPreferenceField.quotaLowCreditFloorUsd)
+        ? (values.quotaLowCreditFloorUsd ?? 5)
+        : 5,
+    postpaidDailyTargetUsd:
+        isFieldCurrent(AppPreferenceField.quotaPostpaidDailyTargetUsd)
+        ? (values.quotaPostpaidDailyTargetUsd ?? 10)
+        : 10,
   );
   ComposerAction? get preferredRunningAction =>
       isFieldCurrent(AppPreferenceField.runningAction)
@@ -297,6 +320,15 @@ class AppPreferences {
       _save(AppPreferenceField.voice, value);
   Future<AppPreferenceSaveResult> setVoiceRate(AppVoiceRate value) =>
       _save(AppPreferenceField.voiceRate, value.storageValue);
+  Future<AppPreferenceSaveResult> setComposerQuotaCue(
+    ComposerQuotaCueMode value,
+  ) => _save(AppPreferenceField.composerQuotaCue, value.name);
+  Future<AppPreferenceSaveResult> setQuotaPaceNotch(bool value) =>
+      _save(AppPreferenceField.quotaPaceNotch, value);
+  Future<AppPreferenceSaveResult> setQuotaLowCreditFloorUsd(int value) =>
+      _save(AppPreferenceField.quotaLowCreditFloorUsd, value);
+  Future<AppPreferenceSaveResult> setQuotaPostpaidDailyTargetUsd(int value) =>
+      _save(AppPreferenceField.quotaPostpaidDailyTargetUsd, value);
 
   AppPreferencesRead _read() => AppPreferencesSchema.read({
     for (final field in AppPreferenceField.values)
@@ -397,6 +429,26 @@ class AppPreferences {
       AppPreferenceField.voiceRate,
       _values.voiceRate,
       setVoiceRate,
+    ),
+    composerQuotaCue: _control(
+      AppPreferenceField.composerQuotaCue,
+      _values.composerQuotaCue,
+      setComposerQuotaCue,
+    ),
+    quotaPaceNotch: _control(
+      AppPreferenceField.quotaPaceNotch,
+      _values.quotaPaceNotch,
+      setQuotaPaceNotch,
+    ),
+    quotaLowCreditFloorUsd: _control(
+      AppPreferenceField.quotaLowCreditFloorUsd,
+      _values.quotaLowCreditFloorUsd,
+      setQuotaLowCreditFloorUsd,
+    ),
+    quotaPostpaidDailyTargetUsd: _control(
+      AppPreferenceField.quotaPostpaidDailyTargetUsd,
+      _values.quotaPostpaidDailyTargetUsd,
+      setQuotaPostpaidDailyTargetUsd,
     ),
     reloadControl: AppPreferencesReloadControl(
       visible:

@@ -1,0 +1,1316 @@
+import 'dart:math' as math;
+import 'dart:ui' as ui;
+
+import 'package:flutter/material.dart';
+
+import '../models/app_preferences.dart';
+import '../models/model_catalog_details.dart';
+import '../models/subscription_quota.dart';
+import '../services/profile_quota_session.dart';
+import '../theme/wing_theme.dart';
+import 'studio_action_label.dart';
+import 'studio_error.dart';
+
+Color _severityColor(WingTokens tokens, QuotaSeverity severity) =>
+    switch (severity) {
+      QuotaSeverity.danger => tokens.danger,
+      QuotaSeverity.warning => tokens.warning,
+      QuotaSeverity.normal => tokens.accent,
+    };
+
+/// Compact Studio pill badge used inside quota cards.
+class _QuotaBadge extends StatelessWidget {
+  const _QuotaBadge({
+    required this.label,
+    required this.color,
+    this.filled = true,
+  });
+
+  final String label;
+  final Color color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(
+      horizontal: WingSpacing.sm,
+      vertical: 2,
+    ),
+    decoration: BoxDecoration(
+      color: filled ? color.withValues(alpha: 0.14) : Colors.transparent,
+      borderRadius: WingRadius.control,
+      border: Border.all(color: color.withValues(alpha: filled ? 0.35 : 0.4)),
+    ),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: color,
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [ui.FontFeature.tabularFigures()],
+      ),
+    ),
+  );
+}
+
+/// 4dp rounded Studio progress bar with an optional 2px vertical linear-time
+/// notch marking elapsed window time.
+class QuotaBarTrack extends StatelessWidget {
+  const QuotaBarTrack({
+    super.key,
+    required this.usedFraction,
+    required this.fillColor,
+    this.elapsedFraction,
+  });
+
+  final double usedFraction;
+  final Color fillColor;
+  final double? elapsedFraction;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final used = usedFraction.clamp(0.0, 1.0);
+    final elapsed = elapsedFraction?.clamp(0.02, 0.98);
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final width = constraints.maxWidth.isFinite
+            ? constraints.maxWidth
+            : 120.0;
+        return SizedBox(
+          height: 10,
+          child: Stack(
+            alignment: Alignment.centerLeft,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(999),
+                child: SizedBox(
+                  height: 4,
+                  width: width,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(color: tokens.border),
+                    child: Align(
+                      alignment: AlignmentDirectional.centerStart,
+                      child: FractionallySizedBox(
+                        widthFactor: used,
+                        heightFactor: 1,
+                        child: ColoredBox(color: fillColor),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              if (elapsed != null)
+                Positioned(
+                  left: (width * elapsed - 1).clamp(0.0, width - 2),
+                  top: 0,
+                  bottom: 0,
+                  child: DecoratedBox(
+                    key: const ValueKey('quota-linear-time-notch'),
+                    decoration: BoxDecoration(
+                      color: tokens.onSurface.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(1),
+                    ),
+                    child: const SizedBox(width: 2, height: 10),
+                  ),
+                ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// One labeled quota/allowance row with a [QuotaBarTrack], tabular percentage,
+/// reset countdown, and optional linear-time pace readout.
+class QuotaNotchBar extends StatelessWidget {
+  const QuotaNotchBar({
+    super.key,
+    required this.meter,
+    required this.now,
+    this.showPaceNotch = true,
+    this.showPaceCaption = true,
+  });
+
+  final QuotaMeterObservation meter;
+  final DateTime now;
+  final bool showPaceNotch;
+  final bool showPaceCaption;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final active = meter.isActiveAt(now);
+    final severity = meter.severityAt(now);
+    final fillColor = active
+        ? _severityColor(tokens, severity)
+        : tokens.success;
+    final pctColor = switch (severity) {
+      QuotaSeverity.danger => tokens.danger,
+      QuotaSeverity.warning => tokens.warning,
+      QuotaSeverity.normal => tokens.onSurface,
+    };
+    final pace = active && showPaceNotch ? meter.paceAt(now) : null;
+    final resetLabel = meter.resetCountdownLabel(now);
+    final paceText = pace?.statusLabel(exhausted: meter.isExhausted);
+
+    return Semantics(
+      label: [
+        meter.label,
+        if (active) meter.valueLabel else 'Ready',
+        ?paceText,
+        ?resetLabel,
+      ].join(', '),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: WingSpacing.sm,
+            runSpacing: 2,
+            children: [
+              Text(
+                meter.label,
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Text(
+                    active ? meter.valueLabel : 'Ready',
+                    style: tokens.typography.label.copyWith(
+                      color: active ? pctColor : tokens.success,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (resetLabel != null)
+                    Text(
+                      '· $resetLabel',
+                      style: tokens.typography.label.copyWith(
+                        color: tokens.muted,
+                        letterSpacing: 0,
+                        fontFeatures: const [ui.FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          QuotaBarTrack(
+            usedFraction: active ? meter.usedFraction : 0.0,
+            fillColor: fillColor,
+            elapsedFraction: pace?.elapsedFraction,
+          ),
+          if (showPaceCaption && pace != null && paceText != null) ...[
+            const SizedBox(height: 2),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: WingSpacing.sm,
+              runSpacing: 2,
+              children: [
+                Text(
+                  paceText,
+                  style: tokens.typography.label.copyWith(
+                    fontSize: 11,
+                    letterSpacing: 0,
+                    color: switch (severity) {
+                      QuotaSeverity.danger => tokens.danger,
+                      QuotaSeverity.warning => tokens.warning,
+                      QuotaSeverity.normal =>
+                        pace.band == QuotaPaceBand.underPace
+                            ? tokens.success
+                            : tokens.muted,
+                    },
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+                Text(
+                  '${pace.elapsedPercent}% elapsed',
+                  style: tokens.typography.label.copyWith(
+                    fontSize: 11,
+                    letterSpacing: 0,
+                    color: tokens.muted,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+          ],
+          if (meter.detail case final detail?) ...[
+            const SizedBox(height: 2),
+            Text(
+              detail,
+              style: tokens.typography.label.copyWith(
+                fontSize: 11,
+                letterSpacing: 0,
+                color: tokens.muted,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Shared Studio card rendering any of the four Hermes provider usage patterns
+/// (rolling windows, pooled accounts, plan allowances, prepaid credits, or
+/// postpaid daily spend).
+class ProviderQuotaCard extends StatelessWidget {
+  const ProviderQuotaCard({
+    super.key,
+    required this.snapshot,
+    required this.now,
+    this.options = QuotaDisplayOptions.defaults,
+    this.historySeries,
+    this.highlightAsCurrentChat = false,
+    this.trailingSlot,
+  });
+
+  final ProviderQuotaSnapshot snapshot;
+  final DateTime now;
+  final QuotaDisplayOptions options;
+  final QuotaHistorySeries? historySeries;
+  final bool highlightAsCurrentChat;
+  final Widget? trailingSlot;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final lowFloor = options.lowCreditFloorUsd.toDouble();
+    final runway = snapshot.estimatedRunwayDays;
+
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: WingSpacing.sm,
+              runSpacing: WingSpacing.xs,
+              children: [
+                Wrap(
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: WingSpacing.xs,
+                  runSpacing: WingSpacing.xs,
+                  children: [
+                    Text(
+                      snapshot.providerName,
+                      style: tokens.typography.section.copyWith(fontSize: 14),
+                    ),
+                    if (highlightAsCurrentChat)
+                      _QuotaBadge(label: 'This chat', color: tokens.accent),
+                    if (snapshot.profileName case final profile?)
+                      _QuotaBadge(
+                        label: profile,
+                        color: tokens.muted,
+                        filled: false,
+                      ),
+                  ],
+                ),
+                if (snapshot.planName case final plan? when plan.isNotEmpty)
+                  Text(
+                    plan,
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                      letterSpacing: 0,
+                    ),
+                  )
+                else if (snapshot.isPooled)
+                  Text(
+                    '${snapshot.accounts.length} pooled',
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                      letterSpacing: 0,
+                    ),
+                  ),
+              ],
+            ),
+            if (snapshot.pausedLabel case final paused?) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text(
+                paused,
+                style: tokens.typography.label.copyWith(
+                  color: tokens.warning,
+                  letterSpacing: 0,
+                ),
+              ),
+            ],
+            if (snapshot.remainingCreditsUsd case final balance?) ...[
+              const SizedBox(height: WingSpacing.sm),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  Text(
+                    '\$${balance.toStringAsFixed(2)} remaining',
+                    style: tokens.typography.section.copyWith(
+                      fontSize: 16,
+                      color: balance < lowFloor
+                          ? tokens.danger
+                          : (runway != null && runway < 2)
+                          ? tokens.warning
+                          : tokens.onSurface,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (balance < lowFloor)
+                    _QuotaBadge(
+                      label: 'Below \$${options.lowCreditFloorUsd} floor',
+                      color: tokens.danger,
+                    )
+                  else if (runway != null)
+                    _QuotaBadge(
+                      label:
+                          '~${runway < 3 ? runway.toStringAsFixed(1) : runway.round()}d runway',
+                      color: runway < 2 ? tokens.warning : tokens.success,
+                    ),
+                ],
+              ),
+              if (snapshot.todaySpendUsd case final today?) ...[
+                const SizedBox(height: 2),
+                Text(
+                  '\$${today.toStringAsFixed(2)} spent today',
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.muted,
+                    letterSpacing: 0,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ] else if (snapshot.pattern ==
+                    SubscriptionQuotaPattern.postpaidSpend &&
+                snapshot.todaySpendUsd != null) ...[
+              const SizedBox(height: WingSpacing.sm),
+              Wrap(
+                alignment: WrapAlignment.spaceBetween,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  Text(
+                    '\$${snapshot.todaySpendUsd!.toStringAsFixed(2)} today',
+                    style: tokens.typography.section.copyWith(
+                      fontSize: 16,
+                      color:
+                          snapshot.dailyTargetUsd != null &&
+                              snapshot.dailyTargetUsd! > 0 &&
+                              snapshot.todaySpendUsd! >=
+                                  snapshot.dailyTargetUsd!
+                          ? tokens.danger
+                          : tokens.onSurface,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                  if (snapshot.weekSpendUsd case final week?)
+                    Text(
+                      '\$${week.toStringAsFixed(2)} past 7d',
+                      style: tokens.typography.label.copyWith(
+                        color: tokens.muted,
+                        letterSpacing: 0,
+                        fontFeatures: const [ui.FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ),
+            ],
+            if (snapshot.meters.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              for (var i = 0; i < snapshot.meters.length; i++) ...[
+                if (i > 0) const SizedBox(height: WingSpacing.sm),
+                QuotaNotchBar(
+                  meter: snapshot.meters[i],
+                  now: now,
+                  showPaceNotch: options.showPaceNotch,
+                ),
+              ],
+            ],
+            if (snapshot.accounts.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              for (var i = 0; i < snapshot.accounts.length; i++) ...[
+                if (i > 0) const SizedBox(height: WingSpacing.xs),
+                _PooledAccountBox(
+                  account: snapshot.accounts[i],
+                  now: now,
+                  showPaceNotch: options.showPaceNotch,
+                ),
+              ],
+            ],
+            if (snapshot.creditsPay case final creditsPay?) ...[
+              const SizedBox(height: WingSpacing.xs),
+              Text(
+                creditsPay
+                    ? 'After allowance: Uses credits'
+                    : 'After allowance: Stops at the limit',
+                style: tokens.typography.label.copyWith(
+                  color: tokens.muted,
+                  letterSpacing: 0,
+                ),
+              ),
+            ],
+            if (historySeries case final series?
+                when series.points.length >= 2) ...[
+              const SizedBox(height: WingSpacing.sm),
+              QuotaHistoryChart(
+                series: series,
+                now: now,
+                showPaceReference: options.showPaceNotch,
+                accentColor: _severityColor(
+                  tokens,
+                  snapshot.overallSeverity(
+                    now,
+                    lowCreditFloorUsd: lowFloor,
+                  ),
+                ),
+              ),
+            ],
+            if (trailingSlot case final slot?) ...[
+              const Divider(height: WingSpacing.lg),
+              slot,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _PooledAccountBox extends StatelessWidget {
+  const _PooledAccountBox({
+    required this.account,
+    required this.now,
+    required this.showPaceNotch,
+  });
+
+  final PooledQuotaAccount account;
+  final DateTime now;
+  final bool showPaceNotch;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final (statusLabel, statusColor) = switch (account.state) {
+      AccountUsageState.ready => ('Ready', tokens.success),
+      AccountUsageState.limited => ('Limited', tokens.danger),
+      AccountUsageState.unknown => ('Unknown', tokens.muted),
+      AccountUsageState.unavailable => ('Unavailable', tokens.warning),
+    };
+    return Container(
+      padding: const EdgeInsets.all(WingSpacing.sm),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: WingSpacing.sm,
+            runSpacing: WingSpacing.xs,
+            children: [
+              Text(
+                account.displayName,
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+              _QuotaBadge(label: statusLabel, color: statusColor),
+            ],
+          ),
+          if (account.meters.isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.xs),
+            for (var i = 0; i < account.meters.length; i++) ...[
+              if (i > 0) const SizedBox(height: WingSpacing.xs),
+              QuotaNotchBar(
+                meter: account.meters[i],
+                now: now,
+                showPaceNotch: showPaceNotch,
+              ),
+            ],
+          ] else if (account.state == AccountUsageState.limited &&
+              account.resetsAt != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              'Resets in ${formatShortQuotaDuration(account.resetsAt!.difference(now))}',
+              style: tokens.typography.label.copyWith(
+                color: tokens.muted,
+                letterSpacing: 0,
+                fontFeatures: const [ui.FontFeature.tabularFigures()],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact 1-line tappable composer cue for the active chat's route.
+///
+/// Strictly separate from the 32dp Context Ring. Respects [QuotaDisplayOptions]
+/// and never renders when [options.composerCue] is [ComposerQuotaCueMode.off].
+class ComposerQuotaPill extends StatelessWidget {
+  const ComposerQuotaPill({
+    super.key,
+    required this.snapshot,
+    required this.now,
+    required this.onTap,
+    this.options = QuotaDisplayOptions.defaults,
+  });
+
+  final ProviderQuotaSnapshot snapshot;
+  final DateTime now;
+  final VoidCallback onTap;
+  final QuotaDisplayOptions options;
+
+  static bool shouldShow({
+    required ProviderQuotaSnapshot? snapshot,
+    required DateTime now,
+    required QuotaDisplayOptions options,
+  }) {
+    if (snapshot == null || !snapshot.hasAnyData) return false;
+    return switch (options.composerCue) {
+      ComposerQuotaCueMode.off => false,
+      ComposerQuotaCueMode.always => true,
+      ComposerQuotaCueMode.nearOrFastPace => snapshot.shouldAlertComposer(
+        now,
+        lowCreditFloorUsd: options.lowCreditFloorUsd.toDouble(),
+      ),
+    };
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final severity = snapshot.overallSeverity(
+      now,
+      lowCreditFloorUsd: options.lowCreditFloorUsd.toDouble(),
+    );
+    final tight = snapshot.tightestMeter(now);
+    final pace = tight != null && tight.isActiveAt(now) && options.showPaceNotch
+        ? tight.paceAt(now)
+        : null;
+    final bg = switch (severity) {
+      QuotaSeverity.danger => tokens.dangerSurface,
+      QuotaSeverity.warning => tokens.warningSurface,
+      QuotaSeverity.normal => tokens.surface,
+    };
+    final borderColor = switch (severity) {
+      QuotaSeverity.danger => tokens.danger.withValues(alpha: 0.45),
+      QuotaSeverity.warning => tokens.warning.withValues(alpha: 0.45),
+      QuotaSeverity.normal => tokens.border,
+    };
+    final accentColor = _severityColor(tokens, severity);
+
+    final String primaryText;
+    final String trailingText;
+    final double? barFraction;
+    final double? elapsedFraction;
+
+    if (snapshot.remainingCreditsUsd case final balance?) {
+      final runway = snapshot.estimatedRunwayDays;
+      primaryText = '${snapshot.providerName} · \$${balance.toStringAsFixed(2)} left';
+      trailingText = runway != null
+          ? '~${runway < 3 ? runway.toStringAsFixed(1) : runway.round()}d'
+          : 'Credits';
+      barFraction = tight?.usedFraction;
+      elapsedFraction = pace?.elapsedFraction;
+    } else if (tight != null) {
+      final active = tight.isActiveAt(now);
+      primaryText =
+          '${tight.shortLabel} · ${active ? tight.valueLabel : 'Ready'}';
+      final reset = tight.resetCountdownLabel(now);
+      trailingText = [
+        if (pace?.isAheadOfPace == true)
+          pace?.compactPaceLabel != null
+              ? 'Ahead · ${pace!.compactPaceLabel!}'
+              : 'Ahead of pace',
+        if (reset != null) reset.replaceFirst('Resets in ', ''),
+      ].join(' · ');
+      barFraction = active ? tight.usedFraction : 0.0;
+      elapsedFraction = pace?.elapsedFraction;
+    } else if (snapshot.todaySpendUsd case final today?) {
+      primaryText = 'API spend · \$${today.toStringAsFixed(2)} today';
+      trailingText = snapshot.dailyTargetUsd != null &&
+              snapshot.dailyTargetUsd! > 0
+          ? 'Target \$${snapshot.dailyTargetUsd!.round()}'
+          : 'Estimated';
+      barFraction =
+          snapshot.dailyTargetUsd != null && snapshot.dailyTargetUsd! > 0
+          ? (today / snapshot.dailyTargetUsd!).clamp(0.0, 1.0)
+          : null;
+      elapsedFraction = options.showPaceNotch
+          ? ((now.hour * 60 + now.minute) / 1440.0).clamp(0.05, 0.98)
+          : null;
+    } else {
+      primaryText = snapshot.providerName;
+      trailingText = snapshot.compactSummary(now);
+      barFraction = null;
+      elapsedFraction = null;
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
+      child: Semantics(
+        button: true,
+        label: 'Account quota: $primaryText ${trailingText.isEmpty ? '' : trailingText}. Tap to view details.',
+        child: Tooltip(
+          message: 'View provider usage & quotas',
+          child: Material(
+            color: bg,
+            shape: RoundedRectangleBorder(
+              borderRadius: WingRadius.control,
+              side: BorderSide(color: borderColor),
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: StudioButtonPress(
+              child: InkWell(
+                key: const ValueKey('composer-quota-pill'),
+                onTap: onTap,
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 40),
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.sm,
+                      vertical: 6,
+                    ),
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                primaryText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.typography.label.copyWith(
+                                  color: severity == QuotaSeverity.normal
+                                      ? tokens.onSurface
+                                      : accentColor,
+                                  fontWeight: FontWeight.w600,
+                                  letterSpacing: 0,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ),
+                            if (trailingText.isNotEmpty) ...[
+                              const SizedBox(width: WingSpacing.sm),
+                              Text(
+                                trailingText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.typography.label.copyWith(
+                                  color: tokens.muted,
+                                  letterSpacing: 0,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
+                              ),
+                            ],
+                            const SizedBox(width: 2),
+                            Icon(
+                              Icons.chevron_right,
+                              size: 14,
+                              color: tokens.muted,
+                            ),
+                          ],
+                        ),
+                        if (barFraction != null) ...[
+                          const SizedBox(height: 2),
+                          QuotaBarTrack(
+                            usedFraction: barFraction,
+                            fillColor: accentColor,
+                            elapsedFraction: elapsedFraction,
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Shared Providers quota & credit panel rendered inside Usage (`Providers`)
+/// and pushed chat usage views.
+class LiveQuotasPanel extends StatelessWidget {
+  const LiveQuotasPanel({
+    super.key,
+    required this.state,
+    required this.now,
+    required this.onRefresh,
+    this.options = QuotaDisplayOptions.defaults,
+    this.extraSnapshots = const [],
+    this.activeProviderSlug,
+    this.activeChatTrailingSlot,
+    this.standaloneActiveChatCard,
+    this.padding = const EdgeInsets.fromLTRB(16, 0, 16, 24),
+  });
+
+  final ProfileQuotaState state;
+  final DateTime now;
+  final Future<bool> Function() onRefresh;
+  final QuotaDisplayOptions options;
+  final List<ProviderQuotaSnapshot> extraSnapshots;
+  final String? activeProviderSlug;
+  final Widget? activeChatTrailingSlot;
+  final Widget? standaloneActiveChatCard;
+  final EdgeInsetsGeometry padding;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final combined = <ProviderQuotaSnapshot>[
+      ...state.snapshots,
+      ...extraSnapshots,
+    ];
+
+    // Float the active chat's provider to the top when opened from a chat.
+    ProviderQuotaSnapshot? activeMatch;
+    if (activeProviderSlug != null) {
+      final index = combined.indexWhere(
+        (s) => ProviderQuotaSnapshot.matchesProviderSlug(
+          s.providerSlug,
+          activeProviderSlug!,
+        ),
+      );
+      if (index >= 0) {
+        activeMatch = combined.removeAt(index);
+        combined.insert(0, activeMatch);
+      }
+    }
+
+    return ListView(
+      padding: padding,
+      children: [
+        if (state.checkedAt case final checkedAt?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: WingSpacing.sm,
+              children: [
+                Text(
+                  'Checked ${formatCheckedTime(context, checkedAt)}',
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.muted,
+                    letterSpacing: 0,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+                if (options.showPaceNotch)
+                  Text(
+                    'Vertical tick = elapsed window time',
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                      letterSpacing: 0,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        if (state.error case final error?) ...[
+          StudioRetryNotice(
+            message: error,
+            onRetry: state.loading ? null : () => onRefresh(),
+          ),
+          const SizedBox(height: WingSpacing.md),
+        ],
+        if (activeMatch == null && standaloneActiveChatCard != null) ...[
+          standaloneActiveChatCard!,
+          const SizedBox(height: WingSpacing.md),
+        ],
+        if (state.loading && !state.loadedOnce && combined.isEmpty)
+          _StableLoadingPlaceholder()
+        else if (combined.isEmpty && state.error == null)
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              child: Text(
+                'No provider quotas or prepaid credits were reported for this scope.',
+                style: tokens.typography.body.copyWith(color: tokens.muted),
+              ),
+            ),
+          )
+        else
+          for (var i = 0; i < combined.length; i++) ...[
+            if (i > 0) const SizedBox(height: WingSpacing.md),
+            ProviderQuotaCard(
+              key: ValueKey(
+                'quota-card-${combined[i].profileName ?? 'scope'}-${combined[i].providerSlug}',
+              ),
+              snapshot: combined[i],
+              now: now,
+              options: options,
+              historySeries: state.historyFor(combined[i]),
+              highlightAsCurrentChat:
+                  activeMatch != null && identical(combined[i], activeMatch),
+              trailingSlot:
+                  activeMatch != null && identical(combined[i], activeMatch)
+                  ? activeChatTrailingSlot
+                  : null,
+            ),
+          ],
+      ],
+    );
+  }
+}
+
+class _StableLoadingPlaceholder extends StatelessWidget {
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Container(
+              height: 16,
+              width: 140,
+              decoration: BoxDecoration(
+                color: tokens.border.withValues(alpha: 0.45),
+                borderRadius: WingRadius.control,
+              ),
+            ),
+            const SizedBox(height: WingSpacing.md),
+            Container(
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.border.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+            const SizedBox(height: WingSpacing.md),
+            Container(
+              height: 4,
+              decoration: BoxDecoration(
+                color: tokens.border.withValues(alpha: 0.35),
+                borderRadius: BorderRadius.circular(999),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Compact 7-day provider quota or credit drawdown chart backed by optional
+/// `wing-hermes-plugin` history (`GET /api/plugins/wing/quota-history/v1`).
+class QuotaHistoryChart extends StatelessWidget {
+  const QuotaHistoryChart({
+    super.key,
+    required this.series,
+    required this.now,
+    required this.accentColor,
+    this.days = 7,
+    this.showPaceReference = true,
+  });
+
+  final QuotaHistorySeries series;
+  final DateTime now;
+  final Color accentColor;
+  final int days;
+  final bool showPaceReference;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final first = series.points.first;
+    final last = series.points.last;
+    final resets = series.resetBoundaryIndices;
+    final peak = series.peakBeforeLastReset;
+    final avgBurn = series.averageDailyCreditBurnUsd;
+
+    final String summaryText;
+    final String semanticsText;
+    if (series.isCreditsSeries) {
+      final startBal = first.creditsRemainingUsd;
+      final endBal = last.creditsRemainingUsd;
+      if (avgBurn != null) {
+        summaryText = '~\$${avgBurn.toStringAsFixed(2)}/day avg';
+      } else if (startBal != null && endBal != null) {
+        summaryText =
+            '\$${startBal.toStringAsFixed(2)} → \$${endBal.toStringAsFixed(2)}';
+      } else {
+        summaryText = '${series.points.length} samples';
+      }
+      semanticsText =
+          '$days-day credit balance trend for ${series.displayLabel}: $summaryText.';
+    } else {
+      final startPct = first.usedFraction != null
+          ? (first.usedFraction! * 100).round()
+          : null;
+      final endPct = last.usedFraction != null
+          ? (last.usedFraction! * 100).round()
+          : null;
+      if (peak != null) {
+        summaryText = 'Prev peak ${(peak * 100).round()}%';
+      } else if (startPct != null && endPct != null) {
+        summaryText = '$startPct% → $endPct%';
+      } else {
+        summaryText = '${series.points.length} samples';
+      }
+      final resetNote = resets.isEmpty
+          ? ''
+          : ', ${resets.length} ${resets.length == 1 ? 'reset' : 'resets'}';
+      semanticsText =
+          '$days-day trend for ${series.displayLabel}: $summaryText$resetNote.';
+    }
+
+    return Semantics(
+      label: semanticsText,
+      child: Container(
+        key: ValueKey('quota-history-chart-${series.providerSlug}'),
+        padding: const EdgeInsets.fromLTRB(
+          WingSpacing.sm,
+          WingSpacing.xs,
+          WingSpacing.sm,
+          WingSpacing.xs,
+        ),
+        decoration: BoxDecoration(
+          color: tokens.surface,
+          borderRadius: WingRadius.control,
+          border: Border.all(color: tokens.border),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: WingSpacing.sm,
+              runSpacing: 2,
+              children: [
+                Text(
+                  '${days}d trend · ${series.displayLabel}',
+                  style: tokens.typography.label.copyWith(
+                    fontSize: 11,
+                    letterSpacing: 0,
+                    color: tokens.muted,
+                  ),
+                ),
+                Text(
+                  summaryText,
+                  style: tokens.typography.label.copyWith(
+                    fontSize: 11,
+                    letterSpacing: 0,
+                    color: tokens.onSurface,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: const [ui.FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 6),
+            SizedBox(
+              height: 58,
+              child: CustomPaint(
+                painter: _QuotaHistoryPainter(
+                  series: series,
+                  now: now,
+                  days: days,
+                  accentColor: accentColor,
+                  gridColor: tokens.border,
+                  paceColor: tokens.onSurface.withValues(alpha: 0.45),
+                  resetColor: tokens.muted.withValues(alpha: 0.55),
+                  showPaceReference: showPaceReference,
+                ),
+              ),
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: WingSpacing.sm,
+              children: [
+                Text(
+                  '${days}d ago',
+                  style: tokens.typography.label.copyWith(
+                    fontSize: 10,
+                    letterSpacing: 0,
+                    color: tokens.muted,
+                  ),
+                ),
+                if (!series.isCreditsSeries &&
+                    showPaceReference &&
+                    series.activeLinearWindow(now) != null)
+                  Text(
+                    'Dashed = linear pace',
+                    style: tokens.typography.label.copyWith(
+                      fontSize: 10,
+                      letterSpacing: 0,
+                      color: tokens.muted,
+                    ),
+                  ),
+                Text(
+                  'Now',
+                  style: tokens.typography.label.copyWith(
+                    fontSize: 10,
+                    letterSpacing: 0,
+                    color: tokens.muted,
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _QuotaHistoryPainter extends CustomPainter {
+  _QuotaHistoryPainter({
+    required this.series,
+    required this.now,
+    required this.days,
+    required this.accentColor,
+    required this.gridColor,
+    required this.paceColor,
+    required this.resetColor,
+    required this.showPaceReference,
+  });
+
+  final QuotaHistorySeries series;
+  final DateTime now;
+  final int days;
+  final Color accentColor;
+  final Color gridColor;
+  final Color paceColor;
+  final Color resetColor;
+  final bool showPaceReference;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    if (size.width <= 4 || size.height <= 4 || series.points.length < 2) {
+      return;
+    }
+
+    const topPad = 4.0;
+    const bottomPad = 4.0;
+    final plotHeight = size.height - topPad - bottomPad;
+    final endMs = math.max(
+      now.toUtc().millisecondsSinceEpoch,
+      series.points.last.timestamp.toUtc().millisecondsSinceEpoch,
+    );
+    final startMs = endMs - Duration(days: days).inMilliseconds;
+    final spanMs = math.max(1, endMs - startMs);
+
+    double xFor(DateTime ts) {
+      final raw = (ts.toUtc().millisecondsSinceEpoch - startMs) / spanMs;
+      return raw.clamp(0.0, 1.0) * size.width;
+    }
+
+    final gridPaint = Paint()
+      ..color = gridColor.withValues(alpha: 0.6)
+      ..strokeWidth = 1;
+    canvas.drawLine(
+      Offset(0, topPad),
+      Offset(size.width, topPad),
+      gridPaint,
+    );
+    canvas.drawLine(
+      Offset(0, topPad + plotHeight * 0.5),
+      Offset(size.width, topPad + plotHeight * 0.5),
+      gridPaint,
+    );
+    canvas.drawLine(
+      Offset(0, topPad + plotHeight),
+      Offset(size.width, topPad + plotHeight),
+      gridPaint,
+    );
+
+    if (series.isCreditsSeries) {
+      final values = [
+        for (final p in series.points)
+          if (p.creditsRemainingUsd != null) p.creditsRemainingUsd!,
+      ];
+      if (values.length < 2) return;
+      final minVal = values.reduce(math.min);
+      final maxVal = values.reduce(math.max);
+      final low = math.max(0.0, minVal * 0.85);
+      final high = maxVal <= low ? low + 1.0 : maxVal * 1.08;
+      double yForUsd(double usd) {
+        final norm = ((usd - low) / (high - low)).clamp(0.0, 1.0);
+        return topPad + plotHeight * (1.0 - norm);
+      }
+
+      final offsets = <Offset>[
+        for (final p in series.points)
+          if (p.creditsRemainingUsd != null)
+            Offset(xFor(p.timestamp), yForUsd(p.creditsRemainingUsd!)),
+      ];
+      _drawCurve(canvas, size, offsets, topPad + plotHeight);
+      return;
+    }
+
+    double yForFraction(double frac) =>
+        topPad + plotHeight * (1.0 - frac.clamp(0.0, 1.0));
+
+    // Vertical dashed reset markers.
+    final resetIndices = series.resetBoundaryIndices;
+    final resetPaint = Paint()
+      ..color = resetColor
+      ..strokeWidth = 1;
+    for (final idx in resetIndices) {
+      final x = xFor(series.points[idx].timestamp);
+      _drawDashedLine(
+        canvas,
+        Offset(x, topPad),
+        Offset(x, topPad + plotHeight),
+        resetPaint,
+        dash: 3,
+        gap: 3,
+      );
+    }
+
+    // Dashed linear-pace diagonal across the active rolling window (0% -> 100%).
+    if (showPaceReference) {
+      final activeWindow = series.activeLinearWindow(now);
+      if (activeWindow != null) {
+        final wStartMs = activeWindow.start.toUtc().millisecondsSinceEpoch;
+        final wEndMs = activeWindow.end.toUtc().millisecondsSinceEpoch;
+        final wSpan = math.max(1, wEndMs - wStartMs);
+        final clippedStartMs = math.max(startMs, wStartMs);
+        final clippedEndMs = math.min(endMs, wEndMs);
+        if (clippedEndMs > clippedStartMs) {
+          final startFrac = ((clippedStartMs - wStartMs) / wSpan).clamp(0.0, 1.0);
+          final endFrac = ((clippedEndMs - wStartMs) / wSpan).clamp(0.0, 1.0);
+          final p0 = Offset(
+            ((clippedStartMs - startMs) / spanMs).clamp(0.0, 1.0) * size.width,
+            yForFraction(startFrac),
+          );
+          final p1 = Offset(
+            ((clippedEndMs - startMs) / spanMs).clamp(0.0, 1.0) * size.width,
+            yForFraction(endFrac),
+          );
+          final pacePaint = Paint()
+            ..color = paceColor
+            ..strokeWidth = 1.25;
+          _drawDashedLine(canvas, p0, p1, pacePaint, dash: 4, gap: 3);
+        }
+      }
+    }
+
+    // Split segments at reset boundaries so the curve visually resets cleanly.
+    final resetSet = resetIndices.toSet();
+    final segments = <List<Offset>>[];
+    var current = <Offset>[];
+    for (var i = 0; i < series.points.length; i++) {
+      final p = series.points[i];
+      if (p.usedFraction == null) continue;
+      if (resetSet.contains(i) && current.isNotEmpty) {
+        segments.add(current);
+        current = <Offset>[];
+      }
+      current.add(Offset(xFor(p.timestamp), yForFraction(p.usedFraction!)));
+    }
+    if (current.isNotEmpty) {
+      segments.add(current);
+    }
+
+    for (final segment in segments) {
+      _drawCurve(canvas, size, segment, topPad + plotHeight);
+    }
+  }
+
+  void _drawCurve(
+    Canvas canvas,
+    Size size,
+    List<Offset> offsets,
+    double baselineY,
+  ) {
+    if (offsets.isEmpty) return;
+    if (offsets.length == 1) {
+      canvas.drawCircle(offsets.first, 2.5, Paint()..color = accentColor);
+      return;
+    }
+
+    final fillPath = Path()..moveTo(offsets.first.dx, baselineY);
+    for (final pt in offsets) {
+      fillPath.lineTo(pt.dx, pt.dy);
+    }
+    fillPath
+      ..lineTo(offsets.last.dx, baselineY)
+      ..close();
+    canvas.drawPath(
+      fillPath,
+      Paint()
+        ..color = accentColor.withValues(alpha: 0.14)
+        ..style = PaintingStyle.fill,
+    );
+
+    final linePath = Path()..moveTo(offsets.first.dx, offsets.first.dy);
+    for (var i = 1; i < offsets.length; i++) {
+      linePath.lineTo(offsets[i].dx, offsets[i].dy);
+    }
+    canvas.drawPath(
+      linePath,
+      Paint()
+        ..color = accentColor
+        ..strokeWidth = 2
+        ..style = PaintingStyle.stroke
+        ..strokeCap = StrokeCap.round
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    canvas.drawCircle(offsets.last, 2.75, Paint()..color = accentColor);
+  }
+
+  void _drawDashedLine(
+    Canvas canvas,
+    Offset start,
+    Offset end,
+    Paint paint, {
+    required double dash,
+    required double gap,
+  }) {
+    final total = (end - start).distance;
+    if (total <= 0) return;
+    final dir = (end - start) / total;
+    var dist = 0.0;
+    while (dist < total) {
+      final segEnd = math.min(total, dist + dash);
+      canvas.drawLine(start + dir * dist, start + dir * segEnd, paint);
+      dist += dash + gap;
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QuotaHistoryPainter oldDelegate) =>
+      oldDelegate.series != series ||
+      oldDelegate.now != now ||
+      oldDelegate.accentColor != accentColor ||
+      oldDelegate.gridColor != gridColor ||
+      oldDelegate.showPaceReference != showPaceReference;
+}

@@ -100,7 +100,7 @@ void main() {
     expect(read.values, AppPreferencesSchema.read({}).values);
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
-      hasLength(19),
+      hasLength(23),
     );
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
@@ -135,6 +135,10 @@ void main() {
       'voice.android_language': '',
       'voice.android_voice': '',
       'voice.android_rate': '1.0',
+      'quota.composer_cue': 'nearOrFastPace',
+      'quota.pace_notch': true,
+      'quota.low_credit_floor_usd': 5,
+      'quota.postpaid_daily_target_usd': 10,
     });
     expect(() => stored['theme_mode'] = 'dark', throwsUnsupportedError);
     expect(snapshot.theme, AppThemePreference.system);

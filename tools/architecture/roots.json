@@ -5737,6 +5737,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/subscription_quota.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/tool_payload.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -7072,6 +7077,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/profile_quota_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/profile_skills_session.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -7962,6 +7972,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/widgets/quota_display_settings_card.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/widgets/read_recovery.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -8120,6 +8135,11 @@
       "path": "lib/core/widgets/subagent_timeline.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/widgets/subscription_quota_view.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/widgets/support_wing_section.dart",
@@ -11290,6 +11310,16 @@
       "path": "test/subagent_timeline_session_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/subscription_quota_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
+      "path": "test/subscription_quota_ui_test.dart",
+      "area": "test",
+      "provenance": "tracked"
     },
     {
       "path": "test/supervision_view_dependency_guard_test.dart",

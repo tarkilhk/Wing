@@ -1461,7 +1461,7 @@ class _Destination {
         _ => 'Profile › $title',
       };
     }
-    if (tab == 'Analytics') return 'Hermes analytics › Selected profile';
+    if (tab == 'Analytics') return 'Usage › Selected profile';
     if (tab == 'Runtime health') return 'Health › Runtime › $title';
     return '$tab › $title';
   }

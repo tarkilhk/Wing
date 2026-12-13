@@ -50,6 +50,10 @@ import '../presentation/skill_document.dart';
 import '../models/slash_command.dart';
 import '../services/profile_capabilities_session.dart';
 import '../models/chat_intelligence.dart';
+import '../models/app_preferences.dart';
+import '../models/subscription_quota.dart';
+import '../widgets/subscription_quota_view.dart';
+import 'administration/admin_usage_dashboard.dart';
 import '../models/chat_runtime.dart';
 import '../services/profile_supervision_session.dart';
 import '../widgets/deleted_chat_recovery_notice.dart';
@@ -2422,18 +2426,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               } else if (action == 'export') {
                 unawaited(_openExport(chat));
               } else if (action == 'account-usage') {
-                final session = controller.openAccountUsage(chat);
-                final title = chat.title;
-                unawaited(
-                  Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => ChatAccountUsageScreen(
-                        session: session,
-                        chatTitle: title,
-                      ),
-                    ),
-                  ),
-                );
+                _openAccountUsageScreen(chat);
               } else if (action == 'items') {
                 unawaited(_run(() => _openChatItems(chat)));
               } else if (action == 'files') {
@@ -4133,19 +4126,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ConversationComposer(
                 dock: _showLiveWorkDock(chat) ? _composerWorkDock(chat) : null,
                 beforeField: [
-                  if (chat.planGauge case final gauge?)
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 4, 12, 0),
-                      child: Tooltip(
-                        message: gauge.resetsAt == null
-                            ? gauge.label
-                            : '${gauge.label} · Resets ${MaterialLocalizations.of(context).formatShortDate(gauge.resetsAt!.toLocal())} ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(gauge.resetsAt!.toLocal()))}',
-                        child: Text(
-                          '${gauge.label} · ${gauge.usedLabel}',
-                          style: Theme.of(context).textTheme.labelSmall,
-                        ),
-                      ),
-                    ),
+                  _composerQuotaCue(context, chat),
                   if (chat.composer.observation.editingEntry != null)
                     Row(
                       children: [
@@ -4327,6 +4308,109 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
+  void _openAccountUsageScreen(ProfileChat chat) {
+    final session = controller.openAccountUsage(chat);
+    final quotaSession = controller.openProfileQuotaSession(chat);
+    final title = chat.title;
+    final activeProvider = chat.provider;
+    final options = controller.appPreferences.current.quotaDisplayOptions;
+    unawaited(
+      Navigator.of(context).push<void>(
+        MaterialPageRoute(
+          builder: (_) => ChatAccountUsageScreen(
+            session: session,
+            chatTitle: title,
+            quotaSession: quotaSession,
+            activeProviderSlug: activeProvider,
+            quotaOptions: options,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openProfileLiveQuotas(ProfileChat chat) async {
+    final profile = controller.administration().profile(
+      chat.key.workspace.profileName,
+    );
+    final options = controller.appPreferences.current.quotaDisplayOptions;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => AnalyticsPage(
+          profile: profile,
+          initialTab: UsageDashboardTab.live,
+          quotaOptions: options,
+        ),
+      ),
+    );
+  }
+
+  QuotaSeverity _catalogQuotaSeverity(List<ModelChoice> choices) {
+    final now = DateTime.now();
+    final lowFloor = controller
+        .appPreferences
+        .current
+        .quotaDisplayOptions
+        .lowCreditFloorUsd
+        .toDouble();
+    final seen = <String>{};
+    var highest = QuotaSeverity.normal;
+    for (final choice in choices) {
+      final info = choice.providerInfo;
+      if (info == null || !seen.add(info.slug)) continue;
+      final snapshot = ProviderQuotaSnapshot.fromModelProvider(info);
+      if (snapshot == null) continue;
+      final severity = snapshot.overallSeverity(
+        now,
+        lowCreditFloorUsd: lowFloor,
+      );
+      if (severity.index > highest.index) highest = severity;
+    }
+    return highest;
+  }
+
+  Widget _composerQuotaCue(BuildContext context, ProfileChat chat) =>
+      ValueListenableBuilder<AppPreferencesState>(
+        valueListenable: controller.appPreferences.state,
+        builder: (context, prefState, _) {
+          final options = prefState.quotaDisplayOptions;
+          if (options.composerCue == ComposerQuotaCueMode.off) {
+            return const SizedBox.shrink();
+          }
+          final now = DateTime.now();
+          ProviderQuotaSnapshot? snapshot;
+          if (chat.planGauge case final gauge?) {
+            snapshot = ProviderQuotaSnapshot.fromCurrentPlanGauge(
+              gauge,
+              providerSlug: chat.provider ?? 'plan',
+              providerName: chat.provider ?? 'Plan',
+            );
+          } else {
+            final choice = controller.modelObservation(chat);
+            final providerInfo = choice?.providerInfo;
+            if (providerInfo != null) {
+              snapshot = ProviderQuotaSnapshot.fromModelProvider(
+                providerInfo,
+                activeModel: chat.model,
+              );
+            }
+          }
+          if (!ComposerQuotaPill.shouldShow(
+            snapshot: snapshot,
+            now: now,
+            options: options,
+          )) {
+            return const SizedBox.shrink();
+          }
+          return ComposerQuotaPill(
+            snapshot: snapshot!,
+            now: now,
+            options: options,
+            onTap: () => _openAccountUsageScreen(chat),
+          );
+        },
+      );
+
   Future<void> _chooseIntelligence(
     ProfileChat chat,
     BuildContext context,
@@ -4392,6 +4476,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           ),
           connectionStatus: controller.connectionStatus,
         ),
+        openQuotas: () => _openProfileLiveQuotas(chat),
+        quotaSeverity: _catalogQuotaSeverity(options.choices),
         onCommit: (selection) async {
           return controller.setIntelligence(
             chat,

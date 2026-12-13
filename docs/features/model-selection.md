@@ -16,9 +16,9 @@ Feature ID: `model-selection`.
 - `model-selection.reject` — Retain the previous setting after cancellation or rejection,
   and show the supplied managed-policy field and explanation. If the model was
   accepted but the separate Fast change was refused, identify that partial result.
-- `model-selection.allowances` — Inspect supplied plan allowances and reset times, Large/Free labels and recommendations in server order. The composer shows the current task's supplied allowance; a model card shows allowances that apply to that exact route.
+- `model-selection.allowances` — Inspect supplied plan allowances and reset times, Large/Free labels and recommendations in server order. The optional composer quota pill shows the active chat route's tightest allowance/window or credit runway with a linear-time notch (configurable in App settings: Off, Near limit or fast pace, Always) and opens Account usage on tap; the Models sheet header includes an icon-only quota shortcut beside Close that opens Usage on the Providers tab for the chat's profile.
 - `model-selection.prompt-cache` — Open the context ring for server-reported cache timing, confidence, tier coverage and exceptional warming behavior, separately from context occupancy.
-- `model-selection.account-usage` — Open Account usage from Chat actions to read and refresh the provider report for this chat. A signed-in Nous account remains separately identified when another provider serves the chat.
+- `model-selection.account-usage` — Open Account usage from Chat actions or the composer quota pill to read and refresh the provider report for this chat alongside the profile's live subscriptions. A signed-in Nous account remains separately identified when another provider serves the chat.
 
 ## How to get to it (user POV)
 
@@ -57,7 +57,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   gaps, empty reports and contained retry through the production menu.
 
   ```sh
-  flutter test --no-pub test/chat_account_usage_test.dart test/chat_account_usage_screen_test.dart
+  flutter test --no-pub test/chat_account_usage_test.dart test/chat_account_usage_screen_test.dart test/subscription_quota_test.dart test/subscription_quota_ui_test.dart
   python3 scripts/test_journeys.py --case 'current chat account usage preserves route ownership through refresh and departure' --capture-frames --output build/feature-verification/account-usage
   ```
 

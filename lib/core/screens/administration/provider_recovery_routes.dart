@@ -1,4 +1,5 @@
 import '../../services/administration_repository.dart';
+import '../../services/profile_quota_session.dart';
 import '../../services/provider_recovery.dart';
 import 'admin_provider_detail.dart';
 import 'admin_provider_credentials.dart';
@@ -11,6 +12,18 @@ AdminProviderDetail providerRecoveryPage({
   required String providerId,
 }) => AdminProviderDetail(
   createSession: () => ProviderRecovery(profile, providerId: providerId),
+  createQuotaSession: () => ProfileQuotaSession(
+    profiles: [profile.name],
+    providerFilter: providerId,
+    readModelOptions: (_, {required refresh}) => profile.read(
+      'model/options',
+      refresh ? const {'refresh': '1'} : const {},
+    ),
+    readQuotaHistory: (_, {required days}) => profile.optionalRead(
+      'plugins/wing/quota-history/v1',
+      {'days': '$days'},
+    ),
+  ),
   onDeviceSignIn: (context, target) => adminPushProfile(
     context,
     profile,

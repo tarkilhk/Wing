@@ -55,8 +55,8 @@ right inspector (`Ctrl+.` or the icon-only header toggle):
   multi-item sections such as Behavior) → Level 3 workspace plus a toggleable
   offline **Hermes guide** right pane (`config.yaml` keys, gotchas, copyable
   snippets, and Ask Hermes).
-- **Hermes analytics:** Scope & peak-day sidebar + docked **Day / Period
-  insights** (token composition and cache efficiency).
+- **Usage:** Scope & peak-day sidebar (`Hermes` | `Providers` view toggle) +
+  docked **Day / Period insights** (token composition and cache efficiency).
 - **App settings:** Category sidebar preserving all Wing settings cards + docked
   **Live preview** reacting immediately to theme, accent, and text scale.
 

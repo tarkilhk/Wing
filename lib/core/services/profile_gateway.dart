@@ -837,6 +837,7 @@ class ProfileGateway {
   bool _closed = false;
   bool _transportAdmitted = false;
   bool _wingSessionsUnsupported = false;
+  bool _wingQuotaHistoryUnsupported = false;
   int _connectionGeneration = 0;
   void _liveChanged(bool connected) {
     _transportAdmitted = connected;
@@ -1322,6 +1323,7 @@ class ProfileGateway {
   void disconnect() {
     _transportAdmitted = false;
     _wingSessionsUnsupported = false;
+    _wingQuotaHistoryUnsupported = false;
     _rememberReplayCursors();
     canonical.clear();
     _resumeVersions.updateAll((_, version) => version + 1);
@@ -1341,6 +1343,7 @@ class ProfileGateway {
     _closed = true;
     _transportAdmitted = false;
     _wingSessionsUnsupported = false;
+    _wingQuotaHistoryUnsupported = false;
     _connectionGeneration++;
     canonical.clear();
     _replayCursors.clear();
@@ -1383,6 +1386,29 @@ class ProfileGateway {
     } on DashboardHttpException catch (error) {
       if (!_closed && (error.statusCode == 404 || error.statusCode == 405)) {
         _wingSessionsUnsupported = true;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Optional server-side quota history from Hermes Wing plugin 0.7.0+
+  /// (`GET plugins/wing/quota-history/v1`). Bypasses [_get] so missing-plugin
+  /// 404/405 responses never degrade [connectionStatus] or log
+  /// `gateway.read_failed` diagnostics.
+  Future<Map<String, dynamic>?> optionalWingQuotaHistory({int days = 7}) async {
+    if (_closed || _wingQuotaHistoryUnsupported) return null;
+    try {
+      final result = await _getRequest('plugins/wing/quota-history/v1', {
+        'profile': scope.profileName,
+        'days': '$days',
+      });
+      if (_closed) return null;
+      return result;
+    } on DashboardHttpException catch (error) {
+      if (!_closed && (error.statusCode == 404 || error.statusCode == 405)) {
+        _wingQuotaHistoryUnsupported = true;
       }
       return null;
     } catch (_) {

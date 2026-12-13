@@ -460,6 +460,21 @@ class AdministrationRepository {
     isTemporaryWorkspaceFailure,
   );
 
+  /// Optional single-attempt read for progressive-enhancement plugin routes.
+  /// Returns `null` when unavailable (for example HTTP 404/405 when the
+  /// optional plugin is not installed) without retries or surfaced errors.
+  Future<Map<String, dynamic>?> optionalRead(
+    String endpoint, [
+    Map<String, String> query = const {},
+  ]) async {
+    if (_closed) return null;
+    try {
+      return await request('GET', endpoint, query, null);
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Diagnostic starts have no idempotency key in stock Hermes. Only retry
   /// failures known to precede delivery; a timeout/reset may hide a real run.
   Future<AdministrationAction> startDiagnostic(
@@ -565,6 +580,11 @@ class ProfileAdministration {
     String endpoint, [
     Map<String, String> query = const {},
   ]) => server.read(endpoint, {...query, 'profile': name});
+
+  Future<Map<String, dynamic>?> optionalRead(
+    String endpoint, [
+    Map<String, String> query = const {},
+  ]) => server.optionalRead(endpoint, {...query, 'profile': name});
 
   Future<
     ({List<HostedConnector> catalog, List<HostedConnectorAccount> accounts})
