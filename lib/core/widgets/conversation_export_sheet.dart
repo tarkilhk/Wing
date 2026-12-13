@@ -97,7 +97,7 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
               ),
-              if (state.ready) ...[
+              if (state.ready && !state.retired) ...[
                 const SizedBox(height: WingSpacing.xs),
                 Text(
                   state.isEmpty
@@ -124,7 +124,22 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
                   ),
                 ],
               ],
-              if (state.loadError != null) ...[
+              if (state.retired) ...[
+                const SizedBox(height: WingSpacing.sm),
+                state.refreshable
+                    ? StudioRetryNotice(
+                        key: const Key('conversation-export-refresh'),
+                        message: 'This chat changed. Refresh to update.',
+                        tooltip: 'Refresh export',
+                        severity: StudioErrorSeverity.noResult,
+                        onRetry: state.canRefresh ? _session.refresh : null,
+                        busy: state.loading,
+                      )
+                    : const StudioError(
+                        'This chat changed. Close Export and open it again.',
+                        key: Key('conversation-export-retired-error'),
+                      ),
+              ] else if (state.loadError != null) ...[
                 const SizedBox(height: WingSpacing.sm),
                 state.canRetry
                     ? StudioRetryNotice(
@@ -137,12 +152,6 @@ class _ConversationExportSheetState extends State<ConversationExportSheet> {
                         state.loadError!,
                         key: const Key('conversation-export-load-error'),
                       ),
-              ] else if (state.retired && state.actionError == null) ...[
-                const SizedBox(height: WingSpacing.sm),
-                const StudioError(
-                  'This chat changed. Close Export and open it again.',
-                  key: Key('conversation-export-retired-error'),
-                ),
               ],
               const SizedBox(height: WingSpacing.md),
               Text(

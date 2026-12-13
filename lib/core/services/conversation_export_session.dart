@@ -12,6 +12,18 @@ enum ConversationExportAction { share, save }
 /// Terminal user-facing outcome of an admitted export action.
 enum ConversationExportOutcome { saved, cancelled, shared }
 
+/// Captured reading source and metadata for one conversation export snapshot.
+@immutable
+final class ConversationExportCapture {
+  const ConversationExportCapture({
+    required this.source,
+    required this.metadata,
+  });
+
+  final ChatReadingSource source;
+  final ConversationExportMetadata metadata;
+}
+
 /// Immutable passive state observed by the conversation export sheet.
 @immutable
 final class ConversationExportObservation {
@@ -33,6 +45,7 @@ final class ConversationExportObservation {
     required this.loadError,
     required this.actionError,
     required this.retired,
+    required this.refreshable,
   });
 
   final String chatTitle;
@@ -52,12 +65,14 @@ final class ConversationExportObservation {
   final String? loadError;
   final String? actionError;
   final bool retired;
+  final bool refreshable;
 
   bool get busy => activeAction != null;
   bool get canExport =>
       ready && !loading && !busy && !retired && !isEmpty && !exceedsByteLimit;
   bool get canChangeOptions => !loading && !busy && !retired;
   bool get canRetry => loadError != null && !loading && !busy && !retired;
+  bool get canRefresh => retired && refreshable && !loading && !busy;
 }
 
 typedef ConversationExportShareFn =
@@ -76,6 +91,8 @@ final class ConversationExportSession extends ChangeNotifier {
   ConversationExportSession({
     required this._source,
     required this._metadata,
+    ConversationExportCapture? Function()? recapture,
+    bool Function()? canRecapture,
     ConversationExportShareFn? shareFile,
     ConversationExportSaveFn? saveFile,
     int maxPages = defaultMaxPages,
@@ -83,6 +100,9 @@ final class ConversationExportSession extends ChangeNotifier {
     DateTime Function()? now,
   }) : assert(maxPages > 0, 'maxPages must be positive'),
        assert(maxBytes > 0, 'maxBytes must be positive'),
+       _recapture = recapture,
+       _canRecapture =
+           canRecapture ?? (recapture != null ? () => true : () => false),
        _shareFile = shareFile ?? shareRemoteFile,
        _saveFile = saveFile ?? saveRemoteFile,
        _maxPages = maxPages,
@@ -93,11 +113,11 @@ final class ConversationExportSession extends ChangeNotifier {
 
   static const defaultMaxPages = 40;
   static const defaultMaxBytes = 16 * 1024 * 1024;
-  static const _retiredMessage =
-      'This chat changed. Close Export and open it again.';
 
-  final ChatReadingSource _source;
-  final ConversationExportMetadata _metadata;
+  ChatReadingSource _source;
+  ConversationExportMetadata _metadata;
+  final ConversationExportCapture? Function()? _recapture;
+  final bool Function() _canRecapture;
   final ConversationExportShareFn _shareFile;
   final ConversationExportSaveFn _saveFile;
   final int _maxPages;
@@ -117,15 +137,18 @@ final class ConversationExportSession extends ChangeNotifier {
   String? _loadError;
   String? _actionError;
   bool _retired = false;
+  bool _lastKnownRefreshable = false;
   bool _disposed = false;
   int _generation = 0;
   int _notificationDepth = 0;
 
   bool get _current => !_disposed && !_retired && _source.current;
+  bool get _refreshable => !_disposed && _recapture != null && _canRecapture();
   bool _owns(int generation) => !_disposed && generation == _generation;
 
   ConversationExportObservation get observation {
     final doc = _document;
+    final retired = !_current;
     return ConversationExportObservation(
       chatTitle: _metadata.chatTitle.trim().isEmpty
           ? 'Untitled chat'
@@ -145,13 +168,48 @@ final class ConversationExportSession extends ChangeNotifier {
       activeAction: _activeAction,
       loadError: _loadError,
       actionError: _actionError,
-      retired: !_current,
+      retired: retired,
+      refreshable: retired && _refreshable,
     );
   }
 
   Future<void> start() => _loadAll();
 
   Future<void> retry() => _loadAll();
+
+  /// Recaptures the current chat snapshot when available and reloads history
+  /// while preserving the user's chosen format and tool-summary options.
+  Future<void> refresh() async {
+    if (_disposed || _loading || _activeAction != null) return;
+    if (_recapture != null) {
+      final capture = _recapture();
+      if (capture == null) {
+        _markRetired();
+        _lastKnownRefreshable = false;
+        _emit();
+        return;
+      }
+      _source.removeListener(_sourceChanged);
+      _source = capture.source;
+      _metadata = capture.metadata;
+      _source.addListener(_sourceChanged);
+      _retired = false;
+      _ready = false;
+      _rows = const [];
+      _document = null;
+      _exportedAt = null;
+      _truncated = false;
+      _exceedsByteLimit = false;
+      _loadError = null;
+      _actionError = null;
+      _lastKnownRefreshable = false;
+    } else if (!_current) {
+      _markRetired();
+      _emit();
+      return;
+    }
+    await _loadAll();
+  }
 
   void setFormat(ConversationExportFormat format) {
     if (_disposed || _loading || _activeAction != null || !_current) {
@@ -185,17 +243,37 @@ final class ConversationExportSession extends ChangeNotifier {
   Future<ConversationExportOutcome?> save() =>
       _deliver(ConversationExportAction.save);
 
-  void _sourceChanged() {
-    if (_disposed || _retired || _source.current) return;
+  void _markRetired({bool cancelLoad = false}) {
     _retired = true;
-    _emit();
+    _loadError = null;
+    _actionError = null;
+    if (cancelLoad && _loading && _activeAction == null) {
+      ++_generation;
+      _loading = false;
+    }
+    _lastKnownRefreshable = _refreshable;
+  }
+
+  void _sourceChanged() {
+    if (_disposed) return;
+    if (!_retired && !_source.current) {
+      _markRetired(cancelLoad: true);
+      _emit();
+      return;
+    }
+    if (_retired) {
+      final refreshable = _refreshable;
+      if (refreshable != _lastKnownRefreshable) {
+        _lastKnownRefreshable = refreshable;
+        _emit();
+      }
+    }
   }
 
   Future<void> _loadAll() async {
     if (_disposed || _loading || _activeAction != null) return;
     if (!_current) {
-      _retired = true;
-      _loadError = _retiredMessage;
+      _markRetired();
       _emit();
       return;
     }
@@ -215,15 +293,13 @@ final class ConversationExportSession extends ChangeNotifier {
       while (pagesLoaded < _maxPages) {
         if (!_owns(generation)) return;
         if (!_current) {
-          _retired = true;
-          _loadError = _retiredMessage;
+          _markRetired();
           return;
         }
         final page = await _source.load(cursor);
         if (!_owns(generation)) return;
         if (!_current) {
-          _retired = true;
-          _loadError = _retiredMessage;
+          _markRetired();
           return;
         }
         pagesLoaded++;
@@ -249,8 +325,7 @@ final class ConversationExportSession extends ChangeNotifier {
     } catch (_) {
       if (_owns(generation)) {
         if (!_current) {
-          _retired = true;
-          _loadError = _retiredMessage;
+          _markRetired();
         } else {
           _loadError =
               "Couldn't load conversation history. Check the Hermes connection, then try again.";
@@ -287,8 +362,7 @@ final class ConversationExportSession extends ChangeNotifier {
       return null;
     }
     if (!_current) {
-      _retired = true;
-      _actionError = _retiredMessage;
+      _markRetired();
       _emit();
       return null;
     }
@@ -310,9 +384,8 @@ final class ConversationExportSession extends ChangeNotifier {
     _emit();
     if (!_owns(generation)) return null;
     if (!_current) {
-      _retired = true;
       _activeAction = null;
-      _actionError = _retiredMessage;
+      _markRetired();
       _emit();
       return null;
     }
@@ -335,8 +408,7 @@ final class ConversationExportSession extends ChangeNotifier {
           );
           if (!_owns(generation)) return null;
           if (!_current) {
-            _retired = true;
-            _actionError = _retiredMessage;
+            _markRetired();
             return null;
           }
           return ConversationExportOutcome.shared;
@@ -344,8 +416,7 @@ final class ConversationExportSession extends ChangeNotifier {
           final saved = await _saveFile(download);
           if (!_owns(generation)) return null;
           if (!_current) {
-            _retired = true;
-            _actionError = _retiredMessage;
+            _markRetired();
             return null;
           }
           return saved
@@ -360,8 +431,7 @@ final class ConversationExportSession extends ChangeNotifier {
     } catch (_) {
       if (_owns(generation)) {
         if (!_current) {
-          _retired = true;
-          _actionError = _retiredMessage;
+          _markRetired();
         } else {
           _actionError = action == ConversationExportAction.share
               ? "Couldn't share this conversation. Try again."

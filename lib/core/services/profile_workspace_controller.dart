@@ -4586,19 +4586,54 @@ class ProfileWorkspaceController extends ChangeNotifier {
   ChatReadingSession openReadingSession(ProfileChat chat) =>
       ChatReadingSession(_captureChatReading(chat, ChatReadingOrigin.find));
 
-  ConversationExportSession openExportSession(ProfileChat chat) =>
-      ConversationExportSession(
-        source: _captureChatReading(
-          chat,
-          ChatReadingOrigin.export,
-          allowReveal: false,
-        ),
-        metadata: ConversationExportMetadata(
-          chatTitle: chat.title,
-          profileName: chat.key.workspace.profileName,
-          projectLabel: chatProjectLabel(chat),
-        ),
-      );
+  ProfileChat? _currentExportChat(
+    ProfileChat originalChat,
+    ProfileSessionKey initialKey,
+  ) {
+    if (_closed) return null;
+    final resource = _current;
+    if (resource == null) return null;
+    final currentChat = resource.chat;
+    if (currentChat == null) return null;
+    if (!identical(_resources[currentChat._key.workspace], resource)) {
+      return null;
+    }
+    if (!identical(resource._chats[currentChat._key.sessionId], currentChat)) {
+      return null;
+    }
+    if (resource.blocksSession(currentChat._key.sessionId)) return null;
+    final sameChat =
+        identical(currentChat, originalChat) || currentChat._key == initialKey;
+    return sameChat ? currentChat : null;
+  }
+
+  ConversationExportSession openExportSession(ProfileChat chat) {
+    final initialKey = chat._key;
+    ConversationExportCapture captureFor(ProfileChat target) =>
+        ConversationExportCapture(
+          source: _captureChatReading(
+            target,
+            ChatReadingOrigin.export,
+            allowReveal: false,
+          ),
+          metadata: ConversationExportMetadata(
+            chatTitle: target.title,
+            profileName: target.key.workspace.profileName,
+            projectLabel: chatProjectLabel(target),
+          ),
+        );
+
+    final initial = captureFor(chat);
+    return ConversationExportSession(
+      source: initial.source,
+      metadata: initial.metadata,
+      canRecapture: () => _currentExportChat(chat, initialKey) != null,
+      recapture: () {
+        final target = _currentExportChat(chat, initialKey);
+        return target == null ? null : captureFor(target);
+      },
+    );
+  }
 
   String? chatFilesInitialDirectory(ProfileChat chat) {
     final cwd = chat._cwd?.trim();

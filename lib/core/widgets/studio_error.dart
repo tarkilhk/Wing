@@ -157,26 +157,31 @@ class StudioError extends StatelessWidget {
   }
 }
 
-/// Persistent read failure and its single recovery action.
+/// Persistent read failure or stale-state notice and its single recovery action.
 class StudioRetryNotice extends StatelessWidget {
   final String message;
   final VoidCallback? onRetry;
   final bool busy;
+  final String tooltip;
+  final StudioErrorSeverity severity;
 
   const StudioRetryNotice({
     super.key,
     required this.message,
     required this.onRetry,
     this.busy = false,
+    this.tooltip = 'Retry',
+    this.severity = StudioErrorSeverity.error,
   });
 
   @override
   Widget build(BuildContext context) => StudioError(
     message,
+    severity: severity,
     stacked: MediaQuery.textScalerOf(context).scale(14) > 21,
     action: StudioButtonPress(
       child: IconButton(
-        tooltip: 'Retry',
+        tooltip: tooltip,
         style: IconButton.styleFrom(
           minimumSize: const Size.square(48),
           maximumSize: const Size.square(48),
@@ -188,7 +193,7 @@ class StudioRetryNotice extends StatelessWidget {
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
                   value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
-                  semanticsLabel: 'Retry',
+                  semanticsLabel: tooltip,
                 ),
               )
             : const Icon(Icons.refresh, size: 20),
