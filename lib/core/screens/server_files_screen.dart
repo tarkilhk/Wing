@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 
 import '../models/server_reference.dart';
+import '../services/pdf_preview_service.dart';
 import '../services/server_connection_status.dart';
 import '../services/server_files_workspace_session.dart';
 import '../theme/wing_theme.dart';
@@ -117,7 +118,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
         ].any(lower.endsWith)) {
       return Icons.image_outlined;
     }
-    if (mime == 'application/pdf' || lower.endsWith('.pdf')) {
+    if (isPdfResource(label: entry.name, mimeType: entry.mime)) {
       return Icons.picture_as_pdf_outlined;
     }
     if (mime.startsWith('audio/')) return Icons.audiotrack_outlined;

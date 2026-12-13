@@ -36,7 +36,7 @@ previous image, file and skill readers, including pending share/save delivery.
 Unavailable saved history admits no resource reads. See the
 [child transcript recipe](chat-activity.md#driving-it-with-wing-harnesses).
 
-PDF load failures offer a contained icon-only Retry with an accessible name. `test/pdf_preview_screen_test.dart` drives failure and retry; the existing viewer loading state spans the new attempt.
+PDF files open directly in the in-app PDF reader (skipping the binary fallback screen) from chat links, Chat items, Library and Files, with icon-only **Open in app**, **Save or share** and **Download** actions in the viewer top bar reusing the downloaded file. PDF load failures offer a contained icon-only Retry with an accessible name while keeping those top-bar actions available. `test/pdf_preview_screen_test.dart` drives rendering, external handoff, sharing, saving, failure and retry; the existing viewer loading state spans the attempt.
 
 ## Driving it with Wing harnesses
 
@@ -45,7 +45,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/resource_preview_owner_test.dart test/workspace_library_test.dart
+  flutter test --no-pub test/chat_output_test.dart test/chat_outputs_screen_test.dart test/chat_outputs_session_test.dart test/large_chat_outputs_test.dart test/pdf_preview_service_test.dart test/pdf_preview_screen_test.dart test/resource_preview_owner_test.dart test/workspace_library_test.dart
   flutter test --no-pub test/remote_files_client_test.dart test/remote_file_saver_test.dart test/deliverable_attachment_test.dart test/chat_inline_image_test.dart test/workspace_file_read_disposal_test.dart
   flutter test --no-pub test/chat_image_preview_test.dart test/user_message_attachment_test.dart
   flutter test --no-pub test/android_file_delivery_service_test.dart test/media_preview_service_test.dart

@@ -298,10 +298,26 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
       return;
     }
 
+    if (prepared.kind == OutputPreviewKind.pdf) {
+      await Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => PdfPreviewScreen(
+            title: target.label,
+            resourceTarget: path,
+            download: () => widget.session.download(item, path: path),
+            onOpenInApp: (file) =>
+                widget.session.open(file, mimeType: 'application/pdf'),
+            onShare: widget.session.share,
+            onSave: widget.session.save,
+          ),
+        ),
+      );
+      return;
+    }
+
     final preview = prepared.text!;
     final canOpen = prepared.canOpen;
     final canPlay = prepared.canPlay;
-    final isPdf = prepared.isPdf;
     final isMarkdown = prepared.isMarkdown;
     var delivering = false;
     String? deliveryError;
@@ -525,43 +541,11 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
                           ),
                         ),
                       ),
-                    if (isPdf || canPlay || canOpen || !isMarkdown)
+                    if (canPlay || canOpen || !isMarkdown)
                       Wrap(
                         spacing: WingSpacing.sm,
                         runSpacing: WingSpacing.sm,
                         children: [
-                          if (isPdf)
-                            ResourceViewerAction(
-                              icon: Icons.picture_as_pdf_outlined,
-                              label: 'Read PDF',
-                              onPressed: delivering
-                                  ? null
-                                  : () async {
-                                      if (delivering) return;
-                                      setPreviewState(() {
-                                        delivering = true;
-                                        deliveryError = null;
-                                      });
-                                      try {
-                                        await Navigator.of(previewContext).push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => PdfPreviewScreen(
-                                              title: target.label,
-                                              resourceTarget: path,
-                                              download: () => widget.session
-                                                  .download(item, path: path),
-                                            ),
-                                          ),
-                                        );
-                                      } finally {
-                                        if (previewContext.mounted) {
-                                          setPreviewState(
-                                            () => delivering = false,
-                                          );
-                                        }
-                                      }
-                                    },
-                            ),
                           if (canPlay)
                             ResourceViewerAction(
                               icon: Icons.play_arrow,
@@ -3129,7 +3113,7 @@ class _LibraryInspectorBodyState extends State<_LibraryInspectorBody> {
         ),
       );
     }
-    if (preview.isPdf) {
+    if (preview.kind == OutputPreviewKind.pdf) {
       return AdaptiveInspectorCard(
         child: Text(
           'PDF document — open full preview to read pages.',

@@ -262,10 +262,12 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
     if (prepared.kind == OutputPreviewKind.html) {
       return _previewHtml(output, path!);
     }
+    if (prepared.kind == OutputPreviewKind.pdf) {
+      return _previewPdf(output, path!);
+    }
     final preview = prepared.text!;
     final canOpen = prepared.canOpen;
     final canPlay = prepared.canPlay;
-    final isPdf = prepared.isPdf;
     final isMarkdown = prepared.isMarkdown;
     var delivering = false;
     String? deliveryError;
@@ -479,43 +481,11 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
                           ),
                         ),
                       ),
-                    if (isPdf || canPlay || canOpen || !isMarkdown)
+                    if (canPlay || canOpen || !isMarkdown)
                       Wrap(
                         spacing: WingSpacing.sm,
                         runSpacing: WingSpacing.sm,
                         children: [
-                          if (isPdf)
-                            ResourceViewerAction(
-                              icon: Icons.picture_as_pdf_outlined,
-                              label: 'Read PDF',
-                              onPressed: delivering
-                                  ? null
-                                  : () async {
-                                      if (delivering) return;
-                                      setPreviewState(() {
-                                        delivering = true;
-                                        deliveryError = null;
-                                      });
-                                      try {
-                                        await Navigator.of(previewContext).push(
-                                          MaterialPageRoute<void>(
-                                            builder: (_) => PdfPreviewScreen(
-                                              title: output.label,
-                                              resourceTarget: path,
-                                              download: () =>
-                                                  _session.download(path!),
-                                            ),
-                                          ),
-                                        );
-                                      } finally {
-                                        if (previewContext.mounted) {
-                                          setPreviewState(
-                                            () => delivering = false,
-                                          );
-                                        }
-                                      }
-                                    },
-                            ),
                           if (canPlay)
                             ResourceViewerAction(
                               icon: Icons.play_arrow,
@@ -560,6 +530,22 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
           resourceTarget: path,
           download: () => _session.download(path),
           share: _share,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _previewPdf(ChatOutput output, String path) async {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfPreviewScreen(
+          title: output.label,
+          resourceTarget: path,
+          download: () => _session.download(path),
+          onOpenInApp: (file) =>
+              _session.open(file, mimeType: 'application/pdf'),
+          onShare: _share,
+          onSave: _session.save,
         ),
       ),
     );

@@ -130,4 +130,24 @@ void main() {
       },
     );
   }
+
+  test('isPdfResource recognizes PDF MIME types and extensions once', () {
+    expect(isPdfResource(path: '/srv/VIDGA-timber-v20.pdf'), isTrue);
+    expect(isPdfResource(label: 'REPORT.PDF '), isTrue);
+    expect(
+      isPdfResource(
+        path: '/srv/extensionless',
+        mimeType: 'Application/PDF; charset=binary',
+      ),
+      isTrue,
+    );
+    expect(
+      isPdfResource(
+        path: '/srv/notes.md',
+        label: 'notes.md',
+        mimeType: 'text/markdown',
+      ),
+      isFalse,
+    );
+  });
 }

@@ -11,6 +11,7 @@ import 'android_file_delivery_service.dart';
 import 'chat_outputs_session.dart';
 import 'media_preview_service.dart';
 import 'owned_remote_files.dart';
+import 'pdf_preview_service.dart';
 import 'remote_file_saver.dart';
 import 'remote_files_client.dart';
 import 'web_preview.dart';
@@ -453,20 +454,26 @@ final class WorkspaceLibrarySession extends ChangeNotifier {
     if (_hasHtmlExtension(path) || _hasHtmlExtension(target.label)) {
       return const OutputPreview(kind: OutputPreviewKind.html);
     }
+    if (isPdfResource(path: path, label: target.label)) {
+      return const OutputPreview(kind: OutputPreviewKind.pdf);
+    }
     final text = await _readText(item, path);
     _requireActive();
     if (_isHtmlPreview(target, text)) {
       return const OutputPreview(kind: OutputPreviewKind.html);
+    }
+    if (isPdfResource(
+      path: text.path,
+      label: target.label,
+      mimeType: text.mimeType,
+    )) {
+      return const OutputPreview(kind: OutputPreviewKind.pdf);
     }
     return OutputPreview(
       kind: OutputPreviewKind.text,
       text: text,
       canOpen: true,
       canPlay: _player.supportsType(target.label, mimeType: text.mimeType),
-      isPdf:
-          text.mimeType.split(';').first.trim().toLowerCase() ==
-              'application/pdf' ||
-          target.label.toLowerCase().endsWith('.pdf'),
       isMarkdown: _isMarkdownPreview(target, text),
     );
   }

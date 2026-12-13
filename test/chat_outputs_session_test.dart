@@ -226,4 +226,59 @@ void main() {
       owner.dispose();
     },
   );
+
+  test(
+    'PDF outputs prepare directly without readText and PDF MIME resolves to pdf',
+    () async {
+      var textReads = 0;
+      final owner = ChatOutputsSession(
+        history: ChatReadingSource(
+          read: (_, _) async => const ProfileHistoryPage(
+            'chat',
+            [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content':
+                    'MEDIA:/srv/VIDGA-timber-v20.pdf\n'
+                    'MEDIA:/srv/document.txt',
+              },
+            ],
+            0,
+            1,
+            isComplete: true,
+          ),
+        ),
+        download: (_) async => throw StateError('must not download'),
+        readText: (path) async {
+          textReads++;
+          return RemoteTextPreview(
+            path: path,
+            text: '',
+            language: '',
+            mimeType: 'application/pdf',
+            binary: true,
+            truncated: false,
+          );
+        },
+      );
+      addTearDown(owner.dispose);
+      await owner.load();
+      final outputs = owner.observation.outputs;
+      final pdfByExt = outputs.firstWhere(
+        (o) => o.path == '/srv/VIDGA-timber-v20.pdf',
+      );
+      final pdfByMime = outputs.firstWhere(
+        (o) => o.path == '/srv/document.txt',
+      );
+
+      final direct = await owner.prepare(pdfByExt);
+      expect(direct.kind, OutputPreviewKind.pdf);
+      expect(textReads, 0);
+
+      final byMime = await owner.prepare(pdfByMime);
+      expect(byMime.kind, OutputPreviewKind.pdf);
+      expect(textReads, 1);
+    },
+  );
 }

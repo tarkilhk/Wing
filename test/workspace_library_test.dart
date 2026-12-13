@@ -5,8 +5,10 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/library_item.dart';
+import 'package:wing/core/screens/pdf_preview_screen.dart';
 import 'package:wing/core/screens/workspace_library_screen.dart';
 import 'package:wing/core/services/owned_remote_files.dart';
+import 'package:wing/core/services/pdf_preview_service.dart';
 import 'package:wing/core/services/remote_files_client.dart';
 import 'package:wing/core/services/workspace_library_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -934,6 +936,75 @@ void main() {
         },
       );
     }
+
+    testWidgets(
+      'previewing a PDF from Library opens PdfPreviewScreen directly without readText',
+      (tester) async {
+        const channel = MethodChannel(PdfPreviewService.channelName);
+        tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          (call) async => switch (call.method) {
+            'open' => {'documentId': 'lib-pdf', 'pageCount': 1},
+            'render' => _samplePng,
+            _ => null,
+          },
+        );
+        addTearDown(
+          () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+            channel,
+            null,
+          ),
+        );
+        final remoteFiles = _FakeRemoteFilesDataSource();
+        final source = _FakeLibrarySource(
+          chats: [
+            chat('work', 's-pdf', 'Plans', age: const Duration(minutes: 10)),
+          ],
+          cached: {
+            ('work', 's-pdf'): [
+              {
+                'id': 1,
+                'role': 'assistant',
+                'content': 'MEDIA:/srv/VIDGA-timber-v20.pdf',
+              },
+            ],
+          },
+          remoteFiles: remoteFiles,
+        );
+        final session = WorkspaceLibrarySession(source: source);
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: WorkspaceLibraryScreen(
+              session: session,
+              onOpenMenu: () {},
+              connectionLabel: 'Studio Primary Server',
+              now: () => fixedNow,
+              autoRefresh: false,
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.text('VIDGA-timber-v20.pdf'));
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('library-action-preview')));
+        await tester.pumpAndSettle();
+
+        expect(find.byType(PdfPreviewScreen), findsOneWidget);
+        expect(find.text('Page 1 of 1'), findsOneWidget);
+        expect(find.byTooltip('Open in app'), findsOneWidget);
+        expect(find.byTooltip('Save or share'), findsOneWidget);
+        expect(find.byTooltip('Download'), findsOneWidget);
+        expect(remoteFiles.textReads, isEmpty);
+        expect(remoteFiles.downloads, [
+          ('work', 's-pdf', '/srv/VIDGA-timber-v20.pdf'),
+        ]);
+        expect(tester.takeException(), isNull);
+      },
+    );
   });
 }
 

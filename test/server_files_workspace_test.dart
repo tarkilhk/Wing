@@ -1,15 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
-import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:wing/core/models/server_reference.dart';
+import 'package:wing/core/screens/pdf_preview_screen.dart';
 import 'package:wing/core/screens/server_files_screen.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/owned_remote_files.dart';
+import 'package:wing/core/services/pdf_preview_service.dart';
 import 'package:wing/core/services/remote_files_client.dart';
 import 'package:wing/core/services/server_files_repository.dart';
 import 'package:wing/core/services/server_files_workspace_session.dart';
@@ -965,6 +967,77 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ChatOverviewSheet), findsNothing);
       expect(find.text('Chat screen'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ServerFilesScreen opens PDF files directly in PdfPreviewScreen without readText',
+    (tester) async {
+      final png = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+j2ioAAAAASUVORK5CYII=',
+      );
+      const channel = MethodChannel(PdfPreviewService.channelName);
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        (call) async => switch (call.method) {
+          'open' => {'documentId': 'srv-pdf', 'pageCount': 1},
+          'render' => png,
+          _ => null,
+        },
+      );
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      final host = _FakeServerFilesHost();
+      host.directories['/srv/project']!.add({
+        'name': 'VIDGA-timber-v20.pdf',
+        'path': '/srv/project/VIDGA-timber-v20.pdf',
+        'is_directory': false,
+        'size': 4,
+        'mtime': 102.0,
+        'mime_type': 'application/pdf',
+      });
+      host.fileContents['/srv/project/VIDGA-timber-v20.pdf'] = '%PDF';
+      final remoteSource = _FakeProfileRemoteFilesDataSource(host);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ServerFilesScreen(
+            initialPath: '/srv/project',
+            createSession: () => ServerFilesWorkspaceSession(
+              repository: host.createRepository(),
+              remoteFiles: OwnedRemoteFiles(
+                source: remoteSource,
+                profileName: 'work',
+                storedSessionId: null,
+                release: () {},
+              ),
+              isCurrent: () => true,
+              rootPath: '/srv/project',
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(
+          const ValueKey('server-file-entry-/srv/project/VIDGA-timber-v20.pdf'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PdfPreviewScreen), findsOneWidget);
+      expect(find.text('Page 1 of 1'), findsOneWidget);
+      expect(find.byTooltip('Open in app'), findsOneWidget);
+      expect(find.byTooltip('Save or share'), findsOneWidget);
+      expect(find.byTooltip('Download'), findsOneWidget);
+      expect(remoteSource.readTextCalls, isEmpty);
       expect(tester.takeException(), isNull);
     },
   );

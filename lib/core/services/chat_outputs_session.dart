@@ -8,13 +8,14 @@ import '../models/app_preferences.dart';
 import 'android_file_delivery_service.dart';
 import 'media_preview_service.dart';
 import 'owned_remote_files.dart';
+import 'pdf_preview_service.dart';
 import 'chat_reading_source.dart';
 import 'remote_files_client.dart';
 import 'remote_file_saver.dart';
 import 'web_preview.dart';
 import 'workspace_connection_failure.dart';
 
-enum OutputPreviewKind { image, svg, external, html, text }
+enum OutputPreviewKind { image, svg, external, html, pdf, text }
 
 @immutable
 final class OutputPreview {
@@ -25,7 +26,6 @@ final class OutputPreview {
     this.text,
     this.canOpen = false,
     this.canPlay = false,
-    this.isPdf = false,
     this.isMarkdown = false,
     this.svgSource,
   });
@@ -35,7 +35,6 @@ final class OutputPreview {
   final RemoteTextPreview? text;
   final bool canOpen;
   final bool canPlay;
-  final bool isPdf;
   final bool isMarkdown;
   final String? svgSource;
 }
@@ -281,20 +280,26 @@ final class ChatOutputsSession extends ChangeNotifier {
     if (_hasHtmlExtension(path) || _hasHtmlExtension(output.label)) {
       return OutputPreview(kind: OutputPreviewKind.html);
     }
+    if (isPdfResource(path: path, label: output.label)) {
+      return OutputPreview(kind: OutputPreviewKind.pdf);
+    }
     final text = await _previewText(path);
     _requireActive();
     if (_isHtmlPreview(output, text)) {
       return OutputPreview(kind: OutputPreviewKind.html);
+    }
+    if (isPdfResource(
+      path: text.path,
+      label: output.label,
+      mimeType: text.mimeType,
+    )) {
+      return OutputPreview(kind: OutputPreviewKind.pdf);
     }
     return OutputPreview(
       kind: OutputPreviewKind.text,
       text: text,
       canOpen: true,
       canPlay: _player.supportsType(output.label, mimeType: text.mimeType),
-      isPdf:
-          text.mimeType.split(';').first.trim().toLowerCase() ==
-              'application/pdf' ||
-          output.label.toLowerCase().endsWith('.pdf'),
       isMarkdown: _isMarkdownPreview(output, text),
     );
   }

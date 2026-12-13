@@ -9,6 +9,7 @@ import '../models/server_reference.dart';
 import '../screens/html_preview_screen.dart';
 import '../screens/pdf_preview_screen.dart';
 import '../services/file_open_error_message.dart';
+import '../services/pdf_preview_service.dart';
 import '../services/remote_files_client.dart';
 import '../services/server_files_workspace_session.dart';
 import '../theme/wing_theme.dart';
@@ -82,6 +83,23 @@ Future<void> launchRemoteFilePathPreview(
     return;
   }
 
+  if (isPdfResource(path: path, label: resolvedLabel, mimeType: mimeType)) {
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => PdfPreviewScreen(
+          title: resolvedLabel,
+          resourceTarget: path,
+          download: () => session.download(path),
+          onOpenInApp: (file) =>
+              session.openInApp(file, mimeType: 'application/pdf'),
+          onShare: session.shareDownload,
+          onSave: session.saveDownload,
+        ),
+      ),
+    );
+    return;
+  }
+
   final isSvg =
       normalizedMime == 'image/svg+xml' ||
       isSvgFilename(resolvedLabel) ||
@@ -141,13 +159,6 @@ bool _isMarkdownFile(String title, RemoteTextPreview preview) {
       lowerTitle.endsWith('.markdown') ||
       lowerPath.endsWith('.md') ||
       lowerPath.endsWith('.markdown');
-}
-
-bool _isPdfFile(String title, RemoteTextPreview preview) {
-  final mime = preview.mimeType.split(';').first.trim().toLowerCase();
-  return mime == 'application/pdf' ||
-      title.toLowerCase().endsWith('.pdf') ||
-      preview.path.toLowerCase().endsWith('.pdf');
 }
 
 /// Immediately opens the destination route for a remote image or SVG, showing
@@ -362,6 +373,28 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
       final preview = await widget.session.readText(widget.path);
       if (!mounted) return;
       widget.session.clearChangedFlag(widget.path);
+      if (isPdfResource(
+        path: preview.path,
+        label: widget.title,
+        mimeType: preview.mimeType,
+      )) {
+        unawaited(
+          Navigator.of(context).pushReplacement(
+            MaterialPageRoute<void>(
+              builder: (_) => PdfPreviewScreen(
+                title: widget.title,
+                resourceTarget: widget.path,
+                download: () => widget.session.download(widget.path),
+                onOpenInApp: (file) =>
+                    widget.session.openInApp(file, mimeType: 'application/pdf'),
+                onShare: widget.session.shareDownload,
+                onSave: widget.session.saveDownload,
+              ),
+            ),
+          ),
+        );
+        return;
+      }
       setState(() {
         _preview = preview;
         if (statEntry != null) {
@@ -607,7 +640,6 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
     final preview = _preview;
     final isMarkdown =
         preview != null && _isMarkdownFile(widget.title, preview);
-    final isPdf = preview != null && _isPdfFile(widget.title, preview);
     final canPlay =
         preview != null &&
         widget.session.supportsMediaPlayback(
@@ -799,32 +831,12 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
                         ),
                       ),
                     ),
-                  if (isPdf || canPlay || preview.binary) ...[
+                  if (canPlay || preview.binary) ...[
                     const SizedBox(height: WingSpacing.sm),
                     Wrap(
                       spacing: WingSpacing.sm,
                       runSpacing: WingSpacing.sm,
                       children: [
-                        if (isPdf)
-                          _iconAction(
-                            key: const ValueKey('remote-file-read-pdf'),
-                            tooltip: 'Read PDF',
-                            icon: Icons.picture_as_pdf_outlined,
-                            onPressed: _delivering
-                                ? null
-                                : () async {
-                                    await Navigator.of(context).push(
-                                      MaterialPageRoute<void>(
-                                        builder: (_) => PdfPreviewScreen(
-                                          title: widget.title,
-                                          resourceTarget: widget.path,
-                                          download: () => widget.session
-                                              .download(widget.path),
-                                        ),
-                                      ),
-                                    );
-                                  },
-                          ),
                         if (canPlay)
                           _iconAction(
                             key: const ValueKey('remote-file-play-media'),

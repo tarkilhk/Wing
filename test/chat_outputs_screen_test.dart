@@ -1211,93 +1211,101 @@ void main() {
     }
   }
 
-  testWidgets('Read PDF keeps its original path and returns to file options', (
+  testWidgets(
+    'PDF preview opens directly without read-text and exposes delivery actions',
+    (tester) async {
+      const channel = MethodChannel(PdfPreviewService.channelName);
+      final calls = <MethodCall>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        calls.add(call);
+        return switch (call.method) {
+          'open' => {'documentId': 'from-output', 'pageCount': 1},
+          'render' => Uint8List(0),
+          _ => null,
+        };
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+      String? downloadedPath;
+      await tester.pumpWidget(
+        _screen(
+          loadHistory: () async => [
+            {'role': 'assistant', 'content': 'Saved /srv/current/report.pdf'},
+          ],
+          readText: (_) async => throw StateError('Unexpected text preview'),
+          download: (path) async {
+            downloadedPath = path;
+            return RemoteFileDownload(
+              filename: 'report.pdf',
+              bytes: [37, 80, 68, 70],
+            );
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Preview report.pdf'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Read PDF'), findsNothing);
+      expect(
+        find.textContaining('Open this file in a compatible app'),
+        findsNothing,
+      );
+      expect(downloadedPath, '/srv/current/report.pdf');
+      expect(calls.first.arguments, {
+        'bytes': Uint8List.fromList([37, 80, 68, 70]),
+      });
+      expect(
+        find.textContaining('This PDF could not be displayed'),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Open in app'), findsOneWidget);
+      expect(find.byTooltip('Save or share'), findsOneWidget);
+      expect(find.byTooltip('Download'), findsOneWidget);
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(calls.last.method, 'close');
+      expect(calls.last.arguments, {'documentId': 'from-output'});
+      expect(find.byTooltip('Preview report.pdf'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('PDF open uses original download and keeps save/share fallback', (
     tester,
   ) async {
     const channel = MethodChannel(PdfPreviewService.channelName);
-    final calls = <MethodCall>[];
-    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
-      call,
-    ) async {
-      calls.add(call);
-      return switch (call.method) {
-        'open' => {'documentId': 'from-output', 'pageCount': 1},
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => switch (call.method) {
+        'open' => {'documentId': 'doc-open', 'pageCount': 1},
         'render' => Uint8List(0),
         _ => null,
-      };
-    });
+      },
+    );
     addTearDown(
       () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
         channel,
         null,
       ),
     );
-    String? downloadedPath;
-    await tester.pumpWidget(
-      _screen(
-        loadHistory: () async => [
-          {'role': 'assistant', 'content': 'Saved /srv/current/report.pdf'},
-        ],
-        readText: (path) async => RemoteTextPreview(
-          path: path,
-          text: '',
-          language: '',
-          mimeType: 'application/pdf',
-          binary: true,
-          truncated: false,
-        ),
-        download: (path) async {
-          downloadedPath = path;
-          return RemoteFileDownload(
-            filename: 'report.pdf',
-            bytes: [37, 80, 68, 70],
-          );
-        },
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Preview report.pdf'));
-    await tester.pumpAndSettle();
-    expect(downloadedPath, isNull);
-    await tester.tap(find.byTooltip('Read PDF'));
-    await tester.pumpAndSettle();
-    expect(downloadedPath, '/srv/current/report.pdf');
-    expect(calls.first.arguments, {
-      'bytes': Uint8List.fromList([37, 80, 68, 70]),
-    });
-    expect(
-      find.textContaining('This PDF could not be displayed'),
-      findsOneWidget,
-    );
-    await tester.pageBack();
-    await tester.pumpAndSettle();
-    expect(calls.last.method, 'close');
-    expect(calls.last.arguments, {'documentId': 'from-output'});
-    expect(find.byTooltip('Open in app'), findsOneWidget);
-    expect(find.byTooltip('Save or share'), findsOneWidget);
-    expect(tester.takeException(), isNull);
-  });
-
-  testWidgets('PDF open uses original download and keeps save/share fallback', (
-    tester,
-  ) async {
     RemoteFileDownload? opened;
     String? mime;
     String? path;
+    var downloads = 0;
     await tester.pumpWidget(
       _screen(
         loadHistory: () async => [
           {'role': 'assistant', 'content': 'Saved /srv/current/report.pdf'},
         ],
-        readText: (path) async => RemoteTextPreview(
-          path: path,
-          text: '',
-          language: '',
-          mimeType: 'application/pdf',
-          binary: true,
-          truncated: false,
-        ),
+        readText: (_) async => throw StateError('Unexpected text preview'),
         download: (value) async {
+          downloads++;
           path = value;
           return RemoteFileDownload(
             filename: 'actual.pdf',
@@ -1314,9 +1322,11 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Preview report.pdf'));
     await tester.pumpAndSettle();
+    expect(downloads, 1);
     expect(opened, isNull);
     await tester.tap(find.byTooltip('Open in app'));
     await tester.pumpAndSettle();
+    expect(downloads, 1);
     expect(path, '/srv/current/report.pdf');
     expect(opened?.filename, 'actual.pdf');
     expect(opened?.bytes, [37, 80, 68, 70]);
@@ -1326,6 +1336,57 @@ void main() {
       findsOneWidget,
     );
     expect(find.byTooltip('Save or share'), findsOneWidget);
+  });
+
+  testWidgets('non-.pdf path with PDF MIME opens PdfPreviewScreen directly', (
+    tester,
+  ) async {
+    const channel = MethodChannel(PdfPreviewService.channelName);
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      channel,
+      (call) async => switch (call.method) {
+        'open' => {'documentId': 'extless', 'pageCount': 1},
+        'render' => Uint8List(0),
+        _ => null,
+      },
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
+      ),
+    );
+    String? downloadedPath;
+    await tester.pumpWidget(
+      _screen(
+        loadHistory: () async => [
+          {'role': 'assistant', 'content': 'Saved /srv/current/document.txt'},
+        ],
+        readText: (path) async => RemoteTextPreview(
+          path: path,
+          text: '',
+          language: '',
+          mimeType: 'application/pdf',
+          binary: true,
+          truncated: false,
+        ),
+        download: (value) async {
+          downloadedPath = value;
+          return RemoteFileDownload(
+            filename: 'document.pdf',
+            bytes: [37, 80, 68, 70],
+          );
+        },
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Preview document.txt'));
+    await tester.pumpAndSettle();
+    expect(downloadedPath, '/srv/current/document.txt');
+    expect(find.byTooltip('Open in app'), findsOneWidget);
+    expect(find.byTooltip('Save or share'), findsOneWidget);
+    expect(find.byTooltip('Download'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('closing preview during download prevents a late app launch', (
