@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
@@ -13,6 +14,18 @@ import '../../widgets/studio_loading.dart';
 import 'admin_plugin_skills_page.dart';
 import 'admin_widgets.dart';
 
+/// How long a completed plugin update or live-only activation confirmation
+/// stays visible before smoothly auto-dismissing.
+const Duration pluginUpdateConfirmationDuration = Duration(seconds: 5);
+
+/// Active stages reported by [runInteractivePluginUpdate] so the calling
+/// screen can render immediate inline progress through consent/scan prompts.
+enum PluginUpdateActivityPhase {
+  updating,
+  awaitingReview,
+  applyingApproved,
+}
+
 /// Runs the interactive single-plugin update workflow, prompting at most once
 /// for widened capability consent and at most once for a caution security scan
 /// while preserving previously accepted flags across chained prompts.
@@ -20,12 +33,19 @@ Future<PluginSingleUpdateOutcome?> runInteractivePluginUpdate({
   required BuildContext context,
   required ProfilePluginsSession session,
   required ProfilePlugin plugin,
+  ValueChanged<PluginUpdateActivityPhase>? onPhaseChanged,
+  bool showCompletionSnackbar = true,
 }) async {
   var acceptCapabilities = false;
   var force = false;
   var current = plugin;
 
   while (true) {
+    onPhaseChanged?.call(
+      acceptCapabilities || force
+          ? PluginUpdateActivityPhase.applyingApproved
+          : PluginUpdateActivityPhase.updating,
+    );
     final outcome = await session.updatePlugin(
       current,
       acceptCapabilities: acceptCapabilities,
@@ -35,15 +55,20 @@ Future<PluginSingleUpdateOutcome?> runInteractivePluginUpdate({
 
     switch (outcome.kind) {
       case PluginSingleUpdateKind.updated:
-        ScaffoldMessenger.of(context).clearSnackBars();
-        adminMessage(context, 'Updated ${outcome.name}.');
+        if (showCompletionSnackbar) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+          adminMessage(context, 'Updated ${outcome.name}.');
+        }
         return outcome;
       case PluginSingleUpdateKind.unchanged:
-        ScaffoldMessenger.of(context).clearSnackBars();
-        adminMessage(context, '${outcome.name} is already up to date.');
+        if (showCompletionSnackbar) {
+          ScaffoldMessenger.of(context).clearSnackBars();
+          adminMessage(context, '${outcome.name} is already up to date.');
+        }
         return outcome;
       case PluginSingleUpdateKind.consentRequired:
         if (acceptCapabilities) return outcome;
+        onPhaseChanged?.call(PluginUpdateActivityPhase.awaitingReview);
         final approved = await _showPluginCapabilityConsentDialog(
           context,
           outcome,
@@ -53,6 +78,7 @@ Future<PluginSingleUpdateOutcome?> runInteractivePluginUpdate({
         current = session.state.pluginByKey(current.key) ?? current;
       case PluginSingleUpdateKind.scanBlocked:
         if (force) return outcome;
+        onPhaseChanged?.call(PluginUpdateActivityPhase.awaitingReview);
         final forceApproved = await showPluginScanBlockedDialog(
           context,
           pluginName: outcome.name,
@@ -509,14 +535,22 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   String _schemaSignature = '';
   bool _dirty = false;
   (int enabled, int total)? _bundledSkillCounts;
+  _PluginUpdateStatus? _updateStatus;
+  Timer? _updateDismissTimer;
+  Timer? _updateElapsedTimer;
+  Timer? _liveReceiptTimer;
+  PluginActivationReceipt? _timedLiveReceipt;
 
   ProfilePlugin? get _plugin => widget.session.state.pluginByKey(widget.pluginKey);
+
+  bool get _hasInlineUpdateProgress => _updateStatus?.isPending ?? false;
 
   @override
   void initState() {
     super.initState();
     _syncDraftFromPlugin(_plugin, force: true);
     widget.session.addListener(_onSessionChanged);
+    _syncLiveReceiptAutoDismiss();
     _loadDetailMetadata();
   }
 
@@ -534,6 +568,9 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
 
   @override
   void dispose() {
+    _updateDismissTimer?.cancel();
+    _updateElapsedTimer?.cancel();
+    _liveReceiptTimer?.cancel();
     widget.session.removeListener(_onSessionChanged);
     for (final controller in _controllers.values) {
       controller.dispose();
@@ -546,6 +583,66 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     final plugin = _plugin;
     if (plugin != null && !_dirty) {
       _syncDraftFromPlugin(plugin, force: false);
+    }
+    _syncLiveReceiptAutoDismiss();
+  }
+
+  void _syncLiveReceiptAutoDismiss() {
+    final activation = widget.session.state.activationFor(widget.pluginKey);
+    final ownedByUpdateBanner =
+        _updateStatus != null &&
+        (_updateStatus!.isPending || _updateStatus!.absorbsLiveOnlyReceipt);
+    if (activation != null &&
+        activation.isTransientLiveOnly &&
+        !ownedByUpdateBanner) {
+      if (!identical(activation, _timedLiveReceipt)) {
+        _timedLiveReceipt = activation;
+        _liveReceiptTimer?.cancel();
+        _liveReceiptTimer = Timer(pluginUpdateConfirmationDuration, () {
+          if (!mounted) return;
+          _timedLiveReceipt = null;
+          widget.session.clearActivation(widget.pluginKey);
+        });
+      }
+    } else {
+      _liveReceiptTimer?.cancel();
+      _liveReceiptTimer = null;
+      _timedLiveReceipt = null;
+    }
+  }
+
+  void _startUpdateElapsedTimer() {
+    _updateElapsedTimer?.cancel();
+    final startedAt = DateTime.now();
+    _updateElapsedTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final current = _updateStatus;
+      if (current == null || !current.isActivelyRunning) return;
+      final elapsed = DateTime.now().difference(startedAt).inSeconds;
+      if (elapsed != current.elapsedSeconds) {
+        setState(() {
+          _updateStatus = current.withElapsedSeconds(elapsed);
+        });
+      }
+    });
+  }
+
+  void _clearUpdateBanner({bool clearTransientActivation = false}) {
+    _updateDismissTimer?.cancel();
+    _updateDismissTimer = null;
+    _updateElapsedTimer?.cancel();
+    _updateElapsedTimer = null;
+    final shouldClearActivation =
+        clearTransientActivation &&
+        (widget.session.state
+                .activationFor(widget.pluginKey)
+                ?.isTransientLiveOnly ??
+            false);
+    if (_updateStatus != null && mounted) {
+      setState(() => _updateStatus = null);
+    }
+    if (shouldClearActivation) {
+      widget.session.clearActivation(widget.pluginKey);
     }
   }
 
@@ -707,6 +804,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   }
 
   Future<void> _togglePlugin(ProfilePlugin plugin, bool enabled) async {
+    _clearUpdateBanner(clearTransientActivation: true);
     await widget.session.toggle(plugin, enabled);
     if (!mounted) return;
     final state = widget.session.state;
@@ -718,14 +816,79 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
   }
 
-  Future<void> _updatePlugin(ProfilePlugin plugin) =>
-      runInteractivePluginUpdate(
-        context: context,
-        session: widget.session,
-        plugin: plugin,
+  Future<void> _refreshPlugin() async {
+    _clearUpdateBanner(clearTransientActivation: true);
+    await widget.session.refresh();
+  }
+
+  Future<void> _updatePlugin(ProfilePlugin plugin) async {
+    if (!widget.session.state.canToggle || _hasInlineUpdateProgress) return;
+    _updateDismissTimer?.cancel();
+    _updateDismissTimer = null;
+    _liveReceiptTimer?.cancel();
+    _liveReceiptTimer = null;
+    _timedLiveReceipt = null;
+    widget.session.clearActivation(widget.pluginKey);
+    setState(() {
+      _updateStatus = _PluginUpdateStatus.active(
+        phase: PluginUpdateActivityPhase.updating,
+        pluginName: plugin.name,
       );
+    });
+    _startUpdateElapsedTimer();
+
+    final outcome = await runInteractivePluginUpdate(
+      context: context,
+      session: widget.session,
+      plugin: plugin,
+      showCompletionSnackbar: false,
+      onPhaseChanged: (phase) {
+        if (!mounted) return;
+        if (phase == PluginUpdateActivityPhase.awaitingReview) {
+          _updateElapsedTimer?.cancel();
+          _updateElapsedTimer = null;
+        } else {
+          _startUpdateElapsedTimer();
+        }
+        setState(() {
+          _updateStatus = _PluginUpdateStatus.active(
+            phase: phase,
+            pluginName: plugin.name,
+          );
+        });
+      },
+    );
+
+    if (!mounted) return;
+    _updateElapsedTimer?.cancel();
+    _updateElapsedTimer = null;
+
+    final failed = widget.session.state.error != null;
+    if (outcome == null ||
+        failed ||
+        (outcome.kind != PluginSingleUpdateKind.updated &&
+            outcome.kind != PluginSingleUpdateKind.unchanged)) {
+      setState(() => _updateStatus = null);
+      return;
+    }
+
+    final refreshed = _plugin;
+    setState(() {
+      _updateStatus = _PluginUpdateStatus.succeeded(
+        pluginName: outcome.name,
+        outcome: outcome,
+        resolvedVersion: refreshed?.version ?? plugin.version,
+      );
+    });
+    _updateDismissTimer?.cancel();
+    _updateDismissTimer = Timer(
+      pluginUpdateConfirmationDuration,
+      () => _clearUpdateBanner(clearTransientActivation: true),
+    );
+  }
 
   Future<void> _removePlugin(ProfilePlugin plugin) async {
+    _clearUpdateBanner(clearTransientActivation: true);
     final outcome = await adminConfirmAction<PluginRemoveOutcome>(
       context,
       'Remove ${plugin.name}?',
@@ -788,7 +951,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
           StudioButtonPress(
             child: IconButton(
               tooltip: 'Refresh plugin',
-              onPressed: state.canRefresh ? widget.session.refresh : null,
+              onPressed: state.canRefresh ? _refreshPlugin : null,
               icon: const Icon(Icons.refresh),
             ),
           ),
@@ -811,17 +974,33 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                     ),
                   ],
                 )
-              : ListView(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    if (state.error != null) AdminNotice.error(state.error!),
-                    if (activation != null) ...[
-                      _ActivationReceiptBanner(
-                        receipt: activation,
-                        isSkillDisabled: state.isSkillDisabled,
+                    _PluginUpdateStatusBanner(
+                      status: _updateStatus,
+                      onDismiss: () => _clearUpdateBanner(
+                        clearTransientActivation: true,
                       ),
-                      const SizedBox(height: WingSpacing.md),
-                    ],
+                    ),
+                    Expanded(
+                      child: ListView(
+                        padding: const EdgeInsets.all(WingSpacing.lg),
+                        children: [
+                          if (state.error != null) AdminNotice.error(state.error!),
+                          _AnimatedActivationReceipt(
+                            receipt:
+                                activation != null &&
+                                    !(_updateStatus?.absorbsLiveOnlyReceipt ==
+                                            true &&
+                                        activation.isTransientLiveOnly)
+                                ? activation
+                                : null,
+                            isSkillDisabled: state.isSkillDisabled,
+                            onDismiss: () => widget.session.clearActivation(
+                              widget.pluginKey,
+                            ),
+                          ),
                     if (plugin.isWingCompanion &&
                         widget.onOpenWingCompanion != null) ...[
                       AdminGroup(
@@ -1096,6 +1275,9 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                     ],
                   ],
                 ),
+              ),
+            ],
+          ),
         ),
       );
     },
@@ -1390,14 +1572,499 @@ class _MetaRow extends StatelessWidget {
   }
 }
 
+final class _PluginUpdateStatus {
+  const _PluginUpdateStatus._({
+    required this.pluginName,
+    this.activityPhase,
+    this.outcome,
+    this.resolvedVersion = '',
+    this.elapsedSeconds = 0,
+  });
+
+  factory _PluginUpdateStatus.active({
+    required PluginUpdateActivityPhase phase,
+    required String pluginName,
+  }) => _PluginUpdateStatus._(
+    pluginName: pluginName,
+    activityPhase: phase,
+  );
+
+  factory _PluginUpdateStatus.succeeded({
+    required String pluginName,
+    required PluginSingleUpdateOutcome outcome,
+    String resolvedVersion = '',
+  }) => _PluginUpdateStatus._(
+    pluginName: pluginName,
+    outcome: outcome,
+    resolvedVersion: resolvedVersion,
+  );
+
+  final String pluginName;
+  final PluginUpdateActivityPhase? activityPhase;
+  final PluginSingleUpdateOutcome? outcome;
+  final String resolvedVersion;
+  final int elapsedSeconds;
+
+  bool get isSucceeded => outcome != null;
+  bool get isPending => activityPhase != null;
+  bool get isActivelyRunning =>
+      activityPhase == PluginUpdateActivityPhase.updating ||
+      activityPhase == PluginUpdateActivityPhase.applyingApproved;
+  bool get absorbsLiveOnlyReceipt =>
+      isSucceeded && (outcome?.activation?.isTransientLiveOnly ?? false);
+
+  _PluginUpdateStatus withElapsedSeconds(int seconds) => _PluginUpdateStatus._(
+    pluginName: pluginName,
+    activityPhase: activityPhase,
+    outcome: outcome,
+    resolvedVersion: resolvedVersion,
+    elapsedSeconds: seconds,
+  );
+}
+
+class _CollapsiblePresence<T> extends StatefulWidget {
+  const _CollapsiblePresence({
+    required this.value,
+    required this.builder,
+  });
+
+  final T? value;
+  final Widget Function(BuildContext context, T value) builder;
+
+  @override
+  State<_CollapsiblePresence<T>> createState() => _CollapsiblePresenceState<T>();
+}
+
+class _CollapsiblePresenceState<T> extends State<_CollapsiblePresence<T>>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: WingMotion.standard,
+    value: widget.value != null ? 1.0 : 0.0,
+  );
+  late final CurvedAnimation _curved = CurvedAnimation(
+    parent: _controller,
+    curve: WingMotion.curve,
+    reverseCurve: WingMotion.curve.flipped,
+  );
+  T? _renderedValue;
+
+  @override
+  void initState() {
+    super.initState();
+    _renderedValue = widget.value;
+    _controller.addStatusListener(_onStatusChanged);
+  }
+
+  void _onStatusChanged(AnimationStatus status) {
+    if (status == AnimationStatus.dismissed &&
+        widget.value == null &&
+        _renderedValue != null &&
+        mounted) {
+      setState(() => _renderedValue = null);
+    }
+  }
+
+  @override
+  void didUpdateWidget(_CollapsiblePresence<T> oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    if (widget.value != null) {
+      _renderedValue = widget.value;
+      if (reducedMotion) {
+        _controller.value = 1.0;
+      } else if (_controller.status != AnimationStatus.completed &&
+          _controller.status != AnimationStatus.forward) {
+        _controller.forward();
+      }
+    } else if (oldWidget.value != null) {
+      if (reducedMotion) {
+        _controller.value = 0.0;
+        _renderedValue = null;
+      } else {
+        _controller.reverse();
+      }
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeStatusListener(_onStatusChanged);
+    _curved.dispose();
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final current = _renderedValue;
+    if (current == null) {
+      return const SizedBox.shrink();
+    }
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final child = widget.builder(context, current);
+    if (reducedMotion) {
+      return child;
+    }
+    return ClipRect(
+      child: SizeTransition(
+        sizeFactor: _curved,
+        alignment: Alignment.topCenter,
+        child: FadeTransition(
+          opacity: _curved,
+          child: ScaleTransition(
+            scale: Tween<double>(begin: 0.97, end: 1.0).animate(_curved),
+            alignment: Alignment.topCenter,
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PluginUpdateStatusBanner extends StatelessWidget {
+  const _PluginUpdateStatusBanner({
+    required this.status,
+    required this.onDismiss,
+  });
+
+  final _PluginUpdateStatus? status;
+  final VoidCallback onDismiss;
+
+  static String _formatElapsed(int seconds) {
+    final mins = seconds ~/ 60;
+    final secs = (seconds % 60).toString().padLeft(2, '0');
+    return '$mins:$secs';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    return _CollapsiblePresence<_PluginUpdateStatus>(
+      value: status,
+      builder: (context, current) => Padding(
+        key: const ValueKey('plugin-update-status-banner'),
+        padding: const EdgeInsets.fromLTRB(
+          WingSpacing.lg,
+          WingSpacing.md,
+          WingSpacing.lg,
+          0,
+        ),
+        child: _PluginUpdateStatusCard(
+          status: current,
+          reducedMotion: reducedMotion,
+          elapsedText: current.elapsedSeconds > 0
+              ? _formatElapsed(current.elapsedSeconds)
+              : null,
+          onDismiss: onDismiss,
+        ),
+      ),
+    );
+  }
+}
+
+class _PluginUpdateStatusCard extends StatefulWidget {
+  const _PluginUpdateStatusCard({
+    required this.status,
+    required this.reducedMotion,
+    required this.elapsedText,
+    required this.onDismiss,
+  });
+
+  final _PluginUpdateStatus status;
+  final bool reducedMotion;
+  final String? elapsedText;
+  final VoidCallback onDismiss;
+
+  @override
+  State<_PluginUpdateStatusCard> createState() =>
+      _PluginUpdateStatusCardState();
+}
+
+class _PluginUpdateStatusCardState extends State<_PluginUpdateStatusCard>
+    with SingleTickerProviderStateMixin {
+  static const _pulseCycle = Duration(milliseconds: 1600);
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: _pulseCycle,
+  );
+  bool _canAnimate = false;
+
+  void _syncPulse() {
+    final shouldPulse = widget.status.isActivelyRunning && _canAnimate;
+    if (shouldPulse) {
+      if (!_pulse.isAnimating) _pulse.repeat();
+    } else if (_pulse.isAnimating) {
+      _pulse.stop();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _canAnimate =
+        !MediaQuery.disableAnimationsOf(context) &&
+        (ModalRoute.isCurrentOf(context) ?? true) &&
+        TickerMode.valuesOf(context).enabled;
+    _syncPulse();
+  }
+
+  @override
+  void didUpdateWidget(_PluginUpdateStatusCard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncPulse();
+  }
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final status = widget.status;
+    final reducedMotion = widget.reducedMotion;
+    final elapsedText = widget.elapsedText;
+    final duration = reducedMotion ? Duration.zero : WingMotion.standard;
+    final outcome = status.outcome;
+    final isSucceeded = outcome != null;
+    final isAwaitingReview =
+        status.activityPhase == PluginUpdateActivityPhase.awaitingReview;
+    final isApplyingApproved =
+        status.activityPhase == PluginUpdateActivityPhase.applyingApproved;
+
+    final Color toneColor;
+    final String title;
+    final List<String> details;
+    final String semanticsLabel;
+
+    if (isSucceeded) {
+      toneColor = tokens.success;
+      if (outcome.kind == PluginSingleUpdateKind.unchanged) {
+        title = 'Already up to date';
+        details = [
+          if (status.resolvedVersion.isNotEmpty)
+            'Version ${status.resolvedVersion} is current.'
+          else
+            'No newer commit was available.',
+        ];
+        semanticsLabel = '${status.pluginName} is already up to date';
+      } else {
+        final activation = outcome.activation;
+        final liveLines = activation?.isTransientLiveOnly == true
+            ? activation!.liveSummaryLines
+            : const <String>[];
+        if (liveLines.isNotEmpty) {
+          title = 'Updated · Live now';
+          details = liveLines;
+        } else {
+          title = status.resolvedVersion.isNotEmpty
+              ? 'Updated to v${status.resolvedVersion}'
+              : 'Updated ${status.pluginName}';
+          details = [
+            if (activation?.needsRestart == true)
+              'Restart Hermes to finish applying this update.'
+            else
+              'Plugin reloaded on Hermes.',
+          ];
+        }
+        semanticsLabel = 'Updated ${status.pluginName}';
+      }
+    } else if (isAwaitingReview) {
+      toneColor = tokens.warning;
+      title = 'Review required';
+      details = const ['Waiting for your confirmation'];
+      semanticsLabel = 'Waiting for update confirmation';
+    } else if (isApplyingApproved) {
+      toneColor = tokens.accent;
+      title = 'Applying update…';
+      details = [
+        elapsedText == null
+            ? 'Running approved update on Hermes'
+            : 'Running approved update on Hermes · $elapsedText',
+      ];
+      semanticsLabel = 'Applying update for ${status.pluginName}';
+    } else {
+      toneColor = tokens.accent;
+      title = 'Updating ${status.pluginName}…';
+      details = [
+        elapsedText == null
+            ? 'Checking source and applying update'
+            : 'Checking source and applying update · $elapsedText',
+      ];
+      semanticsLabel = 'Updating ${status.pluginName}';
+    }
+
+    final baseCardColor = theme.cardTheme.color ?? tokens.raised;
+
+    Widget buildBody() => Padding(
+      padding: EdgeInsets.fromLTRB(
+        WingSpacing.md,
+        WingSpacing.md,
+        isSucceeded ? WingSpacing.xs : WingSpacing.md,
+        WingSpacing.md,
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (isSucceeded) ...[
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(
+                          Icons.check_rounded,
+                          key: const ValueKey('plugin-update-indicator-success'),
+                          size: 18,
+                          color: tokens.success,
+                        ),
+                      ),
+                      const SizedBox(width: WingSpacing.xs + 2),
+                    ],
+                    Expanded(
+                      child: Text(
+                        title,
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          color: isSucceeded
+                              ? tokens.success
+                              : isAwaitingReview
+                              ? tokens.warning
+                              : tokens.onSurface,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                if (details.isNotEmpty) ...[
+                  const SizedBox(height: 2),
+                  for (final line in details)
+                    Text(
+                      details.length > 1 ? '• $line' : line,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: tokens.muted,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                ],
+              ],
+            ),
+          ),
+          if (isSucceeded)
+            StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('plugin-update-status-dismiss'),
+                tooltip: 'Dismiss update status',
+                onPressed: widget.onDismiss,
+                icon: Icon(Icons.close, size: 18, color: tokens.muted),
+              ),
+            ),
+        ],
+      ),
+    );
+
+    final body = buildBody();
+
+    return Semantics(
+      container: true,
+      liveRegion: true,
+      label: semanticsLabel,
+      child: status.isActivelyRunning && _canAnimate
+          ? RepaintBoundary(
+              child: AnimatedBuilder(
+                animation: _pulse,
+                builder: (context, child) {
+                  final wave =
+                      0.5 - 0.5 * math.cos(2 * math.pi * _pulse.value);
+                  final borderAlpha = 0.28 + 0.52 * wave;
+                  final fillAlpha = 0.03 + 0.11 * wave;
+                  return DecoratedBox(
+                    key: const ValueKey('plugin-update-pulse-box'),
+                    decoration: BoxDecoration(
+                      color: Color.alphaBlend(
+                        toneColor.withValues(alpha: fillAlpha),
+                        baseCardColor,
+                      ),
+                      borderRadius: WingRadius.card,
+                      border: Border.all(
+                        color: toneColor.withValues(alpha: borderAlpha),
+                      ),
+                    ),
+                    child: child,
+                  );
+                },
+                child: body,
+              ),
+            )
+          : AnimatedContainer(
+              key: ValueKey(
+                status.isActivelyRunning
+                    ? 'plugin-update-pulse-box'
+                    : 'plugin-update-settled-box',
+              ),
+              duration: duration,
+              curve: WingMotion.curve,
+              decoration: BoxDecoration(
+                color: Color.alphaBlend(
+                  toneColor.withValues(alpha: isSucceeded ? 0.07 : 0.08),
+                  baseCardColor,
+                ),
+                borderRadius: WingRadius.card,
+                border: Border.all(
+                  color: toneColor.withValues(alpha: 0.55),
+                ),
+              ),
+              child: body,
+            ),
+    );
+  }
+}
+
+class _AnimatedActivationReceipt extends StatelessWidget {
+  const _AnimatedActivationReceipt({
+    required this.receipt,
+    required this.isSkillDisabled,
+    required this.onDismiss,
+  });
+
+  final PluginActivationReceipt? receipt;
+  final bool Function(String qualifiedName) isSkillDisabled;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) => _CollapsiblePresence<PluginActivationReceipt>(
+    value: receipt,
+    builder: (context, current) => Padding(
+      key: const ValueKey('plugin-activation-receipt-slot'),
+      padding: const EdgeInsets.only(bottom: WingSpacing.md),
+      child: _ActivationReceiptBanner(
+        receipt: current,
+        isSkillDisabled: isSkillDisabled,
+        onDismiss: onDismiss,
+      ),
+    ),
+  );
+}
+
 class _ActivationReceiptBanner extends StatelessWidget {
   const _ActivationReceiptBanner({
     required this.receipt,
     required this.isSkillDisabled,
+    this.onDismiss,
   });
 
   final PluginActivationReceipt receipt;
   final bool Function(String qualifiedName) isSkillDisabled;
+  final VoidCallback? onDismiss;
 
   static String _displaySkillName(String qualifiedName) {
     final colon = qualifiedName.indexOf(':');
@@ -1412,15 +2079,7 @@ class _ActivationReceiptBanner extends StatelessWidget {
     final tokens = WingTokens.of(context);
     final borderColor = receipt.needsRestart ? tokens.warning : tokens.success;
 
-    final liveLines = <String>[
-      if (receipt.gatewayReloaded) 'Gateway reloaded live handlers.',
-      for (final entry in receipt.activatedNow.entries)
-        '${entry.key.replaceAll('_', ' ')}: ${entry.value.join(', ')}',
-      for (final server in receipt.liveMcpServers)
-        server.connected
-            ? 'MCP ${server.name}: connected (${server.tools.length} ${server.tools.length == 1 ? 'tool' : 'tools'})'
-            : 'MCP ${server.name}: ${server.error ?? 'not connected'}',
-    ];
+    final liveLines = receipt.liveSummaryLines;
     final activeSkills = <PluginLiveSkill>[
       for (final skill in receipt.liveSkills)
         if (!isSkillDisabled(skill.name)) skill,
@@ -1455,143 +2114,169 @@ class _ActivationReceiptBanner extends StatelessWidget {
         side: BorderSide(color: borderColor.withValues(alpha: 0.5)),
       ),
       child: Padding(
-        padding: const EdgeInsets.all(WingSpacing.md),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
+        padding: EdgeInsets.fromLTRB(
+          WingSpacing.md,
+          WingSpacing.md,
+          onDismiss != null ? WingSpacing.xs : WingSpacing.md,
+          WingSpacing.md,
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (hasLiveSection) ...[
-              Text(
-                'Live now',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: tokens.success,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: WingSpacing.xs),
-              for (final line in liveLines)
-                Text('• $line', style: theme.textTheme.bodySmall),
-              if (receipt.liveSkills.isNotEmpty) ...[
-                if (liveLines.isNotEmpty) const SizedBox(height: WingSpacing.sm),
-                Text(
-                  disabledSkills.isEmpty
-                      ? 'Skills (${activeSkills.length} active)'
-                      : 'Skills (${activeSkills.length} of ${receipt.liveSkills.length} active)',
-                  key: const ValueKey('plugin-live-skills-summary'),
-                  style: theme.textTheme.labelMedium?.copyWith(
-                    color: tokens.muted,
-                  ),
-                ),
-                const SizedBox(height: WingSpacing.xs),
-                for (final skill in activeSkills)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            Icons.check_circle_outline,
-                            size: 15,
-                            color: tokens.success,
-                          ),
-                        ),
-                        const SizedBox(width: WingSpacing.xs),
-                        Expanded(
-                          child: Text(
-                            _displaySkillName(skill.name),
-                            key: ValueKey(
-                              'plugin-live-skill-active-${_displaySkillName(skill.name)}',
-                            ),
-                            style: theme.textTheme.bodySmall,
-                          ),
-                        ),
-                      ],
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (hasLiveSection) ...[
+                    Text(
+                      'Live now',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: tokens.success,
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-                for (final skill in disabledSkills)
-                  Padding(
-                    padding: const EdgeInsets.only(bottom: 3),
-                    child: Row(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 1),
-                          child: Icon(
-                            Icons.block_outlined,
-                            size: 15,
-                            color: tokens.muted,
-                          ),
+                    const SizedBox(height: WingSpacing.xs),
+                    for (final line in liveLines)
+                      Text('• $line', style: theme.textTheme.bodySmall),
+                    if (receipt.liveSkills.isNotEmpty) ...[
+                      if (liveLines.isNotEmpty)
+                        const SizedBox(height: WingSpacing.sm),
+                      Text(
+                        disabledSkills.isEmpty
+                            ? 'Skills (${activeSkills.length} active)'
+                            : 'Skills (${activeSkills.length} of ${receipt.liveSkills.length} active)',
+                        key: const ValueKey('plugin-live-skills-summary'),
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: tokens.muted,
                         ),
-                        const SizedBox(width: WingSpacing.xs),
-                        Expanded(
-                          child: Wrap(
-                            spacing: WingSpacing.xs,
-                            runSpacing: 2,
-                            crossAxisAlignment: WrapCrossAlignment.center,
+                      ),
+                      const SizedBox(height: WingSpacing.xs),
+                      for (final skill in activeSkills)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
-                              Text(
-                                _displaySkillName(skill.name),
-                                key: ValueKey(
-                                  'plugin-live-skill-disabled-${_displaySkillName(skill.name)}',
-                                ),
-                                style: theme.textTheme.bodySmall?.copyWith(
-                                  color: tokens.muted,
-                                  decoration: TextDecoration.lineThrough,
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  Icons.check_circle_outline,
+                                  size: 15,
+                                  color: tokens.success,
                                 ),
                               ),
-                              Container(
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 5,
-                                  vertical: 1,
-                                ),
-                                decoration: BoxDecoration(
-                                  color: tokens.surface,
-                                  borderRadius: BorderRadius.circular(4),
-                                  border: Border.all(color: tokens.border),
-                                ),
+                              const SizedBox(width: WingSpacing.xs),
+                              Expanded(
                                 child: Text(
-                                  'Disabled',
-                                  style: tokens.typography.label.copyWith(
-                                    color: tokens.muted,
-                                    fontSize: 10,
+                                  _displaySkillName(skill.name),
+                                  key: ValueKey(
+                                    'plugin-live-skill-active-${_displaySkillName(skill.name)}',
                                   ),
+                                  style: theme.textTheme.bodySmall,
                                 ),
                               ),
                             ],
                           ),
                         ),
-                      ],
+                      for (final skill in disabledSkills)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 3),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(top: 1),
+                                child: Icon(
+                                  Icons.block_outlined,
+                                  size: 15,
+                                  color: tokens.muted,
+                                ),
+                              ),
+                              const SizedBox(width: WingSpacing.xs),
+                              Expanded(
+                                child: Wrap(
+                                  spacing: WingSpacing.xs,
+                                  runSpacing: 2,
+                                  crossAxisAlignment: WrapCrossAlignment.center,
+                                  children: [
+                                    Text(
+                                      _displaySkillName(skill.name),
+                                      key: ValueKey(
+                                        'plugin-live-skill-disabled-${_displaySkillName(skill.name)}',
+                                      ),
+                                      style: theme.textTheme.bodySmall
+                                          ?.copyWith(
+                                            color: tokens.muted,
+                                            decoration:
+                                                TextDecoration.lineThrough,
+                                          ),
+                                    ),
+                                    Container(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 5,
+                                        vertical: 1,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: tokens.surface,
+                                        borderRadius: BorderRadius.circular(4),
+                                        border: Border.all(
+                                          color: tokens.border,
+                                        ),
+                                      ),
+                                      child: Text(
+                                        'Disabled',
+                                        style: tokens.typography.label.copyWith(
+                                          color: tokens.muted,
+                                          fontSize: 10,
+                                        ),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ],
+                  if (deferredLines.isNotEmpty) ...[
+                    if (hasLiveSection) const SizedBox(height: WingSpacing.sm),
+                    Text(
+                      'Next session',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
-              ],
-            ],
-            if (deferredLines.isNotEmpty) ...[
-              if (hasLiveSection) const SizedBox(height: WingSpacing.sm),
-              Text(
-                'Next session',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  fontWeight: FontWeight.w600,
+                    const SizedBox(height: WingSpacing.xs),
+                    for (final line in deferredLines)
+                      Text('• $line', style: theme.textTheme.bodySmall),
+                  ],
+                  if (restartLines.isNotEmpty) ...[
+                    if (liveLines.isNotEmpty || deferredLines.isNotEmpty)
+                      const SizedBox(height: WingSpacing.sm),
+                    Text(
+                      'Needs restart',
+                      style: theme.textTheme.titleSmall?.copyWith(
+                        color: tokens.warning,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                    const SizedBox(height: WingSpacing.xs),
+                    for (final line in restartLines)
+                      Text('• $line', style: theme.textTheme.bodySmall),
+                  ],
+                ],
+              ),
+            ),
+            if (onDismiss != null)
+              StudioButtonPress(
+                child: IconButton(
+                  key: const ValueKey('plugin-activation-receipt-dismiss'),
+                  tooltip: 'Dismiss notice',
+                  onPressed: onDismiss,
+                  icon: Icon(Icons.close, size: 18, color: tokens.muted),
                 ),
               ),
-              const SizedBox(height: WingSpacing.xs),
-              for (final line in deferredLines)
-                Text('• $line', style: theme.textTheme.bodySmall),
-            ],
-            if (restartLines.isNotEmpty) ...[
-              if (liveLines.isNotEmpty || deferredLines.isNotEmpty)
-                const SizedBox(height: WingSpacing.sm),
-              Text(
-                'Needs restart',
-                style: theme.textTheme.titleSmall?.copyWith(
-                  color: tokens.warning,
-                  fontWeight: FontWeight.w600,
-                ),
-              ),
-              const SizedBox(height: WingSpacing.xs),
-              for (final line in restartLines)
-                Text('• $line', style: theme.textTheme.bodySmall),
-            ],
           ],
         ),
       ),

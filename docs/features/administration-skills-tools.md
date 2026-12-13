@@ -78,11 +78,21 @@ on the plugin detail page), letting you filter, select/deselect individual
 skills, open each skill's full `SKILL.md` in `SkillDocumentViewer` via its
 icon-only eye action (with a pinned bottom enable/disable switch and no
 three-dot overflow menu), and persist only changed toggles through stock
-`PUT /api/skills/toggle`. On the plugin detail page, the **Live now** receipt
-separates active skills (green check) from disabled skills (muted strikethrough
-with a `Disabled` pill), and provenance displays **Installed from** using stock
-Hermes's `plugins/.install-metadata.json` (with `.git/config` origin and
-catalog fallbacks). Removing a user-installed plugin from its detail page uses
+`PUT /api/skills/toggle`. On the plugin detail page, updating a user-installed plugin (from the top-bar
+update icon or in-page update row) keeps the shared top-right header Wing active
+and immediately opens a compact pulsating status card pinned at the top of the
+screen (no progress ring or duplicate Wing) through update dispatch, review
+dialogs and inventory readback (pausing its pulse cleanly during
+capability-consent or caution security-scan confirmation), then settles into a
+green success confirmation (including concise live-reload details for live-only
+updates) that auto-dismisses after 5 seconds or on manual close without leaving
+permanent green success clutter. Persistent activation receipts carrying **Next session**,
+**Needs restart** or bundled **Skills** details remain visible below until
+manually dismissed via their icon-only close action, and the **Live now**
+receipt separates active skills (green check) from disabled skills (muted
+strikethrough with a `Disabled` pill), while provenance displays **Installed
+from** using stock Hermes's `plugins/.install-metadata.json` (with
+`.git/config` origin and catalog fallbacks). Removing a user-installed plugin from its detail page uses
 `adminConfirmAction` so the destructive confirmation dialog stays open with
 immediate pending progress (`StudioFormActions(busy: true)`) and locked
 dismissal through Hermes removal, keeping an inline error and retry inside the

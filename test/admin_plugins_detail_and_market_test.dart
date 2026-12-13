@@ -24,6 +24,9 @@ class _FullPluginsFixture {
   String? scanBlockedVerdict;
   String? installScanBlockedMessage;
   Completer<void>? holdForcedInstall;
+  Completer<void>? holdUpdate;
+  Map<String, dynamic>? updateResponseOverride;
+  String? updateError;
   Completer<void>? holdRemove;
   String? removeError;
   List<Map<String, dynamic>> installLiveSkills = const [];
@@ -321,6 +324,24 @@ class _FullPluginsFixture {
         };
       }
       if (action == 'update') {
+        if (holdUpdate != null) {
+          await holdUpdate!.future;
+        }
+        if (updateError != null) {
+          return {'ok': false, 'error': updateError};
+        }
+        if (updateResponseOverride != null) {
+          final response = Map<String, dynamic>.from(updateResponseOverride!);
+          final target = installed.firstWhere(
+            (p) => p['key'] == params['name'] || p['name'] == params['name'],
+          );
+          if (response['ok'] == true && response['unchanged'] != true) {
+            target['version'] = '1.3.0';
+            target['installed_sha'] = '2222222bbbbbbb';
+            target['update_available'] = false;
+          }
+          return response;
+        }
         if (updateNeedsConsent && params['accept_capabilities'] != true) {
           return {
             'ok': false,
@@ -2467,6 +2488,407 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         session.state.originFor(session.state.pluginByKey('git-fallback')!),
         'https://gitea.hollinger.asia/Tarkil-Org/agent-skills.git',
       );
+    },
+  );
+
+  testWidgets(
+    'Single-plugin update shows immediate animated progress through readback, absorbs live-only receipt into auto-dismissing success, and handles unchanged/failure/cancel/reduced-motion',
+    (tester) async {
+      final fixture = _FullPluginsFixture();
+      fixture.installed.insert(0, {
+        'key': 'google',
+        'name': 'google',
+        'source': 'user',
+        'description': 'Google Gemini (Google AI Ultra plan and Gemini API key)',
+        'status': 'enabled',
+        'version': '1.1.0',
+        'install_dir': '/home/tarkil/.hermes/profiles/butler/plugins/google',
+        'catalog_name': 'google',
+        'catalog_tier': 'official',
+        'installed_sha': 'b39209a8450d8c67adcc25a6f988574574681da1',
+        'pinned_sha': 'b39209a8450d8c67adcc25a6f988574574681da1',
+        'update_available': false,
+      });
+
+      final session = ProfilePluginsSession(fixture.http.server.profile('work'));
+      await session.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDetailPage(
+            session: session,
+            pluginKey: 'google',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Live-only update (like google screenshot): immediate inline progress
+      // on frame 0 through both update RPC and inventory readback, then
+      // auto-dismissing green success with no stuck Live now card.
+      final updateHold = Completer<void>();
+      final readbackHold = Completer<void>();
+      fixture
+        ..holdUpdate = updateHold
+        ..updateResponseOverride = {
+          'ok': true,
+          'unchanged': false,
+          'name': 'google',
+          'sha': '2222222bbbbbbb',
+          'gateway_reloaded': true,
+          'restart_required': false,
+          'activation': {
+            'name': 'google',
+            'key': 'google',
+            'activated_now': {
+              'provider': ['google'],
+            },
+          },
+        };
+
+      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.pump();
+
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-update-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Updating google…'), findsOneWidget);
+      // No progress ring inside the card; the box itself pulsates while the
+      // shared top-right header Wing represents page-level activity.
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-update-status-banner')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(find.byType(StudioLoading), findsOneWidget);
+      final pulseBoxFinder = find.byKey(const ValueKey('plugin-update-pulse-box'));
+      final initialBoxDecoration =
+          tester.widget<DecoratedBox>(pulseBoxFinder).decoration as BoxDecoration;
+      await tester.pump(const Duration(milliseconds: 750));
+      final peakBoxDecoration =
+          tester.widget<DecoratedBox>(pulseBoxFinder).decoration as BoxDecoration;
+      expect(peakBoxDecoration.color, isNot(equals(initialBoxDecoration.color)));
+      expect(peakBoxDecoration.border, isNot(equals(initialBoxDecoration.border)));
+      // Repeat tap blocked while held.
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byIcon(Icons.system_update_alt),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // Hold readback after update RPC resolves -> inline pulse box remains active.
+      fixture.holdList = readbackHold;
+      updateHold.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.byKey(const ValueKey('plugin-update-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('plugin-update-indicator-success')), findsNothing);
+
+      // Release readback -> morphs to green success with live summary and NO duplicate receipt card.
+      fixture.holdList = null;
+      readbackHold.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-update-indicator-success')),
+        findsOneWidget,
+      );
+      expect(find.text('Updated · Live now'), findsOneWidget);
+      expect(find.textContaining('Gateway reloaded live handlers.'), findsOneWidget);
+      expect(find.textContaining('provider: google'), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-activation-receipt')), findsNothing);
+
+      // Still visible mid-window (2s), then smoothly disappears after 5s and clears session activation.
+      await tester.pump(const Duration(seconds: 2));
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsOneWidget,
+      );
+      await tester.pump(pluginUpdateConfirmationDuration);
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('plugin-activation-receipt')), findsNothing);
+      expect(session.state.activationFor('google'), isNull);
+
+      // 2. Unchanged ("Already up to date") + manual dismiss.
+      fixture
+        ..holdUpdate = null
+        ..updateResponseOverride = {
+          'ok': true,
+          'unchanged': true,
+          'name': 'google',
+          'sha': '2222222bbbbbbb',
+        };
+      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Already up to date'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-update-indicator-success')),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('plugin-update-status-dismiss')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsNothing,
+      );
+
+      // 3. Failure clears pending banner (never shows green check) and shows error.
+      final failHold = Completer<void>();
+      fixture
+        ..holdUpdate = failHold
+        ..updateResponseOverride = null
+        ..updateError = 'Remote repository unreachable.';
+      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('plugin-update-pulse-box')),
+        findsOneWidget,
+      );
+      failHold.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-update-indicator-success')),
+        findsNothing,
+      );
+      expect(find.textContaining('Remote repository unreachable.'), findsOneWidget);
+
+      // 3b. Consent dialog cancel settles the banner cleanly without success.
+      fixture
+        ..holdUpdate = null
+        ..updateError = null
+        ..updateResponseOverride = null
+        ..updateNeedsConsent = true;
+      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Review new capabilities'), findsOneWidget);
+      expect(find.text('Review required'), findsOneWidget);
+      await tester.tap(find.byTooltip('Cancel update'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-update-indicator-success')),
+        findsNothing,
+      );
+
+      // 3c. Persistent activation receipt (needsRestart) stays visible after
+      // the 5s update status auto-dismisses, and can be manually dismissed.
+      fixture
+        ..updateNeedsConsent = false
+        ..updateResponseOverride = {
+          'ok': true,
+          'unchanged': false,
+          'name': 'google',
+          'sha': '3333333ccccccc',
+          'gateway_reloaded': true,
+          'restart_required': true,
+          'activation': {
+            'name': 'google',
+            'key': 'google',
+            'activated_now': {
+              'provider': ['google'],
+            },
+            'missing_dependencies': ['google-genai'],
+          },
+        };
+      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-update-indicator-success')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-activation-receipt')),
+        findsOneWidget,
+      );
+      await tester.pump(pluginUpdateConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-activation-receipt')),
+        findsOneWidget,
+      );
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-activation-receipt-dismiss')),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-activation-receipt')),
+        findsNothing,
+      );
+      expect(session.state.activationFor('google'), isNull);
+
+      // 4. Reduced motion holds the status card static (no pulsing animation) and snaps cleanly on settlement.
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      final rmHold = Completer<void>();
+      fixture
+        ..holdUpdate = rmHold
+        ..updateError = null
+        ..updateResponseOverride = {
+          'ok': true,
+          'unchanged': true,
+          'name': 'google',
+        };
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.pump();
+      final rmContainerFinder = find.byKey(const ValueKey('plugin-update-pulse-box'));
+      expect(rmContainerFinder, findsOneWidget);
+      final rmStartDecoration =
+          tester.widget<AnimatedContainer>(rmContainerFinder).decoration;
+      await tester.pump(const Duration(milliseconds: 800));
+      final rmLaterDecoration =
+          tester.widget<AnimatedContainer>(rmContainerFinder).decoration;
+      expect(rmLaterDecoration, equals(rmStartDecoration));
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-update-status-banner')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+
+      rmHold.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Already up to date'), findsOneWidget);
+      await tester.pump(pluginUpdateConfirmationDuration);
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('plugin-update-status-banner')),
+        findsNothing,
+      );
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      session.dispose();
+      fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'Plugin update status banner renders cleanly across themes and enlarged text, and persistent activation receipts remain dismissible',
+    (tester) async {
+      for (final dark in [false, true]) {
+        for (final scale in [1.0, 2.0]) {
+          final width = scale > 1 ? 320.0 : 390.0;
+          tester.view.physicalSize = Size(width, 760);
+          tester.view.devicePixelRatio = 1;
+          tester.platformDispatcher.textScaleFactorTestValue = scale;
+          addTearDown(tester.view.reset);
+          addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+
+          final fixture = _FullPluginsFixture();
+          final updateHold = Completer<void>();
+          fixture
+            ..holdUpdate = updateHold
+            ..updateResponseOverride = {
+              'ok': true,
+              'unchanged': false,
+              'name': 'meshy',
+              'sha': '2222222bbbbbbb',
+              'gateway_reloaded': true,
+              'restart_required': false,
+              'activation': {
+                'name': 'meshy',
+                'key': 'meshy',
+                'activated_now': {
+                  'provider': ['meshy'],
+                },
+              },
+            };
+
+          final session = ProfilePluginsSession(
+            fixture.http.server.profile('work'),
+          );
+          await session.refresh();
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: formFamilyCapture,
+              child: MaterialApp(
+                theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+                home: AdminPluginDetailPage(
+                  session: session,
+                  pluginKey: 'meshy',
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          await tester.tap(find.byTooltip('Update plugin'));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 800));
+          expect(find.text('Updating meshy…'), findsOneWidget);
+          await captureFormFamily(
+            tester,
+            'plugin-update-pending-$dark-$scale',
+          );
+
+          updateHold.complete();
+          await tester.pumpAndSettle();
+          expect(find.text('Updated · Live now'), findsOneWidget);
+          await captureFormFamily(
+            tester,
+            'plugin-update-success-$dark-$scale',
+          );
+
+          await tester.pump(pluginUpdateConfirmationDuration);
+          await tester.pumpAndSettle();
+          expect(
+            find.byKey(const ValueKey('plugin-update-status-banner')),
+            findsNothing,
+          );
+          await captureFormFamily(
+            tester,
+            'plugin-update-settled-$dark-$scale',
+          );
+
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          session.dispose();
+          fixture.http.server.close();
+        }
+      }
     },
   );
 }

@@ -502,6 +502,13 @@ class ProfilePluginsSession extends ChangeNotifier {
     _publish(_copyState(clearMaintenance: true));
   }
 
+  /// Clears a plugin's activation receipt once read or auto-dismissed.
+  void clearActivation(String pluginKey) {
+    if (_disposed || !_state.activations.containsKey(pluginKey)) return;
+    final next = {..._state.activations}..remove(pluginKey);
+    _publish(_copyState(activations: next));
+  }
+
   /// Updates a single user-installed plugin. Returns a structured outcome so
   /// the caller can present capability-delta consent or caution scan review.
   Future<PluginSingleUpdateOutcome?> updatePlugin(

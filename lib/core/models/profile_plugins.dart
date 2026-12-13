@@ -235,6 +235,23 @@ final class PluginActivationReceipt {
       missingIn.isNotEmpty ||
       (loadError != null && loadError!.isNotEmpty);
 
+  /// True when the receipt only reports immediate live activation with no
+  /// restart requirement, deferred changes, or bundled skills list to inspect.
+  bool get isTransientLiveOnly =>
+      hasLiveNow && !needsRestart && !hasDeferred && liveSkills.isEmpty;
+
+  /// Concise single-line live activation facts shared by transient and full
+  /// activation banners.
+  List<String> get liveSummaryLines => [
+    if (gatewayReloaded) 'Gateway reloaded live handlers.',
+    for (final entry in activatedNow.entries)
+      '${entry.key.replaceAll('_', ' ')}: ${entry.value.join(', ')}',
+    for (final server in liveMcpServers)
+      server.connected
+          ? 'MCP ${server.name}: connected (${server.tools.length} ${server.tools.length == 1 ? 'tool' : 'tools'})'
+          : 'MCP ${server.name}: ${server.error ?? 'not connected'}',
+  ];
+
   static Map<String, List<String>> _decodeStringMap(Object? raw) {
     if (raw is! Map) return const {};
     final out = <String, List<String>>{};
