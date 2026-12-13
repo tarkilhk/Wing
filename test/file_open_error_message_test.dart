@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/file_open_error_message.dart';
@@ -47,6 +48,49 @@ void main() {
     expect(
       fileOpenErrorMessage(StateError('private fallback details')),
       'This file could not be opened. Try again, or refresh the chat.',
+    );
+  });
+
+  test('classifies file-save failures without blaming Hermes or file opening', () {
+    expect(
+      fileSaveErrorMessage(
+        PlatformException(
+          code: 'explorer_not_found',
+          message: 'private plugin details',
+        ),
+      ),
+      'No file manager is available to save this file on this device.',
+    );
+    expect(
+      fileSaveErrorMessage(
+        PlatformException(code: 'already_active', message: 'private details'),
+      ),
+      'Finish the current file picker, then try again.',
+    );
+    expect(
+      fileSaveErrorMessage(
+        PlatformException(
+          code: 'Error while saving file',
+          message: 'private io details',
+        ),
+      ),
+      'This file could not be saved on this device. Try again.',
+    );
+    expect(
+      fileSaveErrorMessage(const DashboardHttpException(403, 'private/path')),
+      'Hermes denied access to this file. Ask Hermes for an accessible copy.',
+    );
+    expect(
+      fileSaveErrorMessage(const DashboardHttpException(500, 'private/path')),
+      'Hermes could not download this file right now. Try again shortly.',
+    );
+    expect(
+      fileSaveErrorMessage(const SocketException('private socket details')),
+      'Hermes could not be reached. Check your connection, then try again.',
+    );
+    expect(
+      fileSaveErrorMessage(StateError('private fallback details')),
+      'This file could not be saved. Try again.',
     );
   });
 

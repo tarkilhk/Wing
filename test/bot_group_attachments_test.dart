@@ -343,7 +343,7 @@ void main() {
       gate.completeError(StateError('offline'));
       await tester.pumpAndSettle();
       expect(
-        find.text('File could not be saved. Try downloading again.'),
+        find.text('This file could not be saved. Try again.'),
         findsOneWidget,
       );
       final second = Completer<bool>();

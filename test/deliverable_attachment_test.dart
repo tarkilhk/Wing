@@ -834,4 +834,57 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'inline image download failure shows save-specific copy and recovers on retry',
+    (tester) async {
+      var calls = 0;
+      await tester.pumpMarkdownWidget(
+        message(
+          'MEDIA:/srv/diagram.png',
+          download: (_) async {
+            calls++;
+            if (calls == 1) {
+              throw PlatformException(
+                code: 'explorer_not_found',
+                message: 'Can\'t find a valid activity',
+              );
+            }
+            if (calls == 2) {
+              throw PlatformException(
+                code: 'Error while saving file',
+                message: 'IO error',
+              );
+            }
+            return true;
+          },
+        ),
+      );
+
+      await tester.tap(find.byTooltip('Download image'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text(
+          'No file manager is available to save this file on this device.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.textContaining('could not be opened'), findsNothing);
+
+      await tester.tap(find.byTooltip('Download image'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('This file could not be saved on this device. Try again.'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('could not be opened'), findsNothing);
+
+      await tester.tap(find.byTooltip('Download image'));
+      await tester.pumpAndSettle();
+      expect(find.text('File saved'), findsOneWidget);
+      expect(find.textContaining('could not be saved'), findsNothing);
+      expect(calls, 3);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -473,9 +473,13 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
     } catch (error) {
       if (mounted) {
         setState(
-          () => _deliveryError = action == _RemoteDeliveryAction.play
-              ? 'This media could not be played on this device.'
-              : fileOpenErrorMessage(error),
+          () => _deliveryError = switch (action) {
+            _RemoteDeliveryAction.play =>
+              'This media could not be played on this device.',
+            _RemoteDeliveryAction.save => fileSaveErrorMessage(error),
+            _RemoteDeliveryAction.share ||
+            _RemoteDeliveryAction.open => fileOpenErrorMessage(error),
+          },
         );
       }
     } finally {

@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'package:wing/core/services/owned_remote_files.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/services.dart';
@@ -237,4 +238,18 @@ void main() {
       },
     );
   }
+
+  test('Android manifest queries SAF document creation and picking intents', () async {
+    final manifest = await File(
+      'android/app/src/main/AndroidManifest.xml',
+    ).readAsString();
+    final queriesMatch = RegExp(
+      r'<queries>([\s\S]*?)</queries>',
+    ).firstMatch(manifest);
+    expect(queriesMatch, isNotNull);
+    final queries = queriesMatch!.group(1)!;
+    expect(queries, contains('android.intent.action.CREATE_DOCUMENT'));
+    expect(queries, contains('android.intent.action.OPEN_DOCUMENT'));
+    expect(queries, contains('android.intent.action.OPEN_DOCUMENT_TREE'));
+  });
 }

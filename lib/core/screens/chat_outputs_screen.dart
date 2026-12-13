@@ -329,9 +329,13 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
               } catch (error) {
                 if (previewContext.mounted) {
                   setPreviewState(
-                    () => deliveryError = action == _FileAction.play
-                        ? 'This media could not be played on this device.'
-                        : fileOpenErrorMessage(error),
+                    () => deliveryError = switch (action) {
+                      _FileAction.play =>
+                        'This media could not be played on this device.',
+                      _FileAction.save => fileSaveErrorMessage(error),
+                      _FileAction.share ||
+                      _FileAction.open => fileOpenErrorMessage(error),
+                    },
                   );
                 }
               } finally {

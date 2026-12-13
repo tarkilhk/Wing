@@ -71,7 +71,11 @@ class _DeliverableAttachmentState extends State<DeliverableAttachment> {
       }
     } catch (error) {
       if (mounted && generation == _generation) {
-        setState(() => _error = fileOpenErrorMessage(error));
+        setState(
+          () => _error = download
+              ? fileSaveErrorMessage(error)
+              : fileOpenErrorMessage(error),
+        );
       }
     } finally {
       if (mounted && generation == _generation) {

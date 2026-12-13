@@ -122,9 +122,16 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
     updatedAt.millisecondsSinceEpoch / 1000,
   );
 
-  void _showError(BuildContext context, Object error, {VoidCallback? onRetry}) {
+  void _showError(
+    BuildContext context,
+    Object error, {
+    VoidCallback? onRetry,
+    bool saving = false,
+  }) {
     if (!context.mounted) return;
-    final message = fileOpenErrorMessage(error);
+    final message = saving
+        ? fileSaveErrorMessage(error)
+        : fileOpenErrorMessage(error);
     if (onRetry == null) {
       showStudioError(context, message);
       return;
@@ -155,6 +162,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
   Future<void> _runPageAction(
     Future<void> Function() action, {
     bool offerRetry = false,
+    bool saving = false,
     String label = 'Opening item',
   }) async {
     if (_working) return;
@@ -166,9 +174,15 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
         _showError(
           context,
           error,
+          saving: saving,
           onRetry: offerRetry && canRetryFileOpen(error)
               ? () => unawaited(
-                  _runPageAction(action, offerRetry: true, label: label),
+                  _runPageAction(
+                    action,
+                    offerRetry: true,
+                    saving: saving,
+                    label: label,
+                  ),
                 )
               : null,
         );
@@ -352,9 +366,13 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
               } catch (error) {
                 if (previewContext.mounted) {
                   setPreviewState(
-                    () => deliveryError = action == _LibraryFileAction.play
-                        ? 'This media could not be played on this device.'
-                        : fileOpenErrorMessage(error),
+                    () => deliveryError = switch (action) {
+                      _LibraryFileAction.play =>
+                        'This media could not be played on this device.',
+                      _LibraryFileAction.save => fileSaveErrorMessage(error),
+                      _LibraryFileAction.share ||
+                      _LibraryFileAction.open => fileOpenErrorMessage(error),
+                    },
                   );
                 }
               } finally {
@@ -1484,6 +1502,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
                               _runPageAction(
                                 () => _downloadAndSaveItem(selectedItem),
                                 offerRetry: true,
+                                saving: true,
                                 label: 'Downloading file',
                               ),
                             ),
