@@ -190,8 +190,8 @@ other failed connectors remain actionable. An unavailable readback retains the
 last known issue until a subsequent inventory check confirms removal.
 **Test connection** on the connector detail page and the Health check both
 request a fresh probe. They update the same failed-test finding. A passing
-retest leaves the earlier failure available under **Resolved connector tests**
-in Hermes health.
+retest clears the failed-test finding without adding a resolved-history section
+to Hermes health.
 
 Cached runtime state is scoped by the gateway's available profile runtime. Not
 loaded does not mean failed, and ready-on-first-use does not mean a connection

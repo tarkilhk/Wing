@@ -6,6 +6,7 @@ import '../widgets/live_voice_scope.dart';
 import '../widgets/anchored_expansion_tile.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'administration/admin_hosted_connector_accounts_page.dart';
+import 'administration/admin_health_alerts.dart';
 import '../widgets/hosted_connection_request_panel.dart';
 import '../widgets/conversation_page.dart';
 import '../widgets/turn_failure_view.dart';
@@ -5267,6 +5268,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                     )
                   : null,
               actions: [
+                if (_destination == AppDestination.health)
+                  const HealthAlertSettingsButton(),
                 if (_destination == AppDestination.settings &&
                     widget.configurationActions != null)
                   widget.configurationActions!(context, () {

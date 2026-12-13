@@ -132,8 +132,6 @@ class HealthAlertsSession extends ChangeNotifier {
   (HostReading<HostSystemStats>, HostReading<HostPressureStatus>)?
   _observedHostReads;
   List<HealthAlert> get alerts => _evaluator.alerts;
-  Iterable<HealthAlert> get resolvedConnectorTests =>
-      _evaluator.records.where((alert) => alert.resolvedAt != null);
   List<Object> _published = const [];
   bool get _wantsHost =>
       settings.settings.enabled &&

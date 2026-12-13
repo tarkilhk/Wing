@@ -87,12 +87,6 @@ class HealthAlertsCoordinator extends ChangeNotifier {
       });
   }
 
-  List<HealthAlert> get resolvedConnectorTests =>
-      _sessions.values
-          .expand((session) => session.resolvedConnectorTests)
-          .toList()
-        ..sort((a, b) => b.resolvedAt!.compareTo(a.resolvedAt!));
-
   void setForeground(bool value) {
     if (value && !_foreground) _activeOwners.clear();
     _foreground = value;

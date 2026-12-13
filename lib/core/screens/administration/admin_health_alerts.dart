@@ -8,6 +8,28 @@ import '../../widgets/health_alerts/health_alerts_scope.dart';
 import '../health_alert_settings_screen.dart';
 import 'admin_widgets.dart';
 
+class HealthAlertSettingsButton extends StatelessWidget {
+  const HealthAlertSettingsButton({super.key});
+
+  @override
+  Widget build(BuildContext context) {
+    final scope = HealthAlertsScope.maybeOf(context);
+    if (scope == null) return const SizedBox.shrink();
+    return StudioButtonPress(
+      child: IconButton(
+        tooltip: 'Alert settings',
+        icon: const Icon(Icons.tune),
+        onPressed: () => Navigator.of(context).push<void>(
+          MaterialPageRoute(
+            builder: (_) =>
+                HealthAlertSettingsScreen(session: scope.alerts.settings),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 class AdminHealthAlerts extends StatelessWidget {
   const AdminHealthAlerts({super.key});
 
@@ -15,93 +37,35 @@ class AdminHealthAlerts extends StatelessWidget {
   Widget build(BuildContext context) {
     final scope = HealthAlertsScope.maybeOf(context);
     if (scope == null) return const SizedBox.shrink();
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: Column(
-        children: [
-          Row(
+    return ListenableBuilder(
+      listenable: scope.alerts,
+      builder: (context, _) {
+        final groups = scope.alerts.groups;
+        if (groups.isEmpty) return const SizedBox.shrink();
+        final now = scope.alerts.now;
+        return Padding(
+          padding: const EdgeInsets.only(top: 4, bottom: 16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(
-                child: Semantics(
-                  header: true,
-                  child: Text(
-                    'Alerts',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
+              Semantics(
+                header: true,
+                child: Text(
+                  'Alerts',
+                  style: Theme.of(context).textTheme.titleMedium,
                 ),
               ),
-              StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Alert settings',
-                  icon: const Icon(Icons.tune),
-                  onPressed: () => Navigator.of(context).push<void>(
-                    MaterialPageRoute(
-                      builder: (_) => HealthAlertSettingsScreen(
-                        session: scope.alerts.settings,
-                      ),
-                    ),
-                  ),
-                ),
+              const SizedBox(height: 8),
+              AdminGroup(
+                children: [
+                  for (final group in groups)
+                    _alertRow(context, scope, group, now),
+                ],
               ),
             ],
           ),
-          const SizedBox(height: 8),
-          ListenableBuilder(
-            listenable: scope.alerts,
-            builder: (context, _) {
-              final groups = scope.alerts.groups;
-              final history = scope.alerts.resolvedConnectorTests;
-              final now = scope.alerts.now;
-              return Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
-                  AdminGroup(
-                    children: [
-                      if (groups.isEmpty)
-                        ListTile(
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                          ),
-                          leading: Icon(
-                            Icons.check_circle_outline,
-                            color: WingTokens.of(context).success,
-                            size: 22,
-                          ),
-                          title: const Text('No current alerts'),
-                        ),
-                      for (final group in groups)
-                        _alertRow(context, scope, group, now),
-                    ],
-                  ),
-                  if (history.isNotEmpty) ...[
-                    const SizedBox(height: 8),
-                    ExpansionTile(
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 12),
-                      title: const Text('Resolved connector tests'),
-                      children: [
-                        for (final test in history)
-                          if (test.connectorFinding case ConnectorTestFinding(
-                            :final target,
-                          ))
-                            AdminRow(
-                              title: '${target.name} passed a retest',
-                              subtitle:
-                                  '${healthAlertScopeLabel(test)}\n'
-                                  'Failed ${MaterialLocalizations.of(context).formatMediumDate(test.observedAt.toLocal())} '
-                                  'at ${TimeOfDay.fromDateTime(test.observedAt.toLocal()).format(context)}',
-                              icon: Icons.check_circle_outline,
-                              iconColor: WingTokens.of(context).success,
-                              onTap: () => scope.openAlert(test),
-                            ),
-                      ],
-                    ),
-                  ],
-                ],
-              );
-            },
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 

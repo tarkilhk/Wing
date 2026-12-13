@@ -13,6 +13,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/screens/health_alert_settings_screen.dart';
 import 'package:wing/core/screens/versions_updates_screen.dart';
+import 'package:wing/core/screens/administration/admin_health_alerts.dart';
 import 'package:wing/core/screens/administration/admin_health_page.dart';
 import 'package:wing/core/services/background_monitoring_service.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -154,6 +155,13 @@ void main() {
           home: StatefulBuilder(
             builder: (context, setState) => Scaffold(
               key: scaffold,
+              appBar: destination == AppDestination.health
+                  ? WingAppBar(
+                      context: context,
+                      title: const Text('Hermes health'),
+                      actions: const [HealthAlertSettingsButton()],
+                    )
+                  : null,
               drawer: AppDrawer(
                 selected: destination,
                 onSelected: (selected) =>
@@ -180,8 +188,16 @@ void main() {
     await tester.tap(health);
     await tester.pumpAndSettle();
     expect(scaffold.currentState!.isDrawerOpen, isFalse);
-    expect(find.text('No current alerts'), findsOneWidget);
-    expect(find.byTooltip('Alert settings'), findsOneWidget);
+    expect(find.text('Alerts'), findsNothing);
+    expect(find.text('No current alerts'), findsNothing);
+    expect(find.text('Resolved connector tests'), findsNothing);
+    expect(
+      find.descendant(
+        of: find.byType(AppBar),
+        matching: find.byTooltip('Alert settings'),
+      ),
+      findsOneWidget,
+    );
     expect(find.text('Current workspace'), findsNothing);
 
     void report(String scope, String title, {required bool failed}) =>
@@ -199,7 +215,9 @@ void main() {
     await fixture.coordinator.snooze(HealthAlertGroup([alerts.last]));
     await tester.pumpAndSettle();
     expect(fixture.coordinator.attentionGroups, isEmpty);
+    expect(find.text('Alerts'), findsOneWidget);
     expect(find.text('No current alerts'), findsNothing);
+    expect(find.byTooltip('Alert settings'), findsOneWidget);
     final acknowledged = find.widgetWithText(ListTile, 'Group updates failed');
     final snoozed = find.widgetWithText(
       ListTile,
@@ -1359,15 +1377,11 @@ void main() {
                 .name,
             'team calendar',
           );
-          final history = fixture.coordinator.resolvedConnectorTests.single;
-          expect(history.connectorFinding?.target.name, 'aspire');
-          expect(history.resolvedAt!.isAfter(history.observedAt), isTrue);
           final saved = store
               .read(admin.server.connectionIdentity)
               .singleWhere((record) => record.resolvedAt != null);
-          expect(saved.groupId, history.groupId);
-          expect(saved.observedAt, history.observedAt.toUtc());
-          expect(saved.resolvedAt, history.resolvedAt!.toUtc());
+          expect(saved.connectorFinding?.target.name, 'aspire');
+          expect(saved.resolvedAt!.isAfter(saved.observedAt), isTrue);
           await tester.tap(find.byTooltip('Close alerts'));
           await tester.pumpAndSettle();
           navigator.currentState!.push<void>(
@@ -1376,12 +1390,9 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          final resolvedTests = find.text('Resolved connector tests');
-          await tester.ensureVisible(resolvedTests);
-          await tester.tap(resolvedTests);
-          await tester.pumpAndSettle();
-          expect(find.text('aspire passed a retest'), findsOneWidget);
-          await shot(tester, 'connector-history-${brightness.name}-$scale');
+          expect(find.text('Resolved connector tests'), findsNothing);
+          expect(find.text('aspire passed a retest'), findsNothing);
+          expect(find.text('team calendar couldn’t connect'), findsOneWidget);
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox());
           fixture.dispose();
@@ -1574,16 +1585,10 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.text('Connected'), findsOneWidget);
           expect(fixture.coordinator.alerts, isEmpty);
-          expect(
-            fixture
-                .coordinator
-                .resolvedConnectorTests
-                .single
-                .connectorFinding
-                ?.target
-                .name,
-            names.single,
-          );
+          final resolved = HealthAlertIncidentStore(fixture.preferences)
+              .read(admin.server.connectionIdentity)
+              .singleWhere((record) => record.resolvedAt != null);
+          expect(resolved.connectorFinding?.target.name, names.single);
           await tester.pageBack();
           await tester.pumpAndSettle();
           expect(find.text('Unsent connector question'), findsOneWidget);
@@ -1800,11 +1805,14 @@ void main() {
                       leading: const BackButton(),
                       contextRow: contextRow,
                       actions: [
-                        IconButton(
-                          tooltip: 'Refresh',
-                          onPressed: () {},
-                          icon: const Icon(Icons.refresh),
-                        ),
+                        if (title == 'Hermes health')
+                          const HealthAlertSettingsButton()
+                        else
+                          IconButton(
+                            tooltip: 'Refresh',
+                            onPressed: () {},
+                            icon: const Icon(Icons.refresh),
+                          ),
                       ],
                     ),
                     body: body,
@@ -1890,7 +1898,23 @@ void main() {
           expect(find.byKey(const ValueKey('health-alert-bell')), findsNothing);
           expect(find.byType(Badge), findsNothing);
           await shot(tester, '${brightness.name}-$scale-acknowledged-header');
-          await pump('Hermes health', body: healthContent(fixture));
+          await pump(
+            'Hermes health',
+            body: healthContent(fixture),
+            contextRow: const ServerConnectionLabel(
+              label: 'Local Hermes',
+              suffix: 'default',
+            ),
+          );
+          expect(find.text('Alerts'), findsOneWidget);
+          expect(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byTooltip('Alert settings'),
+            ),
+            findsOneWidget,
+          );
+          expect(find.byTooltip('Alert settings'), findsOneWidget);
           final row = find.widgetWithText(ListTile, 'Critical memory pressure');
           expect(
             find.descendant(
@@ -1955,11 +1979,14 @@ void main() {
                       leading: const BackButton(),
                       contextRow: contextRow,
                       actions: [
-                        IconButton(
-                          tooltip: 'Refresh',
-                          onPressed: () {},
-                          icon: const Icon(Icons.refresh),
-                        ),
+                        if (title == 'Hermes health')
+                          const HealthAlertSettingsButton()
+                        else
+                          IconButton(
+                            tooltip: 'Refresh',
+                            onPressed: () {},
+                            icon: const Icon(Icons.refresh),
+                          ),
                       ],
                     ),
                     body: body,
@@ -1970,8 +1997,24 @@ void main() {
             await tester.pumpAndSettle();
           }
 
-          await pump('Hermes health', body: healthContent(fixture));
-          expect(find.byTooltip('Alert settings'), findsOneWidget);
+          await pump(
+            'Hermes health',
+            body: healthContent(fixture),
+            contextRow: const ServerConnectionLabel(
+              label: 'Local Hermes',
+              suffix: 'default',
+            ),
+          );
+          expect(find.text('Alerts'), findsNothing);
+          expect(find.text('No current alerts'), findsNothing);
+          expect(find.text('Resolved connector tests'), findsNothing);
+          expect(
+            find.descendant(
+              of: find.byType(AppBar),
+              matching: find.byTooltip('Alert settings'),
+            ),
+            findsOneWidget,
+          );
           await shot(tester, '${brightness.name}-$scale-health');
           await tester.tap(find.byTooltip('Alert settings'));
           await tester.pumpAndSettle();
@@ -2176,4 +2219,89 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'HealthAlertHealthScreen keeps Alert settings in its top bar and hides empty Alerts',
+    (tester) async {
+      SharedPreferences.setMockInitialValues({});
+      final admin = AdministrationFixture();
+      admin.override = (method, path, query, body) async {
+        if (path == 'system/stats') return hostStatsPayload();
+        if (path == 'status') return hostPressurePayload();
+        return {};
+      };
+      final fixture = HealthAlertsFixture(
+        await SharedPreferences.getInstance(),
+        repository: admin.server,
+      );
+      fixture.owner.healthSession(repository: admin.server);
+      fixture.coordinator.observeOperationalError(
+        fixture.owner,
+        scope: 'host-resources',
+        title: 'Host resources could not refresh',
+        detail: 'Try refreshing again.',
+        failed: true,
+      );
+      final alert = fixture.coordinator.alerts.single;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => HealthAlertsScope(
+            alerts: fixture.coordinator,
+            openAlert: (_) async {},
+            child: child!,
+          ),
+          home: HealthAlertHealthScreen(
+            controller: fixture.owner,
+            alert: alert,
+            onOpenSession: (_) async {},
+            onConnections: () {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Alerts'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('Alert settings'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Alert settings'), findsOneWidget);
+
+      fixture.coordinator.observeOperationalError(
+        fixture.owner,
+        scope: 'host-resources',
+        title: 'Host resources could not refresh',
+        detail: 'Try refreshing again.',
+        failed: false,
+      );
+      fixture.owner.connectionStatus.endRecovery('initialization');
+      fixture.owner.connectionStatus.accessAvailable();
+      fixture.owner.connectionStatus.liveChanged('test', true);
+      await tester.pumpAndSettle();
+      expect(fixture.coordinator.alerts, isEmpty);
+
+      expect(find.text('Alerts'), findsNothing);
+      expect(find.text('No current alerts'), findsNothing);
+      expect(find.text('Resolved connector tests'), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byTooltip('Alert settings'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Alert settings'));
+      await tester.pumpAndSettle();
+      expect(find.byType(HealthAlertSettingsScreen), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox());
+      fixture.dispose();
+      admin.server.close();
+    },
+  );
 }

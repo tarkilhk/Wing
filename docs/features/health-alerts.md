@@ -23,9 +23,10 @@ Feature ID: `health-alerts`.
 
 ## How to get to it (user POV)
 
-Choose **Hermes health** in the main menu. The **Alerts** section lists current
-alert groups, including acknowledged and snoozed ones, and shows **No current
-alerts** when the list is empty. Tap a row to review its findings, acknowledge
+Choose **Hermes health** in the main menu. When unresolved alerts exist, the
+**Alerts** section appears at the top and lists current alert groups, including
+acknowledged and snoozed ones; when none exist, the section is hidden so
+**Host** leads the screen. Tap a row to review its findings, acknowledge
 or snooze them, undo a choice, or open the recovery destination when available.
 The header warning triangle opens Quick view with one card per group that needs
 attention, anchored beneath the icon. Both views show a tick for acknowledged
@@ -35,9 +36,8 @@ acknowledged or snoozed group back to the badge.
 If a connector needs sign-in and its last test failed, its card leads with the
 sign-in warning and shows when the test failed. Recovery of the sign-in warning
 leaves the same card available for **Test connection**. A passing retest clears
-the failed-test finding. Expand **Resolved connector tests** in Hermes health to
-see the saved failure after it clears. Opening either alert view dismisses any
-brief announcement. Tap the sliders beside **Alerts** to open
+the failed-test finding. Opening either alert view dismisses any
+brief announcement. Tap the sliders in the **Hermes health** top bar to open
 **Alert settings** and edit this device's monitoring rules.
 
 ## Driving it with Wing harnesses
@@ -50,15 +50,17 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/health_alerts_test.dart test/health_alerts_ui_test.dart test/administration_connector_health_test.dart test/administration_health_session_test.dart test/connector_runtime_test.dart
   ```
 
-  The two Alerts suites cover drawer entry into the inline empty state, retained
-  acknowledged and snoozed rows, reversal, anchored card geometry during
-  saves and recovery while the selected issue is open. They also cover
+  The two Alerts suites cover drawer entry when no alerts are active (hiding
+  the empty Alerts section while keeping top-bar Alert settings available),
+  retained acknowledged and snoozed rows, reversal, anchored card geometry
+  during saves and recovery while the selected issue is open. They also cover
   profile, connection and operational alerts with host monitoring off and
   independent host-read recovery after the shared refresh settles.
   The connector alert case opens Quick view from **Versions & updates** and
   checks that sign-in and failed-test findings share a card while a second
   connector counts separately. It checks group acknowledgement, the recovery
-  sequence and saved test history in both themes at normal and enlarged text.
+  sequence and that resolved connector tests stay out of Hermes health in both
+  themes at normal and enlarged text.
   The saved-incident test checks that renamed labels preserve the captured
   connector target and that runtime recovery leaves its failed test available.
   The host resource refresh tests also check that two failed reads share one
