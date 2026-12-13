@@ -6,6 +6,7 @@ import '../models/wing_client_identity.dart';
 // Requests settle through correlated responses; pushed events arrive separately.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'package:web_socket_channel/io.dart';
 
 import '../models/connection.dart';
@@ -198,9 +199,14 @@ class WsClient {
     // Observe that error future immediately; the waiter still receives it.
     readyCompleter.future.ignore();
     final wsUrl = buildWebSocketUrl(baseUrl, token: _token, ticket: _ticket);
+    // Disable permessage-deflate so multi-megabyte binary attachment frames
+    // (file.attach / image.attach_bytes) do not stall the client isolate or
+    // server event loop in zlib, and are fragmented so keepalive PINGs survive
+    // slow uplinks.
     final channel = connectAuthenticatedWebSocket(
       Uri.parse(wsUrl),
       headers: _gatewayHeaders,
+      compression: CompressionOptions.compressionOff,
     );
     _channel = channel;
     channel.stream.listen(
@@ -729,6 +735,12 @@ class WsClient {
     }
 
     final id = _nextId++;
+    final encoded = jsonEncode({
+      'jsonrpc': '2.0',
+      'method': method,
+      'params': params,
+      'id': id,
+    });
     final completer = Completer<Map<String, dynamic>>();
     final timer = Timer(timeout, () {
       logConnectionDiagnostic(
@@ -750,14 +762,7 @@ class WsClient {
     });
 
     _pending[id] = _Pending(method, completer, timer);
-    _channel!.sink.add(
-      jsonEncode({
-        'jsonrpc': '2.0',
-        'method': method,
-        'params': params,
-        'id': id,
-      }),
-    );
+    _channel!.sink.add(encoded);
     return completer.future;
   }
 

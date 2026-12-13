@@ -1109,6 +1109,7 @@ final class ChatBrowserData extends ChangeNotifier {
   final _canonicalBotChats = <String, ProfileCanonicalBotChat>{};
   final _rows = <String, _BrowserPage>{};
   final _projects = <String, List<Map<String, dynamic>>>{};
+  final _liveProjects = <String>{};
   final _errors = <String, String>{};
   final _complete = <String>{};
   final _completeSnapshots = <String>{};
@@ -1313,6 +1314,7 @@ final class ChatBrowserData extends ChangeNotifier {
     if (_archived != archivedOnly) {
       _rows.clear();
       _projects.clear();
+      _liveProjects.clear();
       _searchMatches.clear();
       _searchRows.clear();
       _completeSnapshots.clear();
@@ -1426,9 +1428,8 @@ final class ChatBrowserData extends ChangeNotifier {
             initialAutomatic &&
             !archivedOnly &&
             !failedOnly &&
-            resource.loaded &&
-            resource.projectsError == null &&
-            !resource.archivedOnly;
+            _controller.freshBrowserProjects(profile, minSessionLimit: 0) !=
+                null;
         Future<List<Map<String, dynamic>>>? projectsFuture;
         var deferredProjects = false;
         var requestedProjectLimit = 0;
@@ -1559,11 +1560,17 @@ final class ChatBrowserData extends ChangeNotifier {
           // Ask for enough membership rows for the entire active list, not
           // just the desktop's preview. Archived chats are outside this tree.
           if (!active()) return;
+          final freshProjects = canReuseInitialProjects
+              ? _controller.freshBrowserProjects(
+                  profile,
+                  minSessionLimit: fetched.length,
+                )
+              : null;
           final deferLiveProjects =
               initialAutomatic &&
               !archivedOnly &&
               !failedOnly &&
-              !canReuseInitialProjects &&
+              freshProjects == null &&
               savedProjectSnapshot != null &&
               (deferProjectFetchUpfront ||
                   (pendingInitialTree != null && fetched.length <= 2000) ||
@@ -1606,6 +1613,7 @@ final class ChatBrowserData extends ChangeNotifier {
                     return;
                   }
                   _projects[profile] = freshTree;
+                  _liveProjects.add(profile);
                   _projectMutations.removeWhere(
                     (key, mutation) =>
                         key.$1 == profile &&
@@ -1637,10 +1645,9 @@ final class ChatBrowserData extends ChangeNotifier {
                 );
               }, isActive: active);
             }
-          } else if (canReuseInitialProjects &&
-              fetched.length <= 2000 &&
+          } else if (freshProjects != null &&
               resource.projectGeneration == startProjectGeneration) {
-            tree = resource.projects;
+            tree = freshProjects;
           } else if (projectsFuture != null &&
               fetched.length <= requestedProjectLimit) {
             tree = await projectsFuture;
@@ -1660,6 +1667,9 @@ final class ChatBrowserData extends ChangeNotifier {
           if (!active()) return;
           _rows[profile] = _BrowserPage(fetched.values);
           _projects[profile] = tree;
+          if (!deferredProjects) {
+            _liveProjects.add(profile);
+          }
           _baselineRows[profile] = baseline;
           // Only retire changes that predate this read. A later confirmed
           // action must continue to win over this response.
@@ -1668,10 +1678,13 @@ final class ChatBrowserData extends ChangeNotifier {
                 key.workspace.profileName == profile &&
                 identical(sessionMutations[key], mutation),
           );
-          _projectMutations.removeWhere(
-            (key, mutation) =>
-                key.$1 == profile && identical(projectMutations[key], mutation),
-          );
+          if (!deferredProjects) {
+            _projectMutations.removeWhere(
+              (key, mutation) =>
+                  key.$1 == profile &&
+                  identical(projectMutations[key], mutation),
+            );
+          }
           _complete.add(profile);
           _completeSnapshots.add(profile);
           _errors.remove(profile);
@@ -2000,10 +2013,10 @@ final class ChatBrowserData extends ChangeNotifier {
         if (!merged.containsKey(chat.key.sessionId)) {
           _localEntries.add(chat.key);
         }
-        // Before this visit has read project membership, seed its preview
+        // Before this visit has read live project membership, seed its preview
         // from the opened chat. A fresh catalog always owns later grouping.
         if (_localEntries.contains(chat.key) ||
-            !_projects.containsKey(profile.name)) {
+            !_liveProjects.contains(profile.name)) {
           final project = effectiveProjects
               .where((project) => project['id'] == chat.projectId)
               .firstOrNull;

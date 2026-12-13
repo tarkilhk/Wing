@@ -136,26 +136,7 @@ Map<String, dynamic> _decodeGatewayResult(
 }
 
 Duration _gatewayRpcTimeout(String method, Map<String, dynamic> params) =>
-    switch (method) {
-      'mcp.servers.oauth.start' ||
-      'connection.respond' ||
-      'connectors.connect' => const Duration(seconds: 45),
-      'command.dispatch' || 'slash.exec' => ProfileGateway.commandTimeout,
-      // Plugin maintenance can clone, scan and install dependencies;
-      // healthy operations can outlast the ordinary RPC wait.
-      'plugins.manage'
-          when const {
-            'update_all',
-            'install',
-            'update',
-            'toggle',
-          }.contains(params['action']) =>
-        const Duration(minutes: 5),
-      'session.mutate' when params['operation'] == 'compress' => const Duration(
-        minutes: 11,
-      ),
-      _ => const Duration(seconds: 30),
-    };
+    ProfileGateway.rpcTimeout(method, params);
 
 /// Short-lived, reference-counted read-only WebSocket multiplexed across
 /// profiles of one saved connection. Closes as soon as active readers settle
@@ -386,6 +367,7 @@ class ProfileGatewayConnection {
     if (_closed || _admittedLiveSockets.isEmpty) return null;
     return _admittedLiveSockets.last;
   }
+
   // An explicitly distinct file origin owns its own sign-in. Never share a
   // cookie between that origin and the workspace's Dashboard origin.
   DashboardClient? _fileDashboard;
@@ -422,7 +404,9 @@ class ProfileGatewayConnection {
       onLiveConnectStarted: (pending) {
         if (_closed) return;
         _pendingLiveConnects.add(pending);
-        unawaited(pending.whenComplete(() => _pendingLiveConnects.remove(pending)));
+        unawaited(
+          pending.whenComplete(() => _pendingLiveConnects.remove(pending)),
+        );
       },
       onLiveSocketAdmitted: (socket) {
         if (!_closed && !_admittedLiveSockets.contains(socket)) {
@@ -714,6 +698,38 @@ class ProfileGateway {
   final _replayCursors = <String, GatewayReplayCursor>{};
   bool canonicalClarifyBatch = false;
   static const commandTimeout = Duration(seconds: 60);
+  static const attachmentTransferTimeout = Duration(minutes: 5);
+
+  /// Single timeout policy for gateway JSON-RPC calls.
+  static Duration rpcTimeout(
+    String method, [
+    Map<String, dynamic> params = const {},
+  ]) => switch (method) {
+    'mcp.servers.oauth.start' ||
+    'connection.respond' ||
+    'connectors.connect' => const Duration(seconds: 45),
+    'command.dispatch' || 'slash.exec' => commandTimeout,
+    // Inline base64 attachment frames can reach 128 MiB raw (~171 MiB base64)
+    // and outlast the 30-second default on mobile or VPN uplinks.
+    'file.attach' ||
+    'image.attach_bytes' ||
+    'groups.attachment.upload' ||
+    'groups.attachment.download' => attachmentTransferTimeout,
+    // Plugin maintenance can clone, scan and install dependencies;
+    // healthy operations can outlast the ordinary RPC wait.
+    'plugins.manage'
+        when const {
+          'update_all',
+          'install',
+          'update',
+          'toggle',
+        }.contains(params['action']) =>
+      const Duration(minutes: 5),
+    'session.mutate' when params['operation'] == 'compress' => const Duration(
+      minutes: 11,
+    ),
+    _ => const Duration(seconds: 30),
+  };
   late final _skillReader = SkillReaderRepository(_get);
   SkillReaderSession skillReader(SkillReaderTarget document) =>
       SkillReaderSession(

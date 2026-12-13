@@ -11,6 +11,7 @@ import 'profile_actions_fixture.dart';
 class BrowserMutationsFixture extends ProfileActionsFixture {
   final projectChanges = <String, Map<String, dynamic>>{};
   final deletedProjects = <String>{};
+  final addedSessions = <String, List<Map<String, dynamic>>>{};
   Completer<void>? projectReadDelay;
   int extraRows = 0;
   bool failPresence = false;
@@ -43,6 +44,13 @@ class BrowserMutationsFixture extends ProfileActionsFixture {
   List<Map<String, dynamic>> sessions(String profile) => [
     for (final row in super.sessions(profile))
       {...row, 'input_tokens': 1000, 'output_tokens': 500},
+    for (final row in addedSessions[profile] ?? const <Map<String, dynamic>>[])
+      {
+        'input_tokens': 1000,
+        'output_tokens': 500,
+        ...row,
+        ...?changes[profile]?[row['id']],
+      },
     for (var i = 0; i < extraRows; i++)
       {
         'id': 'extra-$i',

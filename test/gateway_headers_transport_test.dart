@@ -3,6 +3,8 @@ import 'support/wing_client_identity_fixture.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -591,6 +593,236 @@ void main() {
       },
     );
   }
+
+  test(
+    'gateway RPC timeout allows long attachment transfers while keeping 30s default',
+    () {
+      expect(
+        ProfileGateway.rpcTimeout('file.attach'),
+        const Duration(minutes: 5),
+      );
+      expect(
+        ProfileGateway.rpcTimeout('image.attach_bytes'),
+        const Duration(minutes: 5),
+      );
+      expect(
+        ProfileGateway.rpcTimeout('groups.attachment.upload'),
+        const Duration(minutes: 5),
+      );
+      expect(
+        ProfileGateway.rpcTimeout('groups.attachment.download'),
+        const Duration(minutes: 5),
+      );
+      expect(
+        ProfileGateway.rpcTimeout('session.list'),
+        const Duration(seconds: 30),
+      );
+    },
+  );
+
+  test(
+    'WsClient disables permessage-deflate negotiation for binary attachment frames',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final extensionsHeader = Completer<String?>();
+      final sub = server.listen((request) async {
+        extensionsHeader.complete(
+          request.headers.value('sec-websocket-extensions'),
+        );
+        final ws = await WebSocketTransformer.upgrade(request);
+        ws.listen((raw) {
+          final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+          if (frame['method'] == 'client.hello') {
+            ws.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': frame['id'],
+                'result': {
+                  'capabilities_result': {'canonical_clarify_batch': true},
+                  'per_session_replay': <Object>[],
+                  'open_requests': <Object>[],
+                  'skin_etag': '',
+                },
+              }),
+            );
+          }
+        });
+        ws.add(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'method': 'event',
+            'params': {
+              'type': 'gateway.ready',
+              'payload': {'session_authority': true},
+            },
+          }),
+        );
+      });
+      addTearDown(() async {
+        await sub.cancel();
+        await server.close(force: true);
+      });
+
+      final client = WsClient(
+        'http://127.0.0.1:${server.port}',
+        ticket: 'ticket',
+        clientIdentity: testWingClientIdentity,
+      );
+      addTearDown(client.close);
+
+      await client.connect();
+      final header = await extensionsHeader.future;
+      expect(header ?? '', isNot(contains('permessage-deflate')));
+    },
+  );
+
+  test(
+    'WsClient fragments large file.attach frames so server pings survive slow uploads',
+    () async {
+      final wsServer = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final receivedDataUrl = Completer<String>();
+      final serverSub = wsServer.listen((request) async {
+        final ws = await WebSocketTransformer.upgrade(
+          request,
+          compression: CompressionOptions.compressionOff,
+        );
+        // Mirrors Hermes non-loopback uvicorn keepalive pings (20s/20s scaled down).
+        ws.pingInterval = const Duration(seconds: 2);
+        ws.listen((raw) {
+          final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+          final method = frame['method'];
+          if (method == 'client.hello') {
+            ws.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': frame['id'],
+                'result': {
+                  'capabilities_result': {'canonical_clarify_batch': true},
+                  'per_session_replay': <Object>[],
+                  'open_requests': <Object>[],
+                  'skin_etag': '',
+                },
+              }),
+            );
+            return;
+          }
+          if (method == 'file.attach') {
+            final params = frame['params'] as Map<String, dynamic>;
+            if (!receivedDataUrl.isCompleted) {
+              receivedDataUrl.complete(params['data_url'] as String);
+            }
+            ws.add(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'id': frame['id'],
+                'result': {
+                  'attached': true,
+                  'ref_text': '@file:/attachments/video.mp4',
+                },
+              }),
+            );
+          }
+        });
+        ws.add(
+          jsonEncode({
+            'jsonrpc': '2.0',
+            'method': 'event',
+            'params': {
+              'type': 'gateway.ready',
+              'payload': {'session_authority': true},
+            },
+          }),
+        );
+      });
+
+      // Throttled TCP proxy modeling 5G + WireGuard uplink slower than pingInterval.
+      final proxy = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final activeSockets = <Socket>[];
+      final proxySub = proxy.listen((clientSock) async {
+        activeSockets.add(clientSock);
+        if (Platform.isLinux) {
+          // Bound loopback recv window (SO_RCVBUF = 8) to model real mobile BDP.
+          clientSock.setRawOption(
+            RawSocketOption.fromInt(RawSocketOption.levelSocket, 8, 65536),
+          );
+        }
+        final backendSock = await Socket.connect(
+          InternetAddress.loopbackIPv4,
+          wsServer.port,
+        );
+        activeSockets.add(backendSock);
+        backendSock.listen(
+          clientSock.add,
+          onDone: clientSock.destroy,
+          onError: (_) => clientSock.destroy(),
+        );
+        var handshakeDone = false;
+        final sub = clientSock.listen(null);
+        sub.onData((chunk) async {
+          if (!handshakeDone) {
+            backendSock.add(chunk);
+            if (utf8.decode(chunk, allowMalformed: true).contains('\r\n\r\n')) {
+              handshakeDone = true;
+            }
+            return;
+          }
+          sub.pause();
+          const sliceSize = 64 * 1024;
+          for (var off = 0; off < chunk.length; off += sliceSize) {
+            final end = (off + sliceSize < chunk.length)
+                ? off + sliceSize
+                : chunk.length;
+            try {
+              backendSock.add(chunk.sublist(off, end));
+              await backendSock.flush();
+            } catch (_) {
+              break;
+            }
+            await Future<void>.delayed(const Duration(milliseconds: 25));
+          }
+          sub.resume();
+        });
+        sub.onDone(backendSock.destroy);
+        sub.onError((_) => backendSock.destroy());
+      });
+      addTearDown(() async {
+        for (final sock in activeSockets) {
+          sock.destroy();
+        }
+        await proxySub.cancel();
+        await proxy.close();
+        await serverSub.cancel();
+        await wsServer.close(force: true);
+      });
+
+      final client = WsClient(
+        'http://127.0.0.1:${proxy.port}',
+        ticket: 'ticket',
+        clientIdentity: testWingClientIdentity,
+      );
+      addTearDown(client.close);
+
+      await client.connect();
+      await client.helloReady;
+
+      final rng = Random(7);
+      final rawBytes = Uint8List.fromList(
+        List<int>.generate(12 * 1024 * 1024, (_) => rng.nextInt(256)),
+      );
+      final dataUrl = 'data:video/mp4;base64,${base64Encode(rawBytes)}';
+
+      final reply = await client.send('file.attach', {
+        'session_id': 's1',
+        'name': 'video.mp4',
+        'data_url': dataUrl,
+      }, timeout: const Duration(seconds: 25));
+      expect(reply['result'], {
+        'attached': true,
+        'ref_text': '@file:/attachments/video.mp4',
+      });
+      expect(await receivedDataUrl.future, dataUrl);
+    },
+  );
 }
 
 http.Response _response(

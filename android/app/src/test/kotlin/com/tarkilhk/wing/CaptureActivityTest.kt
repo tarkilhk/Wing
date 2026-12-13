@@ -3,6 +3,8 @@ package com.tarkilhk.wing
 import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Rect
+import android.os.Bundle
+import android.util.Size
 import android.view.Gravity
 import android.view.OrientationEventListener
 import android.view.Surface
@@ -10,6 +12,7 @@ import android.view.View
 import android.view.View.MeasureSpec
 import android.widget.FrameLayout
 import androidx.camera.core.ImageCapture
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.video.Recorder
 import androidx.camera.video.VideoCapture
 import androidx.camera.view.PreviewView
@@ -101,12 +104,17 @@ class CaptureActivityTest {
             assertEquals(24, activity.controls.paddingBottom)
 
             val closeRect = boundsIn(activity.closeButton, activity.root)
+            val hdRect = boundsIn(activity.hdButton, activity.root)
+            val statusRect = boundsIn(activity.statusPill, activity.root)
             val modesRect = boundsIn(activity.modes, activity.root)
             val shutterRect = boundsIn(activity.shutter, activity.root)
 
             assertTrue("Close button must be at least 48dp", closeRect.width() >= 48 && closeRect.height() >= 48)
+            assertTrue("HD toggle must be at least 48dp", hdRect.width() >= 48 && hdRect.height() >= 48)
             assertTrue("Shutter must be at least 48dp", shutterRect.width() >= 48 && shutterRect.height() >= 48)
             assertTrue("Modes must sit above shutter in portrait", modesRect.bottom <= shutterRect.top)
+            assertFalse("Close and HD must not overlap", Rect.intersects(closeRect, hdRect))
+            assertFalse("HD and status must not overlap", Rect.intersects(hdRect, statusRect))
             assertFalse("Close and modes must not overlap", Rect.intersects(closeRect, modesRect))
             assertFalse("Modes and shutter must not overlap", Rect.intersects(modesRect, shutterRect))
 
@@ -146,6 +154,7 @@ class CaptureActivityTest {
             assertEquals(PreviewView.ScaleType.FILL_CENTER, activity.preview.scaleType)
 
             val closeRect = boundsIn(activity.closeButton, activity.root)
+            val hdRect = boundsIn(activity.hdButton, activity.root)
             val statusRect = boundsIn(activity.statusPill, activity.root)
             val modesRect = boundsIn(activity.modes, activity.root)
             val shutterRect = boundsIn(activity.shutter, activity.root)
@@ -153,8 +162,11 @@ class CaptureActivityTest {
             val shutterLp = activity.shutter.layoutParams as FrameLayout.LayoutParams
             assertEquals(Gravity.END or Gravity.CENTER_VERTICAL, shutterLp.gravity)
             assertTrue("Shutter must stay within safe right inset", shutterRect.right <= 844 - 36)
+            assertTrue("HD toggle must stay within safe right inset", hdRect.right <= 844 - 36)
             assertTrue("Close must stay within safe left inset", closeRect.left >= 40)
             assertFalse("Close and status must not overlap", Rect.intersects(closeRect, statusRect))
+            assertFalse("Status and HD must not overlap", Rect.intersects(statusRect, hdRect))
+            assertFalse("HD and shutter must not overlap", Rect.intersects(hdRect, shutterRect))
             assertFalse("Status and shutter must not overlap", Rect.intersects(statusRect, shutterRect))
             assertFalse("Modes and shutter must not overlap even at 200% font scale", Rect.intersects(modesRect, shutterRect))
             assertFalse("Close and modes must not overlap", Rect.intersects(closeRect, modesRect))
@@ -201,6 +213,80 @@ class CaptureActivityTest {
             assertEquals(Surface.ROTATION_180, imageCapture.targetRotation)
             activity.onDeviceOrientationDegrees(0)
             assertEquals(Surface.ROTATION_0, imageCapture.targetRotation)
+        } finally {
+            dir.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun captureQualityDefaultsToStandardAndPromotesPhotoAndVideoWhenHdIsEnabled() {
+        val standardPhoto = buildCaptureImageUseCase(Surface.ROTATION_0, highDefinition = false)
+        assertEquals(STANDARD_PHOTO_JPEG_QUALITY, standardPhoto.jpegQuality)
+        assertEquals(ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY, standardPhoto.captureMode)
+        assertEquals(
+            Size(STANDARD_PHOTO_MAX_LONG_EDGE, STANDARD_PHOTO_MAX_SHORT_EDGE),
+            standardPhoto.resolutionSelector?.resolutionStrategy?.boundSize,
+        )
+
+        val hdPhoto = buildCaptureImageUseCase(Surface.ROTATION_90, highDefinition = true)
+        assertEquals(HD_PHOTO_JPEG_QUALITY, hdPhoto.jpegQuality)
+        assertEquals(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY, hdPhoto.captureMode)
+        assertEquals(
+            ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY,
+            hdPhoto.resolutionSelector?.resolutionStrategy,
+        )
+        assertEquals(Surface.ROTATION_90, hdPhoto.targetRotation)
+
+        val standardRecorder = buildCaptureVideoRecorder(highDefinition = false)
+        assertEquals(STANDARD_VIDEO_BITRATE_BPS, standardRecorder.targetVideoEncodingBitRate)
+        assertTrue(
+            "Standard video should target 720p HD",
+            standardRecorder.qualitySelector.toString().contains("HD"),
+        )
+        assertFalse(
+            "Standard video must not request 1080p FHD",
+            standardRecorder.qualitySelector.toString().contains("FHD"),
+        )
+
+        val hdRecorder = buildCaptureVideoRecorder(highDefinition = true)
+        assertEquals(0, hdRecorder.targetVideoEncodingBitRate)
+        assertTrue(
+            "HD video should target 1080p FHD",
+            hdRecorder.qualitySelector.toString().contains("FHD"),
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w390dp-h844dp-port")
+    fun hdToggleDefaultsOffUpdatesSemanticsAndSurvivesInstanceState() {
+        val dir = Files.createTempDirectory("wing-capture-hd").toFile()
+        try {
+            val intent = Intent().putExtra(CaptureActivity.OUTPUT, File(dir, "camera.jpg").absolutePath)
+            val controller = Robolectric.buildActivity(CaptureActivity::class.java, intent).setup()
+            val activity = controller.get()
+
+            assertFalse(activity.highDefinition)
+            assertFalse(activity.hdButton.isSelected)
+            assertEquals("HD quality off", activity.hdButton.contentDescription)
+
+            activity.toggleHighDefinition()
+            assertTrue(activity.highDefinition)
+            assertTrue(activity.hdButton.isSelected)
+            assertEquals("HD quality on", activity.hdButton.contentDescription)
+
+            val saved = Bundle()
+            controller.saveInstanceState(saved)
+            val recreated = Robolectric.buildActivity(CaptureActivity::class.java, intent)
+                .setup(saved)
+                .get()
+            assertTrue(recreated.highDefinition)
+            assertTrue(recreated.hdButton.isSelected)
+            assertEquals("HD quality on", recreated.hdButton.contentDescription)
+
+            // Fresh launch without saved state resets to Standard (HD off).
+            val fresh = Robolectric.buildActivity(CaptureActivity::class.java, intent).setup().get()
+            assertFalse(fresh.highDefinition)
+            assertFalse(fresh.hdButton.isSelected)
         } finally {
             dir.deleteRecursively()
         }

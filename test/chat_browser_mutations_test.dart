@@ -20,6 +20,7 @@ import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/composer_draft_store.dart';
 import 'package:wing/core/services/deleted_draft_cleanup_store.dart';
+import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/workspace_snapshot_store.dart';
 import 'package:wing/core/services/ws_client.dart';
@@ -1899,6 +1900,210 @@ void main() {
             .id,
         'p2',
       );
+    },
+  );
+
+  test(
+    'returning to Chats after creating a chat in a project keeps it in that project',
+    () async {
+      final project = controller.current!.projects.firstWhere(
+        (p) => p['id'] == 'p2',
+      );
+      final chat = await controller.createChat(
+        inProject: project,
+        canDispatch: () => true,
+      );
+      // Mirror Hermes saving the created session in the project's folder.
+      host.changes['personal'] = {
+        ...?(host.changes['personal']),
+        chat.key.sessionId: {
+          'id': chat.key.sessionId,
+          'title': 'Plan mezzanine curtains',
+          'cwd': project['primary_path'],
+          'last_active': host.now + 10,
+        },
+      };
+      // Also make the server session list return the newly created session.
+      host.addedSessions.putIfAbsent('personal', () => []).add({
+        'id': chat.key.sessionId,
+        'title': 'Plan mezzanine curtains',
+        'profile': 'personal',
+        'cwd': project['primary_path'],
+        'last_active': host.now + 10,
+      });
+
+      data.dispose();
+      final treeGate = Completer<void>();
+      host.projectReadDelay = treeGate;
+      addTearDown(() {
+        if (!treeGate.isCompleted) treeGate.complete();
+      });
+      final treesBefore = projectReads();
+
+      data = ChatBrowserData(controller)..start();
+      for (var i = 0; i < 40 && data.state.loading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+
+      // Immediately on return to Chats (even while live projects.tree is held),
+      // the created chat must appear in its project, never under < personal >.
+      expect(row(chat.key.sessionId).project?.id, 'p2');
+      expect(row(chat.key.sessionId).projectKey, 'personal/p2');
+      final during = data.project('');
+      expect(
+        during.groups
+            .where((g) => g.key == 'personal/home')
+            .expand((g) => g.entries)
+            .map((e) => e.id),
+        isNot(contains(chat.key.sessionId)),
+      );
+      expect(
+        during.groups
+            .where((g) => g.key == 'personal/p2')
+            .expand((g) => g.entries)
+            .map((e) => e.id),
+        contains(chat.key.sessionId),
+      );
+      expect(
+        projectReads(),
+        greaterThan(treesBefore),
+        reason:
+            'Returning to Chats after creating a project chat must fetch fresh projects.tree',
+      );
+
+      treeGate.complete();
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(row(chat.key.sessionId).project?.id, 'p2');
+      expect(row(chat.key.sessionId).projectKey, 'personal/p2');
+    },
+  );
+
+  test(
+    'returning to Chats after moving or removing a chat project updates grouping immediately and refreshes live tree',
+    () async {
+      final project = controller.current!.projects.firstWhere(
+        (p) => p['id'] == 'p2',
+      );
+      expect(row('newest').project, isNull);
+      await controller.moveSessionToProject(
+        key('newest'),
+        project,
+        canDispatch: () => true,
+      );
+
+      data.dispose();
+      final moveTreeGate = Completer<void>();
+      host.projectReadDelay = moveTreeGate;
+      addTearDown(() {
+        if (!moveTreeGate.isCompleted) moveTreeGate.complete();
+      });
+      final treesBeforeMove = projectReads();
+
+      data = ChatBrowserData(controller)..start();
+      for (var i = 0; i < 40 && data.state.loading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(row('newest').project?.id, 'p2');
+      expect(row('newest').projectKey, 'personal/p2');
+      expect(projectReads(), greaterThan(treesBeforeMove));
+
+      moveTreeGate.complete();
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(row('newest').project?.id, 'p2');
+
+      // Now remove from project and mount a fresh browser visit again.
+      host.projectReadDelay = null;
+      await controller.moveSessionToProject(
+        key('newest'),
+        null,
+        canDispatch: () => true,
+      );
+      data.dispose();
+      final removeTreeGate = Completer<void>();
+      host.projectReadDelay = removeTreeGate;
+      addTearDown(() {
+        if (!removeTreeGate.isCompleted) removeTreeGate.complete();
+      });
+      final treesBeforeRemove = projectReads();
+
+      data = ChatBrowserData(controller)..start();
+      for (var i = 0; i < 40 && data.state.loading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(row('newest').project, isNull);
+      expect(row('newest').projectKey, 'personal/home');
+      expect(projectReads(), greaterThan(treesBeforeRemove));
+
+      removeTreeGate.complete();
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(row('newest').project, isNull);
+      expect(row('newest').projectKey, 'personal/home');
+    },
+  );
+
+  test(
+    'returning to Chats after external project reassignment refreshes stale startup projects for opened and unopened chats',
+    () async {
+      expect(row('newest').project, isNull);
+      expect(row('extra-0').project, isNull);
+
+      host.changes['personal'] = {
+        'newest': {'cwd': '/Mobile app'},
+        'extra-0': {'cwd': '/Mobile app'},
+      };
+      catalogChanged();
+      final chat = (await controller.openSession(key('newest')))!;
+      for (var i = 0; i < 20 && chat.projectLoading; i++) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(chat.projectId, 'p2');
+
+      // Also move another unopened chat on the server and invalidate again.
+      host.changes['personal']!['extra-1'] = {'cwd': '/Mobile app'};
+      catalogChanged();
+
+      data.dispose();
+      final treesBefore = projectReads();
+      data = ChatBrowserData(controller)..start();
+      for (
+        var i = 0;
+        i < 40 &&
+            (data.state.loading || row('extra-1').project?.id != 'p2');
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+      }
+
+      expect(projectReads(), greaterThan(treesBefore));
+      expect(row('newest').project?.id, 'p2');
+      expect(row('extra-0').project?.id, 'p2');
+      expect(row('extra-1').project?.id, 'p2');
+    },
+  );
+
+  test(
+    'browserProjects(preferFresh: true) fetches fresh tree after membership invalidation instead of returning stale loaded projects',
+    () async {
+      host.changes['personal'] = {
+        'newest': {'cwd': '/Mobile app'},
+      };
+      catalogChanged();
+      final treesBefore = projectReads();
+      final projects = await controller.browserProjects(
+        'personal',
+        sessionLimit: ProfileGateway.projectSessionScanLimit,
+        canRead: () => true,
+        preferFresh: true,
+      );
+      expect(projectReads(), greaterThan(treesBefore));
+      final p2 = projects.firstWhere((p) => p['id'] == 'p2');
+      expect(p2['sessionIds'], contains('newest'));
     },
   );
 }

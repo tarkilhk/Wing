@@ -15,6 +15,7 @@ import 'package:wing/core/services/android_share_intent_service.dart';
 import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'profile_workspace_controller_test.dart' show Host;
 
 void main() {
@@ -444,4 +445,32 @@ void main() {
     expect(chat.composer.observation.queue, isEmpty);
     expect(await File(image.cachedPath).exists(), isFalse);
   });
+
+  for (final reason in ['request_timeout', 'connection_closed']) {
+    test(
+      'file.attach $reason reports a readable upload error and keeps retryable work queued',
+      () async {
+        await attach('clip.mp4');
+        host.fileAttachError = JsonRpcError(
+          'file.attach',
+          reason == 'request_timeout'
+              ? 'Timeout'
+              : 'Desktop gateway connection closed',
+          reason: reason,
+        );
+        await controller.send(chat);
+
+        expect(chat.runtime.error, isNotNull);
+        expect(chat.runtime.error, isNot(contains('JsonRpcError')));
+        expect(chat.runtime.error, contains('clip.mp4'));
+        final queued = chat.composer.observation.queue.single;
+        expect(queued.attachments.single.status, AttachmentDraftStatus.failed);
+        expect(
+          queued.attachments.single.error,
+          isNot(contains('JsonRpcError')),
+        );
+        expect(queued.attachments.single.error, contains('clip.mp4'));
+      },
+    );
+  }
 }

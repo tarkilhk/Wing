@@ -10455,8 +10455,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
           if (chat.runtime.runtimeId != runtime) {
             throw StateError('Chat reconnected while uploading.');
           }
-          final result = await resource.gateway
-              .call(file.isImage ? 'image.attach_bytes' : 'file.attach', {
+          final Map<String, dynamic> result;
+          try {
+            result = await resource.gateway.call(
+              file.isImage ? 'image.attach_bytes' : 'file.attach',
+              {
                 'session_id': runtime,
                 if (file.isImage) 'filename': file.name else 'name': file.name,
                 if (file.isImage)
@@ -10465,7 +10468,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   )
                 else
                   'data_url': file.dataUrl,
-              });
+              },
+            );
+          } on JsonRpcError catch (error) {
+            if (error.reason == 'request_timeout') {
+              throw AttachmentDraftException(
+                'Uploading ${file.name} timed out. Check your connection and try again.',
+              );
+            }
+            if (error.reason == 'connection_closed') {
+              throw AttachmentDraftException(
+                'Connection interrupted while uploading ${file.name}. Reconnect and try again.',
+              );
+            }
+            rethrow;
+          }
           chat._replaceableUnsubmittedRuntime = false;
           if (file.isImage) {
             final path = result['path'];

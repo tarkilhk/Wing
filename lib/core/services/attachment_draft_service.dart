@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
@@ -374,10 +375,14 @@ class AttachmentDraftService {
   }
 
   Future<String> readDataUrl(AttachmentDraft draft) async {
-    final bytes = await File(draft.cachedPath).readAsBytes();
-    // The byte array is scoped to this one file and is never stored in the
-    // draft model. The returned Base64 value is handed directly to transport.
-    return 'data:${draft.mediaType};base64,${base64Encode(bytes)}';
+    final path = draft.cachedPath;
+    final mediaType = draft.mediaType;
+    // Read and base64-encode off the UI isolate so large video payloads never
+    // stall frame rendering and the raw byte buffer is reclaimed on exit.
+    return Isolate.run(() {
+      final bytes = File(path).readAsBytesSync();
+      return 'data:$mediaType;base64,${base64Encode(bytes)}';
+    });
   }
 
   AttachmentPreviewSource previewSource(AttachmentDraft draft) =>

@@ -15,6 +15,7 @@ import android.graphics.RectF
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.hardware.SensorManager
 import android.hardware.display.DisplayManager
 import android.os.Build
@@ -22,6 +23,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Size
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.MotionEvent
@@ -45,6 +47,8 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageCapture
 import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.Preview
+import androidx.camera.core.resolutionselector.ResolutionSelector
+import androidx.camera.core.resolutionselector.ResolutionStrategy
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.video.FallbackStrategy
 import androidx.camera.video.FileOutputOptions
@@ -65,6 +69,11 @@ import java.io.File
 import kotlin.math.abs
 
 private const val ORIENTATION_HYSTERESIS_DEGREES = 5
+internal const val STANDARD_PHOTO_MAX_LONG_EDGE = 1920
+internal const val STANDARD_PHOTO_MAX_SHORT_EDGE = 1080
+internal const val STANDARD_PHOTO_JPEG_QUALITY = 80
+internal const val HD_PHOTO_JPEG_QUALITY = 95
+internal const val STANDARD_VIDEO_BITRATE_BPS = 2_500_000
 private const val STUDIO_SELECTED_BG = 0xff20454a.toInt()
 private const val STUDIO_SELECTED_FG = 0xff65c7bc.toInt()
 private const val STUDIO_UNSELECTED_FG = 0xfff0f4f4.toInt()
@@ -74,6 +83,47 @@ private const val SCRIM_STATUS_BG = 0x99000000.toInt()
 private const val SCRIM_CLOSE_BG = 0x80000000.toInt()
 private const val SCRIM_CLOSE_STROKE = 0x2effffff
 private const val SCRIM_SHUTTER_BG = 0x59000000
+
+internal fun buildCaptureImageUseCase(targetRotation: Int, highDefinition: Boolean): ImageCapture {
+    val strategy = if (highDefinition) {
+        ResolutionStrategy.HIGHEST_AVAILABLE_STRATEGY
+    } else {
+        ResolutionStrategy(
+            Size(STANDARD_PHOTO_MAX_LONG_EDGE, STANDARD_PHOTO_MAX_SHORT_EDGE),
+            ResolutionStrategy.FALLBACK_RULE_CLOSEST_LOWER_THEN_HIGHER,
+        )
+    }
+    return ImageCapture.Builder()
+        .setCaptureMode(
+            if (highDefinition) ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY
+            else ImageCapture.CAPTURE_MODE_MINIMIZE_LATENCY,
+        )
+        .setJpegQuality(if (highDefinition) HD_PHOTO_JPEG_QUALITY else STANDARD_PHOTO_JPEG_QUALITY)
+        .setResolutionSelector(ResolutionSelector.Builder().setResolutionStrategy(strategy).build())
+        .setTargetRotation(targetRotation)
+        .build()
+}
+
+internal fun buildCaptureVideoRecorder(highDefinition: Boolean): Recorder {
+    val builder = Recorder.Builder()
+    return if (highDefinition) {
+        builder.setQualitySelector(
+            QualitySelector.fromOrderedList(
+                listOf(Quality.FHD, Quality.HD, Quality.SD),
+                FallbackStrategy.higherQualityOrLowerThan(Quality.FHD),
+            ),
+        ).build()
+    } else {
+        builder.setQualitySelector(
+            QualitySelector.fromOrderedList(
+                listOf(Quality.HD, Quality.SD),
+                FallbackStrategy.higherQualityOrLowerThan(Quality.HD),
+            ),
+        )
+            .setTargetVideoEncodingBitRate(STANDARD_VIDEO_BITRATE_BPS)
+            .build()
+    }
+}
 
 // Only a finalized file may enter the durable intake queue, even after a restart.
 internal fun completedCapture(photo: File): File =
@@ -239,19 +289,21 @@ class CaptureActivity : ComponentActivity() {
         const val OUTPUT = "photoOutput"
         const val LIMIT = "captureLimit"
         private const val STATE_VIDEO = "selectedVideo"
+        private const val STATE_HD = "highDefinition"
     }
 
     internal lateinit var root: FrameLayout
     internal lateinit var preview: PreviewView
     internal lateinit var controls: FrameLayout
     internal lateinit var closeButton: ImageButton
+    internal lateinit var hdButton: Button
     internal lateinit var statusPill: FrameLayout
     internal lateinit var shutter: ImageButton
     internal lateinit var modes: LinearLayout
     internal lateinit var status: TextView
     internal lateinit var timerRow: LinearLayout
     internal lateinit var timer: Chronometer
-    private lateinit var provider: ProcessCameraProvider
+    private var provider: ProcessCameraProvider? = null
     private lateinit var photo: File
     private lateinit var orientationListener: OrientationEventListener
     private var displayManager: DisplayManager? = null
@@ -264,6 +316,8 @@ class CaptureActivity : ComponentActivity() {
     internal var currentCaptureRotation: Int = Surface.ROTATION_0
         private set
     internal var isLandscapeControls: Boolean = false
+        private set
+    internal var highDefinition: Boolean = false
         private set
 
     private var lastDisplayRotation: Int = Surface.ROTATION_0
@@ -315,6 +369,7 @@ class CaptureActivity : ComponentActivity() {
         window.setBackgroundDrawable(ColorDrawable(Color.BLACK))
         photo = File(requireNotNull(intent.getStringExtra(OUTPUT)))
         selectedMovie = state?.getBoolean(STATE_VIDEO) == true
+        highDefinition = state?.getBoolean(STATE_HD) == true
         displayManager = getSystemService(DisplayManager::class.java)
         currentCaptureRotation = currentDisplayRotation()
         lastDisplayRotation = currentCaptureRotation
@@ -367,6 +422,23 @@ class CaptureActivity : ComponentActivity() {
                 topMargin = dp(12)
             },
         )
+
+        hdButton = Button(this).apply {
+            text = "HD"
+            isAllCaps = false
+            minHeight = dp(48)
+            minimumHeight = dp(48)
+            minWidth = dp(48)
+            minimumWidth = dp(48)
+            maxLines = 1
+            gravity = Gravity.CENTER
+            setTextSize(TypedValue.COMPLEX_UNIT_SP, 13f)
+            setPadding(dp(14), 0, dp(14), 0)
+            stateListAnimator = null
+            setOnClickListener { toggleHighDefinition() }
+        }
+        attachPressFeedback(hdButton)
+        controls.addView(hdButton)
 
         statusPill = FrameLayout(this).apply {
             visibility = View.GONE
@@ -494,6 +566,7 @@ class CaptureActivity : ComponentActivity() {
         setContentView(root)
         applyControlLayout(isLandscapeViewport(0, 0, resources.configuration.orientation))
         updateModeButtons(selectedMovie)
+        updateHdButton(highDefinition)
         updateShutterVisual(ShutterVisual.PHOTO)
         busy("Opening camera…")
         if (checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) startCamera()
@@ -511,6 +584,7 @@ class CaptureActivity : ComponentActivity() {
 
     override fun onSaveInstanceState(outState: Bundle) {
         outState.putBoolean(STATE_VIDEO, selectedMovie)
+        outState.putBoolean(STATE_HD, highDefinition)
         super.onSaveInstanceState(outState)
     }
 
@@ -554,6 +628,14 @@ class CaptureActivity : ComponentActivity() {
 
     internal fun applyControlLayout(landscape: Boolean) {
         isLandscapeControls = landscape
+        hdButton.layoutParams = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            ViewGroup.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.END,
+        ).apply {
+            topMargin = dp(12)
+            marginEnd = dp(if (landscape) 16 else 12)
+        }
         statusPill.layoutParams = FrameLayout.LayoutParams(
             ViewGroup.LayoutParams.WRAP_CONTENT,
             ViewGroup.LayoutParams.WRAP_CONTENT,
@@ -561,7 +643,7 @@ class CaptureActivity : ComponentActivity() {
         ).apply {
             topMargin = dp(18)
             marginStart = dp(72)
-            marginEnd = dp(if (landscape) 104 else 72)
+            marginEnd = dp(104)
         }
         if (landscape) {
             shutter.layoutParams = FrameLayout.LayoutParams(
@@ -613,6 +695,28 @@ class CaptureActivity : ComponentActivity() {
         }
     }
 
+    internal fun toggleHighDefinition() {
+        if (recording != null || saving) return
+        highDefinition = !highDefinition
+        updateHdButton(highDefinition)
+        if (provider != null) {
+            bind(selectedMovie)
+        }
+    }
+
+    private fun updateHdButton(enabled: Boolean) {
+        hdButton.isSelected = enabled
+        hdButton.setTextColor(if (enabled) STUDIO_SELECTED_FG else STUDIO_UNSELECTED_FG)
+        hdButton.setTypeface(null, if (enabled) Typeface.BOLD else Typeface.NORMAL)
+        hdButton.contentDescription = if (enabled) "HD quality on" else "HD quality off"
+        hdButton.tooltipText = if (enabled) "Turn off HD quality" else "Turn on HD quality"
+        hdButton.background = GradientDrawable().apply {
+            cornerRadius = dp(24).toFloat()
+            setColor(if (enabled) STUDIO_SELECTED_BG else SCRIM_CLOSE_BG)
+            setStroke(dp(1), if (enabled) STUDIO_SELECTED_FG else SCRIM_CLOSE_STROKE)
+        }
+    }
+
     private fun updateShutterVisual(visual: ShutterVisual) {
         shutter.setImageDrawable(ShutterDrawable(resources.displayMetrics.density, visual))
     }
@@ -632,28 +736,18 @@ class CaptureActivity : ComponentActivity() {
 
     private fun bind(movie: Boolean) {
         if (recording != null || saving) return
+        val activeProvider = provider ?: return
         try {
             selectedMovie = movie
-            provider.unbindAll()
+            activeProvider.unbindAll()
             val display = Preview.Builder().build().apply { setSurfaceProvider(preview.surfaceProvider) }
-            image = if (!movie) {
-                ImageCapture.Builder()
-                    .setTargetRotation(currentCaptureRotation)
-                    .build()
-            } else null
+            image = if (!movie) buildCaptureImageUseCase(currentCaptureRotation, highDefinition) else null
             video = if (movie) {
-                val recorder = Recorder.Builder()
-                    .setQualitySelector(
-                        QualitySelector.fromOrderedList(
-                            listOf(Quality.HD, Quality.SD),
-                            FallbackStrategy.higherQualityOrLowerThan(Quality.HD),
-                        ),
-                    ).build()
-                VideoCapture.Builder(recorder)
+                VideoCapture.Builder(buildCaptureVideoRecorder(highDefinition))
                     .setTargetRotation(currentCaptureRotation)
                     .build()
             } else null
-            provider.bindToLifecycle(this, provider.lens(), display, image ?: requireNotNull(video))
+            activeProvider.bindToLifecycle(this, activeProvider.lens(), display, image ?: requireNotNull(video))
             updateModeButtons(movie)
             ready()
         } catch (_: Exception) {
@@ -664,6 +758,8 @@ class CaptureActivity : ComponentActivity() {
     private fun busy(message: String) {
         shutter.isEnabled = false
         shutter.alpha = 0.55f
+        hdButton.isEnabled = false
+        hdButton.alpha = 0.55f
         repeat(2) { modes.getChildAt(it).isEnabled = false }
         status.text = message
         status.visibility = if (message.isNotEmpty()) View.VISIBLE else View.GONE
@@ -696,7 +792,11 @@ class CaptureActivity : ComponentActivity() {
             timerRow.visibility = View.VISIBLE
             statusPill.visibility = View.VISIBLE
             timer.start()
-        } else repeat(2) { modes.getChildAt(it).isEnabled = true }
+        } else {
+            hdButton.isEnabled = true
+            hdButton.alpha = 1f
+            repeat(2) { modes.getChildAt(it).isEnabled = true }
+        }
     }
 
     private fun shoot() {
