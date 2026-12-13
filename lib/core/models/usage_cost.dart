@@ -22,6 +22,7 @@ class ModelUsageCost {
       ModelCatalog.isSubscriptionProvider(usage['provider']);
 
   final String model;
+  final String? provider;
   final bool isApiEquivalent;
   final List<int?> tokenCounts;
   final double? inputCost;
@@ -40,6 +41,10 @@ class ModelUsageCost {
   ) : model = usage['model'] is String
           ? usage['model'] as String
           : 'Unknown model',
+      provider = usage['provider'] is String &&
+              (usage['provider'] as String).trim().isNotEmpty
+          ? (usage['provider'] as String).trim().toLowerCase()
+          : null,
       isApiEquivalent = isSubscriptionUsage(usage),
       tokenCounts = List.unmodifiable([
         usageTokenCount(usage['input_tokens']),

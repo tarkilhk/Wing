@@ -33,7 +33,7 @@ class QuotaDisplayOptions {
     this.composerCue = ComposerQuotaCueMode.nearOrFastPace,
     this.showPaceNotch = true,
     this.lowCreditFloorUsd = 5,
-    this.postpaidDailyTargetUsd = 10,
+    this.postpaidDailyTargetUsd = 0,
   });
 
   static const defaults = QuotaDisplayOptions();
@@ -222,7 +222,7 @@ class AppPreferencesSnapshot {
     composerQuotaCue: ComposerQuotaCueMode.nearOrFastPace,
     quotaPaceNotch: true,
     quotaLowCreditFloorUsd: 5,
-    quotaPostpaidDailyTargetUsd: 10,
+    quotaPostpaidDailyTargetUsd: 0,
   );
 
   Map<String, Object> toStorage() => Map.unmodifiable({

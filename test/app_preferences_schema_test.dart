@@ -138,7 +138,7 @@ void main() {
       'quota.composer_cue': 'nearOrFastPace',
       'quota.pace_notch': true,
       'quota.low_credit_floor_usd': 5,
-      'quota.postpaid_daily_target_usd': 10,
+      'quota.postpaid_daily_target_usd': 0,
     });
     expect(() => stored['theme_mode'] = 'dark', throwsUnsupportedError);
     expect(snapshot.theme, AppThemePreference.system);

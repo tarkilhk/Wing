@@ -19,6 +19,10 @@ AdminProviderDetail providerRecoveryPage({
       'model/options',
       refresh ? const {'refresh': '1'} : const {},
     ),
+    readPickerUsage: (_) => profile.read(
+      'model/options',
+      const {'picker_usage': '1'},
+    ),
     readQuotaHistory: (_, {required days}) => profile.optionalRead(
       'plugins/wing/quota-history/v1',
       {'days': '$days'},

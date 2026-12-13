@@ -109,6 +109,10 @@ class _HermesAnalyticsContentState extends State<HermesAnalyticsContent> {
                   'model/options',
                   refresh ? const {'refresh': '1'} : const {},
                 ),
+            readPickerUsage: (name) => _server.profile(name).read(
+              'model/options',
+              const {'picker_usage': '1'},
+            ),
             readQuotaHistory: (name, {required days}) => _server
                 .profile(name)
                 .optionalRead('plugins/wing/quota-history/v1', {
@@ -153,6 +157,10 @@ class AnalyticsPage extends StatelessWidget {
               'model/options',
               refresh ? const {'refresh': '1'} : const {},
             ),
+        readPickerUsage: (name) => profile.server.profile(name).read(
+          'model/options',
+          const {'picker_usage': '1'},
+        ),
         readQuotaHistory: (name, {required days}) => profile.server
             .profile(name)
             .optionalRead('plugins/wing/quota-history/v1', {'days': '$days'}),

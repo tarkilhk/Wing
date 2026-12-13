@@ -170,10 +170,19 @@ class _UsageDashboardState extends State<UsageDashboard> {
     if (targetUsd <= 0 || models == null || models.rows.isEmpty) {
       return const [];
     }
+    final covered = _quotaSession?.state.nonPostpaidProviderSlugs ?? const {};
     var periodSpend = 0.0;
     var hasPostpaid = false;
     for (final row in models.rows) {
       if (row.isApiEquivalent) continue;
+      final provider = row.provider;
+      if (ProviderQuotaSnapshot.isKnownNonPostpaidProvider(provider)) continue;
+      if (provider != null &&
+          covered.any(
+            (slug) => ProviderQuotaSnapshot.matchesProviderSlug(slug, provider),
+          )) {
+        continue;
+      }
       final amount = row.amount;
       if (amount == null || amount <= 0) continue;
       periodSpend += amount;

@@ -10,6 +10,9 @@ typedef ProfileModelOptionsRead =
       required bool refresh,
     });
 
+typedef ProfilePickerUsageRead =
+    Future<Map<String, dynamic>> Function(String profileName);
+
 typedef ProfileQuotaHistoryRead =
     Future<Map<String, dynamic>?> Function(
       String profileName, {
@@ -24,14 +27,17 @@ final class ProfileQuotaState {
     required this.loading,
     required this.loadedOnce,
     Iterable<QuotaHistorySeries> historySeries = const [],
+    Iterable<String> nonPostpaidProviderSlugs = const [],
     this.checkedAt,
     this.error,
     this.partialFailureCount = 0,
   }) : snapshots = List.unmodifiable(snapshots),
-       historySeries = List.unmodifiable(historySeries);
+       historySeries = List.unmodifiable(historySeries),
+       nonPostpaidProviderSlugs = Set.unmodifiable(nonPostpaidProviderSlugs);
 
   final List<ProviderQuotaSnapshot> snapshots;
   final List<QuotaHistorySeries> historySeries;
+  final Set<String> nonPostpaidProviderSlugs;
   final bool loading;
   final bool loadedOnce;
   final DateTime? checkedAt;
@@ -63,6 +69,7 @@ class ProfileQuotaSession extends ChangeNotifier {
   ProfileQuotaSession({
     required Iterable<String> profiles,
     required this.readModelOptions,
+    this.readPickerUsage,
     this.readQuotaHistory,
     this.historyDays = 7,
     this.providerFilter,
@@ -72,6 +79,7 @@ class ProfileQuotaSession extends ChangeNotifier {
 
   final List<String> _profiles;
   final ProfileModelOptionsRead readModelOptions;
+  final ProfilePickerUsageRead? readPickerUsage;
   final ProfileQuotaHistoryRead? readQuotaHistory;
   final int historyDays;
   final String? providerFilter;
@@ -79,6 +87,7 @@ class ProfileQuotaSession extends ChangeNotifier {
 
   List<ProviderQuotaSnapshot> _snapshots = const [];
   List<QuotaHistorySeries> _historySeries = const [];
+  Set<String> _nonPostpaidProviderSlugs = const {};
   final Set<String> _historyUnsupportedProfiles = {};
   DateTime? _checkedAt;
   String? _error;
@@ -92,6 +101,7 @@ class ProfileQuotaSession extends ChangeNotifier {
   ProfileQuotaState get state => ProfileQuotaState(
     snapshots: _snapshots,
     historySeries: _historySeries,
+    nonPostpaidProviderSlugs: _nonPostpaidProviderSlugs,
     loading: _loading,
     loadedOnce: _loadedOnce,
     checkedAt: _checkedAt,
@@ -145,29 +155,74 @@ class ProfileQuotaSession extends ChangeNotifier {
       }
 
       final collected = <ProviderQuotaSnapshot>[];
+      final collectedNonPostpaid = <String>{};
       final collectedHistory = <QuotaHistorySeries>[];
       var historySucceeded = false;
       var failures = 0;
+      final pickerUsageReader = readPickerUsage;
       final historyReader = readQuotaHistory;
+
+      void addOrReplaceSnapshot(ProviderQuotaSnapshot item) {
+        if (providerFilter != null &&
+            !ProviderQuotaSnapshot.matchesProviderSlug(
+              item.providerSlug,
+              providerFilter!,
+            )) {
+          return;
+        }
+        final existingIdx = collected.indexWhere(
+          (other) =>
+              other.profileName == item.profileName &&
+              ProviderQuotaSnapshot.matchesProviderSlug(
+                other.providerSlug,
+                item.providerSlug,
+              ),
+        );
+        if (existingIdx >= 0) {
+          collected[existingIdx] = item;
+        } else {
+          collected.add(item);
+        }
+      }
+
       await Future.wait([
         for (final profile in _profiles)
-          readModelOptions(profile, refresh: refresh).then((payload) {
-            final decoded = ProviderQuotaSnapshot.decodeModelOptions(
-              payload,
-              profileName: _profiles.length > 1 ? profile : null,
-            );
-            for (final item in decoded) {
-              if (providerFilter == null ||
-                  ProviderQuotaSnapshot.matchesProviderSlug(
-                    item.providerSlug,
-                    providerFilter!,
-                  )) {
-                collected.add(item);
+          () async {
+            try {
+              final payload = await readModelOptions(profile, refresh: refresh);
+              collectedNonPostpaid.addAll(
+                ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(payload),
+              );
+              final labelProfile = _profiles.length > 1 ? profile : null;
+              for (final item in ProviderQuotaSnapshot.decodeModelOptions(
+                payload,
+                profileName: labelProfile,
+              )) {
+                addOrReplaceSnapshot(item);
               }
+              if (pickerUsageReader != null &&
+                  ProviderQuotaSnapshot.hasOnDemandProviders(payload)) {
+                try {
+                  final onDemandPayload = await pickerUsageReader(profile);
+                  collectedNonPostpaid.addAll(
+                    ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(
+                      onDemandPayload,
+                    ),
+                  );
+                  for (final item in ProviderQuotaSnapshot.decodeModelOptions(
+                    onDemandPayload,
+                    profileName: labelProfile,
+                  )) {
+                    addOrReplaceSnapshot(item);
+                  }
+                } catch (_) {
+                  // On-demand plugin usage failure never blocks other providers.
+                }
+              }
+            } catch (_) {
+              failures++;
             }
-          }).catchError((Object _) {
-            failures++;
-          }),
+          }(),
         if (historyReader != null)
           for (final profile in _profiles)
             if (!_historyUnsupportedProfiles.contains(profile))
@@ -217,6 +272,10 @@ class ProfileQuotaSession extends ChangeNotifier {
           );
         });
         _snapshots = List.unmodifiable(collected);
+        _nonPostpaidProviderSlugs = Set.unmodifiable({
+          ...collectedNonPostpaid,
+          for (final item in collected) item.providerSlug.trim().toLowerCase(),
+        });
         _checkedAt = _clock();
         _partialFailureCount = failures;
         _error = failures > 0

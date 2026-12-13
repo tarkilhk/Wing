@@ -193,7 +193,11 @@ String formatShortQuotaDuration(Duration remaining) {
 Duration? knownQuotaWindowDuration({required String id, required String label}) {
   final idNorm = id.trim().toLowerCase();
   final labelNorm = label.trim().toLowerCase();
-  if (idNorm == 'day' || labelNorm == 'daily allowance' || labelNorm == 'daily') {
+  if (idNorm == 'day' ||
+      labelNorm == 'daily allowance' ||
+      labelNorm == 'daily' ||
+      labelNorm.contains('24h') ||
+      labelNorm.contains('24-hour')) {
     return const Duration(hours: 24);
   }
   if (idNorm == 'week' ||
@@ -534,6 +538,57 @@ final class ProviderQuotaSnapshot {
     dailyTargetUsd: dailyTargetUsd ?? this.dailyTargetUsd,
   );
 
+  /// Returns true when any provider in a stock `/api/model/options` response
+  /// declares `usage.on_demand == true` (meaning its live windows require a
+  /// follow-up `GET /api/model/options?picker_usage=1` read).
+  static bool hasOnDemandProviders(Map<String, dynamic> response) {
+    final providers = response['providers'];
+    if (providers is! List) return false;
+    for (final row in providers) {
+      if (row is! Map) continue;
+      final usage = row['usage'];
+      if (usage is Map && usage['on_demand'] == true) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Collects canonical provider slugs from `/api/model/options` that are
+  /// covered by subscriptions, plan allowances, on-demand quotas, or prepaid
+  /// credits so they are never double-counted as pay-as-you-go API spend.
+  static Set<String> extractNonPostpaidProviderSlugs(
+    Map<String, dynamic> response,
+  ) {
+    final providers = response['providers'];
+    if (providers is! List) return const {};
+    final out = <String>{};
+    for (final row in providers) {
+      if (row is! Map) continue;
+      final rawSlug = row['slug'];
+      if (rawSlug is! String || rawSlug.trim().isEmpty) continue;
+      final slug = rawSlug.trim().toLowerCase();
+      final hasUsage = row['usage'] is Map;
+      final hasPlan = row['plan_usage'] is Map;
+      if (hasUsage || hasPlan || isKnownNonPostpaidProvider(slug)) {
+        out.add(_canonicalAlias(slug));
+      }
+    }
+    return out;
+  }
+
+  static bool isKnownNonPostpaidProvider(String? providerSlug) {
+    if (providerSlug == null || providerSlug.trim().isEmpty) return false;
+    final norm = _canonicalAlias(providerSlug.trim().toLowerCase());
+    return norm == 'openai-codex' ||
+        norm == 'openrouter' ||
+        norm == 'nous' ||
+        norm == 'antigravity' ||
+        norm == 'google-ai-ultra' ||
+        norm == 'google-ultra' ||
+        norm == 'gemini-cli';
+  }
+
   /// Canonical single decoder for stock `/api/model/options` payloads.
   ///
   /// Handles `usage.windows`, `usage.accounts`, `plan_usage.gauges` (correctly
@@ -688,13 +743,19 @@ final class ProviderQuotaSnapshot {
           ? SubscriptionQuotaPattern.prepaidCredits
           : SubscriptionQuotaPattern.rollingWindow;
 
+      final summaryLabel = usage is Map && usage['summary_label'] is String
+          ? (usage['summary_label'] as String).trim()
+          : '';
+      final effectivePlanName = plan?.plan ??
+          (summaryLabel.isNotEmpty ? summaryLabel : null);
+
       results.add(
         ProviderQuotaSnapshot(
           providerSlug: slug,
           providerName: name,
           pattern: pattern,
           profileName: profileName,
-          planName: plan?.plan,
+          planName: effectivePlanName,
           pausedLabel: plan?.pauseLabel,
           creditsPay: plan?.creditsPay,
           meters: meters,

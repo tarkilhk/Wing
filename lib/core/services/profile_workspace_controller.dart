@@ -5398,6 +5398,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'model/options',
         refresh ? const {'refresh': '1'} : const {},
       ),
+      readPickerUsage: (_) => resource.gateway.read(
+        'model/options',
+        const {'picker_usage': '1'},
+      ),
       readQuotaHistory: (_, {required days}) =>
           resource.gateway.optionalWingQuotaHistory(days: days),
     );

@@ -509,5 +509,87 @@ void main() {
       expect(historyCalls, 1);
       expect(session.state.error, isNull);
     });
+
+    test('fetches stock picker_usage=1 when model/options declares on_demand providers', () async {
+      var pickerUsageCalls = 0;
+      final session = ProfileQuotaSession(
+        profiles: const ['butler'],
+        clock: () => now,
+        readModelOptions: (_, {required refresh}) async => {
+          'providers': [
+            {
+              'slug': 'openai-codex',
+              'name': 'ChatGPT or Codex Subscription',
+              'usage': {
+                'windows': [
+                  {
+                    'label': 'Weekly',
+                    'used_percent': 43,
+                    'resets_at': now.add(const Duration(days: 5)).toIso8601String(),
+                    'scope': 'account',
+                  },
+                ],
+              },
+            },
+            {
+              'slug': 'google-ai-ultra',
+              'name': 'Google AI Ultra plan',
+              'usage': {'on_demand': true, 'display_mode': 'persistent'},
+            },
+            {
+              'slug': 'openrouter',
+              'name': 'OpenRouter',
+              'usage': {
+                'windows': [
+                  {'label': 'API key quota', 'used_percent': 9, 'scope': 'account'},
+                ],
+              },
+            },
+          ],
+        },
+        readPickerUsage: (_) async {
+          pickerUsageCalls++;
+          return {
+            'providers': [
+              {
+                'slug': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'usage': {
+                  'on_demand': true,
+                  'unavailable': false,
+                  'windows': [
+                    {
+                      'label': 'Gemini Models · 5-hour',
+                      'used_percent': 10,
+                      'resets_at': now
+                          .add(const Duration(hours: 2, minutes: 8))
+                          .toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+            ],
+          };
+        },
+      );
+      addTearDown(session.dispose);
+
+      expect(await session.load(), isTrue);
+      expect(pickerUsageCalls, 1);
+      expect(session.state.snapshots.map((s) => s.providerSlug), [
+        'openai-codex',
+        'google-ai-ultra',
+        'openrouter',
+      ]);
+      final google = session.state.forProvider('google-ai-ultra')!;
+      expect(google.providerName, 'Google AI Ultra plan');
+      expect(google.meters.single.usedPercent, 10);
+      expect(google.meters.single.windowDuration, const Duration(hours: 5));
+      expect(
+        session.state.nonPostpaidProviderSlugs,
+        containsAll(['openai-codex', 'google-ai-ultra', 'openrouter']),
+      );
+    });
   });
 }

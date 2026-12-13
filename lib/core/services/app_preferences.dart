@@ -183,8 +183,8 @@ class AppPreferencesState {
         : 5,
     postpaidDailyTargetUsd:
         isFieldCurrent(AppPreferenceField.quotaPostpaidDailyTargetUsd)
-        ? (values.quotaPostpaidDailyTargetUsd ?? 10)
-        : 10,
+        ? (values.quotaPostpaidDailyTargetUsd ?? 0)
+        : 0,
   );
   ComposerAction? get preferredRunningAction =>
       isFieldCurrent(AppPreferenceField.runningAction)

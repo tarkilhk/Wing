@@ -277,6 +277,14 @@ void main() {
               'output_tokens': 200,
               'cache_read_tokens': 0,
             },
+            {
+              'model': 'openrouter/auto',
+              'provider': 'openrouter',
+              'estimated_cost': 4.59,
+              'input_tokens': 500,
+              'output_tokens': 100,
+              'cache_read_tokens': 0,
+            },
           ],
         };
       },
@@ -290,6 +298,7 @@ void main() {
         home: Scaffold(
           body: UsageDashboard(
             clock: () => fixedNow,
+            quotaOptions: const QuotaDisplayOptions(postpaidDailyTargetUsd: 10),
             createSession: () =>
                 UsageAnalyticsSession(UsageAnalyticsReader(repo, const ['butler'])),
             createQuotaSession: () => ProfileQuotaSession(
@@ -315,8 +324,34 @@ void main() {
                         ],
                       },
                     },
+                    {
+                      'slug': 'google-ai-ultra',
+                      'name': 'Google AI Ultra plan',
+                      'usage': {'on_demand': true},
+                    },
                   ],
                 };
+              },
+              readPickerUsage: (_) async => {
+                'providers': [
+                  {
+                    'slug': 'google-ai-ultra',
+                    'name': 'Google AI Ultra plan',
+                    'usage': {
+                      'on_demand': true,
+                      'windows': [
+                        {
+                          'label': 'Gemini Models · 5-hour',
+                          'used_percent': 10,
+                          'resets_at': fixedNow
+                              .add(const Duration(hours: 2))
+                              .toIso8601String(),
+                          'scope': 'account',
+                        },
+                      ],
+                    },
+                  },
+                ],
               },
             ),
           ),
@@ -330,12 +365,15 @@ void main() {
     expect(find.text('Hermes'), findsOneWidget);
     expect(find.text('Providers'), findsOneWidget);
 
-    // Switching to Providers triggers load and shows both live & postpaid cards.
+    // Switching to Providers triggers load and shows live, on-demand & postpaid cards
+    // (excluding OpenRouter from postpaid spend: $14 / 7d = $2.00 today, not $18.59).
     await tester.tap(find.byKey(const ValueKey('usage-tab-live')));
     await tester.pumpAndSettle();
     expect(quotaReads, 1);
     expect(find.text('OpenAI subscription'), findsOneWidget);
+    expect(find.text('Google AI Ultra plan'), findsOneWidget);
     expect(find.text('Pay-as-you-go API spend'), findsOneWidget);
+    expect(find.text('\$2.00 today'), findsOneWidget);
     expect(find.byKey(const ValueKey('quota-linear-time-notch')), findsWidgets);
   });
 
