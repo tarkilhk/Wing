@@ -436,7 +436,7 @@ class _FailingPreferences extends InMemorySharedPreferencesStore {
 
   @override
   Future<bool> setValue(String valueType, String key, Object value) async {
-    if (_failNextSet) {
+    if (_failNextSet && key.startsWith('flutter.composer_work_v3.')) {
       _failNextSet = false;
       started!.complete();
       await release!.future;
