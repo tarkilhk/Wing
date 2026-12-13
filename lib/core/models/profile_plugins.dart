@@ -1101,6 +1101,8 @@ final class ProfilePluginsState {
     required this.acknowledgement,
     required this.maintenance,
     this.autoUpdate,
+    this.autoUpdateLoading = false,
+    this.autoUpdateLoaded = false,
     Iterable<PluginCatalogEntry> catalog = const [],
     this.catalogLoaded = false,
     this.catalogLoading = false,
@@ -1118,6 +1120,8 @@ final class ProfilePluginsState {
   final ProfilePluginAcknowledgement? acknowledgement;
   final PluginMaintenanceResult? maintenance;
   final PluginAutoUpdateState? autoUpdate;
+  final bool autoUpdateLoading;
+  final bool autoUpdateLoaded;
   final List<PluginCatalogEntry> catalog;
   final bool catalogLoaded;
   final bool catalogLoading;

@@ -67,6 +67,17 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     _session.loadAutoUpdate();
   }
 
+  Future<void> _refreshAll() async {
+    final refreshFuture = _session.refresh();
+    final autoUpdateFuture = _session.state.autoUpdate == null
+        ? _session.loadAutoUpdate()
+        : null;
+    await refreshFuture;
+    if (autoUpdateFuture != null) {
+      await autoUpdateFuture;
+    }
+  }
+
   @override
   void dispose() {
     _installedSearchController.dispose();
@@ -345,13 +356,15 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     scope: _session.scopeLabel,
     child: ReadRecovery(
       shouldRetry: () => _session.canRecover,
-      retry: _session.refresh,
+      retry: _refreshAll,
       child: ListenableBuilder(
         listenable: _session,
         builder: (context, _) {
           final state = _session.state;
           final loadingActive =
-              state.busy || (_tab == _PluginsTab.market && state.catalogLoading);
+              state.busy ||
+              (_tab == _PluginsTab.installed && state.autoUpdateLoading) ||
+              (_tab == _PluginsTab.market && state.catalogLoading);
           final loadingLabel = switch (state.phase) {
             ProfilePluginsPhase.updating => 'Updating installed plugins',
             ProfilePluginsPhase.saving => 'Saving plugin setting',
@@ -359,7 +372,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
             ProfilePluginsPhase.installing => 'Installing plugin',
             ProfilePluginsPhase.removing => 'Removing plugin',
             ProfilePluginsPhase.loading => 'Refreshing plugins',
-            ProfilePluginsPhase.idle => 'Loading plugin market',
+            ProfilePluginsPhase.idle => _tab == _PluginsTab.market
+                ? 'Loading plugin market'
+                : 'Refreshing plugins',
           };
           return StudioPageLoading(
             active: loadingActive,
@@ -380,12 +395,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       for (final tab in _PluginsTab.values)
         StudioButtonPress(
           child: ChoiceChip(
+            key: ValueKey('plugins-tab-${tab.name}'),
             showCheckmark: false,
-            label: Text(
-              tab == _PluginsTab.installed && state.hasObservation
-                  ? '${tab.label} (${state.rows.length})'
-                  : tab.label,
-            ),
+            label: Text(tab.label),
             selected: _tab == tab,
             onSelected: (_) => _selectTab(tab),
           ),
@@ -394,6 +406,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   );
 
   Widget _buildTopBar(ProfilePluginsState state, List<Widget> actions) => Wrap(
+    key: const ValueKey('plugins-top-bar'),
     alignment: WrapAlignment.spaceBetween,
     crossAxisAlignment: WrapCrossAlignment.center,
     spacing: WingSpacing.sm,
@@ -512,8 +525,57 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     );
   }
 
-  Widget _buildInstalledTab(BuildContext context, ProfilePluginsState state) {
+  Widget _buildAutoUpdateRow(
+    BuildContext context,
+    ProfilePluginsState state,
+  ) {
     final autoUpdate = state.autoUpdate;
+    final pending =
+        autoUpdate == null && (state.autoUpdateLoading || !state.autoUpdateLoaded);
+    final subtitleText = autoUpdate == null
+        ? null
+        : autoUpdate.checkHours != null
+        ? 'Checks every ${autoUpdate.checkHours!.toStringAsFixed(autoUpdate.checkHours! == autoUpdate.checkHours!.roundToDouble() ? 0 : 1)}h · pinned & review-required skipped'
+        : 'Applies safe updates · pinned & review-required skipped';
+    return CompactSwitchListTile(
+      key: const ValueKey('plugins-auto-update-switch'),
+      title: const Text('Auto-apply plugin updates'),
+      subtitle: Stack(
+        alignment: AlignmentDirectional.centerStart,
+        children: [
+          // Reserve the full two-line subtitle height from frame 1 so the row
+          // never shifts when auto_update resolves or is unavailable.
+          const Visibility(
+            visible: false,
+            maintainSize: true,
+            maintainAnimation: true,
+            maintainState: true,
+            child: ExcludeSemantics(
+              child: Text(
+                'Applies safe updates · pinned & review-required skipped',
+              ),
+            ),
+          ),
+          if (subtitleText != null)
+            Text(subtitleText)
+          else if (pending)
+            const _PluginSkeletonBar(
+              key: ValueKey('plugins-auto-update-placeholder'),
+              height: 12,
+              widthFactor: 0.72,
+            )
+          else
+            const Text('Auto-update setting unavailable'),
+        ],
+      ),
+      value: autoUpdate?.autoApply ?? false,
+      onChanged: autoUpdate == null || state.busy
+          ? null
+          : (value) => _session.setAutoUpdate(value),
+    );
+  }
+
+  Widget _buildInstalledTab(BuildContext context, ProfilePluginsState state) {
     final rows = state.rows;
     final customCount = rows.where((r) => r.isUserInstall).length;
     final bundledCount = rows.length - customCount;
@@ -527,6 +589,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       if (updatesCount > 0) _InstalledFilter.updates,
       if (bundledCount > 0) _InstalledFilter.bundled,
     ];
+    final displayedFilters = state.hasObservation
+        ? availableFilters
+        : _InstalledFilter.values;
     final activeFilter = availableFilters.contains(_installedFilter)
         ? _installedFilter
         : _InstalledFilter.all;
@@ -545,9 +610,6 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         ? bundledRows
         : bundledRows.take(_bundledVisibleLimit).toList();
     final remainingBundled = bundledRows.length - visibleBundled.length;
-
-    final hasUtilityRows =
-        widget.onOpenWingCompanion != null || autoUpdate != null;
 
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -570,13 +632,14 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           StudioButtonPress(
             child: IconButton(
               tooltip: 'Refresh plugins',
-              onPressed: state.canRefresh ? _session.refresh : null,
+              onPressed: state.canRefresh ? _refreshAll : null,
               icon: const Icon(Icons.refresh),
             ),
           ),
         ]),
         const SizedBox(height: WingSpacing.sm),
-        if (state.error != null) AdminNotice.error(state.error!),
+        if (state.hasObservation && state.error != null)
+          AdminNotice.error(state.error!),
         if (state.maintenance case final result?)
           _MaintenanceResults(
             result: result,
@@ -598,165 +661,184 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                     onApprove: widget.onRunTerminalAction!,
                   ),
           ),
-        if (rows.isNotEmpty) ...[
-          viewportSelection(
-            TextField(
-              key: const ValueKey('plugin-installed-search'),
-              controller: _installedSearchController,
-              decoration: InputDecoration(
-                labelText: 'Search ${rows.length} installed plugins',
-                prefixIcon: const Icon(Icons.search),
-                suffixIcon: _installedQuery.isEmpty
-                    ? null
-                    : StudioButtonPress(
-                        child: IconButton(
-                          tooltip: 'Clear search',
-                          onPressed: () {
-                            _installedSearchController.clear();
-                            setState(() => _installedQuery = '');
-                          },
-                          icon: const Icon(Icons.close),
-                        ),
-                      ),
+        AdminGroup(
+          key: const ValueKey('plugins-utility-group'),
+          children: [
+            if (widget.onOpenWingCompanion case final openCompanion?)
+              AdminRow(
+                key: const ValueKey('plugins-wing-companion-row'),
+                title: 'Wing companion plugin',
+                subtitle:
+                    'Manage Wing releases and interactive cards across profiles',
+                icon: Icons.auto_awesome_outlined,
+                onTap: openCompanion,
               ),
-              onChanged: (value) => setState(() => _installedQuery = value),
-              selectionWidthStyle: .tight,
+            _buildAutoUpdateRow(context, state),
+          ],
+        ),
+        const SizedBox(height: WingSpacing.md),
+        viewportSelection(
+          TextField(
+            key: const ValueKey('plugin-installed-search'),
+            controller: _installedSearchController,
+            decoration: InputDecoration(
+              labelText: state.hasObservation && rows.isNotEmpty
+                  ? 'Search ${rows.length} installed plugins'
+                  : 'Search installed plugins',
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: _installedQuery.isEmpty
+                  ? null
+                  : StudioButtonPress(
+                      child: IconButton(
+                        tooltip: 'Clear search',
+                        onPressed: () {
+                          _installedSearchController.clear();
+                          setState(() => _installedQuery = '');
+                        },
+                        icon: const Icon(Icons.close),
+                      ),
+                    ),
             ),
+            onChanged: (value) => setState(() => _installedQuery = value),
+            selectionWidthStyle: .tight,
           ),
-          const SizedBox(height: WingSpacing.sm),
-          Wrap(
-            spacing: WingSpacing.xs,
-            runSpacing: WingSpacing.xs,
+        ),
+        const SizedBox(height: WingSpacing.sm),
+        SingleChildScrollView(
+          key: const ValueKey('plugins-filter-bar'),
+          scrollDirection: Axis.horizontal,
+          child: Row(
             children: [
-              for (final filter in availableFilters)
+              for (var i = 0; i < displayedFilters.length; i++) ...[
+                if (i > 0) const SizedBox(width: WingSpacing.xs),
                 StudioButtonPress(
                   child: ChoiceChip(
-                    key: ValueKey('plugins-filter-${filter.name}'),
+                    key: ValueKey('plugins-filter-${displayedFilters[i].name}'),
                     showCheckmark: false,
+                    disabledColor: WingTokens.of(context).raised,
+                    side: BorderSide(color: WingTokens.of(context).border),
                     label: Text(
-                      '${filter.label} (${switch (filter) {
-                        _InstalledFilter.all => rows.length,
-                        _InstalledFilter.custom => customCount,
-                        _InstalledFilter.enabled => enabledCount,
-                        _InstalledFilter.updates => updatesCount,
-                        _InstalledFilter.bundled => bundledCount,
-                      }})',
+                      state.hasObservation
+                          ? '${displayedFilters[i].label} (${switch (displayedFilters[i]) {
+                              _InstalledFilter.all => rows.length,
+                              _InstalledFilter.custom => customCount,
+                              _InstalledFilter.enabled => enabledCount,
+                              _InstalledFilter.updates => updatesCount,
+                              _InstalledFilter.bundled => bundledCount,
+                            }})'
+                          : displayedFilters[i].label,
                     ),
-                    selected: activeFilter == filter,
-                    onSelected: (_) =>
-                        setState(() => _installedFilter = filter),
+                    selected: activeFilter == displayedFilters[i],
+                    onSelected: state.hasObservation
+                        ? (_) => setState(
+                            () => _installedFilter = displayedFilters[i],
+                          )
+                        : null,
                   ),
                 ),
+              ],
             ],
           ),
-        ],
-        if (state.verified && rows.isEmpty) ...[
-          const AdminNotice('No agent plugins installed in this profile yet.'),
-          AdminGroup(
+        ),
+        KeyedSubtree(
+          key: const ValueKey('plugins-list-slot'),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              AdminRow(
-                title: 'Browse plugin Market',
-                subtitle: 'Search curated plugins and install them here',
-                icon: Icons.storefront_outlined,
-                onTap: () => _selectTab(_PluginsTab.market),
-              ),
-              AdminRow(
-                title: 'Install from Git URL',
-                subtitle: 'Inspect a repository URL or owner/repo',
-                icon: Icons.add,
-                onTap: state.busy ? null : _promptGitUrlInstall,
-              ),
-            ],
-          ),
-        ],
-        if (rows.isNotEmpty && filtered.isEmpty) ...[
-          const SizedBox(height: WingSpacing.sm),
-          const AdminNotice('No installed plugins match this filter.'),
-        ],
-        if (customRows.isNotEmpty) ...[
-          _buildSectionHeader(
-            context,
-            title: 'Installed by you',
-            trailing: '${customRows.length}',
-          ),
-          AdminGroup(
-            children: [
-              for (final row in customRows)
-                _buildPluginRow(context, row, state),
-            ],
-          ),
-        ],
-        if (hasUtilityRows && !searching) ...[
-          const SizedBox(height: WingSpacing.md),
-          AdminGroup(
-            children: [
-              if (widget.onOpenWingCompanion case final openCompanion?)
-                AdminRow(
-                  title: 'Wing companion plugin',
-                  subtitle:
-                      'Manage Wing releases and interactive cards across profiles',
-                  icon: Icons.auto_awesome_outlined,
-                  onTap: openCompanion,
+              if (!state.hasObservation && state.busy)
+                const _InstalledPluginsSkeleton()
+              else if (!state.hasObservation && state.error != null)
+                AdminNotice.error(
+                  state.error!,
+                  retry: state.canRefresh ? _refreshAll : null,
+                )
+              else if (state.verified && rows.isEmpty) ...[
+                const AdminNotice(
+                  'No agent plugins installed in this profile yet.',
                 ),
-              if (autoUpdate != null)
-                CompactSwitchListTile(
-                  key: const ValueKey('plugins-auto-update-switch'),
-                  title: const Text('Auto-apply plugin updates'),
-                  subtitle: Text(
-                    autoUpdate.checkHours != null
-                        ? 'Checks every ${autoUpdate.checkHours!.toStringAsFixed(autoUpdate.checkHours! == autoUpdate.checkHours!.roundToDouble() ? 0 : 1)}h · pinned & review-required skipped'
-                        : 'Applies safe updates · pinned & review-required skipped',
+                AdminGroup(
+                  children: [
+                    AdminRow(
+                      title: 'Browse plugin Market',
+                      subtitle: 'Search curated plugins and install them here',
+                      icon: Icons.storefront_outlined,
+                      onTap: () => _selectTab(_PluginsTab.market),
+                    ),
+                    AdminRow(
+                      title: 'Install from Git URL',
+                      subtitle: 'Inspect a repository URL or owner/repo',
+                      icon: Icons.add,
+                      onTap: state.busy ? null : _promptGitUrlInstall,
+                    ),
+                  ],
+                ),
+              ] else ...[
+                if (rows.isNotEmpty && filtered.isEmpty) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  const AdminNotice('No installed plugins match this filter.'),
+                ],
+                if (customRows.isNotEmpty) ...[
+                  _buildSectionHeader(
+                    context,
+                    title: 'Installed by you',
+                    trailing: '${customRows.length}',
                   ),
-                  value: autoUpdate.autoApply,
-                  onChanged: state.busy
-                      ? null
-                      : (value) => _session.setAutoUpdate(value),
-                ),
-            ],
-          ),
-        ],
-        if (bundledRows.isNotEmpty) ...[
-          _buildBundledHeader(
-            context,
-            count: bundledRows.length,
-            enabledCount: bundledRows.where((r) => r.enabled).length,
-            expanded: bundledExpanded,
-          ),
-          if (bundledExpanded)
-            AdminGroup(
-              children: [
-                for (final row in visibleBundled)
-                  _buildPluginRow(context, row, state),
-                if (remainingBundled > 0)
-                  StudioButtonPress(
-                    child: InkWell(
-                      key: const ValueKey('plugins-bundled-show-more'),
-                      onTap: () => setState(() => _bundledVisibleLimit += 20),
-                      child: ConstrainedBox(
-                        constraints: const BoxConstraints(minHeight: 48),
-                        child: Center(
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: WingSpacing.lg,
-                              vertical: WingSpacing.sm,
-                            ),
-                            child: Text(
-                              'Show more ($remainingBundled remaining)',
-                              style: Theme.of(context).textTheme.labelLarge
-                                  ?.copyWith(
-                                    color: Theme.of(
-                                      context,
-                                    ).colorScheme.primary,
+                  AdminGroup(
+                    children: [
+                      for (final row in customRows)
+                        _buildPluginRow(context, row, state),
+                    ],
+                  ),
+                ],
+                if (bundledRows.isNotEmpty) ...[
+                  _buildBundledHeader(
+                    context,
+                    count: bundledRows.length,
+                    enabledCount: bundledRows.where((r) => r.enabled).length,
+                    expanded: bundledExpanded,
+                  ),
+                  if (bundledExpanded)
+                    AdminGroup(
+                      children: [
+                        for (final row in visibleBundled)
+                          _buildPluginRow(context, row, state),
+                        if (remainingBundled > 0)
+                          StudioButtonPress(
+                            child: InkWell(
+                              key: const ValueKey('plugins-bundled-show-more'),
+                              onTap: () =>
+                                  setState(() => _bundledVisibleLimit += 20),
+                              child: ConstrainedBox(
+                                constraints: const BoxConstraints(minHeight: 48),
+                                child: Center(
+                                  child: Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: WingSpacing.lg,
+                                      vertical: WingSpacing.sm,
+                                    ),
+                                    child: Text(
+                                      'Show more ($remainingBundled remaining)',
+                                      style: Theme.of(context)
+                                          .textTheme
+                                          .labelLarge
+                                          ?.copyWith(
+                                            color: Theme.of(
+                                              context,
+                                            ).colorScheme.primary,
+                                          ),
+                                    ),
                                   ),
+                                ),
+                              ),
                             ),
                           ),
-                        ),
-                      ),
+                      ],
                     ),
-                  ),
+                ],
               ],
-            ),
-        ],
+            ],
+          ),
+        ),
       ],
     );
   }
@@ -904,7 +986,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                 ),
               ),
               if (state.error != null) AdminNotice.error(state.error!),
-              if (state.catalogError != null)
+              if (state.catalogLoaded && state.catalogError != null)
                 AdminNotice.error(
                   state.catalogError!,
                   retry: state.catalogLoading
@@ -915,7 +997,18 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           ),
         ),
         Expanded(
-          child: state.catalogLoaded && entries.isEmpty
+          key: const ValueKey('plugins-market-list-slot'),
+          child: !state.catalogLoaded && state.catalogLoading
+              ? const _MarketCatalogSkeleton()
+              : !state.catalogLoaded && state.catalogError != null
+              ? Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: AdminNotice.error(
+                    state.catalogError!,
+                    retry: () => _session.loadCatalog(forceRefresh: true),
+                  ),
+                )
+              : state.catalogLoaded && entries.isEmpty
               ? Padding(
                   padding: const EdgeInsets.all(16),
                   child: AdminNotice(
@@ -1268,4 +1361,167 @@ class _MaintenanceResults extends StatelessWidget {
       ],
     );
   }
+}
+
+class _PluginSkeletonBar extends StatelessWidget {
+  const _PluginSkeletonBar({
+    super.key,
+    required this.height,
+    this.width,
+    this.widthFactor,
+    this.radius = 4,
+  });
+
+  final double height;
+  final double? width;
+  final double? widthFactor;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final bar = DecoratedBox(
+      decoration: BoxDecoration(
+        color: WingTokens.of(context).border.withValues(alpha: .45),
+        borderRadius: BorderRadius.circular(radius),
+      ),
+      child: SizedBox(width: width ?? double.infinity, height: height),
+    );
+    return ExcludeSemantics(
+      child: widthFactor != null
+          ? Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: FractionallySizedBox(widthFactor: widthFactor, child: bar),
+            )
+          : bar,
+    );
+  }
+}
+
+class _InstalledPluginsSkeleton extends StatelessWidget {
+  const _InstalledPluginsSkeleton();
+
+  static const _titleFactors = [0.34, 0.56, 0.42, 0.48];
+  static const _summaryFactors = [0.88, 0.78, 0.92, 0.82];
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ExcludeSemantics(
+      child: Column(
+        key: const ValueKey('plugins-list-placeholder'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(
+              top: WingSpacing.md,
+              bottom: WingSpacing.xs,
+            ),
+            child: Stack(
+              alignment: AlignmentDirectional.centerStart,
+              children: [
+                Visibility(
+                  visible: false,
+                  maintainSize: true,
+                  maintainAnimation: true,
+                  maintainState: true,
+                  child: Text(
+                    'Installed by you',
+                    style: theme.textTheme.labelLarge,
+                  ),
+                ),
+                const Row(
+                  children: [
+                    Expanded(
+                      child: _PluginSkeletonBar(height: 12, widthFactor: 0.34),
+                    ),
+                    _PluginSkeletonBar(height: 12, width: 20),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          AdminGroup(
+            children: [
+              for (var i = 0; i < _titleFactors.length; i++)
+                ListTile(
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.md,
+                    vertical: WingSpacing.xs,
+                  ),
+                  title: _PluginSkeletonBar(
+                    height: 15,
+                    widthFactor: _titleFactors[i],
+                  ),
+                  subtitle: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const SizedBox(height: 6),
+                      _PluginSkeletonBar(
+                        height: 12,
+                        widthFactor: _summaryFactors[i],
+                      ),
+                      const SizedBox(height: 6),
+                      const _PluginSkeletonBar(height: 10, widthFactor: 0.24),
+                    ],
+                  ),
+                  trailing: const SizedBox(
+                    width: 68,
+                    height: 48,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.end,
+                      children: [
+                        _PluginSkeletonBar(height: 22, width: 38, radius: 11),
+                        SizedBox(width: 10),
+                        _PluginSkeletonBar(height: 14, width: 10, radius: 3),
+                      ],
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _MarketCatalogSkeleton extends StatelessWidget {
+  const _MarketCatalogSkeleton();
+
+  static const _titleFactors = [0.46, 0.38, 0.54, 0.42, 0.50];
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: ListView.builder(
+      key: const ValueKey('plugins-market-placeholder'),
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+      itemCount: _titleFactors.length,
+      itemBuilder: (context, index) => Padding(
+        padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+        child: Card(
+          margin: EdgeInsets.zero,
+          child: ListTile(
+            title: _PluginSkeletonBar(
+              height: 15,
+              widthFactor: _titleFactors[index],
+            ),
+            subtitle: const Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(height: WingSpacing.sm),
+                _PluginSkeletonBar(height: 12, widthFactor: 0.86),
+                SizedBox(height: 6),
+                _PluginSkeletonBar(height: 11, widthFactor: 0.45),
+              ],
+            ),
+            trailing: const _PluginSkeletonBar(
+              height: 14,
+              width: 10,
+              radius: 3,
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
 }

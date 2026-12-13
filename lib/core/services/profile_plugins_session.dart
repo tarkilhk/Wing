@@ -64,6 +64,8 @@ class ProfilePluginsSession extends ChangeNotifier {
     PluginMaintenanceResult? maintenance,
     bool clearMaintenance = false,
     PluginAutoUpdateState? autoUpdate,
+    bool? autoUpdateLoading,
+    bool? autoUpdateLoaded,
     Iterable<PluginCatalogEntry>? catalog,
     bool? catalogLoaded,
     bool? catalogLoading,
@@ -80,6 +82,8 @@ class ProfilePluginsSession extends ChangeNotifier {
     acknowledgement: acknowledgement ?? _state.acknowledgement,
     maintenance: clearMaintenance ? null : (maintenance ?? _state.maintenance),
     autoUpdate: autoUpdate ?? _state.autoUpdate,
+    autoUpdateLoading: autoUpdateLoading ?? _state.autoUpdateLoading,
+    autoUpdateLoaded: autoUpdateLoaded ?? _state.autoUpdateLoaded,
     catalog: catalog ?? _state.catalog,
     catalogLoaded: catalogLoaded ?? _state.catalogLoaded,
     catalogLoading: catalogLoading ?? _state.catalogLoading,
@@ -197,9 +201,10 @@ class ProfilePluginsSession extends ChangeNotifier {
   /// Reads profile-level `plugins.auto_apply`. Tolerates older servers that
   /// do not expose the `auto_update` action without disrupting inventory.
   Future<void> loadAutoUpdate() async {
-    if (_disposed) return;
+    if (_disposed || _state.autoUpdateLoading) return;
     final generation = ++_autoUpdateGeneration;
     _profile.server.retain();
+    _publish(_copyState(autoUpdateLoading: true));
     try {
       final response = await _callPluginsRpc(
         const {'action': 'auto_update'},
@@ -208,9 +213,22 @@ class ProfilePluginsSession extends ChangeNotifier {
       );
       if (_disposed || generation != _autoUpdateGeneration) return;
       final parsed = PluginAutoUpdateState.decode(response);
-      _publish(_copyState(autoUpdate: parsed));
+      _publish(
+        _copyState(
+          autoUpdate: parsed,
+          autoUpdateLoading: false,
+          autoUpdateLoaded: true,
+        ),
+      );
     } catch (_) {
-      // Optional on older Hermes servers; leave autoUpdate null silently.
+      if (_disposed || generation != _autoUpdateGeneration) return;
+      // Optional on older Hermes servers; settle loading without disrupting inventory.
+      _publish(
+        _copyState(
+          autoUpdateLoading: false,
+          autoUpdateLoaded: true,
+        ),
+      );
     } finally {
       _profile.server.release();
     }
@@ -242,6 +260,8 @@ class ProfilePluginsSession extends ChangeNotifier {
         _copyState(
           phase: ProfilePluginsPhase.idle,
           autoUpdate: updated,
+          autoUpdateLoading: false,
+          autoUpdateLoaded: true,
           clearError: true,
           retryable: false,
         ),

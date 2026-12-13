@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/profile_plugins.dart';
@@ -5,8 +7,10 @@ import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/form_family_capture.dart';
 
 class _FullPluginsFixture {
   final http = AdministrationFixture();
@@ -18,6 +22,11 @@ class _FullPluginsFixture {
   bool clearedMemoryOnRemove = false;
   bool inspectDesktopHalf = true;
   bool inspectOk = true;
+  bool failList = false;
+  bool failAutoUpdate = false;
+  Completer<void>? holdList;
+  Completer<void>? holdAutoUpdate;
+  Completer<void>? holdCatalog;
   List<Map<String, dynamic>> catalogEntries = [];
 
   final List<Map<String, dynamic>> installed = [
@@ -165,6 +174,9 @@ class _FullPluginsFixture {
       }
       if (path == 'dashboard/plugins/catalog') {
         catalogFetches++;
+        if (holdCatalog != null) {
+          await holdCatalog!.future;
+        }
         return {
           'entries': catalogEntries,
           'removed': [],
@@ -179,9 +191,21 @@ class _FullPluginsFixture {
       rpcCalls.add({...params});
       final action = params['action'];
       if (action == 'list') {
+        if (holdList != null) {
+          await holdList!.future;
+        }
+        if (failList) {
+          throw StateError('Plugin list unavailable');
+        }
         return {'plugins': installed};
       }
       if (action == 'auto_update') {
+        if (!params.containsKey('enable') && holdAutoUpdate != null) {
+          await holdAutoUpdate!.future;
+        }
+        if (failAutoUpdate) {
+          throw StateError('Auto-update unsupported');
+        }
         if (params.containsKey('enable')) {
           autoApply = params['enable'] as bool;
         }
@@ -353,6 +377,8 @@ class _FullPluginsFixture {
 }
 
 void main() {
+  setUpAll(loadFormFamilyFonts);
+
   test('ProfilePlugin decodes legacy minimal rows and rich 1.0.0+536 rows tolerantly', () {
     final legacy = ProfilePlugin.decode({
       'key': 'simple',
@@ -752,6 +778,18 @@ void main() {
 
         expect(find.byTooltip('Install plugin from Git URL'), findsOneWidget);
         await tester.scrollUntilVisible(
+          find.text('Wing companion plugin'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(find.text('Wing companion plugin'));
+        await tester.pumpAndSettle();
+        expect(find.text('Wing companion plugin'), findsOneWidget);
+        await tester.tap(find.text('Wing companion plugin'));
+        await tester.pumpAndSettle();
+        expect(wingCompanionOpened, isTrue);
+
+        await tester.scrollUntilVisible(
           find.text('Browse plugin Market'),
           200,
           scrollable: find.byType(Scrollable).first,
@@ -763,18 +801,6 @@ void main() {
           scrollable: find.byType(Scrollable).first,
         );
         expect(find.text('Install from Git URL'), findsOneWidget);
-
-        await tester.scrollUntilVisible(
-          find.text('Wing companion plugin'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.ensureVisible(find.text('Wing companion plugin'));
-        await tester.pumpAndSettle();
-        expect(find.text('Wing companion plugin'), findsOneWidget);
-        await tester.tap(find.text('Wing companion plugin'));
-        await tester.pumpAndSettle();
-        expect(wingCompanionOpened, isTrue);
 
         await tester.scrollUntilVisible(
           find.text('Browse plugin Market'),
@@ -1379,6 +1405,307 @@ void main() {
         await tester.pumpWidget(const SizedBox.shrink());
         fixture.http.server.close();
       }
+    },
+  );
+
+  testWidgets(
+    'Installed tab keeps every section anchored across both completion orders, themes, and enlarged text',
+    (tester) async {
+      const anchorKeys = <String>[
+        'studio-loading-slot',
+        'plugins-top-bar',
+        'plugins-tab-installed',
+        'plugins-tab-market',
+        'plugins-utility-group',
+        'plugins-wing-companion-row',
+        'plugins-auto-update-switch',
+        'plugin-installed-search',
+        'plugins-filter-bar',
+      ];
+
+      Map<String, Rect> captureAnchors() => {
+        for (final id in anchorKeys)
+          id: tester.getRect(find.byKey(ValueKey(id))),
+        'plugins-list-slot-top': Rect.fromLTWH(
+          0,
+          tester.getRect(find.byKey(const ValueKey('plugins-list-slot'))).top,
+          0,
+          0,
+        ),
+      };
+
+      for (final (dark, width, height, scale) in [
+        (false, 390.0, 844.0, 1.0),
+        (true, 390.0, 844.0, 1.0),
+        (false, 320.0, 1800.0, 2.0),
+        (true, 320.0, 1800.0, 2.0),
+      ]) {
+        for (final autoUpdateFirst in [true, false]) {
+          tester.view.physicalSize = Size(width, height);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final fixture = _FullPluginsFixture()
+            ..holdList = Completer<void>()
+            ..holdAutoUpdate = Completer<void>();
+          var wingCompanionOpened = false;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(key: formFamilyCapture, child: child!),
+              ),
+              home: AdminPluginsPage(
+                createSession: () =>
+                    ProfilePluginsSession(fixture.http.server.profile('work')),
+                onOpenWingCompanion: () => wingCompanionOpened = true,
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          // Frame 1: both reads held -> full placement rendered with static placeholders and active header Wing.
+          expect(find.byType(StudioLoading), findsWidgets);
+          expect(
+            find.byKey(const ValueKey('plugins-auto-update-placeholder')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('plugins-list-placeholder')),
+            findsOneWidget,
+          );
+          final initialRects = captureAnchors();
+          if (autoUpdateFirst) {
+            await captureFormFamily(
+              tester,
+              'plugins-stable-loading-${dark ? 'dark' : 'light'}-$scale',
+            );
+          }
+
+          // Wing companion remains immediately interactive while reads are held.
+          await tester.tap(
+            find.byKey(const ValueKey('plugins-wing-companion-row')),
+          );
+          await tester.pump();
+          expect(wingCompanionOpened, isTrue);
+
+          // Complete first read while second remains held -> zero layout jump, header Wing stays active.
+          if (autoUpdateFirst) {
+            fixture.holdAutoUpdate!.complete();
+          } else {
+            fixture.holdList!.complete();
+          }
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 100));
+
+          expect(find.byType(StudioLoading), findsWidgets);
+          expect(
+            captureAnchors(),
+            initialRects,
+            reason:
+                'mid-load shift ($dark, $scale, autoUpdateFirst=$autoUpdateFirst)',
+          );
+          if (autoUpdateFirst) {
+            expect(
+              find.byKey(const ValueKey('plugins-auto-update-placeholder')),
+              findsNothing,
+            );
+            expect(
+              find.text('Checks every 12h · pinned & review-required skipped'),
+              findsOneWidget,
+            );
+            expect(
+              find.byKey(const ValueKey('plugins-list-placeholder')),
+              findsOneWidget,
+            );
+          } else {
+            expect(
+              find.byKey(const ValueKey('plugins-list-placeholder')),
+              findsNothing,
+            );
+            expect(
+              find.byKey(const ValueKey('plugins-auto-update-placeholder')),
+              findsOneWidget,
+            );
+          }
+
+          // Complete second read -> zero layout jump, header Wing settles.
+          if (autoUpdateFirst) {
+            fixture.holdList!.complete();
+          } else {
+            fixture.holdAutoUpdate!.complete();
+          }
+          await tester.pumpAndSettle();
+
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(
+            find.byKey(const ValueKey('plugins-auto-update-placeholder')),
+            findsNothing,
+          );
+          expect(
+            find.byKey(const ValueKey('plugins-list-placeholder')),
+            findsNothing,
+          );
+          expect(
+            captureAnchors(),
+            initialRects,
+            reason:
+                'post-load shift ($dark, $scale, autoUpdateFirst=$autoUpdateFirst)',
+          );
+          if (autoUpdateFirst) {
+            await captureFormFamily(
+              tester,
+              'plugins-stable-loaded-${dark ? 'dark' : 'light'}-$scale',
+            );
+          }
+
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+          fixture.http.server.close();
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'Installed failure, retry, empty state, and Market held load preserve section coordinates without shifting',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = _FullPluginsFixture()
+        ..holdList = Completer<void>()
+        ..holdAutoUpdate = Completer<void>()
+        ..holdCatalog = Completer<void>()
+        ..failList = true
+        ..failAutoUpdate = true;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => RepaintBoundary(
+            key: formFamilyCapture,
+            child: child!,
+          ),
+          home: AdminPluginsPage(
+            createSession: () =>
+                ProfilePluginsSession(fixture.http.server.profile('work')),
+            onOpenWingCompanion: () {},
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      const installedAnchors = <String>[
+        'plugins-top-bar',
+        'plugins-tab-installed',
+        'plugins-tab-market',
+        'plugins-utility-group',
+        'plugins-auto-update-switch',
+        'plugin-installed-search',
+        'plugins-filter-bar',
+      ];
+      Map<String, Rect> readInstalled() => {
+        for (final id in installedAnchors)
+          id: tester.getRect(find.byKey(ValueKey(id))),
+      };
+
+      final initialInstalled = readInstalled();
+      final initialListTop = tester
+          .getRect(find.byKey(const ValueKey('plugins-list-slot')))
+          .top;
+
+      // Both reads fail -> error notice + Retry appear in the list slot, unavailable copy in auto-update slot, 0px drift.
+      fixture.holdAutoUpdate!.complete();
+      fixture.holdList!.complete();
+      await tester.pumpAndSettle();
+
+      expect(readInstalled(), initialInstalled);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('plugins-list-slot'))).top,
+        initialListTop,
+      );
+      expect(find.text('Auto-update setting unavailable'), findsOneWidget);
+      expect(find.byTooltip('Retry'), findsOneWidget);
+
+      // Retry succeeds with empty inventory -> empty state renders in list slot, 0px drift.
+      fixture
+        ..failList = false
+        ..failAutoUpdate = false
+        ..holdList = null
+        ..holdAutoUpdate = null;
+      fixture.installed.clear();
+      await tester.tap(find.byTooltip('Retry'));
+      await tester.pumpAndSettle();
+
+      expect(readInstalled(), initialInstalled);
+      expect(
+        tester.getRect(find.byKey(const ValueKey('plugins-list-slot'))).top,
+        initialListTop,
+      );
+      expect(
+        find.text('No agent plugins installed in this profile yet.'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Checks every 12h · pinned & review-required skipped'),
+        findsOneWidget,
+      );
+
+      // Switch to Market with catalog held -> placeholders appear in place, search & tabs stay fixed.
+      await tester.tap(find.byKey(const ValueKey('plugins-tab-market')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.byType(StudioLoading), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('plugins-market-placeholder')),
+        findsOneWidget,
+      );
+      final marketTopBar = tester.getRect(
+        find.byKey(const ValueKey('plugins-top-bar')),
+      );
+      final marketSearch = tester.getRect(
+        find.byKey(const ValueKey('plugin-market-search')),
+      );
+      final marketSlot = tester.getRect(
+        find.byKey(const ValueKey('plugins-market-list-slot')),
+      );
+      await captureFormFamily(tester, 'plugins-market-loading-dark-1.0');
+
+      fixture.holdCatalog!.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(
+        find.byKey(const ValueKey('plugins-market-placeholder')),
+        findsNothing,
+      );
+      expect(
+        tester.getRect(find.byKey(const ValueKey('plugins-top-bar'))),
+        marketTopBar,
+      );
+      expect(
+        tester.getRect(find.byKey(const ValueKey('plugin-market-search'))),
+        marketSearch,
+      );
+      expect(
+        tester.getRect(find.byKey(const ValueKey('plugins-market-list-slot'))),
+        marketSlot,
+      );
+      expect(find.text('Obsidian Notes'), findsOneWidget);
+      await captureFormFamily(tester, 'plugins-market-loaded-dark-1.0');
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
     },
   );
 }

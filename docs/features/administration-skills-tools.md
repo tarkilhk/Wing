@@ -53,13 +53,17 @@ the **Wing companion plugin** row in **Agent plugins** or the
 
 **Agent plugins** switches between **Installed** and **Market** tabs, with
 icon-only **Install plugin from Git URL** (`+`), **Update installed plugins**
-and **Refresh plugins** actions in the top bar. The **Installed** tab supports
-search and filter chips (**All**, **Custom**, **Enabled**, **Updates**,
-**Bundled**), groups user-installed plugins above a collapsible **Bundled with
-Hermes** section, and clamps multiline descriptions to two lines in the list
-(tap a row to read the full description, settings, tools and provenance). An
-empty installed list offers direct **Browse plugin Market** and **Install from
-Git URL** actions.
+and **Refresh plugins** actions in the top bar. Both tabs render their full
+layout from the first frame — keeping the tab bar, **Wing companion plugin**
+and **Auto-apply plugin updates** controls, search field, and single-row
+horizontal filter strip (**All**, **Custom**, **Enabled**, **Updates**,
+**Bundled**) anchored while static placeholders reserve the auto-update detail
+and plugin list slots until reads settle in place under the shared header Wing.
+The **Installed** tab groups user-installed plugins above a collapsible
+**Bundled with Hermes** section, and clamps multiline descriptions to two lines
+in the list (tap a row to read the full description, settings, tools and
+provenance). An empty installed list offers direct **Browse plugin Market** and
+**Install from Git URL** actions.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
 items remain individually visible beside successful updates in a compact,
