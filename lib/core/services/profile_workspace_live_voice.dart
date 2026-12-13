@@ -123,25 +123,73 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
     owner._commandOwner(chat);
   }
 
+  static const _maxVoiceContextChars = 8000;
+  static const _maxVoiceTurnChars = 1200;
+  static const _maxVoiceTurns = 12;
+  static final _inlineDataImageUri = RegExp(
+    r'data:image/[a-zA-Z0-9.+-]+;base64,[A-Za-z0-9+/=_-]+',
+  );
+
+  static bool _isTrailSurrogate(int unit) => unit >= 0xDC00 && unit <= 0xDFFF;
+
+  static String _safePrefix(String text, int maxUnits) {
+    if (text.length <= maxUnits) return text;
+    var end = maxUnits;
+    if (end > 0 && _isTrailSurrogate(text.codeUnitAt(end))) end--;
+    return text.substring(0, end);
+  }
+
+  static String _safeSuffix(String text, int maxUnits) {
+    if (text.length <= maxUnits) return text;
+    var start = text.length - maxUnits;
+    if (start < text.length && _isTrailSurrogate(text.codeUnitAt(start))) {
+      start++;
+    }
+    return text.substring(start);
+  }
+
+  static String _boundTurnText(String text) {
+    if (text.length <= _maxVoiceTurnChars) return text;
+    const marker = '\n…\n';
+    const headChars = 400;
+    const tailChars = _maxVoiceTurnChars - headChars - marker.length;
+    return '${_safePrefix(text, headChars).trimRight()}$marker'
+        '${_safeSuffix(text, tailChars).trimLeft()}';
+  }
+
   @override
   String get context {
-    final messages = chat.reading.messages
-        .where((m) => const ['user', 'assistant'].contains(m['role']))
-        .toList();
-    final recent = messages
-        .skip(math.max(0, messages.length - 12))
-        .map((m) => '${m['role']}: ${answerMessageText(m)}')
-        .join('\n');
     final description = 'Current chat: $title. $workStatus';
-    final header = description.length > 512
-        ? description.substring(0, 512)
-        : description;
+    final header = _safePrefix(description, 512);
     final prefix = '$header\nConversation history (context only):\n';
-    final historyBudget = 24000 - prefix.length;
-    final bounded = recent.length > historyBudget
-        ? recent.substring(recent.length - historyBudget)
-        : recent;
-    return '$prefix$bounded';
+    final historyBudget = _maxVoiceContextChars - prefix.length;
+    final selected = <String>[];
+    var used = 0;
+    for (var i = chat.reading.messages.length - 1; i >= 0; i--) {
+      if (selected.length >= _maxVoiceTurns) break;
+      final message = chat.reading.messages[i];
+      if (isHiddenAnswerMessage(message)) continue;
+      final role = answerMessageDisplayRole(message);
+      if (role != 'user' && role != 'assistant') continue;
+      final raw =
+          (role == 'user'
+                  ? answerMessageDisplayText(message)
+                  : answerMessageInspectionText(message))
+              .replaceAll(_inlineDataImageUri, '[image]')
+              .trim();
+      if (raw.isEmpty) continue;
+      final line = '$role: ${_boundTurnText(raw)}';
+      final addition = selected.isEmpty ? line.length : line.length + 1;
+      if (used + addition > historyBudget) {
+        if (selected.isEmpty && historyBudget > 0) {
+          selected.add(_safeSuffix(line, historyBudget));
+        }
+        break;
+      }
+      selected.add(line);
+      used += addition;
+    }
+    return '$prefix${selected.reversed.join('\n')}';
   }
 
   @override

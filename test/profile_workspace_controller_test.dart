@@ -218,6 +218,7 @@ class Host {
   final runtimeForResume = <String, String>{};
   bool promptSubmitFails = false;
   bool fileAttachFails = false;
+  Object? fileAttachError;
   String Function(String name)? fileAttachReference;
   Future<Map<String, dynamic>> Function(String, Map<String, String>)?
   readComposerReference;
@@ -548,6 +549,7 @@ class Host {
             started.complete();
           }
           await fileAttachDelay?.future;
+          if (fileAttachError case final error?) throw error;
           if (fileAttachFails) throw StateError('Synthetic upload failure');
           final name = params['name'] as String;
           return {
@@ -1555,11 +1557,79 @@ void main() {
       ProfileSessionKey(controller.current!.scope, 'same'),
     ))!;
     final voice = controller.liveVoiceConversation(chat);
-    expect(voice.context.length, lessThanOrEqualTo(24000));
+    expect(voice.context.length, lessThanOrEqualTo(8000));
     expect(voice.context, startsWith('Current chat:'));
     expect(voice.context, endsWith('Latest result'));
     voice.release();
   });
+
+  test(
+    'live voice skips empty tool-call rows, hidden rows, and base64 images',
+    () async {
+      final base64Blob = 'data:image/jpeg;base64,${'A' * 30000}';
+      host.historyMessages = [
+        {
+          'id': 1,
+          'role': 'user',
+          'content': 'Project codename is SAPPHIRE-42.',
+        },
+        {
+          'id': 2,
+          'role': 'assistant',
+          'content': 'Confirmed, working on SAPPHIRE-42 walnut cabinet.',
+        },
+        {
+          'id': 3,
+          'role': 'user',
+          'display_kind': 'hidden',
+          'content': 'Hidden synthetic prompt that must not appear',
+        },
+        {
+          'id': 4,
+          'role': 'user',
+          'content': [
+            {'type': 'text', 'text': 'Here is the measurement photo.'},
+            {
+              'type': 'image_url',
+              'image_url': {'url': base64Blob},
+            },
+          ],
+        },
+        {
+          'id': 5,
+          'role': 'user',
+          'content': 'Oversized paste: ${'details ' * 4000}END-OF-PASTE',
+        },
+        for (var i = 0; i < 12; i++)
+          {
+            'id': 10 + i,
+            'role': 'assistant',
+            'content': '',
+            'tool_calls': [
+              {'id': 'call_$i', 'name': 'terminal'},
+            ],
+          },
+      ];
+      final chat = (await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'tool-heavy'),
+      ))!;
+      final voice = controller.liveVoiceConversation(chat);
+      final ctx = voice.context;
+      expect(ctx.length, lessThanOrEqualTo(8000));
+      expect(ctx, contains('SAPPHIRE-42'));
+      expect(
+        ctx,
+        contains('Confirmed, working on SAPPHIRE-42 walnut cabinet.'),
+      );
+      expect(ctx, contains('Here is the measurement photo.'));
+      expect(ctx, contains('[image]'));
+      expect(ctx, isNot(contains('data:image/jpeg;base64')));
+      expect(ctx, isNot(contains('Hidden synthetic prompt')));
+      expect(ctx, contains('END-OF-PASTE'));
+      expect(ctx, isNot(contains('\nassistant: \n')));
+      voice.release();
+    },
+  );
 
   test(
     'live voice release revokes negotiation and never cancels work',
@@ -3823,7 +3893,9 @@ void main() {
         );
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.longPress(find.byTooltip(photos ? 'Photo library' : 'Files'));
+        await tester.longPress(
+          find.byTooltip(photos ? 'Photo library' : 'Files'),
+        );
         await tester.pump();
         for (var attempt = 0; attempt < 400; attempt++) {
           await tester.runAsync(
@@ -4026,10 +4098,7 @@ void main() {
       chat.composer.observation.attachments.map(
         (file) => (file.name, file.isImage, file.mediaType),
       ),
-      [
-        ('still.png', true, 'image/png'),
-        ('clip.mp4', false, 'video/mp4'),
-      ],
+      [('still.png', true, 'image/png'), ('clip.mp4', false, 'video/mp4')],
     );
     await tester.tap(find.byTooltip('Send'));
     await _waitForSubmission(tester, host);
@@ -4041,10 +4110,7 @@ void main() {
       (call) => call.$2 == 'file.attach',
     );
     expect(videoUpload.$3['name'], 'clip.mp4');
-    expect(
-      videoUpload.$3['data_url'],
-      startsWith('data:video/mp4;base64,'),
-    );
+    expect(videoUpload.$3['data_url'], startsWith('data:video/mp4;base64,'));
     expect(
       host.calls.where((call) => call.$2 == 'prompt.submit'),
       hasLength(1),

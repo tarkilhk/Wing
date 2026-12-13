@@ -96,8 +96,16 @@ Voice startup loads Hermes’s cached or saved system prompt; a fresh chat uses
 Hermes’s native profile inspector. Subscription supplies the prompt as a developer
 message in startup `initial_items`. The plugin appends a handoff instruction that binds the live speaker to the native
 profile identity from its first reply, including a voice name recorded in memory.
-The handoff preserves the full prompt and adds no hardcoded identity or user facts.
-Recent chat is passed separately as context. New-chat inspection uses profile
+The handoff adds no hardcoded identity or user facts; because GPT-Live has no
+tools and delegates all actions to Hermes, the plugin always strips backend-only
+tool-use, skill-catalog, coding-agent and desktop/Wing UI blocks from the
+startup prompt (retaining identity, memory and runtime context) and bounds
+combined `initial_items` below Codex’s token ceiling so ChatGPT’s realtime
+backend does not silently drop startup context on HTTP 201.
+Recent chat is passed separately as context: Wing selects up to 12 recent
+non-empty visible turns (skipping empty tool-call rows and hidden synthetic
+messages, replacing embedded images with `[image]` instead of raw base64, and
+bounding each turn and total history to 8,000 characters). New-chat inspection uses profile
 defaults and a temporary memory-session identity; deeper retrieval and all tool
 work remain delegated to Hermes. Passive recording of all spoken turns still
 awaits native Hermes integration. The local spoken transcript does not update shared chat history or memory and
