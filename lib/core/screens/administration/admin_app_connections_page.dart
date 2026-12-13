@@ -8,6 +8,7 @@ import '../../models/messaging_platforms.dart';
 import '../../services/app_connections_session.dart';
 import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
+import '../../services/provider_inventory_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
@@ -25,20 +26,28 @@ class AdminAppConnectionsPage extends StatefulWidget {
     super.key,
     required this.createSession,
     this.createPairingSession,
+    this.createServiceKeysSession,
+    this.createCredentialPoolSession,
     this.onOpenProvider,
+    this.onOpenServiceKey,
+    this.onOpenServiceKeyCatalog,
     this.onOpenHostedApp,
     this.onOpenDraft,
     this.onOpenMcpServer,
     this.onOpenMessagingPlatform,
-    this.onOpenAllProviders,
     this.onOpenAllMcp,
     this.now = DateTime.now,
   });
 
   final AppConnectionsSession Function() createSession;
   final MessagingPairingSession Function()? createPairingSession;
+  final ProviderInventorySession Function()? createServiceKeysSession;
+  final CredentialPoolSession Function()? createCredentialPoolSession;
   final Future<void> Function(BuildContext context, String providerId)?
   onOpenProvider;
+  final Future<void> Function(BuildContext context, String keyName)?
+  onOpenServiceKey;
+  final Future<void> Function(BuildContext context)? onOpenServiceKeyCatalog;
   final Future<void> Function(BuildContext context, String connectorSlug)?
   onOpenHostedApp;
   final Future<void> Function(
@@ -53,7 +62,6 @@ class AdminAppConnectionsPage extends StatefulWidget {
     String platformId,
   )?
   onOpenMessagingPlatform;
-  final Future<void> Function(BuildContext context)? onOpenAllProviders;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
   final DateTime Function() now;
   final ValueChanged<String>? onOpenDraft;
@@ -66,6 +74,8 @@ class AdminAppConnectionsPage extends StatefulWidget {
 class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   late final AppConnectionsSession _session = widget.createSession();
   MessagingPairingSession? _pairingSession;
+  ProviderInventorySession? _serviceKeysSession;
+  CredentialPoolSession? _poolSession;
   late final AppLifecycleListener _lifecycle;
   final _searchController = TextEditingController();
   late final ValueNotifier<DateTime> _clock = ValueNotifier(widget.now());
@@ -85,6 +95,11 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     );
     unawaited(_session.load());
     _loadPairingIfVisible();
+    _loadProviderExtrasIfVisible();
+  }
+
+  void _onServiceKeysChanged() {
+    if (mounted) setState(() {});
   }
 
   void _loadPairingIfVisible() {
@@ -94,6 +109,23 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     }
     _pairingSession = widget.createPairingSession?.call();
     unawaited(_pairingSession?.refresh());
+  }
+
+  void _loadProviderExtrasIfVisible() {
+    if (_session.state.filter != AppConnectionsFilter.providers) return;
+    if (_serviceKeysSession == null &&
+        widget.createServiceKeysSession != null) {
+      final keys = widget.createServiceKeysSession!();
+      keys.search(_session.state.query);
+      keys.addListener(_onServiceKeysChanged);
+      _serviceKeysSession = keys;
+      unawaited(keys.refresh());
+    }
+    if (_poolSession == null && widget.createCredentialPoolSession != null) {
+      final pool = widget.createCredentialPoolSession!();
+      _poolSession = pool;
+      unawaited(pool.refresh());
+    }
   }
 
   @override
@@ -145,8 +177,29 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     _session.removeListener(_syncCountdownTimer);
     _searchController.dispose();
     _pairingSession?.dispose();
+    _serviceKeysSession?.removeListener(_onServiceKeysChanged);
+    _serviceKeysSession?.dispose();
+    _poolSession?.dispose();
     _session.dispose();
     super.dispose();
+  }
+
+  Future<void> _openServiceKey(String keyName) async {
+    final cb = widget.onOpenServiceKey;
+    if (cb == null) return;
+    await cb(context, keyName);
+    if (mounted) {
+      await _serviceKeysSession?.refresh();
+    }
+  }
+
+  Future<void> _openServiceKeyCatalog() async {
+    final cb = widget.onOpenServiceKeyCatalog;
+    if (cb == null) return;
+    await cb(context);
+    if (mounted) {
+      await _serviceKeysSession?.refresh();
+    }
   }
 
   Future<void> _openMessagingPlatform(String platformId) async {
@@ -219,6 +272,11 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     builder: (context, _) {
       final state = _session.state;
       final visible = state.visibleItems;
+      final keysSession = _serviceKeysSession;
+      final onProviders = state.filter == AppConnectionsFilter.providers;
+      final keysLoading = onProviders && (keysSession?.loading ?? false);
+      final hasMatchingKeys =
+          onProviders && (keysSession?.keys.isNotEmpty ?? false);
       return AdminPage(
         title: 'Connections',
         scope: _session.scopeLabel,
@@ -226,7 +284,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
           StudioButtonPress(
             child: IconButton(
               tooltip: 'Refresh connections',
-              onPressed: state.loading
+              onPressed: state.loading || keysLoading
                   ? null
                   : () {
                       unawaited(_session.refresh());
@@ -234,16 +292,32 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                           when state.filter == AppConnectionsFilter.messaging) {
                         unawaited(pairing.refresh());
                       }
+                      if (onProviders) {
+                        if (keysSession != null) {
+                          unawaited(keysSession.refresh());
+                        }
+                        if (_poolSession case final pool?) {
+                          unawaited(pool.refresh());
+                        }
+                      }
                     },
               icon: const Icon(Icons.refresh),
             ),
           ),
         ],
         child: ReadRecovery(
-          shouldRetry: () => _session.canRecover,
-          retry: _session.refresh,
+          shouldRetry: () =>
+              _session.canRecover ||
+              (onProviders && (keysSession?.canRecover ?? false)),
+          retry: () async {
+            await Future.wait([
+              if (_session.canRecover) _session.refresh(),
+              if (onProviders && (keysSession?.canRecover ?? false))
+                keysSession!.refresh(),
+            ]);
+          },
           child: StudioPageLoading(
-            active: _session.showProgress,
+            active: _session.showProgress || keysLoading,
             label: 'Refreshing connections',
             child: ListView(
               padding: const EdgeInsets.all(WingSpacing.lg),
@@ -253,10 +327,12 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     controller: _searchController,
                     decoration: InputDecoration(
                       labelText:
-                          widget.onOpenDraft != null &&
-                              (state.filter == AppConnectionsFilter.all ||
-                                  state.filter ==
-                                      AppConnectionsFilter.hostedApps)
+                          onProviders && widget.createServiceKeysSession != null
+                          ? 'Search providers and keys'
+                          : widget.onOpenDraft != null &&
+                                (state.filter == AppConnectionsFilter.all ||
+                                    state.filter ==
+                                        AppConnectionsFilter.hostedApps)
                           ? 'Search connections and ideas'
                           : 'Search connections',
                       prefixIcon: const Icon(Icons.search),
@@ -268,12 +344,16 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                                 onPressed: () {
                                   _searchController.clear();
                                   _session.search('');
+                                  _serviceKeysSession?.search('');
                                 },
                                 icon: const Icon(Icons.close),
                               ),
                             ),
                     ),
-                    onChanged: _session.search,
+                    onChanged: (value) {
+                      _session.search(value);
+                      _serviceKeysSession?.search(value);
+                    },
                     selectionWidthStyle: .tight,
                   ),
                 ),
@@ -306,6 +386,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                           onSelected: (_) {
                             _session.selectFilter(filter);
                             _loadPairingIfVisible();
+                            _loadProviderExtrasIfVisible();
                           },
                         ),
                       ),
@@ -336,11 +417,17 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                       'No connected apps, providers, MCP servers, or messaging channels found for this profile.',
                     )
                   else if (!state.loading &&
+                      !keysLoading &&
                       state.items.isNotEmpty &&
                       visible.isEmpty &&
+                      !hasMatchingKeys &&
                       (widget.onOpenDraft == null ||
                           _session.suggestions.isEmpty))
-                    const AdminNotice('No connections match this filter.'),
+                    AdminNotice(
+                      onProviders && widget.createServiceKeysSession != null
+                          ? 'No providers or keys match this search.'
+                          : 'No connections match this filter.',
+                    ),
                 ],
                 for (final item in visible) ...[
                   _AppConnectionCard(
@@ -349,6 +436,28 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     onTap: _canOpen(item) ? () => _openItem(item) : null,
                   ),
                   const SizedBox(height: WingSpacing.sm),
+                ],
+                if (onProviders &&
+                    (keysSession != null || _poolSession != null)) ...[
+                  if (keysSession != null) ...[
+                    const SizedBox(height: WingSpacing.lg),
+                    const Divider(height: 1),
+                    const SizedBox(height: WingSpacing.md),
+                    _ServiceKeysSection(
+                      session: keysSession,
+                      query: state.query,
+                      onAddKey: widget.onOpenServiceKeyCatalog == null
+                          ? null
+                          : _openServiceKeyCatalog,
+                      onOpenKey: widget.onOpenServiceKey == null
+                          ? null
+                          : _openServiceKey,
+                    ),
+                  ],
+                  if (_poolSession case final pool?) ...[
+                    const SizedBox(height: WingSpacing.lg),
+                    AdminCredentialPoolSection(session: pool),
+                  ],
                 ],
                 if (state.filter == AppConnectionsFilter.messaging) ...[
                   if (state.knownSources.contains(AppConnectionKind.messaging))
@@ -365,9 +474,9 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                     AdminMessagingPairingSection(session: pairing),
                   ],
                 ],
-                if (state.filter != AppConnectionsFilter.messaging &&
-                    (widget.onOpenAllProviders != null ||
-                        widget.onOpenAllMcp != null)) ...[
+                if ((state.filter == AppConnectionsFilter.all ||
+                        state.filter == AppConnectionsFilter.mcpServers) &&
+                    widget.onOpenAllMcp != null) ...[
                   const SizedBox(height: WingSpacing.lg),
                   const Divider(height: 1),
                   const SizedBox(height: WingSpacing.md),
@@ -378,28 +487,16 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   const SizedBox(height: WingSpacing.sm),
                   AdminGroup(
                     children: [
-                      if (widget.onOpenAllProviders != null)
-                        AdminRow(
-                          title: 'Provider access',
-                          subtitle:
-                              'Key pool, OAuth sign-ins and service keys for this profile',
-                          icon: Icons.key_outlined,
-                          onTap: () => _openRoute(
-                            AppConnectionKind.provider,
-                            widget.onOpenAllProviders,
-                          ),
+                      AdminRow(
+                        title: 'MCP connectors',
+                        subtitle:
+                            'Add servers, configure tool access, and reconnect MCP tools',
+                        icon: Icons.hub_outlined,
+                        onTap: () => _openRoute(
+                          AppConnectionKind.mcpServer,
+                          widget.onOpenAllMcp,
                         ),
-                      if (widget.onOpenAllMcp != null)
-                        AdminRow(
-                          title: 'MCP connectors',
-                          subtitle:
-                              'Add servers, configure tool access, and reconnect MCP tools',
-                          icon: Icons.hub_outlined,
-                          onTap: () => _openRoute(
-                            AppConnectionKind.mcpServer,
-                            widget.onOpenAllMcp,
-                          ),
-                        ),
+                      ),
                     ],
                   ),
                 ],
@@ -681,6 +778,91 @@ class _MessagingCatalogSection extends StatelessWidget {
           ],
         ],
       ),
+    );
+  }
+}
+
+class _ServiceKeysSection extends StatelessWidget {
+  const _ServiceKeysSection({
+    required this.session,
+    required this.query,
+    required this.onAddKey,
+    required this.onOpenKey,
+  });
+
+  final ProviderInventorySession session;
+  final String query;
+  final Future<void> Function()? onAddKey;
+  final Future<void> Function(String keyName)? onOpenKey;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final keys = session.keys;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Text('Service keys', style: theme.textTheme.titleMedium),
+            ),
+            if (onAddKey != null)
+              StudioButtonPress(
+                child: IconButton.filled(
+                  tooltip: 'Add service key',
+                  style: IconButton.styleFrom(
+                    minimumSize: const Size.square(48),
+                    fixedSize: const Size.square(48),
+                    shape: const RoundedRectangleBorder(
+                      borderRadius: WingRadius.control,
+                    ),
+                  ),
+                  onPressed: () => unawaited(onAddKey!()),
+                  icon: const Icon(Icons.add, size: 20),
+                ),
+              ),
+          ],
+        ),
+        if (session.error case final error?) ...[
+          const SizedBox(height: WingSpacing.sm),
+          AdminNotice.error(
+            error,
+            retry: session.loading ? null : session.refresh,
+          ),
+        ],
+        if (session.observation != null) ...[
+          const SizedBox(height: WingSpacing.sm),
+          if (keys.isNotEmpty)
+            AdminGroup(
+              children: [
+                for (final field in keys)
+                  StudioButtonPress(
+                    child: ListTile(
+                      key: ValueKey('service-key-${field.key}'),
+                      title: Text(field.key),
+                      subtitle: Text(
+                        field.isSet
+                            ? 'Stored for this profile'
+                            : field.label == field.key
+                            ? 'Not stored here'
+                            : '${field.label} · Not stored here',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: onOpenKey == null
+                          ? null
+                          : () => unawaited(onOpenKey!(field.key)),
+                    ),
+                  ),
+              ],
+            )
+          else if (query.trim().isEmpty && session.error == null)
+            Text(
+              'No service keys stored for this profile.',
+              style: theme.textTheme.bodySmall,
+            ),
+        ],
+      ],
     );
   }
 }

@@ -6057,11 +6057,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "lib/core/screens/administration/admin_providers_page.dart",
-      "area": "lib",
-      "provenance": "tracked"
-    },
-    {
       "path": "lib/core/screens/administration/admin_runtime_health.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -13648,7 +13643,6 @@
         "lib/core/screens/administration/admin_profiles_page.dart",
         "lib/core/screens/administration/admin_provider_credentials.dart",
         "lib/core/screens/administration/admin_provider_detail.dart",
-        "lib/core/screens/administration/admin_providers_page.dart",
         "lib/core/screens/administration/admin_runtime_health.dart",
         "lib/core/screens/administration/admin_scheduled_task_detail_page.dart",
         "lib/core/screens/administration/admin_scheduled_task_editor_page.dart",

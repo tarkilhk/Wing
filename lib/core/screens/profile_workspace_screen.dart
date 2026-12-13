@@ -5,7 +5,7 @@ import '../widgets/interactive_answer_card.dart';
 import '../widgets/live_voice_scope.dart';
 import '../widgets/anchored_expansion_tile.dart';
 import 'package:url_launcher/url_launcher.dart';
-import 'administration/admin_hosted_connector_accounts_page.dart';
+import 'administration/admin_connector_routes.dart';
 import 'administration/admin_health_alerts.dart';
 import '../widgets/hosted_connection_request_panel.dart';
 import '../widgets/conversation_page.dart';
@@ -3516,8 +3516,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   );
                   Navigator.of(context).push<void>(
                     MaterialPageRoute(
-                      builder: (_) => AdminHostedConnectorAccountsPage(
-                        profile: profile,
+                      builder: (_) => profileHostedAppsPage(
+                        profile,
                         suggested: operation.suggested,
                       ),
                     ),

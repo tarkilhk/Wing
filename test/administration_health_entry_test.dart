@@ -361,8 +361,21 @@ void main({
     await tester.pumpAndSettle();
     await tester.tap(find.text('Fix access'));
     await tester.pumpAndSettle();
-    expect(find.text('Profile access'), findsOneWidget);
+    expect(find.text('Connections'), findsOneWidget);
     expect(find.text('Claw / client-work'), findsOneWidget);
+    expect(
+      tester
+          .widget<ChoiceChip>(
+            find
+                .ancestor(
+                  of: find.textContaining('Providers ('),
+                  matching: find.byType(ChoiceChip),
+                )
+                .first,
+          )
+          .selected,
+      isTrue,
+    );
     await tester.pageBack();
     await tester.pumpAndSettle();
     expect(find.byType(HermesHealthContent), findsOneWidget);

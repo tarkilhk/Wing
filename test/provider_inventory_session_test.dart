@@ -53,6 +53,27 @@ void main() {
     expect(owner.keys.single.key, 'EXAMPLE_API_KEY');
   });
   test(
+    'serviceKeys owns only env reads and lists stored keys until searched',
+    () async {
+      final f = ProviderEditFixture();
+      f.env['STORED_KEY'] = ProviderEditFixture.field(
+        isSet: true,
+        label: 'Stored',
+      );
+      final owner = ProviderInventorySession(
+        f.server.profile('personal'),
+        scope: ProviderInventoryScope.serviceKeys,
+      );
+      addTearDown(owner.dispose);
+      await owner.refresh();
+      expect(f.requests.map((r) => r.$2), ['env']);
+      expect(owner.providers, isEmpty);
+      expect(owner.keys.map((k) => k.key), ['STORED_KEY']);
+      owner.search('example');
+      expect(owner.keys.single.key, 'EXAMPLE_API_KEY');
+    },
+  );
+  test(
     'malformed metadata refresh retains valid safe projection and timestamp',
     () async {
       final f = ProviderEditFixture();

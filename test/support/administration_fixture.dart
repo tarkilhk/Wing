@@ -278,6 +278,7 @@ class AdministrationFixture {
     }
     if (path == 'providers/oauth') return {'providers': []};
     if (path == 'env') return {};
+    if (path == 'credentials/pool') return {'providers': {}};
     throw StateError('Unexpected $method $path');
   }
 

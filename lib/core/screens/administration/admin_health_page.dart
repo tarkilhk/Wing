@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
+import '../../models/app_connections.dart';
 import '../../models/health_finding.dart';
 import '../../models/profile_session_key.dart';
 import '../../services/administration_health.dart';
@@ -25,7 +26,6 @@ import 'admin_health_alerts.dart';
 import 'admin_health_section.dart';
 import 'admin_host_health.dart';
 import 'admin_logs_page.dart';
-import 'admin_providers_page.dart';
 import 'admin_runtime_health.dart';
 import 'admin_widgets.dart';
 
@@ -527,7 +527,10 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
         await adminPushProfile(
           context,
           profile,
-          (context, profile) => AdminProvidersPage(profile: profile),
+          (context, profile) => profileConnectionsPage(
+            profile,
+            initialFilter: AppConnectionsFilter.providers,
+          ),
         );
       });
 }

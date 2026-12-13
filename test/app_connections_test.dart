@@ -12,6 +12,8 @@ import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_inventory.dart';
 import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/services/app_connections_session.dart';
+import 'package:wing/core/services/operator_tools_session.dart';
+import 'package:wing/core/services/provider_inventory_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 
@@ -37,7 +39,36 @@ class _ConnectionsFixture {
       }
       if (path == 'env') {
         if (failProviders) throw StateError('Env unavailable');
-        return {};
+        return {
+          'OPENROUTER_API_KEY': {
+            'is_set': true,
+            'channel_managed': false,
+            'category': 'provider',
+            'provider_label': 'OpenRouter',
+          },
+          'TAVILY_API_KEY': {
+            'is_set': false,
+            'channel_managed': false,
+            'category': 'tool',
+            'provider_label': 'Tavily',
+          },
+        };
+      }
+      if (path == 'credentials/pool') {
+        return {
+          'providers': {
+            'openrouter': [
+              {
+                'id': 'k1',
+                'label': 'Primary key',
+                'provider': 'openrouter',
+                'masked_key': 'sk-...1234',
+                'enabled': true,
+                'status': 'active',
+              },
+            ],
+          },
+        };
       }
       if (path == 'providers/oauth') {
         if (failProviders) throw StateError('Providers unavailable');
@@ -616,11 +647,18 @@ void main() {
           home: AdminAppConnectionsPage(
             createSession: () =>
                 AppConnectionsSession(fixture.http.server.profile('work')),
+            createServiceKeysSession: () => ProviderInventorySession(
+              fixture.http.server.profile('work'),
+              scope: ProviderInventoryScope.serviceKeys,
+            ),
+            createCredentialPoolSession: () =>
+                CredentialPoolSession(fixture.http.server.profile('work')),
             onOpenProvider: (_, id) async => opened.add('provider:$id'),
+            onOpenServiceKey: (_, key) async => opened.add('key:$key'),
+            onOpenServiceKeyCatalog: (_) async => opened.add('key-catalog'),
             onOpenHostedApp: (_, slug) async => opened.add('hosted:$slug'),
             onOpenMcpServer: (_, name, plugin) async =>
                 opened.add('mcp:$name:${plugin ?? ''}'),
-            onOpenAllProviders: (_) async => opened.add('all-providers'),
             onOpenAllMcp: (_) async => opened.add('all-mcp'),
           ),
         ),
@@ -644,6 +682,14 @@ void main() {
       // Separate Account & Agent access facts render.
       expect(find.text('Account'), findsWidgets);
       expect(find.text('Agent access'), findsWidgets);
+      // Service keys and credential key pool stay unloaded on All until Providers opens.
+      expect(
+        fixture.http.requests.where(
+          (r) => r.$2 == 'env' || r.$2 == 'credentials/pool',
+        ),
+        isEmpty,
+      );
+      expect(find.text('Provider access'), findsNothing);
 
       final listScrollable = find
           .descendant(
@@ -699,12 +745,49 @@ void main() {
       );
       expect(opened, contains('mcp:docs:knowledge'));
 
-      // Scroll to quiet bottom links.
-      await scrollAndTap(find.text('Provider access'));
-      expect(opened, contains('all-providers'));
-
+      // Scroll to quiet bottom link (no duplicate Provider access row).
+      expect(find.text('Provider access'), findsNothing);
       await scrollAndTap(find.text('MCP connectors'));
       expect(opened, contains('all-mcp'));
+
+      // Switch to Providers filter: Service keys and Credential key pool appear
+      // in one place without MCP connectors or duplicate Provider access.
+      await scrollAndTap(find.text('Providers (2)'), delta: -200);
+      expect(find.text('MCP connectors'), findsNothing);
+      expect(find.text('Provider access'), findsNothing);
+
+      await tester.scrollUntilVisible(
+        find.text('OPENROUTER_API_KEY'),
+        200,
+        scrollable: listScrollable,
+      );
+      expect(find.text('Service keys'), findsOneWidget);
+      await scrollAndTap(find.byKey(const ValueKey('service-key-OPENROUTER_API_KEY')));
+      expect(opened, contains('key:OPENROUTER_API_KEY'));
+
+      await scrollAndTap(find.byTooltip('Add service key'), delta: -200);
+      expect(opened, contains('key-catalog'));
+
+      await tester.scrollUntilVisible(
+        find.text('Credential key pool'),
+        200,
+        scrollable: listScrollable,
+      );
+      expect(find.text('Credential key pool'), findsOneWidget);
+
+      // Searching for an unset key name on Providers surfaces it without a false empty notice.
+      await tester.scrollUntilVisible(
+        find.byType(TextField),
+        -200,
+        scrollable: listScrollable,
+      );
+      await tester.enterText(find.byType(TextField), 'TAVILY_API_KEY');
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('service-key-TAVILY_API_KEY')),
+        findsOneWidget,
+      );
+      expect(find.text('No providers or keys match this search.'), findsNothing);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

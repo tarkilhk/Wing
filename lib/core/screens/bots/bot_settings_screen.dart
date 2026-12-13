@@ -22,16 +22,11 @@ import '../administration/admin_profiles_page.dart';
 import 'bot_profile_editor.dart';
 import 'bots_create_screen.dart';
 import '../administration/admin_defaults_page.dart';
-import '../administration/admin_hosted_connector_accounts_page.dart';
 import '../administration/admin_connector_routes.dart';
 import '../administration/admin_identity_page.dart';
 import '../administration/admin_personalities_page.dart';
-import '../administration/admin_app_connections_page.dart';
-import '../../services/app_connections_session.dart';
 import '../administration/admin_plugins_page.dart';
 import '../administration/admin_provider_credentials.dart';
-import '../administration/admin_providers_page.dart';
-import '../administration/provider_recovery_routes.dart';
 import '../administration/admin_skills_page.dart';
 import '../administration/admin_tool_setup_page.dart';
 import '../administration/admin_voice_routes.dart';
@@ -121,8 +116,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
   Widget _capabilities(BuildContext context) => ProfileCapabilitiesScreen(
     createSession: () => ProfileCapabilitiesSession(profile.gateway),
     connectionLabel: profile.server.connectionLabel,
-    onConnectedApps: () =>
-        _push(context, AdminHostedConnectorAccountsPage(profile: profile)),
+    onConnectedApps: () => _push(context, profileHostedAppsPage(profile)),
     onMcpConnectors: () => _push(context, profileConnectorsPage(profile)),
     onToolSetup: (name) => _push(
       context,
@@ -208,46 +202,17 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
                 ),
                 (
                   'Connections',
-                  'Apps, providers and MCP in one view',
+                  'Providers, keys, apps, MCP and messaging',
                   Icons.hub_outlined,
-                  () => AdminAppConnectionsPage(
-                    key: ValueKey(profile.scope),
+                  () => profileConnectionsPage(
+                    profile,
                     onOpenDraft: widget.onOpenConnectionDraft == null
                         ? null
                         : (prompt) => widget.onOpenConnectionDraft!(
                             profile.scope,
                             prompt,
                           ),
-                    createSession: () => AppConnectionsSession(profile),
-                    onOpenProvider: (context, providerId) => _push(
-                      context,
-                      providerRecoveryPage(
-                        profile: profile,
-                        providerId: providerId,
-                      ),
-                    ),
-                    onOpenHostedApp: (context, slug) => _push(
-                      context,
-                      AdminHostedConnectorAccountsPage(
-                        profile: profile,
-                        focusedSlug: slug,
-                      ),
-                    ),
-                    onOpenMcpServer: (context, name, plugin) => _push(
-                      context,
-                      profileConnectorIssuePage(profile, name, plugin: plugin),
-                    ),
-                    onOpenAllProviders: (context) =>
-                        _push(context, AdminProvidersPage(profile: profile)),
-                    onOpenAllMcp: (context) =>
-                        _push(context, profileConnectorsPage(profile)),
                   ),
-                ),
-                (
-                  'Accounts & credentials',
-                  'Provider access for this bot',
-                  Icons.key_outlined,
-                  () => AdminProvidersPage(profile: profile),
                 ),
                 (
                   'Skills & tools',

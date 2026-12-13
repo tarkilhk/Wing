@@ -1,10 +1,11 @@
 import 'package:flutter/material.dart';
 
+import '../../models/app_connections.dart';
 import '../../services/administration_repository.dart';
 import '../../services/server_connection_status.dart';
 import '../../widgets/server_connection_label.dart';
+import 'admin_connector_routes.dart';
 import 'admin_defaults_page.dart';
-import 'admin_providers_page.dart';
 
 /// Opens account access for the profile captured by the calling chat.
 Future<void> openProfileProviderAccess(
@@ -16,7 +17,10 @@ Future<void> openProfileProviderAccess(
     MaterialPageRoute(
       builder: (_) => ServerConnectionScope(
         status: connectionStatus,
-        child: AdminProvidersPage(profile: profile),
+        child: profileConnectionsPage(
+          profile,
+          initialFilter: AppConnectionsFilter.providers,
+        ),
       ),
     ),
   );

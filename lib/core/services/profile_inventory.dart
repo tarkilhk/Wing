@@ -144,7 +144,7 @@ final class ProfileInventory {
   }
 
   /// Accepts a fresh validated `providers/oauth` response read by another
-  /// route (such as Profile access or Provider detail) so Health and shared
+  /// route (such as Provider detail) so Health and shared
   /// connection summaries see recovery without issuing a duplicate request.
   void acceptProviders(Map<String, dynamic> response) {
     if (_profile.server._closed) return;

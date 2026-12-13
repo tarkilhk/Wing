@@ -11,7 +11,6 @@ import '../../widgets/studio_form_actions.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_widgets.dart';
-import 'admin_providers_page.dart';
 
 class AdminHostedConnectorAccountsPage extends StatefulWidget {
   const AdminHostedConnectorAccountsPage({
@@ -19,10 +18,12 @@ class AdminHostedConnectorAccountsPage extends StatefulWidget {
     required this.profile,
     this.suggested = const [],
     this.focusedSlug,
+    this.onOpenProfileSignIn,
   });
   final ProfileAdministration profile;
   final List<String> suggested;
   final String? focusedSlug;
+  final Future<void> Function(BuildContext context)? onOpenProfileSignIn;
   @override
   State<AdminHostedConnectorAccountsPage> createState() =>
       _HostedAccountsState();
@@ -142,15 +143,12 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
       title: 'Connected apps',
       scope: _session.scopeLabel,
       actions: [
-        _action(
-          'Profile sign-in',
-          Icons.account_circle_outlined,
-          () => adminPushProfile(
-            context,
-            widget.profile,
-            (_, profile) => AdminProvidersPage(profile: profile),
+        if (widget.onOpenProfileSignIn case final openSignIn?)
+          _action(
+            'Profile sign-in',
+            Icons.account_circle_outlined,
+            () => openSignIn(context),
           ),
-        ),
         _action(
           'Refresh connected apps',
           Icons.refresh,

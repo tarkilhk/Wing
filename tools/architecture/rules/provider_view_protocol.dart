@@ -12,6 +12,7 @@ import '../dart_sdk.dart';
 
 const id = 'ARCH_PROVIDER_VIEW_PROTOCOL';
 const _views = {
+  'lib/core/screens/administration/admin_app_connections_page.dart',
   'lib/core/screens/administration/admin_providers_page.dart',
   'lib/core/screens/administration/admin_provider_credentials.dart',
 };

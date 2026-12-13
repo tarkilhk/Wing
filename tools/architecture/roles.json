@@ -936,11 +936,6 @@
       "feature": "administration-providers",
       "library": "lib/core/screens/administration/admin_provider_detail.dart"
     },
-    "lib/core/screens/administration/admin_providers_page.dart": {
-      "role": "view",
-      "feature": "administration-providers",
-      "library": "lib/core/screens/administration/admin_providers_page.dart"
-    },
     "lib/core/screens/administration/admin_runtime_health.dart": {
       "role": "view",
       "feature": "administration-health",

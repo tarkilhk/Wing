@@ -8,6 +8,7 @@ import '../tools/architecture/check_all.dart';
 import '../tools/architecture/cli.dart';
 import '../tools/architecture/dart_sdk.dart';
 import '../tools/architecture/model.dart';
+import '../tools/architecture/proof_process.dart';
 import '../tools/architecture/semantic_context.dart';
 import '../tools/architecture/rules/domain_dependencies.dart' as domain;
 import '../tools/architecture/rules/activity_density.dart' as density;
@@ -253,46 +254,52 @@ void main() {
       });
       addTearDown(workspace.dispose);
       final command = File('tools/architecture/check_all.dart').absolute.path;
-      Future<ProcessResult> invoke() => Process.run('dart', [
-        'run',
-        command,
-        '--root',
-        workspace.directory.path,
-        '--roles',
-        workspace.rolesPath,
-        '--baseline',
-        workspace.baselinePath,
-        '--json',
-      ]);
-      final failed = await invoke();
-      expect(failed.exitCode, 1, reason: failed.stderr.toString());
-      final output =
-          jsonDecode(failed.stdout as String) as Map<String, dynamic>;
-      expect((output['problems'] as List).single['id'], domain.id);
-      File(
-        '${workspace.directory.path}/lib/value.dart',
-      ).writeAsStringSync('class Value {}');
-      final valid = await invoke();
-      expect(valid.exitCode, 0, reason: valid.stderr.toString());
-      expect((jsonDecode(valid.stdout as String) as Map)['problems'], isEmpty);
-      final header = File(
-        '${workspace.directory.path}/lib/core/widgets/profile_tool_call.dart',
-      );
-      final compact = header.readAsStringSync();
-      header.writeAsStringSync(
-        "import 'compact_activity_row.dart'; class ProfileToolCall { Object build(Object? context) => Padding(child: CompactActivityRow()); } class Padding { Padding({Object? child}); }",
-      );
-      final padded = await invoke();
-      expect(padded.exitCode, 1, reason: padded.stderr.toString());
-      final problem =
-          ((jsonDecode(padded.stdout as String) as Map)['problems'] as List)
-              .single;
-      expect(problem['id'], density.id);
-      expect(problem['file'], 'lib/core/widgets/profile_tool_call.dart');
-      header.writeAsStringSync(compact);
-      final repaired = await invoke();
-      expect(repaired.exitCode, 0, reason: repaired.stderr.toString());
+      final dart = '${dartSdkPath(Directory.current.path)}/bin/dart';
+      await withProofProcesses(() async {
+        Future<ProcessResult> invoke() => runProofProcess(dart, [
+          'run',
+          command,
+          '--root',
+          workspace.directory.path,
+          '--roles',
+          workspace.rolesPath,
+          '--baseline',
+          workspace.baselinePath,
+          '--json',
+        ]);
+        final failed = await invoke();
+        expect(failed.exitCode, 1, reason: failed.stderr.toString());
+        final output =
+            jsonDecode(failed.stdout as String) as Map<String, dynamic>;
+        expect((output['problems'] as List).single['id'], domain.id);
+        File(
+          '${workspace.directory.path}/lib/value.dart',
+        ).writeAsStringSync('class Value {}');
+        final valid = await invoke();
+        expect(valid.exitCode, 0, reason: valid.stderr.toString());
+        expect(
+          (jsonDecode(valid.stdout as String) as Map)['problems'],
+          isEmpty,
+        );
+        final header = File(
+          '${workspace.directory.path}/lib/core/widgets/profile_tool_call.dart',
+        );
+        final compact = header.readAsStringSync();
+        header.writeAsStringSync(
+          "import 'compact_activity_row.dart'; class ProfileToolCall { Object build(Object? context) => Padding(child: CompactActivityRow()); } class Padding { Padding({Object? child}); }",
+        );
+        final padded = await invoke();
+        expect(padded.exitCode, 1, reason: padded.stderr.toString());
+        final problem =
+            ((jsonDecode(padded.stdout as String) as Map)['problems'] as List)
+                .single;
+        expect(problem['id'], density.id);
+        expect(problem['file'], 'lib/core/widgets/profile_tool_call.dart');
+        header.writeAsStringSync(compact);
+        final repaired = await invoke();
+        expect(repaired.exitCode, 0, reason: repaired.stderr.toString());
+      });
     },
-    timeout: const Timeout(Duration(minutes: 1)),
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 }

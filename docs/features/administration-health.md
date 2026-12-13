@@ -32,7 +32,7 @@ a linked chat session. Findings can offer Ask Hermes.
 Profile-level operator tools live in **Hermes administration**:
 - **Connections → Messaging → DM pairing** (`/api/pairing/*`) to approve or
   revoke messaging platform pairings.
-- **Connections → Provider access → Credential key pool**
+- **Connections → Providers → Credential key pool**
   (`/api/credentials/pool`) to manage API key pool entries per provider.
 - **Manage profiles → Profile archive (`.zip`)** (`/api/ops/backup*` and
   `/api/ops/import-upload`) to export or restore profile archives.

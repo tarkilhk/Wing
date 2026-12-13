@@ -1,3 +1,4 @@
+import '../models/app_connections.dart';
 import '../models/scheduled_task.dart';
 import 'package:flutter/material.dart';
 import '../models/profile_session_key.dart';
@@ -10,7 +11,6 @@ import 'administration/administration_content.dart';
 import 'administration/admin_connector_routes.dart';
 import 'administration/admin_defaults_page.dart';
 import 'administration/admin_health_alerts.dart';
-import 'administration/admin_providers_page.dart';
 import 'administration/admin_scheduled_tasks_page.dart';
 
 /// A reversible drill-down above the user's current route/editor. Borrows the
@@ -71,7 +71,10 @@ class _HealthAlertHealthScreenState extends State<HealthAlertHealthScreen> {
       final profile = widget.controller.administration().profile(name);
       switch (alert.destination) {
         case 'Access and connectors':
-          return AdminProvidersPage(profile: profile);
+          return profileConnectionsPage(
+            profile,
+            initialFilter: AppConnectionsFilter.providers,
+          );
         case 'Models and reasoning':
           return AdminDefaultsPage(profile: profile);
         case 'Skills and tools':

@@ -2,6 +2,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
 
+import '../../models/app_connections.dart';
 import '../../models/profile_model_defaults.dart';
 import '../../models/settings_edit.dart';
 import '../../models/provider_access.dart';
@@ -10,9 +11,9 @@ import '../../services/profile_model_defaults_session.dart';
 import '../../widgets/admin_model_picker.dart';
 import '../../widgets/profile_default_model_sheet.dart';
 import '../../widgets/read_recovery.dart';
+import 'admin_connector_routes.dart';
 import 'admin_fallback_page.dart';
 import 'provider_recovery_routes.dart';
-import 'admin_providers_page.dart';
 import 'admin_settings_page.dart';
 import 'admin_widgets.dart';
 import 'admin_delegation_model_page.dart';
@@ -230,7 +231,10 @@ class _AdminDefaultsPageState extends State<AdminDefaultsPage> {
                     context,
                     _profile,
                     (context, profile) => providerId == null
-                        ? AdminProvidersPage(profile: profile)
+                        ? profileConnectionsPage(
+                            profile,
+                            initialFilter: AppConnectionsFilter.providers,
+                          )
                         : providerRecoveryPage(
                             profile: profile,
                             providerId: providerId,

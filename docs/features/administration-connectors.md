@@ -74,15 +74,17 @@ Older results stay visible while Wing checks for changes. **Refresh connections*
 checks immediately. You can open a provider or an available app while other
 sources are loading.
 Tap a provider in **All** or **Providers** to open its account directly.
-Back returns to the same Connections view. **Provider access** opens the full
-list of accounts and keys.
+Back returns to the same Connections view. Select **Providers** for OAuth
+providers, **Service keys** and the **Credential key pool** together.
 Quota details and channels appear as they arrive. DM pairing loads when you
-open **Messaging**. Returning from an editor updates the affected list.
+open **Messaging**, and service keys plus the credential key pool load when you
+open **Providers**. Returning from an editor updates the affected list.
 Hosted app accounts live under **Apps** (and **Manage capabilities** in Skills
-and tools), model providers under **Providers**, MCP servers under
-**MCP** (with **MCP connectors** at the bottom for adding and configuring
-servers), and live chat-platform channels (Telegram, Discord, Slack, WhatsApp,
-Signal, etc.) plus embedded **DM pairing & access** under **Messaging**.
+and tools), model providers plus **Service keys** and **Credential key pool**
+under **Providers**, MCP servers under **MCP** (with **MCP connectors** at the
+bottom for adding and configuring servers), and live chat-platform channels
+(Telegram, Discord, Slack, WhatsApp, Signal, etc.) plus embedded **DM pairing &
+access** under **Messaging**.
 Tapping a messaging channel opens its configuration page with live status, home
 channel, enable toggle, one-tap connection test, and environment variables.
 

@@ -13,12 +13,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/app_connections.dart';
+import 'package:wing/core/screens/administration/admin_connector_routes.dart';
 import 'package:wing/core/screens/administration/admin_defaults_page.dart';
 import 'package:wing/core/screens/analytics_content.dart';
 import 'package:wing/core/screens/administration/admin_runtime_health.dart';
 import 'package:wing/core/screens/administration/admin_identity_page.dart';
 import 'package:wing/core/screens/administration/admin_memory_page.dart';
-import 'package:wing/core/screens/administration/admin_providers_page.dart';
 import 'package:wing/core/screens/administration/admin_settings_page.dart';
 import 'package:wing/core/screens/profile_capabilities_screen.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -123,7 +124,10 @@ void main() {
               'memory:memory:0:111111111111',
             ),
           ),
-          'providers' => AdminProvidersPage(profile: profile),
+          'providers' => profileConnectionsPage(
+            profile,
+            initialFilter: AppConnectionsFilter.providers,
+          ),
           'provider-detail' => providerRecoveryPage(
             profile: profile,
 

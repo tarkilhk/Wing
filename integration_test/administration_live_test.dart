@@ -246,12 +246,7 @@ void main() {
       await back(tester);
     }
     await back(tester);
-    await tap(tester, 'Access and connectors');
-    await tap(tester, 'Provider access');
-    expect(find.text('Manage shared providers'), findsOneWidget);
-    await tap(tester, 'Manage shared providers');
-    await back(tester);
-    await back(tester);
+    await tap(tester, 'Connections');
     await tap(tester, 'MCP connectors');
     await back(tester);
     await back(tester);
@@ -481,8 +476,13 @@ void main() {
     'profile and shared service keys save remove and retain their owner',
     (tester) async {
       await show(tester);
-      await tap(tester, 'Access and connectors');
-      await tap(tester, 'Provider access');
+      await tap(tester, 'Connections');
+      await tester.tap(
+        find.byWidgetPredicate(
+          (w) => w is ChoiceChip && w.toStringDeep().contains('Providers'),
+        ),
+      );
+      await idle(tester);
       Future<void> key(bool shared) async {
         await tester.enterText(
           field('Search providers and keys'),

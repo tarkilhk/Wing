@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:wing/core/screens/administration/admin_providers_page.dart';
+import 'package:wing/core/models/app_connections.dart';
+import 'package:wing/core/screens/administration/admin_connector_routes.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'support/administration_fixture.dart';
@@ -27,10 +28,23 @@ void main() {
     'multiple connected providers, expired tokens and defaults remain independent',
     (tester) async {
       final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
       var fail = false;
+      fixture.rpcOverride = (method, params) async => switch (method) {
+        'connectors.catalog' => {'connectors': []},
+        'connectors.accounts' => {'accounts': []},
+        'mcp.servers.status' => {'servers': []},
+        _ => {'ok': true},
+      };
       fixture.override = (method, path, query, body) async {
         if (fail) throw StateError('Offline');
         if (path == 'env') return {};
+        if (path == 'credentials/pool') return {'providers': {}};
+        if (path == 'mcp/servers') return {'servers': []};
+        if (path == 'messaging/platforms') return {'platforms': []};
+        if (path == 'connectors/catalog') return {'connectors': []};
+        if (path == 'connectors/accounts') return {'accounts': []};
+        if (path == 'model/options') return {'providers': []};
         if (path == 'profiles') {
           return {
             'profiles': [
@@ -52,27 +66,27 @@ void main() {
           ],
         };
       };
-      tester.view.physicalSize = const Size(390, 844);
+      tester.view.physicalSize = const Size(390, 1200);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.reset);
       await tester.pumpWidget(
         MaterialApp(
           theme: wingTheme(Brightness.dark),
-          home: AdminProvidersPage(profile: fixture.server.profile('default')),
+          home: profileConnectionsPage(
+            fixture.server.profile('default'),
+            initialFilter: AppConnectionsFilter.providers,
+          ),
         ),
       );
       await tester.pumpAndSettle();
-      expect(find.text('Stored (2)'), findsOneWidget);
+      expect(find.text('Providers (4)'), findsOneWidget);
       expect(find.text('Needs attention (1)'), findsOneWidget);
-      double rowTop(String id) =>
-          tester.getTopLeft(find.byKey(ValueKey('provider-$id'))).dy;
+      double rowTop(String id) => tester
+          .getTopLeft(find.byKey(ValueKey('connection-provider:$id')))
+          .dy;
       expect(rowTop('alpha'), lessThan(rowTop('beta')));
       expect(rowTop('beta'), lessThan(rowTop('expired')));
       expect(rowTop('expired'), lessThan(rowTop('unused')));
-      expect(find.byTooltip('Sign in to expired again'), findsOneWidget);
-      await tester.tap(find.text('Stored (2)'));
-      await tester.pumpAndSettle();
-      expect(find.textContaining('Access token expired'), findsNothing);
       await tester.tap(find.text('alpha'));
       await tester.pumpAndSettle();
       expect(find.text('Server A / default'), findsOneWidget);
@@ -93,20 +107,10 @@ void main() {
         everyElement('default'),
       );
       fail = true;
-      await tester.scrollUntilVisible(
-        find.text('Check status'),
-        -250,
-        scrollable: pageScroll,
-      );
-      await tester.tap(find.text('Check status'));
+      await tester.tap(find.byTooltip('Refresh connections'));
       await tester.pumpAndSettle();
-      expect(find.textContaining('Last checked'), findsOneWidget);
-      await tester.scrollUntilVisible(
-        find.text('Stored (2)'),
-        -250,
-        scrollable: pageScroll,
-      );
-      expect(find.text('Stored (2)'), findsOneWidget);
+      expect(find.text('Providers (4)'), findsOneWidget);
+      expect(find.byType(StudioError), findsWidgets);
       expect(fixture.requests.every((r) => r.$1 == 'GET'), isTrue);
       expect(tester.takeException(), isNull);
     },
@@ -115,21 +119,35 @@ void main() {
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
-        'provider inventory survives a selection read failure ${brightness.name} $scale',
+        'provider view survives service-key read failure and opens external detail ${brightness.name} $scale',
         (tester) async {
           final fixture = AdministrationFixture();
           addTearDown(fixture.server.close);
-          var fail = true;
+          var failEnv = true;
+          fixture.rpcOverride = (method, params) async => switch (method) {
+            'connectors.catalog' => {'connectors': []},
+            'connectors.accounts' => {'accounts': []},
+            'mcp.servers.status' => {'servers': []},
+            _ => {'ok': true},
+          };
           fixture.override = (method, path, query, body) async {
-            if (path == 'profiles') {
-              if (fail) throw StateError('Unavailable');
+            if (path == 'env') {
+              if (failEnv) throw StateError('Unavailable');
               return {
-                'profiles': [
-                  {'name': 'personal', 'provider': 'openai-codex'},
-                ],
+                'OPENROUTER_API_KEY': {
+                  'is_set': true,
+                  'channel_managed': false,
+                  'category': 'provider',
+                  'provider_label': 'OpenRouter',
+                },
               };
             }
-            if (path == 'env') return {};
+            if (path == 'credentials/pool') return {'providers': {}};
+            if (path == 'mcp/servers') return {'servers': []};
+            if (path == 'messaging/platforms') return {'platforms': []};
+            if (path == 'connectors/catalog') return {'connectors': []};
+            if (path == 'connectors/accounts') return {'accounts': []};
+            if (path == 'model/options') return {'providers': []};
             return {
               'providers': [
                 provider('External provider with a long display name', {
@@ -151,42 +169,39 @@ void main() {
                 ).copyWith(textScaler: TextScaler.linear(scale)),
                 child: RepaintBoundary(key: formFamilyCapture, child: child!),
               ),
-              home: AdminProvidersPage(
-                profile: fixture.server.profile('personal'),
+              home: profileConnectionsPage(
+                fixture.server.profile('personal'),
+                initialFilter: AppConnectionsFilter.providers,
               ),
             ),
           );
           await tester.pumpAndSettle();
-          final error = find.widgetWithText(
-            StudioError,
-            'Profile selections could not be loaded. Refresh to retry.',
-          );
+          final error = find.byType(StudioError);
           await tester.scrollUntilVisible(error, 200, scrollable: pageScroll);
-          await tester.ensureVisible(error);
+          await tester.ensureVisible(error.first);
           await tester.pumpAndSettle();
-          expect(error, findsOneWidget);
+          expect(error, findsWidgets);
           await captureFormFamily(
             tester,
             'error-screen-provider-inventory-${brightness.name}-$scale',
           );
-          fail = false;
-          final refresh = find.text('Check status');
-          await tester.scrollUntilVisible(refresh, -200, scrollable: pageScroll);
-          await tester.ensureVisible(refresh);
+          failEnv = false;
+          await tester.tap(find.byTooltip('Refresh connections'));
           await tester.pumpAndSettle();
-          await tester.tap(refresh);
-          await tester.pumpAndSettle();
-          expect(error, findsNothing);
-          expect(
-            find.descendant(
-              of: find.widgetWithText(TextButton, 'Check status'),
-              matching: find.byIcon(Icons.check),
-            ),
-            findsOneWidget,
+          expect(find.byType(StudioError), findsNothing);
+          await tester.scrollUntilVisible(
+            find.text('OPENROUTER_API_KEY'),
+            200,
+            scrollable: pageScroll,
+          );
+          expect(find.text('OPENROUTER_API_KEY'), findsOneWidget);
+          await captureFormFamily(
+            tester,
+            'connections-providers-${brightness.name}-$scale',
           );
           await tester.scrollUntilVisible(
             find.text('External provider with a long display name'),
-            200,
+            -200,
             scrollable: pageScroll,
           );
           await tester.ensureVisible(

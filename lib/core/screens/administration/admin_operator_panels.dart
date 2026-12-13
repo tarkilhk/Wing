@@ -994,7 +994,7 @@ class _PairingApproveCodeDialogState extends State<_PairingApproveCodeDialog> {
   );
 }
 
-/// Compact collapsible credential key pool section for `AdminProvidersPage`.
+/// Compact collapsible credential key pool section for `AdminAppConnectionsPage`.
 class AdminCredentialPoolSection extends StatefulWidget {
   const AdminCredentialPoolSection({
     super.key,

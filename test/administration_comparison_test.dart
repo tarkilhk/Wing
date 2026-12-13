@@ -4,9 +4,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/app_connections.dart';
 import 'package:wing/core/screens/analytics_content.dart';
+import 'package:wing/core/screens/administration/admin_connector_routes.dart';
 import 'package:wing/core/screens/administration/admin_profile_overview.dart';
-import 'package:wing/core/screens/administration/admin_providers_page.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'support/administration_design_fixture.dart';
 import 'support/administration_fixture.dart';
@@ -153,10 +154,23 @@ void main() {
       await tester.pumpWidget(
         MaterialApp(
           theme: wingTheme(Brightness.light),
-          home: AdminProvidersPage(profile: fixture.server.profile('personal')),
+          home: profileConnectionsPage(
+            fixture.server.profile('personal'),
+            initialFilter: AppConnectionsFilter.providers,
+          ),
         ),
       );
       await tester.pumpAndSettle();
+      await tester.scrollUntilVisible(
+        find.byTooltip('Add service key'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       await tester.ensureVisible(find.byTooltip('Add service key'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Add service key'));

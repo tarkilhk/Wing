@@ -12,9 +12,9 @@ Feature ID: `administration-providers`.
 
 ## How to get to it (user POV)
 
-Open **Connections** from Hermes administration or Bot settings for the intended profile. Tap a provider such as **Google AI Ultra plan** to see its status and sign-in actions directly. Back returns to the same list. Use **Provider access** for the full account list, key pools and service keys.
+Open **Connections** from Hermes administration or Bot settings for the intended profile, or jump directly to **Providers** from Health, Model defaults, or Administration search (**Providers & keys**). Tap a provider such as **Google AI Ultra plan** to see its status and sign-in actions directly. Back returns to the same list. Select **Providers** in **Connections** to manage OAuth accounts, **Service keys** and the **Credential key pool** together in one view.
 
-Both lists show connected providers first, then providers that need attention, then the remaining providers.
+The list shows connected providers first, then providers that need attention, then the remaining providers.
 
 Inspect credentials, manage a key, or start the supported device-code or PKCE browser sign-in/renewal flow (including Google AI Ultra and any PKCE-capable provider plugin). For PKCE providers, Wing binds a temporary phone loopback listener when the authorization URL uses a loopback callback, opens the system browser, relays the captured callback to Hermes, and keeps a manual callback URL paste fallback available.
 

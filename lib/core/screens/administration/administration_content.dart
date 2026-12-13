@@ -11,11 +11,8 @@ import '../../services/operator_tools_session.dart';
 import '../../theme/wing_window_class.dart';
 import 'admin_operator_panels.dart';
 import 'admin_plugins_page.dart';
-import 'admin_app_connections_page.dart';
-import 'admin_messaging_platform_page.dart';
 import 'admin_personalities_page.dart';
 import '../../models/app_connections.dart';
-import '../../services/app_connections_session.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../services/profile_skills_session.dart';
 import '../../services/profile_tool_setup_session.dart';
@@ -46,8 +43,6 @@ import '../profile_capabilities_screen.dart';
 import 'admin_widgets.dart';
 import 'admin_settings_page.dart';
 import 'admin_memory_page.dart';
-import 'admin_providers_page.dart';
-import 'provider_recovery_routes.dart';
 import 'admin_health_page.dart';
 import 'admin_defaults_page.dart';
 import 'admin_connector_routes.dart';
@@ -55,7 +50,6 @@ import 'admin_tool_setup_page.dart';
 import 'admin_voice_routes.dart';
 import '../../services/android_voice.dart';
 import 'admin_skills_page.dart';
-import 'admin_hosted_connector_accounts_page.dart';
 import 'admin_logs_page.dart';
 import '../../models/wing_plugin.dart';
 import '../../services/wing_plugin_session.dart';
@@ -691,72 +685,13 @@ class _HermesAdministrationContentState
   Widget _appConnectionsPage(
     ProfileAdministration profile, {
     AppConnectionsFilter initialFilter = AppConnectionsFilter.all,
-  }) => AdminAppConnectionsPage(
-    key: ValueKey(profile.scope),
+  }) => profileConnectionsPage(
+    profile,
+    initialFilter: initialFilter,
     onOpenDraft: widget.onOpenConnectionDraft == null
         ? null
         : (prompt) => widget.onOpenConnectionDraft!(profile.scope, prompt),
-    createSession: () =>
-        AppConnectionsSession(profile, initialFilter: initialFilter),
-    createPairingSession: () => MessagingPairingSession(profile),
-    onOpenProvider: (context, providerId) => _pushWithGuide(
-      'providers',
-      () => adminPushProfile(
-        context,
-        profile,
-        (_, profile) =>
-            providerRecoveryPage(profile: profile, providerId: providerId),
-      ),
-    ),
-    onOpenHostedApp: (context, connectorSlug) => _pushWithGuide(
-      'access',
-      () => adminPushProfile(
-        context,
-        profile,
-        (_, profile) => AdminHostedConnectorAccountsPage(
-          profile: profile,
-          focusedSlug: connectorSlug,
-        ),
-      ),
-    ),
-    onOpenMcpServer: (context, serverName, pluginName) => _pushWithGuide(
-      'connectors',
-      () => adminPushProfile(
-        context,
-        profile,
-        (_, profile) => profileConnectorIssuePage(
-          profile,
-          serverName,
-          plugin: pluginName,
-        ),
-      ),
-    ),
-    onOpenMessagingPlatform: (context, session, platformId) => _pushWithGuide(
-      'messaging',
-      () => adminPush(
-        context,
-        (_) => AdminMessagingPlatformPage(
-          session: session,
-          platformId: platformId,
-        ),
-      ),
-    ),
-    onOpenAllProviders: (context) => _pushWithGuide(
-      'providers',
-      () => adminPushProfile(
-        context,
-        profile,
-        (_, profile) => AdminProvidersPage(profile: profile),
-      ),
-    ),
-    onOpenAllMcp: (context) => _pushWithGuide(
-      'connectors',
-      () => adminPushProfile(
-        context,
-        profile,
-        (_, profile) => profileConnectorsPage(profile),
-      ),
-    ),
+    wrapNavigation: _pushWithGuide,
   );
 
   Widget _menu(String title, String scope, List<Widget> rows) => AdminPage(
@@ -772,7 +707,7 @@ class _HermesAdministrationContentState
     _Destination(
       'Profile',
       'Connections',
-      'Providers, apps, MCP servers and messaging channels',
+      'Providers, keys, apps, MCP and messaging',
       Icons.hub_outlined,
       p == null
           ? null
@@ -1129,6 +1064,23 @@ class _HermesAdministrationContentState
                     (context, profile) => profileConnectorsPage(profile),
                   ),
       overviewDestination: ProfileOverviewDestination.connectors,
+    ),
+    _Destination(
+      'Profile',
+      'Providers & keys',
+      'OAuth sign-ins, service keys and credential key pool',
+      Icons.key_outlined,
+      p == null
+          ? null
+          : () => _openAdminSection(
+              p,
+              'providers',
+              (context, profile) => _appConnectionsPage(
+                profile,
+                initialFilter: AppConnectionsFilter.providers,
+              ),
+            ),
+      overviewDestination: ProfileOverviewDestination.access,
     ),
     _Destination(
       'Profile',
@@ -1589,7 +1541,7 @@ Widget profileCapabilitiesPage(
   onConnectedApps: () => adminPushProfile(
     context,
     profile,
-    (_, profile) => AdminHostedConnectorAccountsPage(profile: profile),
+    (_, profile) => profileHostedAppsPage(profile),
   ),
   onMcpConnectors: () => adminPushProfile(
     context,

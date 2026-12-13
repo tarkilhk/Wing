@@ -4,7 +4,7 @@ import '../models/provider_inventory.dart';
 import 'administration_repository.dart';
 import 'workspace_connection_failure.dart';
 
-enum ProviderInventoryScope { inventory, catalog }
+enum ProviderInventoryScope { inventory, catalog, serviceKeys }
 
 /// One route's observation. Recovery detail remains owned by ProviderRecovery;
 /// this owner contains no renewal command, credential draft or runtime cache.
@@ -81,9 +81,9 @@ class ProviderInventorySession extends ChangeNotifier {
     try {
       final now = DateTime.now();
       final environment = profile.read('env');
-      final access = scope == ProviderInventoryScope.catalog
-          ? null
-          : profile.read('providers/oauth');
+      final access = scope == ProviderInventoryScope.inventory
+          ? profile.read('providers/oauth')
+          : null;
       final selections = scope == ProviderInventoryScope.inventory
           ? _selections()
           : null;
@@ -112,7 +112,7 @@ class ProviderInventorySession extends ChangeNotifier {
         });
       }
       final selectionsAvailable =
-          scope == ProviderInventoryScope.catalog ||
+          scope != ProviderInventoryScope.inventory ||
           (selections != null && await selections);
       if (_disposed || generation != _generation) {
         return;

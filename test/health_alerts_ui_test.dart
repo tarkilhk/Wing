@@ -29,7 +29,7 @@ import 'package:wing/core/widgets/health_alerts/health_alerts_scope.dart';
 import 'package:wing/core/services/administration_overview.dart';
 import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'support/administration_fixture.dart';
-import 'package:wing/core/screens/administration/admin_providers_page.dart';
+import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/administration/admin_defaults_page.dart';
 import 'package:wing/core/screens/administration/admin_scheduled_tasks_page.dart';
 import 'package:wing/core/screens/profile_capabilities_screen.dart';
@@ -848,7 +848,7 @@ void main() {
     fixture.dispose();
   });
   for (final (destination, pageType) in [
-    ('Access and connectors', AdminProvidersPage),
+    ('Access and connectors', AdminAppConnectionsPage),
     ('Models and reasoning', AdminDefaultsPage),
     ('Skills and tools', ProfileCapabilitiesScreen),
     ('Scheduled tasks', AdminScheduledTasksPage),

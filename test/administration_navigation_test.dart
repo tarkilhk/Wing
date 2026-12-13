@@ -834,6 +834,16 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Google AI Ultra plan').hitTestable(), findsOneWidget);
       final providers = find.widgetWithText(ChoiceChip, 'Providers (2)');
+      await tester.scrollUntilVisible(
+        providers,
+        -200,
+        scrollable: find
+            .descendant(
+              of: find.byType(ListView),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(tester.widget<ChoiceChip>(providers).selected, !fromBot);
     });
   }
@@ -854,23 +864,33 @@ void main() {
       find.text('Profile › Connections\nServer A / personal'),
       findsOneWidget,
     );
-    await tester.tap(find.text('Connections'));
+    expect(
+      find.text('Profile › Providers & keys\nServer A / personal'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('Providers & keys'));
     await tester.pumpAndSettle();
-    await screenshot(tester, 'connections-advanced');
+    await screenshot(tester, 'connections-providers');
+    expect(find.text('Connections'), findsOneWidget);
+    expect(find.text('Profile access'), findsNothing);
+    expect(find.text('Provider access'), findsNothing);
+    expect(find.text('Server A / personal'), findsOneWidget);
     await tester.scrollUntilVisible(
-      find.text('Provider access'),
+      find.text('Service keys'),
       180,
       scrollable: find.byWidgetPredicate(
         (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
       ).first,
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Provider access'));
-    await tester.pumpAndSettle();
-    expect(find.text('Profile access'), findsOneWidget);
-    expect(find.text('Server A / personal'), findsOneWidget);
-    await tester.pageBack();
-    await tester.pumpAndSettle();
+    expect(find.text('Service keys'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('Credential key pool'),
+      180,
+      scrollable: find.byWidgetPredicate(
+        (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+      ).first,
+    );
+    expect(find.text('Credential key pool'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
     await tester.enterText(
