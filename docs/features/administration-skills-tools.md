@@ -63,7 +63,10 @@ The **Installed** tab groups user-installed plugins above a collapsible
 **Bundled with Hermes** section, and clamps multiline descriptions to two lines
 in the list (tap a row to read the full description, settings, tools and
 provenance). An empty installed list offers direct **Browse plugin Market** and
-**Install from Git URL** actions.
+**Install from Git URL** actions. When a Market or Git URL install is blocked by
+Hermes's security scan, Wing presents the shared security-scan findings dialog
+and allows retrying with explicit confirmation (`force: true`) only for a
+`caution` verdict; `dangerous` verdicts remain blocked and cannot be forced.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
 items remain individually visible beside successful updates in a compact,

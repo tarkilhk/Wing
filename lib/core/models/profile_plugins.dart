@@ -468,7 +468,7 @@ final class ProfilePluginAcknowledgement {
   }
 }
 
-/// One security-scan finding returned when a plugin update is scan-blocked.
+/// One security-scan finding returned when a plugin install or update is scan-blocked.
 final class PluginScanFinding {
   const PluginScanFinding({
     required this.patternId,
@@ -808,30 +808,126 @@ final class PluginInspectResult {
   }
 }
 
+enum PluginInstallKind { installed, scanBlocked }
+
 /// Result of `plugins.manage` `install`.
 final class PluginInstallOutcome {
   PluginInstallOutcome({
+    this.kind = PluginInstallKind.installed,
     required this.pluginName,
     required this.enabled,
     this.activation,
+    this.error,
+    this.scanVerdict,
+    Iterable<PluginScanFinding> scanFindings = const [],
     Iterable<String> missingEnv = const [],
     Iterable<String> knownIssues = const [],
     Iterable<String> warnings = const [],
     Iterable<String> pythonDependencies = const [],
-  }) : missingEnv = List.unmodifiable(missingEnv),
+  }) : scanFindings = List.unmodifiable(scanFindings),
+       missingEnv = List.unmodifiable(missingEnv),
        knownIssues = List.unmodifiable(knownIssues),
        warnings = List.unmodifiable(warnings),
        pythonDependencies = List.unmodifiable(pythonDependencies);
 
+  final PluginInstallKind kind;
   final String pluginName;
   final bool enabled;
   final PluginActivationReceipt? activation;
+  final String? error;
+  final String? scanVerdict;
+  final List<PluginScanFinding> scanFindings;
   final List<String> missingEnv;
   final List<String> knownIssues;
   final List<String> warnings;
   final List<String> pythonDependencies;
 
-  static PluginInstallOutcome decode(Map<String, dynamic> response) {
+  bool get isScanBlocked => kind == PluginInstallKind.scanBlocked;
+  bool get canForceScan =>
+      kind == PluginInstallKind.scanBlocked && scanVerdict == 'caution';
+
+  static final RegExp _verdictHeaderPattern = RegExp(
+    r'Verdict:\s*(CAUTION|DANGEROUS|SAFE)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _verdictSummaryPattern = RegExp(
+    r'\b(caution|dangerous)\s+verdict\b',
+    caseSensitive: false,
+  );
+  static final RegExp _findingLinePattern = RegExp(
+    r'^\s*(CRITICAL|HIGH|MEDIUM|LOW)\s+(\S+)\s+(.+?):(\d+)\s+"(.*)"\s*$',
+  );
+
+  /// Parses stock Hermes's `plugins.manage install` JSON-RPC 5026 scan-block
+  /// error report into a structured scan-blocked outcome. Only an explicit
+  /// `caution` verdict marks [canForceScan] true; `dangerous` stays blocked.
+  static PluginInstallOutcome? tryDecodeScanBlockedError(
+    String message, {
+    required String fallbackName,
+  }) {
+    final trimmed = message.trim();
+    if (!trimmed.toLowerCase().contains(
+      'security scan blocked plugin install:',
+    )) {
+      return null;
+    }
+    final verdictMatch =
+        _verdictHeaderPattern.firstMatch(trimmed) ??
+        _verdictSummaryPattern.firstMatch(trimmed);
+    final verdict = verdictMatch?.group(1)?.toLowerCase() ?? 'blocked';
+    final findings = <PluginScanFinding>[];
+    for (final rawLine in trimmed.split('\n')) {
+      final match = _findingLinePattern.firstMatch(rawLine);
+      if (match == null) continue;
+      findings.add(
+        PluginScanFinding(
+          patternId: '',
+          severity: match.group(1)!.toLowerCase(),
+          category: match.group(2)!,
+          file: match.group(3)!.trim(),
+          line: int.tryParse(match.group(4)!) ?? 0,
+          description: match.group(5)!,
+        ),
+      );
+    }
+    return PluginInstallOutcome(
+      kind: PluginInstallKind.scanBlocked,
+      pluginName: fallbackName,
+      enabled: false,
+      error: trimmed,
+      scanVerdict: verdict,
+      scanFindings: findings,
+    );
+  }
+
+  static PluginInstallOutcome decode(
+    Map<String, dynamic> response, {
+    String? fallbackName,
+  }) {
+    if (response['scan_blocked'] == true) {
+      final rawFindings = response['scan_findings'];
+      final findings = rawFindings is List
+          ? rawFindings.whereType<Map>().map(PluginScanFinding.decode).toList()
+          : const <PluginScanFinding>[];
+      final name = response['plugin_name'] is String &&
+              (response['plugin_name'] as String).isNotEmpty
+          ? response['plugin_name'] as String
+          : response['name'] is String && (response['name'] as String).isNotEmpty
+          ? response['name'] as String
+          : (fallbackName != null && fallbackName.isNotEmpty
+                ? fallbackName
+                : 'plugin');
+      return PluginInstallOutcome(
+        kind: PluginInstallKind.scanBlocked,
+        pluginName: name,
+        enabled: false,
+        error: response['error'] is String ? response['error'] as String : null,
+        scanVerdict: response['scan_verdict'] is String
+            ? (response['scan_verdict'] as String).toLowerCase()
+            : null,
+        scanFindings: findings,
+      );
+    }
     if (response['ok'] != true) {
       throw const FormatException('Plugin install was not acknowledged');
     }

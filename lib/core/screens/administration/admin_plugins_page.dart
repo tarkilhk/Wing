@@ -120,6 +120,43 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     );
   }
 
+  Future<void> _runInteractiveInstall({
+    String? catalogName,
+    String? repo,
+    String? inspectedSha,
+    required String displayName,
+  }) async {
+    var force = false;
+    while (true) {
+      final outcome = await _session.installPlugin(
+        catalogName: catalogName,
+        repo: repo,
+        displayName: displayName,
+        inspectedSha: inspectedSha,
+        enable: true,
+        force: force,
+      );
+      if (!mounted || outcome == null) return;
+      if (outcome.isScanBlocked) {
+        if (force) return;
+        final forceApproved = await showPluginScanBlockedDialog(
+          context,
+          pluginName: outcome.pluginName,
+          scanVerdict: outcome.scanVerdict,
+          scanFindings: outcome.scanFindings,
+          canForceScan: outcome.canForceScan,
+          isInstall: true,
+          fallbackDetail: outcome.error,
+        );
+        if (!mounted || !forceApproved) return;
+        force = true;
+        continue;
+      }
+      _handleInstallOutcome(outcome, catalogName: catalogName);
+      return;
+    }
+  }
+
   Future<void> _inspectAndInstallCatalogEntry(PluginCatalogEntry entry) async {
     final inspected = await _session.inspectSource(catalogName: entry.name);
     if (!mounted || inspected == null) return;
@@ -131,63 +168,18 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       requiresEnv: entry.requiresEnv,
     );
     if (!mounted || !confirmed) return;
-    final outcome = await _session.installPlugin(
+    await _runInteractiveInstall(
       catalogName: entry.name,
       inspectedSha: inspected.sha,
-      enable: true,
+      displayName: inspected.agentName ?? entry.displayTitle,
     );
-    if (!mounted || outcome == null) return;
-    _handleInstallOutcome(outcome, catalogName: entry.name);
   }
 
   Future<void> _promptGitUrlInstall() async {
-    final controller = TextEditingController();
     final url = await showDialog<String>(
       context: context,
-      builder: (context) => StatefulBuilder(
-        builder: (context, setDialogState) => StudioDialog(
-          title: const Text('Install plugin from Git URL'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const Text(
-                'Hermes inspects the repository commit before installing its agent half.',
-              ),
-              const SizedBox(height: WingSpacing.md),
-              viewportSelection(
-                TextField(
-                  key: const ValueKey('plugin-git-url-field'),
-                  controller: controller,
-                  autofocus: true,
-                  keyboardType: TextInputType.url,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  decoration: const InputDecoration(
-                    labelText: 'Repository URL or owner/repo',
-                    hintText: 'https://github.com/owner/repo',
-                  ),
-                  onChanged: (_) => setDialogState(() {}),
-                  selectionWidthStyle: .tight,
-                ),
-              ),
-            ],
-          ),
-          actions: [
-            StudioFormActions(
-              onCancel: () => Navigator.pop(context),
-              onConfirm: controller.text.trim().isEmpty
-                  ? null
-                  : () => Navigator.pop(context, controller.text.trim()),
-              cancelLabel: 'Cancel',
-              confirmLabel: 'Inspect repository',
-              confirmIcon: Icons.search,
-            ),
-          ],
-        ),
-      ),
+      builder: (context) => const _GitUrlInstallDialog(),
     );
-    controller.dispose();
     if (!mounted || url == null || url.isEmpty) return;
 
     final inspected = await _session.inspectSource(repo: url);
@@ -198,13 +190,11 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       inspected: inspected,
     );
     if (!mounted || !confirmed) return;
-    final outcome = await _session.installPlugin(
+    await _runInteractiveInstall(
       repo: url,
       inspectedSha: inspected.sha,
-      enable: true,
+      displayName: inspected.agentName ?? url,
     );
-    if (!mounted || outcome == null) return;
-    _handleInstallOutcome(outcome);
   }
 
   Future<bool> _showInspectDialog({
@@ -1523,5 +1513,64 @@ class _MarketCatalogSkeleton extends StatelessWidget {
         ),
       ),
     ),
+  );
+}
+
+class _GitUrlInstallDialog extends StatefulWidget {
+  const _GitUrlInstallDialog();
+
+  @override
+  State<_GitUrlInstallDialog> createState() => _GitUrlInstallDialogState();
+}
+
+class _GitUrlInstallDialogState extends State<_GitUrlInstallDialog> {
+  final _controller = TextEditingController();
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => StudioDialog(
+    title: const Text('Install plugin from Git URL'),
+    content: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Text(
+          'Hermes inspects the repository commit before installing its agent half.',
+        ),
+        const SizedBox(height: WingSpacing.md),
+        viewportSelection(
+          TextField(
+            key: const ValueKey('plugin-git-url-field'),
+            controller: _controller,
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            enableSuggestions: false,
+            decoration: const InputDecoration(
+              labelText: 'Repository URL or owner/repo',
+              hintText: 'https://github.com/owner/repo',
+            ),
+            onChanged: (_) => setState(() {}),
+            selectionWidthStyle: .tight,
+          ),
+        ),
+      ],
+    ),
+    actions: [
+      StudioFormActions(
+        onCancel: () => Navigator.pop(context),
+        onConfirm: _controller.text.trim().isEmpty
+            ? null
+            : () => Navigator.pop(context, _controller.text.trim()),
+        cancelLabel: 'Cancel',
+        confirmLabel: 'Inspect repository',
+        confirmIcon: Icons.search,
+      ),
+    ],
   );
 }

@@ -51,9 +51,14 @@ Future<PluginSingleUpdateOutcome?> runInteractivePluginUpdate({
         current = session.state.pluginByKey(current.key) ?? current;
       case PluginSingleUpdateKind.scanBlocked:
         if (force) return outcome;
-        final forceApproved = await _showPluginScanBlockedDialog(
+        final forceApproved = await showPluginScanBlockedDialog(
           context,
-          outcome,
+          pluginName: outcome.name,
+          scanVerdict: outcome.scanVerdict,
+          scanFindings: outcome.scanFindings,
+          canForceScan: outcome.canForceScan,
+          isInstall: false,
+          fallbackDetail: outcome.error,
         );
         if (!context.mounted || !forceApproved) return outcome;
         force = true;
@@ -114,38 +119,64 @@ Future<bool> _showPluginCapabilityConsentDialog(
       false;
 }
 
-Future<bool> _showPluginScanBlockedDialog(
-  BuildContext context,
-  PluginSingleUpdateOutcome outcome,
-) async {
-  final verdict = outcome.scanVerdict ?? 'blocked';
+/// Presents security-scan findings when Hermes blocks a plugin install or
+/// update. Returns `true` only when [canForceScan] is true (`caution` verdict)
+/// and the user explicitly confirms overriding the scan.
+Future<bool> showPluginScanBlockedDialog(
+  BuildContext context, {
+  required String pluginName,
+  required String? scanVerdict,
+  required List<PluginScanFinding> scanFindings,
+  required bool canForceScan,
+  required bool isInstall,
+  String? fallbackDetail,
+}) async {
+  final verdict = scanVerdict ?? 'blocked';
+  final blockedTitle = isInstall
+      ? 'Security scan blocked install'
+      : 'Security scan blocked update';
+  final bodyText = isInstall
+      ? (canForceScan
+            ? 'The security scan returned "$verdict" for $pluginName. Nothing was installed. Review the findings before deciding whether to install this plugin.'
+            : 'The security scan returned "$verdict" for $pluginName and blocked this install. It cannot be forced.')
+      : (canForceScan
+            ? 'The security scan returned "$verdict" for $pluginName. Nothing was changed. Review the findings before deciding whether to apply this update.'
+            : 'The security scan returned "$verdict" for $pluginName and blocked this update. It cannot be forced.');
+  final trimmedFallback = fallbackDetail?.trim();
   return await showDialog<bool>(
         context: context,
         builder: (context) => StudioDialog(
-          title: Text(
-            outcome.canForceScan
-                ? 'Security scan caution'
-                : 'Security scan blocked update',
-          ),
+          title: Text(canForceScan ? 'Security scan caution' : blockedTitle),
           content: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                outcome.canForceScan
-                    ? 'The security scan returned "$verdict" for ${outcome.name}. Nothing was changed. Review the findings before deciding whether to apply this update.'
-                    : 'The security scan returned "$verdict" for ${outcome.name} and blocked this update. It cannot be forced.',
-              ),
-              if (outcome.scanFindings.isNotEmpty) ...[
+              Text(bodyText),
+              if (scanFindings.isNotEmpty) ...[
                 const SizedBox(height: WingSpacing.md),
-                for (final finding in outcome.scanFindings)
+                if (scanFindings.length > 1) ...[
+                  Text(
+                    '${scanFindings.length} findings',
+                    style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: WingSpacing.xs),
+                ],
+                for (final finding in scanFindings)
                   Padding(
                     padding: const EdgeInsets.only(bottom: WingSpacing.sm),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Text(
-                          '${finding.severity.toUpperCase()} · ${finding.category} (${finding.file}:${finding.line})',
+                          [
+                            '${finding.severity.toUpperCase()} · ${finding.category}',
+                            if (finding.file.isNotEmpty)
+                              finding.line > 0
+                                  ? '(${finding.file}:${finding.line})'
+                                  : '(${finding.file})',
+                          ].join(' '),
                           style: Theme.of(context).textTheme.labelMedium,
                         ),
                         if (finding.description.isNotEmpty)
@@ -153,16 +184,30 @@ Future<bool> _showPluginScanBlockedDialog(
                       ],
                     ),
                   ),
+              ] else if (trimmedFallback != null &&
+                  trimmedFallback.isNotEmpty) ...[
+                const SizedBox(height: WingSpacing.md),
+                viewportSelection(
+                  SelectableText(
+                    trimmedFallback,
+                    style: Theme.of(context).textTheme.bodySmall,
+                    selectionWidthStyle: .tight,
+                  ),
+                ),
               ],
             ],
           ),
           actions: [
-            if (outcome.canForceScan)
+            if (canForceScan)
               StudioFormActions(
                 onCancel: () => Navigator.pop(context, false),
                 onConfirm: () => Navigator.pop(context, true),
-                cancelLabel: 'Keep current version',
-                confirmLabel: 'Apply update anyway',
+                cancelLabel: isInstall
+                    ? 'Cancel install'
+                    : 'Keep current version',
+                confirmLabel: isInstall
+                    ? 'Install anyway'
+                    : 'Apply update anyway',
                 confirmIcon: Icons.warning_amber_outlined,
                 destructive: true,
               )

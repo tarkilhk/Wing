@@ -734,10 +734,14 @@ class ProfilePluginsSession extends ChangeNotifier {
   }
 
   /// Installs the agent half of a plugin from the catalog or a Git repo URL.
-  /// Desktop JS halves are never installed on Android.
+  /// Desktop JS halves are never installed on Android. Returns a structured
+  /// scan-blocked outcome when Hermes blocks on a security scan so the caller
+  /// can present findings and (for a `caution` verdict) let the user retry
+  /// with `force: true`.
   Future<PluginInstallOutcome?> installPlugin({
     String? catalogName,
     String? repo,
+    String? displayName,
     String? inspectedSha,
     String? ref,
     bool enable = true,
@@ -750,8 +754,14 @@ class ProfilePluginsSession extends ChangeNotifier {
         (trimmedRepo == null || trimmedRepo.isEmpty)) {
       return null;
     }
+    final fallbackName = (displayName?.trim().isNotEmpty ?? false)
+        ? displayName!.trim()
+        : (trimmedCatalog != null && trimmedCatalog.isNotEmpty)
+        ? trimmedCatalog
+        : trimmedRepo!;
     final generation = ++_generation;
     var rows = _state.rows;
+    final previousVerified = _state.verified;
     var dispatched = false;
     PluginInstallOutcome? outcome;
     _profile.server.retain();
@@ -783,15 +793,51 @@ class ProfilePluginsSession extends ChangeNotifier {
         onDispatched: () => dispatched = true,
       );
       if (!_active(generation)) return null;
-      if (response['ok'] == false) {
+      if (response['ok'] == false && response['scan_blocked'] != true) {
+        final serverError = response['error'] is String
+            ? response['error'] as String
+            : null;
+        final scanOutcome = serverError == null
+            ? null
+            : PluginInstallOutcome.tryDecodeScanBlockedError(
+                serverError,
+                fallbackName: fallbackName,
+              );
+        if (scanOutcome != null) {
+          _publish(
+            _copyState(
+              rows: rows,
+              phase: ProfilePluginsPhase.idle,
+              verified: previousVerified,
+              clearError: true,
+              retryable: false,
+            ),
+          );
+          return scanOutcome;
+        }
         throw AdministrationFailure(
           'Hermes refused to install the plugin.',
-          serverError: response['error'] is String
-              ? response['error'] as String
-              : null,
+          serverError: serverError,
         );
       }
-      outcome = PluginInstallOutcome.decode(response);
+      outcome = PluginInstallOutcome.decode(
+        response,
+        fallbackName: fallbackName,
+      );
+      if (outcome.isScanBlocked) {
+        // Nothing was installed on disk; restore verified state so the user
+        // can review the findings and retry with force if allowed.
+        _publish(
+          _copyState(
+            rows: rows,
+            phase: ProfilePluginsPhase.idle,
+            verified: previousVerified,
+            clearError: true,
+            retryable: false,
+          ),
+        );
+        return outcome;
+      }
       rows = await _read();
       if (!_active(generation)) return outcome;
       final installedRow = rows
@@ -844,6 +890,24 @@ class ProfilePluginsSession extends ChangeNotifier {
       return outcome;
     } catch (error) {
       if (!_active(generation)) return outcome;
+      if (outcome == null && error is JsonRpcError) {
+        final scanOutcome = PluginInstallOutcome.tryDecodeScanBlockedError(
+          error.message,
+          fallbackName: fallbackName,
+        );
+        if (scanOutcome != null) {
+          _publish(
+            _copyState(
+              rows: rows,
+              phase: ProfilePluginsPhase.idle,
+              verified: previousVerified,
+              clearError: true,
+              retryable: false,
+            ),
+          );
+          return scanOutcome;
+        }
+      }
       final definite =
           error is JsonRpcError || error is AdministrationFailure;
       final message = outcome != null
