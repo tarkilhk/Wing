@@ -38,47 +38,15 @@ applies across connections and is included in settings backups. Use the
 [link context menu](markdown.md#link-context-menu) to choose a destination
 for one link.
 
-Under Hermes, tap the compact Wing plugin card to open its dedicated page. It
-explains the optional server plugin and links to its GitHub repository. Below
-that, it shows the connected server, installed versions, latest GitHub release
-and overall status. Open Profiles for individual versions, enablement and operation results.
-The Wing plugin overview shows how many profiles grant permission to post cards. Its chat icon opens a prepared request in **default** to install or update Wing, enable the answers toolset and grant cards permission in the profiles with verified missing grants. Unchecked profiles are shown separately and excluded. Review the named targets and send the request. Refresh or reopen the manager to read back the grants.
+Under Hermes, tap the compact Wing plugin card to open its unified single-screen manager. Its header shows the connected server, latest GitHub release badge, Refresh action (with a 2-second semantic checkmark confirmation on success), and overflow menu (**Restart Hermes gateway**, **View plugin on GitHub**). Pull-to-refresh is also supported.
 
-For an enabled Wing plugin 0.5.0 or later, **Interactive cards** shows whether the answers toolset is on and whether the profile grants permission to post cards. Tap the power icon to enable the toolset. If consent is missing, tap the chat icon to open a prepared request in that profile. Sending it authorizes Hermes to run its local interactive CLI for the cards permission. Reopen Profiles to read back the grant. An unavailable check offers a refresh.
+The top status banner summarizes enabled profiles and offers one primary update action strictly scoped to **enabled** profiles behind the latest release; disabled and uninstalled profiles are listed separately under **Not enabled** and are never modified by bulk updates. Each profile row shows its version, pin badge, exact failure/approval reason, or card-permission status directly on the screen—tapping any row expands its installed commit, activation guidance, and (for enabled profiles) its **Chat cards (forms & email drafts)** controls: a direct switch for the `wing_answers` toolset and an action to request `conversation.cards` permission in chat. A batch card-permission banner appears only when two or more enabled profiles are missing `conversation.cards`, and both single-profile and batch card actions confirm before opening a prepared request in chat.
 
-After installation, update or enablement, the profile result follows Hermes'
-activation receipt. Tools or instructions deferred to a new chat say so. A
-dashboard/Desktop dependency restart is identified separately. A gateway restart
-confirmation opens only when Hermes reports that gateway restart is required.
-Confirm sends one restart request; cancelling leaves **Gateway restart required**
-visible with its restart action. If Hermes holds the restart in a graceful drain
-while background work finishes, the manager shows the waiting count, remaining
-drain window and active work details with icon-only actions to check restart
-status or keep waiting in the background. A live activation does not open this confirmation.
-Missing activation outcomes remain unconfirmed with Refresh recovery. The manager
-also provides a manual gateway restart icon.
+Inventory loads in two parallel phases (plugin versions concurrently across profiles first so update controls unlock immediately, followed by config and toolset reads in parallel without blocking updates), with a short-TTL GitHub release cache bypassed by explicit Refresh and a connection-scoped warm snapshot on reopen.
 
-Each profile row has its own action icon. A power icon enables an installed,
-disabled copy without fetching or updating a release. Otherwise, the install/update
-icon installs missing Wing copies or updates older ones. Current enabled
-profiles have a disabled action. Unknown or failed rows need Refresh; another
-profile’s failure does not block a verified row.
-Refresh checks GitHub and backend inventory. If the GitHub check fails, its
-message distinguishes connection failure, timeout, request limits, HTTP refusal
-and invalid release information. Installed versions remain visible; enabling an
-installed copy remains available, while installs and updates wait for a successful
-check. The icon-only
-Install or update Wing in all profiles action installs missing copies from
-[tarkilhk/wing-hermes-plugin](https://github.com/tarkilhk/wing-hermes-plugin), updates
-older copies, and enables Wing where disabled. Missing copies install at the
-commit resolved from the published stable release tag. GitHub's release branch
-name does not invalidate that release. For pinned copies, review the inline replacement explanation and
-confirm to move them to that exact commit. The review and footer identify the
-selected profile or the all-profile scope. Cancel sends no changes.
-Each profile keeps its own outcome; one failure does not hide other successes.
-An unreadable profile does not hide bulk maintenance while another profile needs
-work. The batch rechecks each profile and reports its result independently.
-Without a connection, the section explains that Hermes is required.
+When updating widens declared capabilities or hooks (such as v0.6.0 hooks), replaces pinned copies, or triggers a forceable caution security scan, Wing opens one review dialog displaying the exact affected profiles, capability/hook deltas, pin replacement notice, or scan findings with standard cancel/confirm actions. Confirmed capability updates resend with `accept_capabilities: true`; canceling leaves the affected rows highlighted for one-tap retry without forcing a full refresh. After installation, update or enablement, the profile result follows Hermes' activation receipt. Tools or instructions deferred to a new chat say so. A dashboard/Desktop dependency restart is identified separately. A gateway restart confirmation opens only when Hermes reports that gateway restart is required. Confirm sends one restart request; cancelling leaves **Gateway restart required** visible with its restart action. If Hermes holds the restart in a graceful drain while background work finishes, the manager shows the waiting count, remaining drain window and active work details with icon-only actions to check restart status or keep waiting in the background. A live activation does not open this confirmation. Missing activation outcomes remain unconfirmed with Refresh recovery.
+
+Each inactive profile row has its own individual action icon: a power icon enables an installed, disabled copy without fetching or updating a release, and an install icon installs Wing into that specific profile. Current, card-ready enabled profiles show a quiet checkmark. Unknown or failed rows report their reason inline; another profile’s failure does not block a verified row. Refresh checks GitHub and backend inventory; if the GitHub check fails, its message distinguishes connection failure, timeout, request limits, HTTP refusal and invalid release information while keeping installed versions visible and enabling available. Without a connection, the section explains that Hermes is required.
 
 Voice settings include the saved live conversation choice: ChatGPT subscription
 or OpenAI API. The portable preferences include this choice; a changed value

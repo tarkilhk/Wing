@@ -34,6 +34,10 @@ final class WingPluginRelease {
   static const repository = 'https://github.com/tarkilhk/wing-hermes-plugin';
   final WingPluginVersion version;
   final String commitSha;
+
+  String get shortSha =>
+      commitSha.length > 7 ? commitSha.substring(0, 7) : commitSha;
+
   static WingPluginVersion decodeVersion(Object? value) {
     if (value is! Map ||
         value['draft'] != false ||
@@ -62,6 +66,7 @@ final class WingPluginRelease {
     }
     return WingPluginRelease(version, sha);
   }
+
   bool needsUpdate(ProfilePlugin plugin) {
     final installed = WingPluginVersion.parse(plugin.version);
     return installed == null || installed.compareTo(version) < 0;
@@ -163,7 +168,15 @@ final class WingPluginProfile {
     this.cardsGranted,
     this.restartRequired = false,
     this.activation,
+    this.definitelyRefused = false,
+    this.consentRequired = false,
+    this.capabilityDeltaLines = const [],
+    this.scanBlocked = false,
+    this.scanVerdict,
+    this.canForceScan = false,
+    this.scanFindings = const [],
   });
+
   final HermesProfile profile;
   final ProfilePlugin? plugin;
   final WingCardsSetup? cards;
@@ -173,11 +186,116 @@ final class WingPluginProfile {
   final String? cardsError;
   final bool observed;
   final String? error, result;
+  final bool definitelyRefused;
+  final bool consentRequired;
+  final List<String> capabilityDeltaLines;
+  final bool scanBlocked;
+  final String? scanVerdict;
+  final bool canForceScan;
+  final List<PluginScanFinding> scanFindings;
+
+  bool get isEnabled => observed && plugin?.enabled == true;
+  bool get isPinned => plugin?.pinnedSha?.isNotEmpty == true;
+  bool get needsCardsPermission => isEnabled && cardsGranted == false;
+  bool get isRetryableFailure =>
+      error != null &&
+      (definitelyRefused || consentRequired || (scanBlocked && canForceScan));
+
+  String? get shortSha {
+    final sha = (plugin?.pinnedSha?.isNotEmpty == true)
+        ? plugin!.pinnedSha!
+        : (plugin?.installedSha?.isNotEmpty == true)
+        ? plugin!.installedSha!
+        : null;
+    if (sha == null) return null;
+    return sha.length > 7 ? sha.substring(0, 7) : sha;
+  }
+
   String get installedLabel => !observed
       ? 'Version unavailable'
       : plugin == null
       ? 'Not installed'
       : 'Version ${plugin!.version.isEmpty ? 'unknown' : plugin!.version} · ${plugin!.status.label}';
+
+  WingPluginProfile copyWith({
+    ProfilePlugin? plugin,
+    bool clearPlugin = false,
+    bool? observed,
+    String? error,
+    bool clearError = false,
+    String? result,
+    bool clearResult = false,
+    WingCardsSetup? cards,
+    bool clearCards = false,
+    String? cardsError,
+    bool clearCardsError = false,
+    bool? cardsGranted,
+    bool clearCardsGranted = false,
+    bool? restartRequired,
+    WingPluginActivation? activation,
+    bool clearActivation = false,
+    bool? definitelyRefused,
+    bool? consentRequired,
+    List<String>? capabilityDeltaLines,
+    bool? scanBlocked,
+    String? scanVerdict,
+    bool clearScanVerdict = false,
+    bool? canForceScan,
+    List<PluginScanFinding>? scanFindings,
+  }) => WingPluginProfile(
+    profile: profile,
+    plugin: clearPlugin ? null : (plugin ?? this.plugin),
+    observed: observed ?? this.observed,
+    error: clearError ? null : (error ?? this.error),
+    result: clearResult ? null : (result ?? this.result),
+    cards: clearCards ? null : (cards ?? this.cards),
+    cardsError: clearCardsError ? null : (cardsError ?? this.cardsError),
+    cardsGranted: clearCardsGranted
+        ? null
+        : (cardsGranted ?? this.cardsGranted),
+    restartRequired: restartRequired ?? this.restartRequired,
+    activation: clearActivation ? null : (activation ?? this.activation),
+    definitelyRefused: definitelyRefused ?? this.definitelyRefused,
+    consentRequired: consentRequired ?? this.consentRequired,
+    capabilityDeltaLines: capabilityDeltaLines ?? this.capabilityDeltaLines,
+    scanBlocked: scanBlocked ?? this.scanBlocked,
+    scanVerdict: clearScanVerdict ? null : (scanVerdict ?? this.scanVerdict),
+    canForceScan: canForceScan ?? this.canForceScan,
+    scanFindings: scanFindings ?? this.scanFindings,
+  );
+}
+
+/// Review payload shown before replacing pinned copies, accepting widened
+/// capabilities/hooks, or forcing a caution-level security scan.
+final class WingPluginReview {
+  WingPluginReview({
+    required this.release,
+    this.profileName,
+    Iterable<String> targetLabels = const [],
+    Iterable<String> pinnedLabels = const [],
+    Iterable<String> capabilityDeltaLines = const [],
+    this.scanVerdict,
+    this.canForceScan = false,
+    Iterable<PluginScanFinding> scanFindings = const [],
+    this.isInstall = false,
+  }) : targetLabels = List.unmodifiable(targetLabels),
+       pinnedLabels = List.unmodifiable(pinnedLabels),
+       capabilityDeltaLines = List.unmodifiable(capabilityDeltaLines),
+       scanFindings = List.unmodifiable(scanFindings);
+
+  final WingPluginRelease release;
+  final String? profileName;
+  final List<String> targetLabels;
+  final List<String> pinnedLabels;
+  final List<String> capabilityDeltaLines;
+  final String? scanVerdict;
+  final bool canForceScan;
+  final List<PluginScanFinding> scanFindings;
+  final bool isInstall;
+
+  bool get requiresPinReplacement => pinnedLabels.isNotEmpty;
+  bool get requiresCapabilityConsent => capabilityDeltaLines.isNotEmpty;
+  bool get requiresScanForce => scanVerdict != null && canForceScan;
 }
 
 /// Activation belongs to Hermes, independently of the installed version.
@@ -258,7 +376,8 @@ final class WingPluginActivation {
   }
 }
 
-/// One projection for the settings card and plugin manager.
+/// One projection for the settings card and plugin manager, scoped to enabled
+/// profiles for bulk updates while keeping inactive profiles visible separately.
 final class WingPluginOverview {
   const WingPluginOverview(
     this.title,
@@ -266,10 +385,25 @@ final class WingPluginOverview {
     this.summary,
     this.installedVersions, {
     this.needsAttention = false,
+    this.enabledCount = 0,
+    this.enabledReadyCount = 0,
+    this.enabledBehindCount = 0,
+    this.enabledPinnedCount = 0,
+    this.enabledFailedCount = 0,
+    this.enabledConsentCount = 0,
+    this.inactiveCount = 0,
   });
+
   final String title, detail, summary;
   final String? installedVersions;
   final bool needsAttention;
+  final int enabledCount;
+  final int enabledReadyCount;
+  final int enabledBehindCount;
+  final int enabledPinnedCount;
+  final int enabledFailedCount;
+  final int enabledConsentCount;
+  final int inactiveCount;
 
   factory WingPluginOverview.fromProfiles(
     List<WingPluginProfile> rows,
@@ -295,57 +429,88 @@ final class WingPluginOverview {
                 : a.compareTo(b);
           });
     final installed = versions.isEmpty ? null : versions.join(' · ');
-    var ready = 0,
-        missing = 0,
-        older = 0,
-        pinned = 0,
+
+    var enabledCount = 0,
+        enabledReady = 0,
+        enabledBehind = 0,
+        enabledPinned = 0,
+        enabledFailed = 0,
+        enabledConsent = 0,
         disabled = 0,
+        missing = 0,
         unknown = 0,
-        failed = 0;
+        otherFailed = 0;
+
     for (final row in rows) {
       if (row.error != null) {
-        failed++;
+        if (row.observed && row.plugin?.enabled == true) {
+          enabledCount++;
+          enabledFailed++;
+          if (row.consentRequired) enabledConsent++;
+        } else {
+          otherFailed++;
+        }
       } else if (!row.observed) {
         unknown++;
       } else if (row.plugin == null) {
         missing++;
-      } else if (release == null) {
-        unknown++;
-      } else if (release.needsUpdate(row.plugin!)) {
-        if (row.plugin!.pinnedSha?.isNotEmpty == true) {
-          pinned++;
-        } else {
-          older++;
-        }
       } else if (!row.plugin!.enabled) {
         disabled++;
       } else {
-        ready++;
+        enabledCount++;
+        if (release == null) {
+          unknown++;
+        } else if (release.needsUpdate(row.plugin!)) {
+          enabledBehind++;
+          if (row.isPinned) enabledPinned++;
+        } else {
+          enabledReady++;
+        }
       }
     }
+
+    final inactiveCount = missing + disabled;
+    final totalFailed = enabledFailed + otherFailed;
+
     final counts = [
-      if (ready > 0) '$ready ready',
-      if (older > 0) '$older older',
-      if (pinned > 0) '$pinned pinned',
-      if (missing > 0) '$missing missing',
+      if (enabledReady > 0) '$enabledReady ready',
+      if (enabledBehind > 0) '$enabledBehind behind',
       if (disabled > 0) '$disabled disabled',
+      if (missing > 0) '$missing not installed',
       if (unknown > 0) '$unknown unavailable',
-      if (failed > 0) '$failed failed',
+      if (totalFailed > 0) '$totalFailed failed',
     ].join(' · ');
+
     if (updating) {
       return WingPluginOverview(
-        'Installing or updating Wing…',
-        'Results appear in Profiles as each operation finishes.',
+        'Updating enabled profiles',
+        enabledCount > 0
+            ? '$enabledReady of $enabledCount on v${release?.version.value ?? ''}'
+            : 'Applying Wing plugin changes…',
         counts,
         installed,
+        enabledCount: enabledCount,
+        enabledReadyCount: enabledReady,
+        enabledBehindCount: enabledBehind,
+        enabledPinnedCount: enabledPinned,
+        enabledFailedCount: enabledFailed,
+        enabledConsentCount: enabledConsent,
+        inactiveCount: inactiveCount,
       );
     }
     if (checking && (rows.isEmpty || unknown > 0)) {
       return WingPluginOverview(
         'Checking versions…',
-        'Reading the plugin inventory for this server.',
+        'Reading plugin versions across profiles.',
         'Checking versions…',
         installed,
+        enabledCount: enabledCount,
+        enabledReadyCount: enabledReady,
+        enabledBehindCount: enabledBehind,
+        enabledPinnedCount: enabledPinned,
+        enabledFailedCount: enabledFailed,
+        enabledConsentCount: enabledConsent,
+        inactiveCount: inactiveCount,
       );
     }
     if (unavailable || unknown > 0) {
@@ -355,15 +520,39 @@ final class WingPluginOverview {
         'Version unavailable',
         installed,
         needsAttention: true,
+        enabledCount: enabledCount,
+        enabledReadyCount: enabledReady,
+        enabledBehindCount: enabledBehind,
+        enabledPinnedCount: enabledPinned,
+        enabledFailedCount: enabledFailed,
+        enabledConsentCount: enabledConsent,
+        inactiveCount: inactiveCount,
       );
     }
-    if (failed > 0) {
+    if (totalFailed > 0) {
+      final onlyConsent =
+          enabledFailed > 0 &&
+          otherFailed == 0 &&
+          enabledConsent == enabledFailed;
+      final title = onlyConsent
+          ? '$enabledConsent enabled ${enabledConsent == 1 ? 'profile needs' : 'profiles need'} approval'
+          : '$totalFailed ${totalFailed == 1 ? 'profile needs' : 'profiles need'} attention';
+      final detail = onlyConsent
+          ? 'v${release!.version.value} declares new capabilities or hooks that require review.'
+          : 'Review the highlighted ${totalFailed == 1 ? 'profile' : 'profiles'} below.';
       return WingPluginOverview(
-        'Some profiles need attention',
-        'Open Profiles to see the reason. Refresh before trying again.',
+        title,
+        detail,
         counts,
         installed,
         needsAttention: true,
+        enabledCount: enabledCount,
+        enabledReadyCount: enabledReady,
+        enabledBehindCount: enabledBehind,
+        enabledPinnedCount: enabledPinned,
+        enabledFailedCount: enabledFailed,
+        enabledConsentCount: enabledConsent,
+        inactiveCount: inactiveCount,
       );
     }
     if (rows.isEmpty) {
@@ -374,35 +563,49 @@ final class WingPluginOverview {
         installed,
       );
     }
-    if (missing == rows.length) {
+    if (enabledCount == 0) {
+      if (missing == rows.length) {
+        return WingPluginOverview(
+          'Not installed',
+          'Add interactive cards, email drafts and live voice by installing Wing in any profile below.',
+          'Not installed',
+          null,
+          inactiveCount: inactiveCount,
+        );
+      }
       return WingPluginOverview(
-        'Not installed',
-        'Install Wing on this server for all profiles.',
-        'Not installed',
-        null,
-      );
-    }
-    if (ready == rows.length) {
-      return WingPluginOverview(
-        'Up to date',
-        'Wing is installed and enabled in every profile.',
-        '${release!.version.value} · all $ready profiles',
-        installed,
-      );
-    }
-    if (pinned > 0) {
-      return WingPluginOverview(
-        'Older version is pinned',
-        'Review the pinned replacement before updating all profiles.',
+        'Not enabled',
+        'Enable Wing in any profile below to use cards, email drafts and live voice.',
         counts,
         installed,
+        inactiveCount: inactiveCount,
       );
     }
+    if (enabledBehind == 0 && enabledReady == enabledCount) {
+      return WingPluginOverview(
+        'Up to date',
+        'Wing v${release!.version.value} is running in ${enabledCount == 1 ? '1 enabled profile' : 'all $enabledCount enabled profiles'}.',
+        '${release.version.value} · $enabledReady enabled',
+        installed,
+        enabledCount: enabledCount,
+        enabledReadyCount: enabledReady,
+        inactiveCount: inactiveCount,
+      );
+    }
+    final detailParts = [
+      '$enabledBehind of $enabledCount enabled ${enabledCount == 1 ? 'profile' : 'profiles'} behind',
+      if (enabledPinned > 0) '$enabledPinned pinned',
+    ];
     return WingPluginOverview(
-      'Setup incomplete',
-      'Install, update or enable Wing where needed.',
-      counts,
+      'Update to v${release!.version.value}',
+      detailParts.join(' · '),
+      '$enabledBehind update${enabledBehind == 1 ? '' : 's'} available',
       installed,
+      enabledCount: enabledCount,
+      enabledReadyCount: enabledReady,
+      enabledBehindCount: enabledBehind,
+      enabledPinnedCount: enabledPinned,
+      inactiveCount: inactiveCount,
     );
   }
 }

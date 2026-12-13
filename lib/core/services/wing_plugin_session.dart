@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../models/gateway_restart_status.dart';
 import '../models/hermes_profile.dart';
@@ -9,48 +10,123 @@ import 'mcp_error.dart';
 import 'wing_plugin_releases.dart';
 import 'ws_client.dart';
 
-/// One captured backend's Wing inventory and serial, explicit maintenance batch.
-/// Reads and mutations use stock profile routing; GitHub only supplies availability.
+final class _WingPluginSnapshot {
+  const _WingPluginSnapshot({
+    required this.profiles,
+    required this.release,
+    required this.releaseVerified,
+  });
+
+  final List<WingPluginProfile> profiles;
+  final WingPluginRelease? release;
+  final bool releaseVerified;
+}
+
+/// Connection-scoped warm cache keyed by [AdministrationRepository] identity so
+/// reopening the manager renders immediately while refreshing in parallel.
+final Expando<_WingPluginSnapshot> _sessionSnapshots = Expando(
+  'wingPluginSnapshots',
+);
+
+const int _kReadConcurrency = 4;
+
+/// One captured backend's Wing inventory and explicit maintenance owner.
+/// Reads run in two parallel phases (versions first, then cards permissions)
+/// so update controls unlock as soon as plugin inventory settles.
 class WingPluginSession extends ChangeNotifier {
   WingPluginSession(
     this.server, {
     Future<WingPluginRelease> Function()? readRelease,
-  }) : _readRelease = readRelease ?? readWingPluginRelease {
+  }) : _customReadRelease = readRelease {
     server.retain();
+    final cached = _sessionSnapshots[server];
+    if (cached != null) {
+      _profiles = cached.profiles;
+      _release = cached.release;
+      _releaseVerified = cached.releaseVerified;
+    }
   }
+
   final AdministrationRepository server;
-  final Future<WingPluginRelease> Function() _readRelease;
+  final Future<WingPluginRelease> Function()? _customReadRelease;
+
   List<WingPluginProfile> _profiles = const [];
   List<WingPluginProfile> get profiles => List.unmodifiable(_profiles);
+  List<WingPluginProfile> get enabledProfiles =>
+      List.unmodifiable(_profiles.where((row) => row.isEnabled));
+  List<WingPluginProfile> get inactiveProfiles =>
+      List.unmodifiable(_profiles.where((row) => !row.isEnabled));
+
   WingPluginRelease? _release;
   WingPluginRelease? get release => _release;
   String? _error, _releaseError;
   String? get error => _error;
   String? get releaseError => _releaseError;
-  String? _activeProfile, _operationProfileName;
+  String? _activeProfile, _activeProfileName, _operationProfileName;
   String? get operationProfileLabel =>
       _operationProfileName == null ? null : _activeProfile;
   String? get activeProfile => _activeProfile;
+  String? get activeProfileName => _activeProfileName;
+
   bool _busy = false, _explicit = false, _updating = false;
+  bool _cardsLoading = false;
+  bool _hasCompletedRefresh = false;
+  bool _lastRefreshSucceeded = false;
+
+  /// True while Phase 1 versions or a mutation is in progress.
   bool get busy => _busy;
   bool get explicitBusy => _busy && _explicit;
   bool get updating => _updating;
+
+  /// True while Phase 2 cards/config observations are still settling.
+  bool get cardsLoading => _cardsLoading;
+
+  /// True while any refresh or mutation work is active (for header Wing pulse).
+  bool get loadingAny => _busy || _cardsLoading;
+
+  /// True before the first observation arrives with no cached profiles.
+  bool get initialSkeleton =>
+      !_hasCompletedRefresh && _profiles.isEmpty && _busy;
+
+  bool get lastRefreshSucceeded => _lastRefreshSucceeded;
+
   bool _releaseVerified = false, _disposed = false;
   int _notifications = 0;
+  int _refreshGeneration = 0;
+
   bool get _canMaintain => !_disposed && !_busy && _releaseVerified;
-  bool _needsChange(WingPluginProfile row) =>
+
+  bool _needsEnabledUpdate(WingPluginProfile row) =>
       row.observed &&
-      row.error == null &&
+      row.plugin != null &&
+      row.plugin!.enabled &&
+      (row.error == null || row.isRetryableFailure) &&
+      _release != null &&
+      _release!.needsUpdate(row.plugin!);
+
+  bool _needsSingleInstallOrUpdate(WingPluginProfile row) =>
+      row.observed &&
+      (row.error == null || row.isRetryableFailure) &&
       (row.plugin == null ||
-          !row.plugin!.enabled ||
-          _release!.needsUpdate(row.plugin!));
-  bool get canApply => _canMaintain && _profiles.any(_needsChange);
+          (row.plugin!.enabled &&
+              _release != null &&
+              _release!.needsUpdate(row.plugin!)));
+
+  /// Bulk update strictly targets enabled profiles behind the latest release.
+  List<WingPluginProfile> get bulkUpdateTargets => _release == null
+      ? const []
+      : List.unmodifiable(_profiles.where(_needsEnabledUpdate));
+
+  bool get canApply => _canMaintain && _profiles.any(_needsEnabledUpdate);
+
   bool canApplyTo(String profileName) =>
       _canMaintain &&
       _error == null &&
       _profiles.any(
-        (row) => row.profile.name == profileName && _needsChange(row),
+        (row) =>
+            row.profile.name == profileName && _needsSingleInstallOrUpdate(row),
       );
+
   bool canEnable(String profileName) =>
       !_disposed &&
       !_busy &&
@@ -58,23 +134,27 @@ class WingPluginSession extends ChangeNotifier {
         (row) =>
             row.profile.name == profileName &&
             row.observed &&
-            row.error == null &&
+            (row.error == null || row.isRetryableFailure) &&
             row.plugin?.enabled == false,
       );
+
   bool _canApplyScope(String? name) =>
       name == null ? canApply : canApplyTo(name);
 
-  WingPluginRelease? _reviewRelease;
-  WingPluginRelease? get reviewRelease => _reviewRelease;
-  String? _reviewProfileName;
-  String? get reviewProfileName => _reviewProfileName;
-  String? get reviewProfileLabel => _profiles
-      .where((row) => row.profile.name == _reviewProfileName)
-      .firstOrNull
-      ?.profile
-      .label;
+  WingPluginReview? _review;
+  WingPluginReview? get review => _review;
+  WingPluginRelease? get reviewRelease => _review?.release;
+  String? get reviewProfileName => _review?.profileName;
+  String? get reviewProfileLabel => _review?.profileName == null
+      ? null
+      : _profiles
+            .where((row) => row.profile.name == _review!.profileName)
+            .firstOrNull
+            ?.profile
+            .label;
   bool get canConfirmReview =>
-      _reviewRelease != null && _canApplyScope(_reviewProfileName);
+      _review != null && _canApplyScope(_review!.profileName);
+
   WingPluginOverview get overview => WingPluginOverview.fromProfiles(
     _profiles,
     _release,
@@ -82,6 +162,7 @@ class WingPluginSession extends ChangeNotifier {
     updating: _updating,
     unavailable: _error != null || _releaseError != null,
   );
+
   bool _restarting = false;
   GatewayRestartObservation? _restartObservation;
   bool _checkingRestartStatus = false;
@@ -94,8 +175,17 @@ class WingPluginSession extends ChangeNotifier {
       !_disposed &&
       !_busy &&
       _error == null &&
-      _reviewRelease == null &&
+      _review == null &&
       _profiles.any((row) => row.plugin != null);
+
+  void _saveSnapshot() {
+    if (_disposed || _profiles.isEmpty) return;
+    _sessionSnapshots[server] = _WingPluginSnapshot(
+      profiles: List.unmodifiable(_profiles),
+      release: _release,
+      releaseVerified: _releaseVerified,
+    );
+  }
 
   Future<void> restartGateway() async {
     if (!canRestart) return;
@@ -135,19 +225,7 @@ class WingPluginSession extends ChangeNotifier {
           ? observation.headline
           : 'Gateway restart requested.';
       for (final row in _profiles.toList()) {
-        _put(
-          WingPluginProfile(
-            profile: row.profile,
-            plugin: row.plugin,
-            observed: row.observed,
-            cards: row.cards,
-            cardsGranted: row.cardsGranted,
-            cardsError: row.cardsError,
-            activation: row.activation,
-            error: row.error,
-            result: rowResult,
-          ),
-        );
+        _put(row.copyWith(restartRequired: false, result: rowResult));
       }
     } catch (_) {
       if (!_disposed) {
@@ -157,6 +235,7 @@ class WingPluginSession extends ChangeNotifier {
       }
     } finally {
       _restarting = _busy = _explicit = false;
+      _saveSnapshot();
       _notify();
       server.release();
     }
@@ -189,15 +268,8 @@ class WingPluginSession extends ChangeNotifier {
         if (observation.isCompleted) {
           for (final row in _profiles.toList()) {
             _put(
-              WingPluginProfile(
-                profile: row.profile,
-                plugin: row.plugin,
-                observed: row.observed,
-                cards: row.cards,
-                cardsGranted: row.cardsGranted,
-                cardsError: row.cardsError,
-                activation: row.activation,
-                error: row.error,
+              row.copyWith(
+                restartRequired: false,
                 result: 'Gateway restarted.',
               ),
             );
@@ -208,6 +280,7 @@ class WingPluginSession extends ChangeNotifier {
       server.release();
       if (active()) {
         _checkingRestartStatus = false;
+        _saveSnapshot();
         _notify();
       }
     }
@@ -225,23 +298,67 @@ class WingPluginSession extends ChangeNotifier {
   String get progressLabel => _restarting
       ? 'Restarting Hermes gateway'
       : _cardsProfile != null
-      ? 'Enabling interactive cards in $_cardsProfile'
+      ? 'Updating interactive cards in $_cardsProfile'
       : _operationProfileName != null && !_updating
       ? 'Enabling Wing in $_activeProfile'
       : _updating
-      ? 'Updating Wing plugin in ${_activeProfile ?? 'all profiles'}'
+      ? 'Updating Wing plugin in ${_activeProfile ?? 'enabled profiles'}'
+      : _cardsLoading && !_busy
+      ? 'Checking interactive cards permissions'
       : 'Checking Wing plugin versions';
 
-  /// The explicit action presents pin replacement in the manager before writing.
+  /// Presents review when updating pinned copies or retrying capability/scan
+  /// refusals; otherwise starts the update immediately.
   Future<void> requestApply({String? profileName}) async {
-    if (_reviewRelease != null || !_canApplyScope(profileName)) return;
-    if (_hasPinnedUpdates(profileName)) {
-      _reviewProfileName = profileName;
-      _reviewRelease = _release;
+    if (_review != null || !_canApplyScope(profileName)) return;
+    final targets = _targetRows(profileName);
+    if (targets.isEmpty) return;
+
+    final pinnedLabels = [
+      for (final row in targets)
+        if (row.isPinned && _release!.needsUpdate(row.plugin!))
+          row.profile.label,
+    ];
+    final deltaLines = <String>{
+      for (final row in targets) ...row.capabilityDeltaLines,
+    }.toList();
+    final scanRow = targets
+        .where((row) => row.scanBlocked && row.canForceScan)
+        .firstOrNull;
+
+    if (pinnedLabels.isNotEmpty || deltaLines.isNotEmpty || scanRow != null) {
+      _review = WingPluginReview(
+        release: _release!,
+        profileName: profileName,
+        targetLabels: [for (final row in targets) row.profile.label],
+        pinnedLabels: pinnedLabels,
+        capabilityDeltaLines: deltaLines,
+        scanVerdict: scanRow?.scanVerdict,
+        canForceScan: scanRow?.canForceScan ?? false,
+        scanFindings: scanRow?.scanFindings ?? const [],
+        isInstall: targets.length == 1 && targets.first.plugin == null,
+      );
       _notify();
       return;
     }
     await _applyScope(profileName);
+  }
+
+  List<WingPluginProfile> _targetRows(String? profileName) {
+    if (profileName != null) {
+      return _profiles
+          .where(
+            (row) =>
+                row.profile.name == profileName &&
+                _needsSingleInstallOrUpdate(row),
+          )
+          .toList();
+    }
+    final errored = _profiles
+        .where((row) => _needsEnabledUpdate(row) && row.error != null)
+        .toList();
+    if (errored.isNotEmpty) return errored;
+    return _profiles.where(_needsEnabledUpdate).toList();
   }
 
   Future<void> enable(String profileName) async {
@@ -251,8 +368,10 @@ class WingPluginSession extends ChangeNotifier {
     var current = row.plugin!;
     var dispatched = false, acknowledged = false;
     var restartRequired = row.restartRequired;
+    _refreshGeneration++;
     _busy = _explicit = true;
     _operationProfileName = profileName;
+    _activeProfileName = profileName;
     _activeProfile = profile.label;
     server.retain();
     try {
@@ -264,7 +383,6 @@ class WingPluginSession extends ChangeNotifier {
         () => dispatched = true,
       );
       acknowledged = true;
-      // An unchanged toggle acknowledges configuration without activating again.
       final activation = receipt.unchanged == true
           ? row.activation ?? receipt
           : receipt;
@@ -289,6 +407,7 @@ class WingPluginSession extends ChangeNotifier {
       );
     } catch (error) {
       if (_disposed) return;
+      final definite = error is JsonRpcError && error.code != null;
       final message = acknowledged
           ? 'Wing enablement was accepted, but verification failed. Refresh to check.'
           : error is JsonRpcError
@@ -305,6 +424,7 @@ class WingPluginSession extends ChangeNotifier {
           plugin: current,
           observed: true,
           error: message,
+          definitelyRefused: definite,
           cards: row.cards,
           cardsGranted: row.cardsGranted,
           cardsError: row.cardsError,
@@ -313,7 +433,8 @@ class WingPluginSession extends ChangeNotifier {
       );
     } finally {
       _busy = _explicit = false;
-      _operationProfileName = _activeProfile = null;
+      _operationProfileName = _activeProfile = _activeProfileName = null;
+      _saveSnapshot();
       _notify();
       server.release();
     }
@@ -336,28 +457,37 @@ class WingPluginSession extends ChangeNotifier {
 
   void cancelReview() {
     if (_disposed || _busy) return;
-    _reviewRelease = null;
-    _reviewProfileName = null;
+    _review = null;
     _notify();
   }
 
-  Future<void> confirmPinnedUpdate() async {
+  Future<void> confirmReview() async {
     if (!canConfirmReview) return;
-    final approved = _reviewRelease;
-    final profileName = _reviewProfileName;
-    _reviewRelease = null;
-    _reviewProfileName = null;
-    await _applyScope(profileName, approvedPinnedRelease: approved);
+    final pending = _review!;
+    _review = null;
+    await _applyScope(
+      pending.profileName,
+      approvedPinnedRelease: pending.requiresPinReplacement
+          ? pending.release
+          : null,
+      acceptCapabilities: pending.requiresCapabilityConsent,
+      forceScan: pending.requiresScanForce,
+    );
   }
+
+  /// Legacy alias kept for existing callers/tests.
+  Future<void> confirmPinnedUpdate() => confirmReview();
 
   bool get hasPinnedUpdates => _hasPinnedUpdates(null);
   bool _hasPinnedUpdates(String? profileName) =>
       _release != null &&
       _profiles.any(
         (row) =>
-            (profileName == null || row.profile.name == profileName) &&
-            row.plugin != null &&
-            row.plugin!.pinnedSha?.isNotEmpty == true &&
+            (profileName == null
+                ? _needsEnabledUpdate(row)
+                : row.profile.name == profileName &&
+                      _needsSingleInstallOrUpdate(row)) &&
+            row.isPinned &&
             _release!.needsUpdate(row.plugin!),
       );
 
@@ -390,6 +520,42 @@ class WingPluginSession extends ChangeNotifier {
     return matches.firstOrNull;
   }
 
+  Future<({WingCardsSetup? cards, bool? granted, String? cardsError})>
+  _readCards(HermesProfile profile, ProfilePlugin? plugin) async {
+    if (_disposed) {
+      return (cards: null, granted: null, cardsError: null);
+    }
+    final owner = server.profile(profile.name);
+    try {
+      final supported = WingCardsSetup.supported(plugin);
+      if (supported) {
+        final values = await Future.wait([
+          owner.config(),
+          owner.read('tools/toolsets'),
+        ]);
+        final config = values[0];
+        final inventory = values[1];
+        return (
+          cards: WingCardsSetup.decode(inventory, config),
+          granted: WingCardsSetup.grantedIn(config),
+          cardsError: null,
+        );
+      }
+      final config = await owner.config();
+      return (
+        cards: null,
+        granted: WingCardsSetup.grantedIn(config),
+        cardsError: null,
+      );
+    } catch (_) {
+      return (
+        cards: null,
+        granted: null,
+        cardsError: 'Could not check interactive cards. Refresh to try again.',
+      );
+    }
+  }
+
   Future<WingPluginProfile> _observedProfile(
     HermesProfile profile,
     ProfilePlugin? plugin, {
@@ -397,59 +563,45 @@ class WingPluginSession extends ChangeNotifier {
     bool restartRequired = false,
     WingPluginActivation? activation,
   }) async {
-    WingCardsSetup? cards;
-    bool? granted;
-    String? cardsError;
-    if (!_disposed) {
-      final owner = server.profile(profile.name);
-      try {
-        final config = await owner.config();
-        granted = WingCardsSetup.grantedIn(config);
-        if (!_disposed && WingCardsSetup.supported(plugin)) {
-          cards = WingCardsSetup.decode(
-            await owner.read('tools/toolsets'),
-            config,
-          );
-        }
-      } catch (_) {
-        cardsError = 'Could not check interactive cards. Refresh to try again.';
-      }
-    }
+    final cardsResult = await _readCards(profile, plugin);
     return WingPluginProfile(
       profile: profile,
       plugin: plugin,
       observed: true,
       result: result,
-      cards: cards,
-      cardsGranted: granted,
+      cards: cardsResult.cards,
+      cardsGranted: cardsResult.granted,
       restartRequired: restartRequired,
       activation: activation,
-      cardsError: cardsError,
+      cardsError: cardsResult.cardsError,
     );
   }
 
+  /// Enabled profiles verified as missing `conversation.cards` permission.
+  List<WingPluginProfile> get enabledMissingCards => List.unmodifiable(
+    _profiles.where(
+      (row) => row.isEnabled && row.error == null && row.cardsGranted == false,
+    ),
+  );
+
   int get cardsGrantedCount =>
-      _profiles.where((row) => row.cardsGranted == true).length;
+      _profiles.where((row) => row.isEnabled && row.cardsGranted == true).length;
   int get cardsUncheckedCount =>
-      _profiles.where((row) => row.cardsGranted == null).length;
-  String get cardsSummary => _profiles.isEmpty
-      ? 'Profile permissions unavailable'
-      : '$cardsGrantedCount of ${_profiles.length} profiles enabled';
-  String get cardsDetail => cardsUncheckedCount > 0
-      ? '$cardsUncheckedCount unchecked. Refresh to check permissions.'
-      : 'Ask default to set up the remaining profiles.';
+      _profiles.where((row) => row.isEnabled && row.cardsGranted == null).length;
+
+  /// Prepared chat prompt in `default` covering only enabled profiles missing
+  /// `conversation.cards` permission.
   WingCardsChatRequest? get allCardsRequest {
     if (_disposed ||
         _busy ||
         _error != null ||
-        _reviewRelease != null ||
+        _review != null ||
         !_profiles.any(
           (row) => row.profile.name == 'default' && row.error == null,
         )) {
       return null;
     }
-    final missing = _profiles
-        .where((row) => row.error == null && row.cardsGranted == false)
+    final missing = enabledMissingCards
         .map((row) => row.profile.name)
         .toList();
     if (missing.isEmpty) return null;
@@ -459,20 +611,27 @@ class WingPluginSession extends ChangeNotifier {
     );
   }
 
-  bool canEnableCards(WingPluginProfile row) =>
+  bool canToggleCardsToolset(WingPluginProfile row) =>
       !_disposed &&
       !_busy &&
-      _reviewRelease == null &&
+      _review == null &&
       _error == null &&
       row.error == null &&
       _profiles.contains(row) &&
       row.cardsError == null &&
-      row.cards?.tool?.enabled == false;
+      row.cards?.tool != null;
 
-  Future<void> enableCards(WingPluginProfile row) async {
-    if (!canEnableCards(row)) return;
+  bool canEnableCards(WingPluginProfile row) =>
+      canToggleCardsToolset(row) && row.cards?.tool?.enabled == false;
+
+  Future<void> enableCards(WingPluginProfile row) =>
+      toggleCardsToolset(row, true);
+
+  Future<void> toggleCardsToolset(WingPluginProfile row, bool enabled) async {
+    if (!canToggleCardsToolset(row)) return;
     final profile = row.profile;
     final owner = server.profile(profile.name);
+    _refreshGeneration++;
     _busy = _explicit = true;
     _cardsProfile = profile.label;
     server.retain();
@@ -482,43 +641,51 @@ class WingPluginSession extends ChangeNotifier {
       if (_disposed) return;
       await owner.requireProfile();
       if (_disposed) return;
-      final fresh = await _observedProfile(profile, await _read(profile));
+      final fresh = await _observedProfile(
+        profile,
+        await _read(profile),
+        restartRequired: row.restartRequired,
+        activation: row.activation,
+        result: row.result,
+      );
       if (_disposed) return;
       final tool = fresh.cards?.tool;
-      if (tool == null || tool.enabled) {
+      if (tool == null || tool.enabled == enabled) {
         _put(fresh);
         return;
       }
       await owner.gateway.toggleToolset(
         tool.name,
-        true,
+        enabled,
         platform: tool.platform,
         canDispatch: () => !_disposed,
         onDispatched: () => dispatched = true,
       );
       if (_disposed) return;
-      final checked = await _observedProfile(profile, await _read(profile));
+      final checked = await _observedProfile(
+        profile,
+        await _read(profile),
+        restartRequired: row.restartRequired,
+        activation: row.activation,
+        result: row.result,
+      );
       if (_disposed) return;
-      if (checked.cards?.tool?.enabled != true) {
-        throw const FormatException(
-          'Cards toolset enablement was not verified',
-        );
+      if (checked.cards?.tool?.enabled != enabled) {
+        throw const FormatException('Cards toolset change was not verified');
       }
       _put(checked);
     } catch (_) {
       _put(
-        WingPluginProfile(
-          profile: profile,
-          plugin: row.plugin,
-          observed: row.observed,
+        row.copyWith(
           cardsError: dispatched
               ? 'Could not confirm the cards change. Refresh to check this profile.'
-              : 'Could not enable interactive cards. Refresh to check this profile.',
+              : 'Could not update interactive cards. Refresh to check this profile.',
         ),
       );
     } finally {
       _cardsProfile = null;
       _busy = _explicit = false;
+      _saveSnapshot();
       _notify();
       server.release();
     }
@@ -526,34 +693,104 @@ class WingPluginSession extends ChangeNotifier {
 
   String _readError(Object error) => error is FormatException
       ? 'The server returned an invalid plugin response.'
+      : error is JsonRpcError
+      ? mcpErrorMessage(
+          error.message,
+          summary: 'Hermes could not read plugin status.',
+        )
       : administrationError(error);
 
-  Future<void> refresh({bool explicit = true}) async {
-    if (_disposed || _busy) return;
+  /// Runs Phase 1 (GitHub release + parallel `plugins.manage list`) so update
+  /// actions unlock quickly, then runs Phase 2 (parallel `config` +
+  /// `tools/toolsets`) without blocking plugin actions.
+  Future<bool> refresh({bool explicit = true}) async {
+    if (_disposed || _busy) return false;
+    final generation = ++_refreshGeneration;
     _busy = true;
     _explicit = explicit;
+    _cardsLoading = false;
     _releaseVerified = false;
-    _reviewRelease = null;
-    _reviewProfileName = null;
+    _review = null;
     _error = null;
     _releaseError = null;
     server.retain();
+    List<HermesProfile> discovered = const [];
     try {
       _notify();
-      if (_disposed) return;
-      await Future.wait([_refreshRelease(), _refreshProfiles()]);
+      if (_disposed) return false;
+      final results = await Future.wait<Object?>([
+        _refreshRelease(explicit: explicit),
+        _refreshPhase1Versions(generation),
+      ]);
+      discovered = results[1] as List<HermesProfile>;
     } finally {
-      if (!_disposed) {
+      _hasCompletedRefresh = true;
+      if (!_disposed && generation == _refreshGeneration) {
         _busy = false;
+        _lastRefreshSucceeded =
+            _error == null &&
+            _releaseError == null &&
+            _profiles.every((row) => row.error == null);
+        _saveSnapshot();
         _notify();
       }
       server.release();
     }
+
+    if (_disposed ||
+        generation != _refreshGeneration ||
+        discovered.isEmpty ||
+        _error != null) {
+      return _lastRefreshSucceeded;
+    }
+
+    // Phase 2: fetch interactive cards permissions/toolsets concurrently in
+    // the background without blocking plugin actions.
+    _cardsLoading = true;
+    server.retain();
+    _notify();
+    try {
+      await _runBounded(discovered, _kReadConcurrency, (profile) async {
+        if (_disposed || generation != _refreshGeneration) return;
+        final current = _profiles
+            .where((row) => row.profile.name == profile.name)
+            .firstOrNull;
+        if (current == null || current.error != null || !current.observed) {
+          return;
+        }
+        final cardsResult = await _readCards(profile, current.plugin);
+        if (_disposed || generation != _refreshGeneration) return;
+        final latest = _profiles
+            .where((row) => row.profile.name == profile.name)
+            .firstOrNull;
+        if (latest == null) return;
+        _put(
+          latest.copyWith(
+            cards: cardsResult.cards,
+            clearCards: cardsResult.cards == null,
+            cardsGranted: cardsResult.granted,
+            clearCardsGranted: cardsResult.granted == null,
+            cardsError: cardsResult.cardsError,
+            clearCardsError: cardsResult.cardsError == null,
+          ),
+        );
+      });
+    } finally {
+      server.release();
+      if (!_disposed && generation == _refreshGeneration) {
+        _cardsLoading = false;
+        _saveSnapshot();
+        _notify();
+      }
+    }
+    return _lastRefreshSucceeded;
   }
 
-  Future<void> _refreshRelease() async {
+  Future<void> _refreshRelease({required bool explicit}) async {
     try {
-      final release = await _readRelease();
+      final release = _customReadRelease != null
+          ? await _customReadRelease()
+          : await readWingPluginRelease(forceRefresh: explicit);
       if (_disposed) return;
       _release = release;
       _releaseVerified = true;
@@ -567,10 +804,10 @@ class WingPluginSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> _refreshProfiles() async {
+  Future<List<HermesProfile>> _refreshPhase1Versions(int generation) async {
     try {
       final discovery = await server.discover();
-      if (_disposed) return;
+      if (_disposed || generation != _refreshGeneration) return const [];
       final old = {for (final row in _profiles) row.profile.name: row};
       _profiles = [
         for (final profile in discovery.profiles)
@@ -578,38 +815,74 @@ class WingPluginSession extends ChangeNotifier {
             profile: profile,
             plugin: old[profile.name]?.plugin,
             observed: old[profile.name]?.observed ?? false,
+            cards: old[profile.name]?.cards,
+            cardsGranted: old[profile.name]?.cardsGranted,
+            cardsError: old[profile.name]?.cardsError,
+            restartRequired: old[profile.name]?.restartRequired ?? false,
+            activation: old[profile.name]?.activation,
           ),
       ];
       _notify();
-      for (final profile in discovery.profiles) {
-        if (_disposed) return;
+
+      await _runBounded(discovery.profiles, _kReadConcurrency, (profile) async {
+        if (_disposed || generation != _refreshGeneration) return;
+        final prior = old[profile.name];
         try {
           final plugin = await _read(profile);
-          if (_disposed) return;
-          _put(
-            await _observedProfile(
-              profile,
-              plugin,
-              restartRequired: old[profile.name]?.restartRequired ?? false,
-              activation: old[profile.name]?.activation,
-            ),
-          );
-        } catch (error) {
-          if (_disposed) return;
+          if (_disposed || generation != _refreshGeneration) return;
           _put(
             WingPluginProfile(
               profile: profile,
-              plugin: old[profile.name]?.plugin,
-              observed: old[profile.name]?.observed ?? false,
+              plugin: plugin,
+              observed: true,
+              cards: prior?.cards,
+              cardsGranted: prior?.cardsGranted,
+              cardsError: prior?.cardsError,
+              restartRequired: prior?.restartRequired ?? false,
+              activation: prior?.activation,
+            ),
+          );
+        } catch (error) {
+          if (_disposed || generation != _refreshGeneration) return;
+          _put(
+            WingPluginProfile(
+              profile: profile,
+              plugin: prior?.plugin,
+              observed: prior?.observed ?? false,
               error: _readError(error),
+              cards: prior?.cards,
+              cardsGranted: prior?.cardsGranted,
+              cardsError: prior?.cardsError,
             ),
           );
         }
-      }
+      });
+      return discovery.profiles;
     } catch (error) {
-      if (!_disposed) _error = _readError(error);
+      if (!_disposed && generation == _refreshGeneration) {
+        _error = _readError(error);
+      }
+      _notify();
+      return const [];
     }
-    _notify();
+  }
+
+  Future<void> _runBounded<T>(
+    List<T> items,
+    int limit,
+    Future<void> Function(T item) task,
+  ) async {
+    if (items.isEmpty) return;
+    var index = 0;
+    Future<void> worker() async {
+      while (index < items.length) {
+        final current = items[index++];
+        await task(current);
+      }
+    }
+
+    final count = items.length < limit ? items.length : limit;
+    await Future.wait([for (var i = 0; i < count; i++) worker()]);
   }
 
   void _put(WingPluginProfile row) {
@@ -621,12 +894,22 @@ class WingPluginSession extends ChangeNotifier {
     _notify();
   }
 
-  Future<void> applyToAll({WingPluginRelease? approvedPinnedRelease}) =>
-      _applyScope(null, approvedPinnedRelease: approvedPinnedRelease);
+  Future<void> applyToAll({
+    WingPluginRelease? approvedPinnedRelease,
+    bool acceptCapabilities = false,
+    bool forceScan = false,
+  }) => _applyScope(
+    null,
+    approvedPinnedRelease: approvedPinnedRelease,
+    acceptCapabilities: acceptCapabilities,
+    forceScan: forceScan,
+  );
 
   Future<void> _applyScope(
     String? profileName, {
     WingPluginRelease? approvedPinnedRelease,
+    bool acceptCapabilities = false,
+    bool forceScan = false,
   }) async {
     if (!_canApplyScope(profileName)) return;
     if (approvedPinnedRelease != null &&
@@ -636,27 +919,30 @@ class WingPluginSession extends ChangeNotifier {
       return;
     }
     final target = _release!;
+    final initialTargets = _targetRows(profileName);
+    if (initialTargets.isEmpty) return;
+    final targetNames = {for (final row in initialTargets) row.profile.name};
+
+    _refreshGeneration++;
+    _cardsLoading = false;
     _busy = true;
     _explicit = true;
     _updating = true;
     _operationProfileName = profileName;
+    _activeProfileName = profileName;
     _activeProfile = profileName == null
         ? null
-        : _profiles
-              .firstWhere((row) => row.profile.name == profileName)
-              .profile
-              .label;
+        : initialTargets.first.profile.label;
     _error = null;
     server.retain();
     try {
       _notify();
       if (_disposed) return;
+      // Discover once for the entire batch instead of per profile.
       final discovery = await server.discover();
       if (_disposed) return;
       final selected = discovery.profiles
-          .where(
-            (profile) => profileName == null || profile.name == profileName,
-          )
+          .where((profile) => targetNames.contains(profile.name))
           .toList();
       if (profileName != null && selected.isEmpty) {
         throw const AdministrationFailure(
@@ -666,23 +952,38 @@ class WingPluginSession extends ChangeNotifier {
       final old = {for (final row in _profiles) row.profile.name: row};
       _profiles = [
         for (final profile in discovery.profiles)
-          if (profileName != null &&
-              profile.name != profileName &&
-              old.containsKey(profile.name))
-            old[profile.name]!
-          else
+          if (targetNames.contains(profile.name))
             WingPluginProfile(
               profile: profile,
               plugin: old[profile.name]?.plugin,
               observed: old[profile.name]?.observed ?? false,
-            ),
+              cards: old[profile.name]?.cards,
+              cardsGranted: old[profile.name]?.cardsGranted,
+              cardsError: old[profile.name]?.cardsError,
+              restartRequired: old[profile.name]?.restartRequired ?? false,
+              activation: old[profile.name]?.activation,
+            )
+          else if (old.containsKey(profile.name))
+            old[profile.name]!
+          else
+            WingPluginProfile(profile: profile),
       ];
+      _notify();
+
       for (final profile in selected) {
         if (_disposed) return;
+        _activeProfileName = profile.name;
         _activeProfile = profile.label;
         _notify();
         if (_disposed) return;
-        await _apply(profile, target, identical(target, approvedPinnedRelease));
+        await _apply(
+          profile,
+          target,
+          replacePinned: identical(target, approvedPinnedRelease),
+          acceptCapabilities: acceptCapabilities,
+          forceScan: forceScan,
+          allowInstallMissing: profileName != null,
+        );
       }
     } catch (error) {
       if (!_disposed) _error = _readError(error);
@@ -691,7 +992,43 @@ class WingPluginSession extends ChangeNotifier {
         _busy = false;
         _updating = false;
         _activeProfile = null;
+        _activeProfileName = null;
         _operationProfileName = null;
+
+        // If any target paused for capability consent or forceable scan review
+        // and we didn't already send that approval, open the review dialog
+        // automatically so the user can approve in one tap.
+        final reviewNeeded = _profiles
+            .where(
+              (row) =>
+                  targetNames.contains(row.profile.name) &&
+                  ((row.consentRequired && !acceptCapabilities) ||
+                      (row.scanBlocked && row.canForceScan && !forceScan)),
+            )
+            .toList();
+        if (reviewNeeded.isNotEmpty && _error == null) {
+          final deltaLines = <String>{
+            for (final row in reviewNeeded) ...row.capabilityDeltaLines,
+          }.toList();
+          final pinnedLabels = [
+            for (final row in reviewNeeded)
+              if (row.isPinned) row.profile.label,
+          ];
+          final scanRow = reviewNeeded
+              .where((row) => row.scanBlocked && row.canForceScan)
+              .firstOrNull;
+          _review = WingPluginReview(
+            release: target,
+            profileName: profileName,
+            targetLabels: [for (final row in reviewNeeded) row.profile.label],
+            pinnedLabels: pinnedLabels,
+            capabilityDeltaLines: deltaLines,
+            scanVerdict: scanRow?.scanVerdict,
+            canForceScan: scanRow?.canForceScan ?? false,
+            scanFindings: scanRow?.scanFindings ?? const [],
+          );
+        }
+        _saveSnapshot();
         _notify();
       }
       server.release();
@@ -700,31 +1037,53 @@ class WingPluginSession extends ChangeNotifier {
 
   Future<void> _apply(
     HermesProfile profile,
-    WingPluginRelease target,
-    bool replacePinned,
-  ) async {
+    WingPluginRelease target, {
+    required bool replacePinned,
+    required bool acceptCapabilities,
+    required bool forceScan,
+    required bool allowInstallMissing,
+  }) async {
     final owner = server.profile(profile.name);
-    ProfilePlugin? current;
-    var observed = false, dispatched = false, acknowledged = false;
-    var changed = false, restart = false, readingBack = false;
+    final prior = _profiles
+        .where((row) => row.profile.name == profile.name)
+        .firstOrNull;
+    ProfilePlugin? current = prior?.plugin;
+    var observed = prior?.observed ?? false;
+    var dispatched = false, acknowledged = false;
+    var changed = false, restart = prior?.restartRequired ?? false;
+    var readingBack = false;
     final activationGuidance = <String>{};
-    WingPluginActivation? lastActivation;
+    WingPluginActivation? lastActivation = prior?.activation;
     try {
-      // Re-read after every previous profile: installations can be shared.
+      // Re-read after previous profile in case installations are shared.
       current = await _read(profile);
       observed = true;
       if (_disposed) return;
       _put(
-        WingPluginProfile(profile: profile, plugin: current, observed: true),
+        WingPluginProfile(
+          profile: profile,
+          plugin: current,
+          observed: true,
+          cards: prior?.cards,
+          cardsGranted: prior?.cardsGranted,
+          cardsError: prior?.cardsError,
+          restartRequired: restart,
+          activation: lastActivation,
+        ),
       );
       if (_disposed) return;
+
+      // In bulk mode, never install into missing profiles or re-enable disabled
+      // profiles if state changed on the server since discovery.
+      if (!allowInstallMissing && (current == null || !current.enabled)) {
+        return;
+      }
+
       if (current == null || target.needsUpdate(current)) {
-        await owner.requireProfile();
-        if (_disposed) return;
         final pinned = current?.pinnedSha?.isNotEmpty == true;
         if (pinned && !replacePinned) {
           throw const AdministrationFailure(
-            'This Wing version is pinned. Refresh, then choose Install or update to review its replacement.',
+            'This Wing version is pinned. Review its replacement before updating.',
           );
         }
         final installing = current == null || pinned;
@@ -732,20 +1091,81 @@ class WingPluginSession extends ChangeNotifier {
             ? await owner.gateway.installPlugin(
                 WingPluginRelease.repository,
                 ref: target.commitSha,
-                replaceExisting: pinned,
+                replaceExisting: pinned || forceScan,
+                acceptCapabilities: acceptCapabilities,
                 canDispatch: () => !_disposed,
                 onDispatched: () => dispatched = true,
               )
             : await owner.gateway.updatePlugin(
                 current.key,
+                acceptCapabilities: acceptCapabilities,
+                force: forceScan,
                 canDispatch: () => !_disposed,
                 onDispatched: () => dispatched = true,
               );
         if (_disposed) return;
         if (response['ok'] == false) {
-          final details = response['delta_lines'] is List
-              ? (response['delta_lines'] as List).whereType<String>().join('\n')
-              : '';
+          if (response['consent_required'] == true) {
+            final deltaLines = _decodeDeltaLines(response);
+            final summary = response['error'] is String &&
+                    (response['error'] as String).trim().isNotEmpty
+                ? (response['error'] as String).trim()
+                : 'New capabilities or hooks need approval.';
+            _put(
+              WingPluginProfile(
+                profile: profile,
+                plugin: current,
+                observed: true,
+                error: summary,
+                definitelyRefused: true,
+                consentRequired: true,
+                capabilityDeltaLines: deltaLines.isEmpty
+                    ? [summary]
+                    : deltaLines,
+                cards: prior?.cards,
+                cardsGranted: prior?.cardsGranted,
+                cardsError: prior?.cardsError,
+                restartRequired: restart,
+                activation: lastActivation,
+              ),
+            );
+            return;
+          }
+          if (response['scan_blocked'] == true) {
+            final verdict = response['scan_verdict'] is String
+                ? response['scan_verdict'] as String
+                : 'blocked';
+            final canForce = response['can_force'] == true;
+            final findings = response['scan_findings'] is List
+                ? [
+                    for (final item in response['scan_findings'] as List)
+                      if (item is Map) PluginScanFinding.decode(item),
+                  ]
+                : const <PluginScanFinding>[];
+            final summary = canForce
+                ? 'Security scan returned "$verdict". Review findings to continue.'
+                : 'Security scan blocked this update ($verdict).';
+            _put(
+              WingPluginProfile(
+                profile: profile,
+                plugin: current,
+                observed: true,
+                error: summary,
+                definitelyRefused: true,
+                scanBlocked: true,
+                scanVerdict: verdict,
+                canForceScan: canForce,
+                scanFindings: findings,
+                cards: prior?.cards,
+                cardsGranted: prior?.cardsGranted,
+                cardsError: prior?.cardsError,
+                restartRequired: restart,
+                activation: lastActivation,
+              ),
+            );
+            return;
+          }
+          final details = _decodeDeltaLines(response).join('\n');
           throw AdministrationFailure(
             mcpErrorMessage(
               '${response['error'] ?? 'Update needs review in Hermes.'}${details.isEmpty ? '' : '\n$details'}',
@@ -778,9 +1198,7 @@ class WingPluginSession extends ChangeNotifier {
           'Wing is still missing after installation. Refresh to check.',
         );
       }
-      if (!current.enabled) {
-        await owner.requireProfile();
-        if (_disposed) return;
+      if (!current.enabled && allowInstallMissing) {
         acknowledged = false;
         dispatched = false;
         final receipt = await _enablePlugin(
@@ -791,8 +1209,6 @@ class WingPluginSession extends ChangeNotifier {
         if (_disposed) return;
         acknowledged = true;
         changed = true;
-        // Changed enablement runs a fresh activation for both processes.
-        // Only an explicit unchanged receipt leaves the earlier observation valid.
         if (receipt.unchanged != true || lastActivation == null) {
           restart = receipt.gatewayRestartRequired;
           activationGuidance
@@ -851,15 +1267,46 @@ class WingPluginSession extends ChangeNotifier {
           plugin: current,
           observed: observed,
           error: message,
+          definitelyRefused: definite && !readingBack && !acknowledged,
+          cards: prior?.cards,
+          cardsGranted: prior?.cardsGranted,
+          cardsError: prior?.cardsError,
+          restartRequired: restart,
+          activation: lastActivation,
         ),
       );
     }
+  }
+
+  List<String> _decodeDeltaLines(Map<String, dynamic> response) {
+    final raw = response['delta_lines'];
+    if (raw is List) {
+      final lines = raw
+          .whereType<String>()
+          .map((line) => line.trim())
+          .where((line) => line.isNotEmpty)
+          .toList();
+      if (lines.isNotEmpty) return lines;
+    }
+    final delta = response['delta'];
+    if (delta is Map) {
+      final out = <String>[];
+      for (final entry in delta.entries) {
+        if (entry.value is List) {
+          final items = (entry.value as List).whereType<String>().toList();
+          if (items.isNotEmpty) out.add('${entry.key}: ${items.join(', ')}');
+        }
+      }
+      return out;
+    }
+    return const [];
   }
 
   @override
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    ++_refreshGeneration;
     ++_restartCheckGeneration;
     server.release();
     if (_notifications == 0) super.dispose();

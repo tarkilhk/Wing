@@ -360,7 +360,8 @@ void main() {
           if (method == 'plugins.manage') {
             return {
               'plugins': [
-                if (params['profile'] == 'personal')
+                if (params['profile'] == 'personal' ||
+                    (bulk && params['profile'] == 'default'))
                   {
                     'key': 'wing',
                     'name': 'wing',
@@ -386,20 +387,24 @@ void main() {
         await tester.tap(tile);
         await tester.pump(const Duration(milliseconds: 500));
         await tester.pump(const Duration(milliseconds: 500));
-        if (!bulk) {
-          await tester.ensureVisible(find.text('Profiles'));
-          await tester.tap(find.text('Profiles'));
-        }
         final ask = find.byTooltip(
           bulk
-              ? 'Ask default to enable cards in missing profiles'
-              : 'Ask Hermes to enable cards in personal',
+              ? 'Ask default to allow cards in missing enabled profiles'
+              : 'Ask Hermes to allow cards in personal',
         );
         await waitFor(tester, () => ask.evaluate().isNotEmpty);
         await tester.pump(const Duration(milliseconds: 500));
         await tester.ensureVisible(ask);
-        fixture.createGate = Completer<void>();
         await tester.tap(ask);
+        await tester.pump(const Duration(milliseconds: 300));
+        final confirm = find.byTooltip(
+          bulk
+              ? 'Open prepared request in default chat'
+              : 'Open prepared request in personal chat',
+        );
+        await waitFor(tester, () => confirm.evaluate().isNotEmpty);
+        fixture.createGate = Completer<void>();
+        await tester.tap(confirm);
         await tester.pump();
         await waitFor(tester, () => fixture.creates.isNotEmpty);
         expect(fixture.creates.single.$1, bulk ? 'default' : 'personal');

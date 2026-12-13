@@ -1,14 +1,18 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../models/wing_plugin.dart';
-import 'gateway_restart_status_panel.dart';
-import 'web_link_scope.dart';
-import '../services/wing_plugin_session.dart';
-import '../theme/wing_theme.dart';
-import 'studio_error.dart';
 import '../models/hermes_profile.dart';
+import '../models/wing_plugin.dart';
+import '../services/wing_plugin_session.dart';
+import '../theme/profile_colors.dart';
+import '../theme/wing_theme.dart';
+import 'compact_switch.dart';
+import 'gateway_restart_status_panel.dart';
+import 'server_connection_label.dart';
+import 'studio_action_label.dart';
+import 'studio_error.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
+import 'web_link_scope.dart';
 import 'wing_app_bar.dart';
 
 /// Route-owned host for [WingPluginPage] when opened outside [WingPluginSettingsCard].
@@ -28,7 +32,6 @@ class WingPluginManagerPage extends StatefulWidget {
 
 class _WingPluginManagerPageState extends State<WingPluginManagerPage> {
   late final WingPluginSession _session = widget.createSession();
-  final _profileRoutes = <MaterialPageRoute<void>>[];
 
   @override
   void initState() {
@@ -39,62 +42,19 @@ class _WingPluginManagerPageState extends State<WingPluginManagerPage> {
   void _openCardsChat(WingCardsChatRequest request) {
     final open = widget.openCardsChat;
     if (open == null) return;
-    for (final route in _profileRoutes.reversed.toList()) {
-      if (route.isActive) route.navigator?.removeRoute(route);
-    }
     if (mounted) Navigator.of(context).maybePop();
     open(request);
-  }
-
-  Future<void> _openProfiles() async {
-    if (!mounted || _profileRoutes.isNotEmpty) return;
-    final route = MaterialPageRoute<void>(
-      builder: (_) => WingPluginPage(
-        session: _session,
-        profiles: true,
-        openProfiles: () {},
-        askForCards: widget.openCardsChat == null
-            ? null
-            : (profile) => _openCardsChat((
-                owner: _session.server.profile(profile.name).scope,
-                prompt: WingCardsSetup.permissionRequest(profile.name),
-              )),
-        askForAllCards: widget.openCardsChat == null
-            ? null
-            : () {
-                final request = _session.allCardsRequest;
-                if (request != null) _openCardsChat(request);
-              },
-      ),
-    );
-    _profileRoutes.add(route);
-    try {
-      await Navigator.of(context).push(route);
-    } finally {
-      _profileRoutes.remove(route);
-    }
   }
 
   @override
   void dispose() {
     _session.dispose();
-    final routes = _profileRoutes.reversed.toList();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final route in routes) {
-        final navigator = route.navigator;
-        if (route.isActive && navigator != null && navigator.mounted) {
-          navigator.removeRoute(route);
-        }
-      }
-    });
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) => WingPluginPage(
     session: _session,
-    profiles: false,
-    openProfiles: () => unawaited(_openProfiles()),
     askForCards: widget.openCardsChat == null
         ? null
         : (profile) => _openCardsChat((
@@ -110,19 +70,20 @@ class _WingPluginManagerPageState extends State<WingPluginManagerPage> {
   );
 }
 
-/// A manager or profile inventory borrowing the settings card's captured owner.
+enum _PluginOverflowAction { restartGateway, openGitHub }
+
+/// Unified single-screen Wing plugin manager.
+/// Bulk updates strictly target enabled profiles; inactive profiles stay
+/// separate with individual install/enable controls.
 class WingPluginPage extends StatefulWidget {
   const WingPluginPage({
     super.key,
     required this.session,
-    required this.profiles,
-    required this.openProfiles,
     required this.askForCards,
     required this.askForAllCards,
   });
+
   final WingPluginSession session;
-  final bool profiles;
-  final VoidCallback openProfiles;
   final ValueChanged<HermesProfile>? askForCards;
   final VoidCallback? askForAllCards;
 
@@ -132,21 +93,46 @@ class WingPluginPage extends StatefulWidget {
 
 class _WingPluginPageState extends State<WingPluginPage> {
   WingPluginSession get session => widget.session;
-  bool get profiles => widget.profiles;
   bool _openingGitHub = false, _githubFailed = false;
-  bool _wasUpdating = false, _restartDialogOpen = false;
+  bool _wasUpdating = false;
+  bool _restartDialogOpen = false;
+  bool _reviewDialogOpen = false;
+  WingPluginReview? _lastReview;
+  String? _expandedProfile;
 
   @override
   void initState() {
     super.initState();
     _wasUpdating = session.updating;
+    _lastReview = session.review;
     session.addListener(_operationChanged);
+    if (session.review != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_presentReview());
+        }
+      });
+    }
   }
 
   void _operationChanged() {
     final finishedUpdate = _wasUpdating && !session.updating;
     _wasUpdating = session.updating;
-    if (finishedUpdate && session.restartRequired && session.canRestart) {
+
+    final currentReview = session.review;
+    final openedReview =
+        currentReview != null && !identical(currentReview, _lastReview);
+    _lastReview = currentReview;
+
+    if (openedReview) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          unawaited(_presentReview());
+        }
+      });
+    } else if (finishedUpdate &&
+        session.restartRequired &&
+        session.canRestart) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && ModalRoute.of(context)?.isCurrent == true) {
           unawaited(_restartGateway());
@@ -178,6 +164,123 @@ class _WingPluginPageState extends State<WingPluginPage> {
     });
   }
 
+  Future<void> _presentReview() async {
+    final review = session.review;
+    if (review == null || _reviewDialogOpen) return;
+    _reviewDialogOpen = true;
+    final tokens = WingTokens.of(context);
+    final version = review.release.version.value;
+    final isSingle = review.profileName != null;
+    final targetsText = review.targetLabels.join(', ');
+    final title = review.requiresScanForce
+        ? 'Security scan caution'
+        : review.isInstall
+        ? 'Install Wing v$version?'
+        : 'Review v$version update';
+    final confirmLabel = review.requiresScanForce
+        ? 'Apply update anyway'
+        : isSingle
+        ? 'Approve and update ${review.targetLabels.first}'
+        : 'Approve and update ${review.targetLabels.length} enabled profiles';
+
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StudioDialog(
+        title: Text(title),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              isSingle
+                  ? '${review.isInstall ? 'Install' : 'Update'} Wing in $targetsText to v$version.'
+                  : 'Update Wing to v$version in ${review.targetLabels.length} enabled ${review.targetLabels.length == 1 ? 'profile' : 'profiles'} ($targetsText). Disabled and uninstalled profiles stay untouched.',
+            ),
+            if (review.requiresCapabilityConsent) ...[
+              const SizedBox(height: WingSpacing.md),
+              _DialogDetailBox(
+                title: 'New capabilities or hooks in v$version',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final line in review.capabilityDeltaLines)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: Text(
+                          line,
+                          style: tokens.typography.mono.copyWith(
+                            color: tokens.accent,
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+            if (review.requiresPinReplacement) ...[
+              const SizedBox(height: WingSpacing.md),
+              _DialogDetailBox(
+                title: 'Pinned copies (${review.pinnedLabels.join(', ')})',
+                child: Text(
+                  'Moves pinned copies to commit ${review.release.shortSha} from the official GitHub release. Hermes requires a forced reinstall for pinned copies; caution-level scan notices are accepted while dangerous code stays blocked.',
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            ],
+            if (review.scanFindings.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.md),
+              _DialogDetailBox(
+                title: 'Security scan (${review.scanVerdict ?? 'caution'})',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (final finding in review.scanFindings)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 6),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${finding.severity.toUpperCase()} · ${finding.category} (${finding.file}:${finding.line})',
+                              style: Theme.of(context).textTheme.labelMedium,
+                            ),
+                            if (finding.description.isNotEmpty)
+                              Text(
+                                finding.description,
+                                style: Theme.of(context).textTheme.bodySmall,
+                              ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+        actions: [
+          StudioFormActions(
+            onCancel: () => Navigator.of(context).pop(false),
+            onConfirm: () => Navigator.of(context).pop(true),
+            cancelLabel: 'Cancel',
+            confirmLabel: confirmLabel,
+            confirmIcon: review.requiresScanForce
+                ? Icons.warning_amber_outlined
+                : Icons.check,
+            destructive: review.requiresScanForce,
+          ),
+        ],
+      ),
+    );
+    _reviewDialogOpen = false;
+    if (!mounted) return;
+    if (approved == true) {
+      await session.confirmReview();
+    } else if (identical(session.review, review)) {
+      session.cancelReview();
+    }
+  }
+
   Future<void> _restartGateway() async {
     if (!session.canRestart || _restartDialogOpen) return;
     _restartDialogOpen = true;
@@ -202,462 +305,1045 @@ class _WingPluginPageState extends State<WingPluginPage> {
     if (mounted && approved == true) await session.restartGateway();
   }
 
-  Widget _restartNotice(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(top: 16),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        const Expanded(
-          child: StudioError(
-            'Gateway restart required',
-            detail:
-                'Restart the Hermes gateway to activate the updated Wing plugin.',
-          ),
-        ),
-        const SizedBox(width: 8),
-        StudioButtonPress(
-          child: IconButton.filledTonal(
-            tooltip: 'Restart Hermes gateway',
-            onPressed: session.canRestart ? _restartGateway : null,
-            icon: const Icon(Icons.restart_alt),
-          ),
-        ),
-      ],
-    ),
-  );
-
-  Widget _introduction(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      const Text(
-        'Add interactive cards, email drafts and live voice to your Hermes profiles.',
-      ),
-      const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: Text(
-              'GitHub · tarkilhk/wing-hermes-plugin',
-              style: Theme.of(context).textTheme.bodySmall,
-            ),
-          ),
-          Semantics(
-            link: true,
-            child: StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Open Wing plugin on GitHub',
-                onPressed: _openingGitHub ? null : _openGitHub,
-                icon: const Icon(Icons.open_in_new),
-              ),
-            ),
-          ),
-        ],
-      ),
-      if (_githubFailed)
-        const StudioError('Could not open GitHub. Please try again.'),
-      const SizedBox(height: 24),
-    ],
-  );
-
-  void _apply(BuildContext context) {
-    if (profiles) Navigator.of(context).pop();
-    unawaited(session.requestApply());
-  }
-
-  Widget _version(BuildContext context, String label, String value) => Padding(
-    padding: const EdgeInsets.only(top: 16),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Expanded(
-          child: Text(
-            label,
-            style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
-            ),
-          ),
-        ),
-        const SizedBox(width: 16),
-        Flexible(child: Text(value, textAlign: TextAlign.end)),
-      ],
-    ),
-  );
-
-  Widget _review(BuildContext context) => Padding(
-    padding: const EdgeInsets.only(bottom: 8),
-    child: DecoratedBox(
-      decoration: BoxDecoration(
-        color: Theme.of(context).colorScheme.surfaceContainerLow,
-        borderRadius: WingRadius.control,
-        border: Border.all(color: Theme.of(context).colorScheme.outlineVariant),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(14),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+  Future<void> _confirmCardsChat({
+    HermesProfile? singleProfile,
+    List<String>? batchLabels,
+  }) async {
+    final targetChat = singleProfile?.label ?? 'default';
+    final scopeLabels = singleProfile != null
+        ? singleProfile.label
+        : (batchLabels ?? const <String>[]).join(', ');
+    final approved = await showDialog<bool>(
+      context: context,
+      builder: (context) => StudioDialog(
+        title: const Text('Allow cards in chat'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
-            Text(
-              'Replace the pinned version?',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            Text(
-              session.reviewProfileLabel != null
-                  ? 'Replace the pinned Wing version in ${session.reviewProfileLabel} with ${session.reviewRelease!.version.value} from the official GitHub release.'
-                  : 'Move pinned copies to Wing ${session.reviewRelease!.version.value} from the official GitHub release, then install or update Wing in the other profiles.',
-            ),
-            const SizedBox(height: 12),
             const Text(
-              'Hermes requires a forced reinstall for pinned copies. This accepts caution-level scan warnings; dangerous code stays blocked.',
+              'Interactive forms and email drafts need the conversation.cards permission. Hermes only grants it from its local terminal.',
+            ),
+            const SizedBox(height: WingSpacing.md),
+            _DialogDetailBox(
+              title: 'What happens next',
+              child: Text(
+                'Wing opens a new $targetChat chat with a ready-to-send request asking Hermes to grant card permission in $scopeLabels. Review it and tap Send.',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ),
           ],
         ),
-      ),
-    ),
-  );
-
-  List<Widget> _details(BuildContext context) {
-    final overview = session.overview;
-    final review = session.reviewRelease;
-    return [
-      if (review == null) _introduction(context),
-      Row(
-        children: [
-          const Icon(Icons.dns_outlined, size: 18),
-          const SizedBox(width: 8),
-          Expanded(child: Text(session.server.connectionLabel)),
+        actions: [
+          StudioFormActions(
+            onCancel: () => Navigator.of(context).pop(false),
+            onConfirm: () => Navigator.of(context).pop(true),
+            cancelLabel: 'Cancel',
+            confirmLabel: 'Open prepared request in $targetChat chat',
+            confirmIcon: Icons.chat_bubble_outline,
+          ),
         ],
       ),
-      const SizedBox(height: 24),
-      if (review != null) _review(context),
-      if (review == null) ...[
-        if (overview.needsAttention)
-          StudioError(
-            overview.title,
-            detail: overview.detail,
-            icon: Icons.extension_outlined,
-          )
-        else ...[
-          Text(overview.title, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 8),
-          Text(overview.detail),
-        ],
-      ],
-      if (overview.installedVersions case final versions?)
-        _version(context, 'Installed version', versions),
-      _version(
-        context,
-        'Latest GitHub release',
-        session.release?.version.value ?? 'Unavailable',
-      ),
-      if (session.error case final error?)
-        Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: StudioError(error),
-        ),
-      if (session.releaseError case final error?)
-        Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: StudioError(error),
-        ),
-      if (session.restartRequired) _restartNotice(context),
-      if (session.restartObservation case final restart? when restart.isWaiting)
-        Padding(
-          padding: const EdgeInsets.only(top: 16),
-          child: GatewayRestartStatusPanel(
-            observation: restart,
-            checking: session.checkingRestartStatus,
-            onCheckStatus: session.checkRestartStatus,
-            checkSucceeded: () => session.error == null,
-            onDismiss: session.dismissRestartObservation,
-          ),
-        ),
-      const Divider(height: 40),
-      Row(
-        children: [
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Interactive cards',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-                const SizedBox(height: 4),
-                Text(session.cardsSummary),
-              ],
-            ),
-          ),
-          if (session.allCardsRequest != null)
-            StudioButtonPress(
-              child: IconButton.filledTonal(
-                tooltip: 'Ask default to enable cards in missing profiles',
-                onPressed: widget.askForAllCards,
-                icon: const Icon(Icons.chat_bubble_outline),
-              ),
-            ),
-          if (session.profiles.isNotEmpty &&
-              session.cardsUncheckedCount == 0 &&
-              session.cardsGrantedCount == session.profiles.length)
-            Icon(
-              Icons.check_circle_outline,
-              color: Theme.of(context).colorScheme.primary,
-            ),
-        ],
-      ),
-      if (session.cardsUncheckedCount > 0 ||
-          session.allCardsRequest != null) ...[
-        const SizedBox(height: 8),
-        Text(
-          session.cardsDetail,
-          style: Theme.of(context).textTheme.bodySmall?.copyWith(
-            color: Theme.of(context).colorScheme.onSurfaceVariant,
-          ),
-        ),
-      ],
-      const SizedBox(height: 20),
-      StudioButtonPress(
-        child: ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: const Icon(Icons.people_outline),
-          title: const Text('Profiles'),
-          subtitle: Text(
-            session.profiles.isEmpty
-                ? 'Inventory unavailable'
-                : overview.summary == 'Not installed'
-                ? '0 of ${session.profiles.length} installed'
-                : overview.summary,
-          ),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: widget.openProfiles,
-        ),
-      ),
-    ];
+    );
+    if (!mounted || approved != true) return;
+    if (singleProfile != null) {
+      widget.askForCards?.call(singleProfile);
+    } else {
+      widget.askForAllCards?.call();
+    }
   }
 
-  Widget _cards(
-    BuildContext context,
-    WingPluginProfile row,
-    WingCardsSetup setup,
-  ) {
-    final tool = setup.tool;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
+  Widget _buildContextRow(BuildContext context) {
+    final connectionStatus = ServerConnectionScope.of(context);
+    if (connectionStatus != null) {
+      return ServerConnectionLabel(
+        label: session.server.connectionLabel,
+        includeProfiles: false,
+        status: connectionStatus,
+      );
+    }
+    return Row(
+      mainAxisSize: MainAxisSize.min,
       children: [
-        ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: const Text('Interactive cards'),
-          subtitle: Text(
-            tool == null
-                ? 'Hermes has not listed the answers toolset. Restart Hermes if required, then refresh.'
-                : !tool.enabled
-                ? 'Answers toolset is off'
-                : setup.granted
-                ? 'Answers toolset on · Cards permission granted'
-                : 'Answers toolset is on',
-          ),
-          trailing: tool?.enabled == false
-              ? StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Enable answers toolset in ${row.profile.label}',
-                    onPressed: session.canEnableCards(row)
-                        ? () => unawaited(session.enableCards(row))
-                        : null,
-                    icon: const Icon(Icons.power_settings_new),
-                  ),
-                )
-              : null,
+        Icon(
+          Icons.dns_outlined,
+          size: 16,
+          color: WingTokens.of(context).muted,
         ),
-        if (!setup.granted)
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            title: const Text('Cards permission needed'),
-            subtitle: const Text(
-              'Ask Hermes to grant permission in a new chat. Review the request and tap Send.',
-            ),
-            trailing: StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Ask Hermes to enable cards in ${row.profile.label}',
-                icon: const Icon(Icons.chat_bubble_outline),
-                onPressed:
-                    widget.askForCards == null ||
-                        session.busy ||
-                        session.reviewRelease != null
-                    ? null
-                    : () => widget.askForCards!(row.profile),
-              ),
-            ),
+        const SizedBox(width: WingSpacing.sm),
+        Flexible(
+          child: Text(
+            session.server.connectionLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: Theme.of(context).textTheme.bodySmall,
           ),
+        ),
       ],
     );
   }
 
-  List<Widget> _profileRows(BuildContext context) => [
-    if (session.reviewRelease != null && session.reviewProfileName != null)
-      _review(context),
-    if (session.error case final error?) StudioError(error),
-    if (session.restartRequired) _restartNotice(context),
-    if (session.restartObservation case final restart? when restart.isWaiting)
-      Padding(
-        padding: const EdgeInsets.only(top: 12, bottom: 12),
-        child: GatewayRestartStatusPanel(
+  Widget? _buildReleasePill(BuildContext context) {
+    final release = session.release;
+    if (release == null) return null;
+    final tokens = WingTokens.of(context);
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.only(right: WingSpacing.xs),
+        child: MediaQuery.withClampedTextScaling(
+          maxScaleFactor: 1.35,
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.raised,
+              borderRadius: WingRadius.control,
+              border: Border.all(color: tokens.border.withValues(alpha: .7)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+              child: Text(
+                'v${release.version.value}',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                  fontSize: 11,
+                  color: tokens.muted,
+                  fontFeatures: const [FontFeature.tabularFigures()],
+                ),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildStatusBanner(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final overview = session.overview;
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+
+    if (session.initialSkeleton) {
+      return Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              _BadgeCircle(
+                color: tokens.accent.withValues(alpha: .15),
+                child: Icon(
+                  Icons.extension_outlined,
+                  size: 20,
+                  color: tokens.accent.withValues(alpha: .5),
+                ),
+              ),
+              const SizedBox(width: WingSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    _SkeletonBar(widthFactor: .52, height: 15),
+                    const SizedBox(height: 8),
+                    _SkeletonBar(widthFactor: .78, height: 12),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (session.updating) {
+      final activeName = session.activeProfile;
+      final detail = activeName != null
+          ? 'Applying v${session.release?.version.value ?? ''} in $activeName… ${overview.enabledReadyCount} of ${overview.enabledCount} on v${session.release?.version.value ?? ''}'
+          : overview.detail;
+      return Card(
+        margin: EdgeInsets.zero,
+        child: Padding(
+          padding: const EdgeInsets.all(14),
+          child: Row(
+            children: [
+              _BadgeCircle(
+                color: tokens.accent.withValues(alpha: .15),
+                child: SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+                  ),
+                ),
+              ),
+              const SizedBox(width: WingSpacing.md),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      overview.title,
+                      style: tokens.typography.section.copyWith(fontSize: 15),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      detail,
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (overview.needsAttention) {
+      final canRetryBulk = session.canApply;
+      final action = canRetryBulk
+          ? StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('wing-plugin-bulk-update'),
+                tooltip: overview.enabledConsentCount > 0
+                    ? 'Review and update enabled profiles'
+                    : 'Retry failed enabled profiles',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(48),
+                  fixedSize: const Size.square(48),
+                  backgroundColor: tokens.danger.withValues(alpha: .18),
+                  foregroundColor: tokens.danger,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius: WingRadius.control,
+                  ),
+                ),
+                onPressed: () => unawaited(session.requestApply()),
+                icon: const Icon(Icons.system_update_alt),
+              ),
+            )
+          : null;
+      return StudioError(
+        overview.title,
+        detail: overview.detail,
+        icon: Icons.error_outline,
+        stacked: largeText,
+        action: action,
+      );
+    }
+
+    final targets = session.bulkUpdateTargets;
+    final hasUpdate = session.canApply && targets.isNotEmpty;
+    final upToDate =
+        overview.enabledCount > 0 &&
+        overview.enabledBehindCount == 0 &&
+        overview.enabledReadyCount == overview.enabledCount;
+
+    final badgeColor = upToDate
+        ? tokens.success.withValues(alpha: .14)
+        : tokens.accent.withValues(alpha: .15);
+    final badgeIcon = upToDate ? Icons.check : Icons.extension_outlined;
+    final badgeIconColor = upToDate ? tokens.success : tokens.accent;
+
+    final action = hasUpdate
+        ? StudioButtonPress(
+            child: IconButton.filled(
+              key: const ValueKey('wing-plugin-bulk-update'),
+              tooltip:
+                  'Update ${targets.length} enabled ${targets.length == 1 ? 'profile' : 'profiles'} to v${session.release!.version.value}',
+              style: IconButton.styleFrom(
+                minimumSize: const Size.square(48),
+                fixedSize: const Size.square(48),
+                shape: const RoundedRectangleBorder(
+                  borderRadius: WingRadius.control,
+                ),
+              ),
+              onPressed: () => unawaited(session.requestApply()),
+              icon: const Icon(Icons.system_update_alt),
+            ),
+          )
+        : null;
+
+    final copy = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          overview.title,
+          style: tokens.typography.section.copyWith(fontSize: 15),
+        ),
+        const SizedBox(height: 3),
+        Text(overview.detail, style: Theme.of(context).textTheme.bodySmall),
+      ],
+    );
+
+    return Card(
+      margin: EdgeInsets.zero,
+      child: Padding(
+        padding: const EdgeInsets.all(14),
+        child: largeText && action != null
+            ? Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _BadgeCircle(
+                        color: badgeColor,
+                        child: Icon(badgeIcon, size: 20, color: badgeIconColor),
+                      ),
+                      const SizedBox(width: WingSpacing.md),
+                      Expanded(child: copy),
+                    ],
+                  ),
+                  const SizedBox(height: WingSpacing.sm),
+                  Align(alignment: Alignment.centerRight, child: action),
+                ],
+              )
+            : Row(
+                children: [
+                  _BadgeCircle(
+                    color: badgeColor,
+                    child: Icon(badgeIcon, size: 20, color: badgeIconColor),
+                  ),
+                  const SizedBox(width: WingSpacing.md),
+                  Expanded(child: copy),
+                  if (action != null) ...[
+                    const SizedBox(width: WingSpacing.sm),
+                    action,
+                  ],
+                ],
+              ),
+      ),
+    );
+  }
+
+  Widget _buildRestartBanner(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    return StudioError(
+      'Gateway restart required',
+      detail:
+          'Restart ${session.server.connectionLabel} to activate the updated Wing plugin.',
+      icon: Icons.restart_alt,
+      severity: StudioErrorSeverity.noResult,
+      stacked: largeText,
+      action: StudioButtonPress(
+        child: IconButton(
+          key: const ValueKey('wing-plugin-restart-required-button'),
+          tooltip: 'Restart Hermes gateway',
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            fixedSize: const Size.square(48),
+            backgroundColor: tokens.warning.withValues(alpha: .18),
+            foregroundColor: tokens.warning,
+            shape: const RoundedRectangleBorder(
+              borderRadius: WingRadius.control,
+            ),
+          ),
+          onPressed: session.canRestart ? _restartGateway : null,
+          icon: const Icon(Icons.restart_alt),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildBatchCardsBanner(BuildContext context) {
+    final missing = session.enabledMissingCards;
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final labels = [for (final row in missing) row.profile.label];
+    return StudioError(
+      'Allow chat cards (${missing.length} enabled)',
+      detail:
+          'Forms and email drafts need terminal consent in ${labels.join(', ')}. Ask default to set up all ${missing.length}.',
+      icon: Icons.shield_outlined,
+      severity: StudioErrorSeverity.noResult,
+      stacked: largeText,
+      action: StudioButtonPress(
+        child: IconButton(
+          key: const ValueKey('wing-plugin-batch-cards-button'),
+          tooltip: 'Ask default to allow cards in missing enabled profiles',
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            fixedSize: const Size.square(48),
+            backgroundColor: tokens.warning.withValues(alpha: .18),
+            foregroundColor: tokens.warning,
+            shape: const RoundedRectangleBorder(
+              borderRadius: WingRadius.control,
+            ),
+          ),
+          onPressed: widget.askForAllCards == null
+              ? null
+              : () => unawaited(_confirmCardsChat(batchLabels: labels)),
+          icon: const Icon(Icons.chat_bubble_outline),
+        ),
+      ),
+    );
+  }
+
+  int _enabledSortKey(WingPluginProfile row) {
+    if (row.error != null) return 0;
+    if (session.activeProfileName == row.profile.name && session.updating) {
+      return 1;
+    }
+    if (session.release != null &&
+        row.plugin != null &&
+        session.release!.needsUpdate(row.plugin!)) {
+      return 2;
+    }
+    if (row.needsCardsPermission) return 3;
+    return 4;
+  }
+
+  int _inactiveSortKey(WingPluginProfile row) {
+    if (row.error != null) return 0;
+    if (row.plugin != null && !row.plugin!.enabled) return 1;
+    return 2;
+  }
+
+  Widget _buildProfileSquare(BuildContext context, HermesProfile profile) {
+    final tokens = WingTokens.of(context);
+    final color = profileChoiceColor(profile.name, null) ?? tokens.muted;
+    final bg = profile.isDefault
+        ? tokens.muted.withValues(alpha: .16)
+        : color.withValues(alpha: .18);
+    final fg = profile.isDefault ? tokens.onSurface : color;
+    final initial = profile.label.trim().isNotEmpty
+        ? profile.label.trim().substring(0, 1).toUpperCase()
+        : '?';
+    return ExcludeSemantics(
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: const BorderRadius.all(Radius.circular(4)),
+        ),
+        child: SizedBox.square(
+          dimension: 24,
+          child: Center(
+            child: profile.isDefault
+                ? Icon(Icons.home_outlined, size: 14, color: fg)
+                : Text(
+                    initial,
+                    style: TextStyle(
+                      fontSize: 11,
+                      fontWeight: FontWeight.w700,
+                      color: fg,
+                      height: 1,
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildProfileRow(BuildContext context, WingPluginProfile row) {
+    final tokens = WingTokens.of(context);
+    final release = session.release;
+    final isExpanded = _expandedProfile == row.profile.name;
+    final isUpdatingThis =
+        session.updating && session.activeProfileName == row.profile.name;
+    final needsUpdate =
+        row.isEnabled && release != null && release.needsUpdate(row.plugin!);
+    final isReady =
+        row.isEnabled &&
+        row.error == null &&
+        release != null &&
+        !needsUpdate &&
+        !row.needsCardsPermission;
+
+    final String statusText;
+    Color statusColor = tokens.muted;
+    Widget? trailing;
+
+    final btnShape = const RoundedRectangleBorder(
+      borderRadius: WingRadius.control,
+    );
+
+    if (isUpdatingThis) {
+      statusText = release != null
+          ? 'Updating to v${release.version.value}…'
+          : 'Updating…';
+      statusColor = tokens.accent;
+      trailing = SizedBox.square(
+        dimension: 48,
+        child: Center(
+          child: SizedBox.square(
+            dimension: 18,
+            child: CircularProgressIndicator(
+              strokeWidth: 2,
+              value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+            ),
+          ),
+        ),
+      );
+    } else if (row.error != null) {
+      final ver = row.plugin?.version;
+      final prefix = ver != null && ver.isNotEmpty ? '$ver · ' : '';
+      statusText = row.consentRequired
+          ? '${prefix}New capabilities need approval'
+          : row.scanBlocked
+          ? '${prefix}Security scan (${row.scanVerdict ?? 'blocked'})'
+          : '$prefix${row.error!}';
+      statusColor = tokens.danger;
+      final canRetry = row.plugin?.enabled == false
+          ? session.canEnable(row.profile.name)
+          : session.canApplyTo(row.profile.name);
+      trailing = canRetry
+          ? StudioButtonPress(
+              child: IconButton(
+                key: ValueKey('wing-plugin-row-action-${row.profile.name}'),
+                tooltip: row.consentRequired
+                    ? 'Review and update ${row.profile.label}'
+                    : 'Retry ${row.profile.label}',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(48),
+                  fixedSize: const Size.square(48),
+                  backgroundColor: tokens.danger.withValues(alpha: .18),
+                  foregroundColor: tokens.danger,
+                  shape: btnShape,
+                ),
+                onPressed: () => unawaited(
+                  row.plugin?.enabled == false
+                      ? session.enable(row.profile.name)
+                      : session.requestApply(profileName: row.profile.name),
+                ),
+                icon: const Icon(Icons.system_update_alt),
+              ),
+            )
+          : SizedBox.square(
+              dimension: 48,
+              child: Icon(Icons.error_outline, size: 20, color: tokens.danger),
+            );
+    } else if (!row.observed) {
+      statusText = 'Version unavailable';
+    } else if (row.plugin == null) {
+      statusText = 'Not installed';
+      trailing = StudioButtonPress(
+        child: IconButton(
+          key: ValueKey('wing-plugin-row-action-${row.profile.name}'),
+          tooltip: 'Install Wing in ${row.profile.label}',
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            fixedSize: const Size.square(48),
+            foregroundColor: tokens.muted,
+            side: BorderSide(color: tokens.border),
+            shape: btnShape,
+          ),
+          onPressed: session.canApplyTo(row.profile.name)
+              ? () => unawaited(
+                  session.requestApply(profileName: row.profile.name),
+                )
+              : null,
+          icon: const Icon(Icons.system_update_alt),
+        ),
+      );
+    } else if (!row.plugin!.enabled) {
+      statusText =
+          '${row.plugin!.version.isEmpty ? 'Unknown' : row.plugin!.version} · Disabled';
+      trailing = StudioButtonPress(
+        child: IconButton(
+          key: ValueKey('wing-plugin-row-action-${row.profile.name}'),
+          tooltip: 'Enable Wing in ${row.profile.label}',
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            fixedSize: const Size.square(48),
+            foregroundColor: tokens.muted,
+            side: BorderSide(color: tokens.border),
+            shape: btnShape,
+          ),
+          onPressed: session.canEnable(row.profile.name)
+              ? () => unawaited(session.enable(row.profile.name))
+              : null,
+          icon: const Icon(Icons.power_settings_new),
+        ),
+      );
+    } else if (needsUpdate) {
+      final ver = row.plugin!.version.isEmpty ? 'Unknown' : row.plugin!.version;
+      statusText = '$ver → ${release.version.value}';
+      trailing = StudioButtonPress(
+        child: IconButton(
+          key: ValueKey('wing-plugin-row-action-${row.profile.name}'),
+          tooltip:
+              'Update Wing in ${row.profile.label} to v${release.version.value}',
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            fixedSize: const Size.square(48),
+            backgroundColor: tokens.accent.withValues(alpha: .15),
+            foregroundColor: tokens.accent,
+            shape: btnShape,
+          ),
+          onPressed: session.canApplyTo(row.profile.name)
+              ? () => unawaited(
+                  session.requestApply(profileName: row.profile.name),
+                )
+              : null,
+          icon: const Icon(Icons.system_update_alt),
+        ),
+      );
+    } else if (row.needsCardsPermission) {
+      final ver = row.plugin!.version.isEmpty ? 'Unknown' : row.plugin!.version;
+      statusText = '$ver · Needs card permission';
+      statusColor = tokens.warning;
+      trailing = StudioButtonPress(
+        child: IconButton(
+          key: ValueKey('wing-plugin-row-cards-${row.profile.name}'),
+          tooltip: 'Ask Hermes to allow cards in ${row.profile.label}',
+          style: IconButton.styleFrom(
+            minimumSize: const Size.square(48),
+            fixedSize: const Size.square(48),
+            backgroundColor: tokens.warning.withValues(alpha: .18),
+            foregroundColor: tokens.warning,
+            shape: btnShape,
+          ),
+          onPressed: widget.askForCards == null || session.busy
+              ? null
+              : () => unawaited(_confirmCardsChat(singleProfile: row.profile)),
+          icon: const Icon(Icons.chat_bubble_outline),
+        ),
+      );
+    } else {
+      final ver = row.plugin!.version.isEmpty ? 'Unknown' : row.plugin!.version;
+      statusText = release == null ? ver : '$ver · Ready';
+      trailing = isReady
+          ? SizedBox.square(
+              dimension: 48,
+              child: Tooltip(
+                message: 'Up to date and ready',
+                child: Icon(Icons.check, size: 20, color: tokens.success),
+              ),
+            )
+          : null;
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StudioButtonPress(
+          child: InkWell(
+            key: ValueKey('wing-plugin-profile-row-${row.profile.name}'),
+            onTap: () => setState(() {
+              _expandedProfile = isExpanded ? null : row.profile.name;
+            }),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 8, 10),
+              child: Row(
+                children: [
+                  _buildProfileSquare(context, row.profile),
+                  const SizedBox(width: WingSpacing.md),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Wrap(
+                          spacing: 6,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              row.profile.label,
+                              style: Theme.of(context).textTheme.titleSmall
+                                  ?.copyWith(fontWeight: FontWeight.w600),
+                            ),
+                            if (row.isPinned)
+                              DecoratedBox(
+                                decoration: BoxDecoration(
+                                  color: tokens.muted.withValues(alpha: .15),
+                                  borderRadius: const BorderRadius.all(
+                                    Radius.circular(4),
+                                  ),
+                                ),
+                                child: Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 5,
+                                    vertical: 1,
+                                  ),
+                                  child: Text(
+                                    'pinned',
+                                    style: Theme.of(context)
+                                        .textTheme
+                                        .labelSmall
+                                        ?.copyWith(fontSize: 10.5),
+                                  ),
+                                ),
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 2),
+                        Text(
+                          statusText,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(
+                            context,
+                          ).textTheme.bodySmall?.copyWith(color: statusColor),
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (trailing != null) ...[
+                    const SizedBox(width: WingSpacing.sm),
+                    trailing,
+                  ],
+                ],
+              ),
+            ),
+          ),
+        ),
+        if (isExpanded) _buildExpandedDetails(context, row),
+      ],
+    );
+  }
+
+  Widget _buildExpandedDetails(BuildContext context, WingPluginProfile row) {
+    final tokens = WingTokens.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.muted.withValues(alpha: .04),
+        border: Border(
+          top: BorderSide(color: tokens.border.withValues(alpha: .45)),
+        ),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(50, 10, 14, 12),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            if (row.error case final error?) ...[
+              StudioError(
+                error,
+                detail: row.capabilityDeltaLines.isNotEmpty
+                    ? row.capabilityDeltaLines.join('\n')
+                    : null,
+              ),
+              const SizedBox(height: WingSpacing.sm),
+            ],
+            if (row.result case final result?) ...[
+              Text(result, style: Theme.of(context).textTheme.bodySmall),
+              const SizedBox(height: WingSpacing.sm),
+            ],
+            if (row.profile.label != row.profile.name) ...[
+              _KeyValueLine(
+                label: 'Profile ID',
+                value: row.profile.name,
+                mono: true,
+              ),
+              const SizedBox(height: 4),
+            ],
+            if (row.shortSha case final sha?) ...[
+              _KeyValueLine(label: 'Installed commit', value: sha, mono: true),
+              const SizedBox(height: 4),
+            ],
+            if (!row.isEnabled)
+              Text(
+                row.plugin == null
+                    ? 'Wing is not installed here. Bulk updates skip uninstalled profiles.'
+                    : 'Wing is disabled here. Bulk updates skip disabled profiles.',
+                style: Theme.of(context).textTheme.bodySmall,
+              )
+            else
+              _buildExpandedCardsSection(context, row),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildExpandedCardsSection(
+    BuildContext context,
+    WingPluginProfile row,
+  ) {
+    final tokens = WingTokens.of(context);
+    final setup = row.cards;
+    final tool = setup?.tool;
+    final checking = session.cardsLoading && row.cardsGranted == null;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const Divider(height: 16),
+        Text(
+          'CHAT CARDS (FORMS & EMAIL DRAFTS)',
+          style: Theme.of(context).textTheme.labelSmall?.copyWith(
+            letterSpacing: 0.4,
+            fontWeight: FontWeight.w600,
+          ),
+        ),
+        const SizedBox(height: WingSpacing.sm),
+        if (row.cardsError case final cardsError?) ...[
+          StudioError(cardsError),
+          const SizedBox(height: WingSpacing.sm),
+        ],
+        if (checking)
+          const _SkeletonBar(widthFactor: .65, height: 12)
+        else ...[
+          Row(
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Allow posting cards',
+                      style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                    const SizedBox(height: 2),
+                    Text(
+                      row.cardsGranted == true
+                          ? 'Hermes granted conversation.cards'
+                          : 'Hermes requires terminal approval in chat',
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: WingSpacing.sm),
+              if (row.cardsGranted == true)
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.check, size: 15, color: tokens.success),
+                    const SizedBox(width: 4),
+                    Text(
+                      'Allowed',
+                      style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                        color: tokens.success,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
+                )
+              else
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Ask Hermes to allow cards in ${row.profile.label}',
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size.square(48),
+                      fixedSize: const Size.square(48),
+                      backgroundColor: tokens.warning.withValues(alpha: .18),
+                      foregroundColor: tokens.warning,
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: WingRadius.control,
+                      ),
+                    ),
+                    onPressed: widget.askForCards == null || session.busy
+                        ? null
+                        : () => unawaited(
+                            _confirmCardsChat(singleProfile: row.profile),
+                          ),
+                    icon: const Icon(Icons.chat_bubble_outline),
+                  ),
+                ),
+            ],
+          ),
+          if (WingCardsSetup.supported(row.plugin)) ...[
+            const SizedBox(height: WingSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Interactive forms toolset',
+                        style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        tool == null
+                            ? 'Hermes has not listed wing_answers yet. Restart Hermes if needed, then refresh.'
+                            : WingCardsSetup.toolset,
+                        style: tool == null
+                            ? Theme.of(context).textTheme.bodySmall
+                            : tokens.typography.mono.copyWith(
+                                fontSize: 12,
+                                color: tokens.muted,
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+                if (tool != null)
+                  CompactSwitch(
+                    key: ValueKey('wing-plugin-answers-${row.profile.name}'),
+                    value: tool.enabled,
+                    semanticLabel:
+                        'Interactive forms toolset in ${row.profile.label}',
+                    onChanged: session.canToggleCardsToolset(row)
+                        ? (value) => unawaited(
+                            session.toggleCardsToolset(row, value),
+                          )
+                        : null,
+                  ),
+              ],
+            ),
+          ],
+        ],
+      ],
+    );
+  }
+
+  Widget _buildSkeletonProfiles(BuildContext context) => Column(
+    crossAxisAlignment: CrossAxisAlignment.stretch,
+    children: [
+      const _SectionHeader(title: 'Enabled profiles', trailing: 'Checking…'),
+      const SizedBox(height: WingSpacing.sm),
+      Card(
+        margin: EdgeInsets.zero,
+        child: Column(
+          children: [
+            for (var i = 0; i < 4; i++) ...[
+              if (i > 0) const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 14, 14, 14),
+                child: Row(
+                  children: [
+                    _SkeletonBar(width: 24, height: 24, radius: 4),
+                    const SizedBox(width: WingSpacing.md),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: const [
+                          _SkeletonBar(widthFactor: .36, height: 13),
+                          SizedBox(height: 6),
+                          _SkeletonBar(widthFactor: .58, height: 11),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+    ],
+  );
+
+  List<Widget> _buildBodyChildren(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final enabled = session.enabledProfiles.toList()
+      ..sort((a, b) {
+        final cmp = _enabledSortKey(a).compareTo(_enabledSortKey(b));
+        return cmp != 0
+            ? cmp
+            : HermesProfile.compareForDisplay(a.profile, b.profile);
+      });
+    final inactive = session.inactiveProfiles.toList()
+      ..sort((a, b) {
+        final cmp = _inactiveSortKey(a).compareTo(_inactiveSortKey(b));
+        return cmp != 0
+            ? cmp
+            : HermesProfile.compareForDisplay(a.profile, b.profile);
+      });
+
+    final release = session.release;
+    final onLatest = release == null
+        ? 0
+        : enabled
+              .where(
+                (row) =>
+                    row.error == null &&
+                    row.plugin != null &&
+                    !release.needsUpdate(row.plugin!),
+              )
+              .length;
+
+    return [
+      _buildStatusBanner(context),
+      if (_githubFailed) ...[
+        const SizedBox(height: WingSpacing.md),
+        const StudioError('Could not open GitHub. Please try again.'),
+      ],
+      if (session.error case final error?) ...[
+        const SizedBox(height: WingSpacing.md),
+        StudioError(error),
+      ],
+      if (session.releaseError case final releaseError?) ...[
+        const SizedBox(height: WingSpacing.md),
+        StudioError(releaseError),
+      ],
+      if (session.restartObservation case final restart?
+          when restart.isWaiting) ...[
+        const SizedBox(height: WingSpacing.md),
+        GatewayRestartStatusPanel(
           observation: restart,
           checking: session.checkingRestartStatus,
           onCheckStatus: session.checkRestartStatus,
           checkSucceeded: () => session.error == null,
           onDismiss: session.dismissRestartObservation,
         ),
-      ),
-    Text(
-      'Wing plugin · ${session.server.connectionLabel}',
-      style: Theme.of(context).textTheme.bodySmall,
-    ),
-    if (session.profiles.isEmpty)
-      const Padding(
-        padding: EdgeInsets.only(top: 24),
-        child: Text('Profile inventory is not available yet.'),
-      ),
-    for (final row in session.profiles) ...[
-      const SizedBox(height: 20),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(top: 2),
-            child: Icon(Icons.person_outline, size: 20),
+      ] else if (session.restartRequired) ...[
+        const SizedBox(height: WingSpacing.md),
+        _buildRestartBanner(context),
+      ],
+      if (session.enabledMissingCards.length >= 2 &&
+          session.allCardsRequest != null) ...[
+        const SizedBox(height: WingSpacing.md),
+        _buildBatchCardsBanner(context),
+      ],
+      const SizedBox(height: WingSpacing.lg),
+      if (session.initialSkeleton)
+        _buildSkeletonProfiles(context)
+      else ...[
+        if (enabled.isNotEmpty) ...[
+          _SectionHeader(
+            title: 'Enabled (${enabled.length})',
+            trailing: release != null
+                ? '$onLatest on v${release.version.value}'
+                : null,
           ),
-          const SizedBox(width: 12),
-          Expanded(
+          const SizedBox(height: WingSpacing.sm),
+          Card(
+            margin: EdgeInsets.zero,
             child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(
-                  row.profile.label,
-                  style: Theme.of(context).textTheme.titleSmall,
-                ),
-                if (row.profile.label != row.profile.name)
-                  Text(
-                    row.profile.name,
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                const SizedBox(height: 4),
-                Text(row.installedLabel),
-                if (row.plugin?.pinnedSha?.isNotEmpty == true)
-                  Text(
-                    'Pinned version',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                if (row.error case final error?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: StudioError(error),
-                  ),
-                if (row.result case final result?)
-                  Padding(
-                    padding: const EdgeInsets.only(top: 8),
-                    child: Text(result),
-                  ),
+                for (var i = 0; i < enabled.length; i++) ...[
+                  if (i > 0) const Divider(height: 1),
+                  _buildProfileRow(context, enabled[i]),
+                ],
               ],
             ),
           ),
-          const SizedBox(width: 8),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: row.plugin?.enabled == false
-                  ? 'Enable Wing in ${row.profile.label}'
-                  : 'Install or update Wing in ${row.profile.label}',
-              onPressed:
-                  session.reviewRelease == null &&
-                      (row.plugin?.enabled == false
-                          ? session.canEnable(row.profile.name)
-                          : session.canApplyTo(row.profile.name))
-                  ? () => unawaited(
-                      row.plugin?.enabled == false
-                          ? session.enable(row.profile.name)
-                          : session.requestApply(profileName: row.profile.name),
-                    )
-                  : null,
-              icon: Icon(
-                row.plugin?.enabled == false
-                    ? Icons.power_settings_new
-                    : Icons.system_update_alt,
+        ],
+        if (inactive.isNotEmpty) ...[
+          if (enabled.isNotEmpty) const SizedBox(height: WingSpacing.lg),
+          _SectionHeader(
+            title: 'Not enabled (${inactive.length})',
+            trailing: enabled.isNotEmpty ? 'Skipped by bulk update' : null,
+          ),
+          const SizedBox(height: WingSpacing.sm),
+          DecoratedBox(
+            decoration: BoxDecoration(
+              borderRadius: WingRadius.card,
+              border: Border.all(color: tokens.border.withValues(alpha: .7)),
+            ),
+            child: ClipRRect(
+              borderRadius: WingRadius.card,
+              child: Column(
+                children: [
+                  for (var i = 0; i < inactive.length; i++) ...[
+                    if (i > 0) const Divider(height: 1),
+                    _buildProfileRow(context, inactive[i]),
+                  ],
+                ],
               ),
             ),
           ),
         ],
-      ),
-      if (row.cards case final setup?) _cards(context, row, setup),
-      if (row.cardsError case final message?) StudioError(message),
-      const Divider(height: 24),
-    ],
-  ];
-
-  Widget _footer(BuildContext context) {
-    final review =
-        session.reviewRelease != null &&
-        (!profiles || session.reviewProfileName != null);
-    final reviewLabel = session.reviewProfileLabel;
-    final scopeLabel =
-        (review ? reviewLabel : null) ?? session.operationProfileLabel;
-    return SafeArea(
-      top: false,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-        child: Row(
-          children: [
-            Expanded(
-              child: Text(
-                '${scopeLabel ?? (session.profiles.isEmpty ? 'All profiles' : 'All ${session.profiles.length} profiles')}\n${session.server.connectionLabel}',
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
+        if (enabled.isEmpty && inactive.isEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: WingSpacing.sm),
+            child: Text(
+              'Profile inventory is not available yet.',
+              style: Theme.of(context).textTheme.bodySmall,
             ),
-            const SizedBox(width: 12),
-            if (review)
-              StudioFormActions(
-                onCancel: session.busy ? null : session.cancelReview,
-                onConfirm: session.canConfirmReview
-                    ? () => unawaited(session.confirmPinnedUpdate())
-                    : null,
-                confirmLabel: reviewLabel == null
-                    ? 'Replace pinned Wing and update all profiles'
-                    : 'Replace pinned Wing in $reviewLabel',
-              )
-            else ...[
-              StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Refresh Wing plugin versions',
-                  onPressed: session.busy
-                      ? null
-                      : () => unawaited(session.refresh()),
-                  icon: const Icon(Icons.refresh),
-                ),
-              ),
-              if (!session.restartRequired &&
-                  session.profiles.any((row) => row.plugin != null)) ...[
-                const SizedBox(width: 8),
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Restart Hermes gateway',
-                    onPressed: session.canRestart ? _restartGateway : null,
-                    icon: const Icon(Icons.restart_alt),
-                  ),
-                ),
-              ],
-              if (session.canApply || session.updating) ...[
-                const SizedBox(width: 8),
-                StudioButtonPress(
-                  child: IconButton.filled(
-                    tooltip: 'Install or update Wing in all profiles',
-                    onPressed: session.canApply ? () => _apply(context) : null,
-                    icon: const Icon(Icons.system_update_alt),
-                  ),
-                ),
-              ],
-            ],
-          ],
-        ),
-      ),
-    );
+          ),
+      ],
+    ];
   }
 
   @override
@@ -666,30 +1352,247 @@ class _WingPluginPageState extends State<WingPluginPage> {
     builder: (context, _) => Scaffold(
       appBar: WingAppBar(
         context: context,
-        title: Text(profiles ? 'Profiles' : 'Wing plugin'),
+        title: const Text('Wing plugin'),
+        contextRow: _buildContextRow(context),
+        contextActions: [?_buildReleasePill(context)],
+        actions: [
+          StudioCheckAction(
+            key: const ValueKey('wing-plugin-refresh-action'),
+            busy: session.busy,
+            enabled: !session.updating,
+            onCheck: () => session.refresh(explicit: true),
+            builder:
+                (
+                  context, {
+                  required busy,
+                  required confirmed,
+                  required onPressed,
+                }) => StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('wing-plugin-refresh-button'),
+                    tooltip: 'Refresh Wing plugin versions',
+                    onPressed: onPressed,
+                    icon: StudioCheckIcon(
+                      icon: Icons.refresh,
+                      busy: busy,
+                      confirmed: confirmed,
+                      busySemanticsLabel: 'Checking Wing plugin versions',
+                      confirmedSemanticsLabel: 'Wing plugin versions checked',
+                    ),
+                  ),
+                ),
+          ),
+          StudioButtonPress(
+            child: PopupMenuButton<_PluginOverflowAction>(
+              key: const ValueKey('wing-plugin-overflow-button'),
+              tooltip: 'More plugin options',
+              icon: const Icon(Icons.more_vert),
+              onSelected: (action) {
+                switch (action) {
+                  case _PluginOverflowAction.restartGateway:
+                    unawaited(_restartGateway());
+                  case _PluginOverflowAction.openGitHub:
+                    unawaited(_openGitHub());
+                }
+              },
+              itemBuilder: (context) => [
+                if (session.profiles.any((row) => row.plugin != null))
+                  StudioPopupMenuItem<_PluginOverflowAction>(
+                    value: _PluginOverflowAction.restartGateway,
+                    enabled: session.canRestart,
+                    child: const Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.restart_alt, size: 20),
+                        SizedBox(width: WingSpacing.md),
+                        Flexible(child: Text('Restart Hermes gateway')),
+                      ],
+                    ),
+                  ),
+                StudioPopupMenuItem<_PluginOverflowAction>(
+                  value: _PluginOverflowAction.openGitHub,
+                  enabled: !_openingGitHub,
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.open_in_new, size: 20),
+                      SizedBox(width: WingSpacing.md),
+                      Flexible(child: Text('View plugin on GitHub')),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
       body: StudioPageLoading(
-        active: session.busy || _openingGitHub,
-        label: session.busy ? session.progressLabel : 'Opening GitHub',
-        child: Column(
-          children: [
-            Expanded(
-              child: SingleChildScrollView(
-                key: ValueKey(session.reviewRelease),
-                padding: const EdgeInsets.all(16),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: profiles
-                      ? _profileRows(context)
-                      : _details(context),
-                ),
-              ),
+        active: session.loadingAny || _openingGitHub,
+        label: _openingGitHub ? 'Opening GitHub' : session.progressLabel,
+        child: StudioRefresh(
+          available: !session.initialSkeleton,
+          label: 'Checking Wing plugin versions',
+          onRefresh: () async {
+            await session.refresh(explicit: true);
+          },
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: _buildBodyChildren(context),
             ),
-            const Divider(height: 1),
-            _footer(context),
-          ],
+          ),
         ),
       ),
     ),
   );
+}
+
+class _BadgeCircle extends StatelessWidget {
+  const _BadgeCircle({required this.color, required this.child});
+  final Color color;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: DecoratedBox(
+      decoration: BoxDecoration(shape: BoxShape.circle, color: color),
+      child: SizedBox.square(dimension: 38, child: Center(child: child)),
+    ),
+  );
+}
+
+class _SectionHeader extends StatelessWidget {
+  const _SectionHeader({required this.title, this.trailing});
+  final String title;
+  final String? trailing;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelMedium;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 2),
+      child: Wrap(
+        alignment: WrapAlignment.spaceBetween,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        spacing: 8,
+        runSpacing: 2,
+        children: [
+          Text(
+            title.toUpperCase(),
+            style: style?.copyWith(
+              letterSpacing: 0.4,
+              fontWeight: FontWeight.w600,
+            ),
+          ),
+          if (trailing case final trailing?) Text(trailing, style: style),
+        ],
+      ),
+    );
+  }
+}
+
+class _KeyValueLine extends StatelessWidget {
+  const _KeyValueLine({
+    required this.label,
+    required this.value,
+    this.mono = false,
+  });
+  final String label;
+  final String value;
+  final bool mono;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Row(
+      children: [
+        Expanded(
+          child: Text(label, style: Theme.of(context).textTheme.bodySmall),
+        ),
+        const SizedBox(width: WingSpacing.sm),
+        Text(
+          value,
+          style: mono
+              ? tokens.typography.mono.copyWith(
+                  fontSize: 12,
+                  color: tokens.onSurface,
+                )
+              : Theme.of(context).textTheme.bodySmall,
+        ),
+      ],
+    );
+  }
+}
+
+class _DialogDetailBox extends StatelessWidget {
+  const _DialogDetailBox({required this.title, required this.child});
+  final String title;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: tokens.border.withValues(alpha: .7)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(
+                context,
+              ).textTheme.bodySmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: tokens.onSurface,
+              ),
+            ),
+            const SizedBox(height: WingSpacing.xs),
+            child,
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _SkeletonBar extends StatelessWidget {
+  const _SkeletonBar({
+    this.width,
+    this.widthFactor,
+    required this.height,
+    this.radius = 4,
+  });
+
+  final double? width;
+  final double? widthFactor;
+  final double height;
+  final double radius;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = WingTokens.of(context).muted.withValues(alpha: .14);
+    final bar = DecoratedBox(
+      decoration: BoxDecoration(
+        color: color,
+        borderRadius: BorderRadius.all(Radius.circular(radius)),
+      ),
+      child: SizedBox(width: width ?? double.infinity, height: height),
+    );
+    if (widthFactor != null) {
+      return FractionallySizedBox(
+        alignment: Alignment.centerLeft,
+        widthFactor: widthFactor,
+        child: bar,
+      );
+    }
+    return bar;
+  }
 }

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'package:flutter/foundation.dart' show visibleForTesting;
 import 'package:http/http.dart' as http;
 import '../models/wing_plugin.dart';
 
@@ -9,8 +10,26 @@ final class WingPluginReleaseFailure implements Exception {
   final String message;
 }
 
+const Duration _kReleaseCacheTtl = Duration(minutes: 5);
+WingPluginRelease? _cachedRelease;
+DateTime? _cachedReleaseAt;
+
+@visibleForTesting
+void clearWingPluginReleaseCache() {
+  _cachedRelease = null;
+  _cachedReleaseAt = null;
+}
+
 /// Public release discovery never receives a backend credential or session.
-Future<WingPluginRelease> readWingPluginRelease() async {
+Future<WingPluginRelease> readWingPluginRelease({
+  bool forceRefresh = false,
+}) async {
+  if (!forceRefresh &&
+      _cachedRelease != null &&
+      _cachedReleaseAt != null &&
+      DateTime.now().difference(_cachedReleaseAt!) < _kReleaseCacheTtl) {
+    return _cachedRelease!;
+  }
   final client = http.Client();
   try {
     final version = WingPluginRelease.decodeVersion(
@@ -19,7 +38,10 @@ Future<WingPluginRelease> readWingPluginRelease() async {
     // The commit-by-ref endpoint resolves lightweight and annotated tags alike.
     // Release target_commitish describes tag creation, not the tag's identity.
     final commit = await _readGitHub(client, 'commits/v${version.value}');
-    return WingPluginRelease.fromTagCommit(version, commit);
+    final release = WingPluginRelease.fromTagCommit(version, commit);
+    _cachedRelease = release;
+    _cachedReleaseAt = DateTime.now();
+    return release;
   } on TimeoutException {
     throw const WingPluginReleaseFailure(
       'GitHub did not respond in time. Refresh to try again.',

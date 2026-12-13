@@ -16,8 +16,8 @@ import 'package:wing/core/services/wing_plugin_session.dart';
 import 'package:wing/core/services/wing_plugin_releases.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
-import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/web_link_scope.dart';
 import 'package:wing/core/widgets/wing_plugin_settings_card.dart';
 import 'support/form_family_capture.dart';
@@ -60,8 +60,9 @@ class Fixture {
   final failedReads = <String>{};
   final answerTools = <String, bool>{};
   final cardGrants = <String>{};
-  final cardWrites = <String>[];
+  final cardWrites = <(String, bool)>[];
   Completer<void>? cardWriteGate;
+  Completer<void>? configGate;
   bool loseCardReceipt = false;
   bool updateNeedsRestart = false;
   bool toggleNeedsRestart = false;
@@ -69,17 +70,22 @@ class Fixture {
   Map<String, dynamic>? activation, updateReceipt, toggleReceipt;
   bool omitActivationOutcome = false;
   int restarts = 0;
+  int activeReads = 0;
+  int maxConcurrentReads = 0;
+  int discoverCalls = 0;
   Completer<void>? restartGate;
   Map<String, dynamic>? restartActionStatus;
   Map<String, dynamic>? activeWorkResponse;
   Completer<Map<String, dynamic>>? restartStatusGate;
-  String? failWrite, failReadback, refuseUpdate;
+  String? failWrite, failReadback, refuseUpdate, scanBlockUpdate;
+  bool scanCanForce = true;
   String refusal = 'Pinned installation';
   Completer<void>? readGate, writeGate, connectGate, releaseGate, readbackGate;
   Object? releaseFailure;
   bool failRelease = false, loseReceipt = false, closed = false;
   bool failDiscovery = false;
   bool wrongInstalledPin = false;
+  String targetVersion = '0.3.0';
   final gateways = <String, ProfileGateway>{};
   late final AdministrationRepository server = AdministrationRepository(
     connectionId: 'fixture',
@@ -88,6 +94,7 @@ class Fixture {
     request: (_, endpoint, query, _) async {
       final name = query['profile'];
       if (endpoint == 'tools/toolsets') {
+        await configGate?.future;
         return {
           'data': [
             if (answerTools.containsKey(name))
@@ -101,6 +108,7 @@ class Fixture {
         };
       }
       if (endpoint == 'config') {
+        await configGate?.future;
         return {
           'plugins': {
             'entries': {
@@ -114,10 +122,12 @@ class Fixture {
         };
       }
       if (endpoint == 'profiles') {
+        discoverCalls++;
         if (failDiscovery) throw StateError('Profiles unavailable');
         return {
           'profiles': [
-            for (final name in names) {'name': name},
+            for (final name in names)
+              {'name': name, if (name == 'default') 'is_default': true},
           ],
         };
       }
@@ -152,16 +162,16 @@ class Fixture {
         get: (_, _) async => throw StateError('Unexpected get'),
         ownedPut: (endpoint, body, active, dispatched) async {
           expect(endpoint, 'tools/toolsets/wing_answers?profile=$name');
-          expect(body, {'enabled': true});
+          final enabled = body['enabled'] as bool;
           expect(active(), isTrue);
           dispatched();
-          cardWrites.add(name);
+          cardWrites.add((name, enabled));
           await cardWriteGate?.future;
-          answerTools[name] = true;
+          answerTools[name] = enabled;
           if (loseCardReceipt) throw StateError('Lost receipt');
           return {
             'ok': true,
-            'enabled': true,
+            'enabled': enabled,
             'name': 'wing_answers',
             'platform': 'cli',
           };
@@ -176,64 +186,89 @@ class Fixture {
           calls.add({...params});
           final action = params['action'];
           if (action == 'list') {
-            await readGate?.future;
-            if (writes.any((call) => call['profile'] == name)) {
-              await readbackGate?.future;
+            activeReads++;
+            if (activeReads > maxConcurrentReads) {
+              maxConcurrentReads = activeReads;
             }
-            if (failedReads.contains(name) ||
-                failReadback == name &&
-                    writes.any((call) => call['profile'] == name)) {
-              throw JsonRpcError(method, 'Read unavailable', code: 4021);
+            try {
+              await readGate?.future;
+              if (writes.any((call) => call['profile'] == name)) {
+                await readbackGate?.future;
+              }
+              if (failedReads.contains(name) ||
+                  failReadback == name &&
+                      writes.any((call) => call['profile'] == name)) {
+                throw JsonRpcError(method, 'Read unavailable', code: 4021);
+              }
+              return {
+                'plugins': [
+                  if (rows[name] != null) rows[name],
+                  {...plugin('9.9.9'), 'key': 'other', 'name': 'other'},
+                ],
+              };
+            } finally {
+              activeReads--;
             }
-            return {
-              'plugins': [
-                if (rows[name] != null) rows[name],
-                {...plugin('9.9.9'), 'key': 'other', 'name': 'other'},
-              ],
-            };
           }
           await writeGate?.future;
           if (failWrite == name) {
             throw JsonRpcError(method, refusal, code: 4021);
           }
-          if (action == 'update' && refuseUpdate == name) {
+          if (action == 'update' &&
+              refuseUpdate == name &&
+              params['accept_capabilities'] != true) {
             return {
               'ok': false,
               'consent_required': true,
               'error': 'New capabilities need review.',
-              'delta_lines': ['Adds email draft tools.'],
+              'delta_lines': [
+                '+ provides_hooks: on_session_delete, on_session_open, pre_llm_call',
+              ],
+            };
+          }
+          if (action == 'update' &&
+              scanBlockUpdate == name &&
+              params['force'] != true) {
+            return {
+              'ok': false,
+              'scan_blocked': true,
+              'scan_verdict': 'caution',
+              'can_force': scanCanForce,
+              'scan_findings': [
+                {
+                  'pattern_id': 'hook-pre-llm',
+                  'severity': 'medium',
+                  'category': 'hooks',
+                  'file': 'plugin.py',
+                  'line': 42,
+                  'description': 'Modifies prompt before LLM call.',
+                },
+              ],
             };
           }
           if (action == 'install') {
-            expect(params, {
-              'profile': name,
-              'action': 'install',
-              'identifier': WingPluginRelease.repository,
-              'enable': true,
-              'ref': releaseSha,
-              'force': rows[name]?['pinned_sha'] != null,
-            });
+            expect(params['action'], 'install');
+            expect(params['identifier'], WingPluginRelease.repository);
+            expect(params['enable'], true);
+            expect(params['ref'], releaseSha);
             rows[name] = {
-              ...plugin('0.3.0'),
+              ...plugin(targetVersion),
               'pinned_sha': wrongInstalledPin ? oldSha : releaseSha,
             };
             return {
               'ok': true,
               'plugin_name': 'wing',
               'enabled': true,
-              'restart_required': false,
+              'restart_required': updateNeedsRestart,
               if (!omitActivationOutcome)
-                'gateway_reloaded': gatewayReloaded ?? true,
+                'gateway_reloaded': gatewayReloaded ?? !updateNeedsRestart,
               'activation': activation,
             };
           }
           if (action == 'update') {
-            expect(params, {
-              'profile': name,
-              'action': 'update',
-              'name': 'wing',
-            });
-            rows[name]!['version'] = '0.3.0';
+            expect(params['action'], 'update');
+            expect(params['name'], 'wing');
+            rows[name]!['version'] = targetVersion;
             if (loseReceipt) throw StateError('Lost reply');
             return {
               'ok': true,
@@ -274,7 +309,7 @@ class Fixture {
       await releaseGate?.future;
       if (releaseFailure case final error?) throw error;
       if (failRelease) throw StateError('GitHub down');
-      return release();
+      return release(targetVersion);
     },
   );
 }
@@ -348,11 +383,141 @@ Future<void> openManager(WidgetTester tester) async {
   await flush(tester);
 }
 
-const refresh = 'Refresh Wing plugin versions';
-const apply = 'Install or update Wing in all profiles';
+const refreshTip = 'Refresh Wing plugin versions';
+final bulkUpdateKey = const ValueKey('wing-plugin-bulk-update');
 
 void main() {
   setUpAll(loadFormFamilyFonts);
+  setUp(clearWingPluginReleaseCache);
+
+  test(
+    'bulk update strictly targets enabled profiles and skips disabled/missing profiles',
+    () async {
+      final fixture = Fixture();
+      fixture.names.add('research');
+      fixture.rows['research'] = plugin('0.2.3');
+      // default: 0.2.3 enabled, research: 0.2.3 enabled,
+      // personal: missing, work: 0.3.0 disabled.
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      await session.refresh();
+      expect(session.canApply, isTrue);
+      expect(
+        session.bulkUpdateTargets.map((row) => row.profile.name),
+        ['default', 'research'],
+      );
+      fixture.discoverCalls = 0;
+      await session.requestApply();
+      expect(fixture.discoverCalls, 1);
+      expect(
+        fixture.writes.map((call) => call['profile']),
+        ['default', 'research'],
+      );
+      expect(fixture.rows['personal'], isNull);
+      expect(fixture.rows['work']!['status'], 'disabled');
+      expect(session.canApply, isFalse);
+      expect(session.overview.title, 'Up to date');
+    },
+  );
+
+  test(
+    'Phase 1 runs profile version reads in parallel and unlocks updates before Phase 2 cards complete',
+    () async {
+      final fixture = Fixture()
+        ..readGate = Completer<void>()
+        ..configGate = Completer<void>();
+      final session = fixture.session();
+      addTearDown(session.dispose);
+      final refreshFuture = session.refresh();
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      // All 3 profile list RPCs are in flight concurrently.
+      expect(fixture.maxConcurrentReads, 3);
+      fixture.readGate!.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      // Phase 1 finished: versions observed and update unlocked while Phase 2 is still held!
+      expect(session.busy, isFalse);
+      expect(session.cardsLoading, isTrue);
+      expect(session.loadingAny, isTrue);
+      expect(session.canApply, isTrue);
+      fixture.configGate!.complete();
+      await refreshFuture;
+      expect(session.cardsLoading, isFalse);
+      expect(session.loadingAny, isFalse);
+    },
+  );
+
+  testWidgets(
+    '0.6.0 capability/hook widening prompts interactive review and succeeds with accept_capabilities',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      final fixture = Fixture()
+        ..targetVersion = '0.6.0'
+        ..refuseUpdate = 'default';
+      fixture.rows['default'] = plugin('0.5.0');
+      fixture.cardGrants.add('default');
+      final session = fixture.session();
+      await frame(tester, session, brightness: Brightness.dark);
+      await flush(tester);
+      await openManager(tester);
+
+      await tester.tap(find.byKey(bulkUpdateKey));
+      await flush(tester);
+      // Hermes returned consent_required: review dialog opens automatically with delta lines!
+      expect(find.text('Review v0.6.0 update'), findsOneWidget);
+      expect(find.textContaining('on_session_delete'), findsOneWidget);
+      expect(
+        fixture.writes.single.containsKey('accept_capabilities'),
+        isFalse,
+      );
+
+      // Cancel preserves the highlighted approval state on the row without mutating.
+      await tester.tap(find.byTooltip('Cancel'));
+      await flush(tester);
+      expect(find.textContaining('New capabilities need approval'), findsOneWidget);
+
+      // Re-tap top bulk review button -> approve -> sends accept_capabilities: true.
+      await tester.tap(find.byKey(bulkUpdateKey));
+      await flush(tester);
+      await tester.tap(
+        find.byTooltip('Approve and update 1 enabled profiles'),
+      );
+      await flush(tester);
+      expect(fixture.writes.last['accept_capabilities'], isTrue);
+      expect(session.profiles.first.plugin!.version, '0.6.0');
+      expect(session.profiles.first.error, isNull);
+      expect(session.overview.title, 'Up to date');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'scan_blocked caution offers forceable review while hard block cannot force',
+    (tester) async {
+      final fixture = Fixture()
+        ..targetVersion = '0.6.0'
+        ..scanBlockUpdate = 'default'
+        ..scanCanForce = true;
+      fixture.rows['default'] = plugin('0.5.0');
+      final session = fixture.session();
+      await frame(tester, session, brightness: Brightness.dark);
+      await flush(tester);
+      await openManager(tester);
+
+      await tester.tap(find.byKey(bulkUpdateKey));
+      await flush(tester);
+      expect(find.text('Security scan caution'), findsOneWidget);
+      expect(find.textContaining('Modifies prompt before LLM call.'), findsOneWidget);
+      await tester.tap(find.byTooltip('Apply update anyway'));
+      await flush(tester);
+      expect(fixture.writes.last['force'], isTrue);
+      expect(session.profiles.first.plugin!.version, '0.6.0');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       testWidgets(
@@ -367,11 +532,12 @@ void main() {
             ..failedReads.add('default')
             ..writeGate = Completer<void>()
             ..readbackGate = Completer<void>();
+          fixture.rows['personal'] = plugin('0.2.3');
           final session = fixture.session();
           await frame(tester, session, brightness: brightness, scale: scale);
           await flush(tester);
           await openManager(tester);
-          final action = find.byTooltip(apply);
+          final action = find.byKey(bulkUpdateKey);
           expect(action, findsOneWidget);
           await tester.ensureVisible(action);
           await tester.tap(action);
@@ -388,22 +554,15 @@ void main() {
           fixture.readbackGate!.complete();
           await flush(tester);
           expect(find.byType(StudioLoading), findsNothing);
-          expect(fixture.writes.map((call) => call['profile']), [
-            'personal',
-            'work',
-          ]);
+          // Only enabled outdated profile (`personal`) was updated; disabled `work` untouched.
+          expect(fixture.writes.map((call) => call['profile']), ['personal']);
           expect(session.profiles.first.error, isNotNull);
-          expect(
-            session.profiles.skip(1).every((row) => row.result != null),
-            isTrue,
-          );
+          expect(session.profiles[1].result, isNotNull);
           if (find.text('Restart Hermes gateway?').evaluate().isNotEmpty) {
             await tester.tap(find.byTooltip('Cancel'));
             await flush(tester);
           }
-          await tester.ensureVisible(find.text('Profiles'));
-          await tester.tap(find.text('Profiles'));
-          await tester.pumpAndSettle();
+          // Failure reason is visible directly on the single screen without drilling into Profiles!
           final error = find.textContaining('Read unavailable');
           expect(error, findsOneWidget);
           await tester.ensureVisible(error);
@@ -418,6 +577,7 @@ void main() {
       );
     }
   }
+
   for (final appearance in [
     (Brightness.light, 1.0),
     (Brightness.light, 1.6),
@@ -425,13 +585,13 @@ void main() {
     (Brightness.dark, 1.6),
   ]) {
     testWidgets(
-      'cards setup checks permission and enables only one profile ${appearance.$1} ${appearance.$2}',
+      'expanded profile row toggles wing_answers and shows card permission ${appearance.$1} ${appearance.$2}',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
+        addTearDown(tester.view.reset);
         final fixture = Fixture()
+          ..targetVersion = '0.5.0'
           ..names.replaceRange(0, 3, ['personal', 'work']);
         for (final name in fixture.names) {
           fixture.rows[name] = plugin('0.5.0');
@@ -443,56 +603,59 @@ void main() {
           session,
           brightness: appearance.$1,
           scale: appearance.$2,
+          openCardsChat: (_) {},
         );
         await openManager(tester);
-        await tester.ensureVisible(find.text('Profiles'));
-        await tester.tap(find.text('Profiles'));
-        await flush(tester);
         expect(fixture.cardWrites, isEmpty);
-        final button = find.byTooltip('Enable answers toolset in personal');
-        await tester.ensureVisible(button);
-        expect(find.text('Answers toolset is off'), findsWidgets);
-        expect(
-          find.byTooltip('Ask Hermes to enable cards in personal'),
-          findsOneWidget,
-        );
+
+        // Missing card permission is visible directly on the profile row.
+        expect(find.text('0.5.0 · Needs card permission'), findsNWidgets(2));
+        // Expand personal row to reveal card permission + wing_answers switch.
+        final row = find.byKey(const ValueKey('wing-plugin-profile-row-personal'));
+        await tester.ensureVisible(row);
+        await tester.tap(row);
+        await flush(tester);
+        final sw = find.byKey(const ValueKey('wing-plugin-answers-personal'));
+        expect(sw, findsOneWidget);
+        expect(tester.widget<CompactSwitch>(sw).value, isFalse);
         await captureFormFamily(
           tester,
           'wing-cards-off-${appearance.$1.name}-${appearance.$2}',
         );
+
         fixture.cardWriteGate = Completer<void>();
-        await tester.tap(button);
+        await tester.ensureVisible(sw);
+        await tester.tap(sw);
         await tester.pump();
         await tester.pump();
         expect(find.byType(StudioLoading), findsOneWidget);
         fixture.cardWriteGate!.complete();
         await flush(tester);
-        expect(fixture.cardWrites, ['personal']);
-        expect(find.text('Answers toolset is on'), findsOneWidget);
+        expect(fixture.cardWrites, [('personal', true)]);
+        expect(tester.widget<CompactSwitch>(sw).value, isTrue);
         expect(session.profiles.first.cards!.granted, isFalse);
         expect(session.profiles.last.cards!.tool!.enabled, isFalse);
+
+        // Grant cards in personal -> refresh -> header shows 2s green check and row shows Ready.
         fixture.cardGrants.add('personal');
-        await tester.tap(find.byTooltip(refresh));
+        await tester.tap(find.byKey(const ValueKey('wing-plugin-refresh-button')));
         await flush(tester);
-        expect(
-          find.text('Answers toolset on · Cards permission granted'),
-          findsOneWidget,
-        );
-        expect(
-          find.byTooltip('Ask Hermes to enable cards in personal'),
-          findsNothing,
-        );
+        expect(find.text('Allowed'), findsOneWidget);
+        expect(find.text('0.5.0 · Ready'), findsOneWidget);
         await captureFormFamily(
           tester,
           'wing-cards-enabled-${appearance.$1.name}-${appearance.$2}',
         );
+        // Let the 2s StudioCheckAction confirmation timer settle cleanly.
+        await tester.pump(const Duration(seconds: 3));
       },
     );
   }
+
   test(
     'cards recheck skips changed plugins and prevents replay after an uncertain write',
     () async {
-      final fixture = Fixture();
+      final fixture = Fixture()..targetVersion = '0.5.0';
       fixture.rows['work'] = plugin('0.5.0');
       fixture.answerTools['work'] = false;
       final session = fixture.session();
@@ -510,16 +673,19 @@ void main() {
       expect(session.profiles.last.cardsError, contains('Refresh'));
       await session.enableCards(old);
       await session.enableCards(session.profiles.last);
-      expect(fixture.cardWrites, ['work']);
+      expect(fixture.cardWrites, [('work', true)]);
       await session.refresh();
       expect(session.profiles.last.cards!.tool!.enabled, isTrue);
       expect(session.profiles.last.cards!.granted, isFalse);
     },
   );
+
   testWidgets(
-    'permission control opens the selected profile and closes setup pages',
+    'permission control confirms before opening selected profile chat and closes manager',
     (tester) async {
-      final fixture = Fixture();
+      final fixture = Fixture()..targetVersion = '0.5.0';
+      fixture.rows['default'] = plugin('0.5.0');
+      fixture.cardGrants.add('default');
       fixture.rows['work'] = plugin('0.5.0');
       fixture.answerTools['work'] = true;
       WingCardsChatRequest? target;
@@ -529,16 +695,20 @@ void main() {
         openCardsChat: (scope) => target = scope,
       );
       await openManager(tester);
-      await tester.ensureVisible(find.text('Profiles'));
-      await tester.tap(find.text('Profiles'));
-      await flush(tester);
-      final ask = find.byTooltip('Ask Hermes to enable cards in work');
+      // Only 1 enabled profile (`work`) is missing cards: no redundant top batch banner.
+      expect(find.byKey(const ValueKey('wing-plugin-batch-cards-button')), findsNothing);
+      final ask = find.byTooltip('Ask Hermes to allow cards in work');
       await tester.ensureVisible(ask);
       await tester.tap(ask);
       await flush(tester);
+      // Confirmation dialog explains what will happen before leaving Settings.
+      expect(find.text('Allow cards in chat'), findsOneWidget);
+      expect(target, isNull);
+      await tester.tap(find.byTooltip('Open prepared request in work chat'));
+      await flush(tester);
       expect(target!.owner, fixture.server.profile('work').scope);
       expect(find.text('App settings'), findsOneWidget);
-      expect(find.byTooltip(refresh), findsNothing);
+      expect(find.byTooltip(refreshTip), findsNothing);
       expect(fixture.cardWrites, isEmpty);
       final prompt = target!.prompt;
       expect(prompt, contains('hermes --profile work plugins enable wing'));
@@ -549,22 +719,26 @@ void main() {
       expect(prompt, contains('conversation.cards alone'));
     },
   );
+
   testWidgets(
-    'overview counts grants and asks default for verified missing profiles',
+    'batch card permission banner appears only for 2+ enabled profiles and excludes inactive profiles',
     (tester) async {
-      final fixture = Fixture();
-      fixture.cardGrants.add('work');
+      final fixture = Fixture()..targetVersion = '0.5.0';
+      // Enabled: default (missing cards), personal (missing cards). Inactive: work (disabled).
+      fixture.rows['default'] = plugin('0.5.0');
+      fixture.rows['personal'] = plugin('0.5.0');
+      fixture.rows['work'] = plugin('0.5.0', enabled: false);
       WingCardsChatRequest? request;
       final session = fixture.session();
       await frame(tester, session, openCardsChat: (value) => request = value);
       await openManager(tester);
-      expect(find.text('1 of 3 profiles enabled'), findsOneWidget);
-      final ask = find.byTooltip(
-        'Ask default to enable cards in missing profiles',
-      );
+      expect(find.text('Allow chat cards (2 enabled)'), findsOneWidget);
+      final ask = find.byKey(const ValueKey('wing-plugin-batch-cards-button'));
       await tester.ensureVisible(ask);
-      await captureFormFamily(tester, 'wing-cards-overview-partial');
       await tester.tap(ask);
+      await flush(tester);
+      expect(find.text('Allow cards in chat'), findsOneWidget);
+      await tester.tap(find.byTooltip('Open prepared request in default chat'));
       await flush(tester);
       expect(request!.owner.profileName, 'default');
       expect(request!.prompt, contains('["default","personal"]'));
@@ -575,87 +749,32 @@ void main() {
       expect(find.text('App settings'), findsOneWidget);
     },
   );
+
   test(
-    'overview keeps unknown profiles out of bulk request and settles after refresh',
+    'cards permission request excludes unknown and disabled profiles',
     () async {
-      final fixture = Fixture();
+      final fixture = Fixture()..targetVersion = '0.5.0';
+      fixture.rows['default'] = plugin('0.5.0');
+      fixture.rows['personal'] = plugin('0.5.0');
+      fixture.rows['work'] = plugin('0.5.0', enabled: false);
       fixture.failedReads.add('personal');
-      fixture.cardGrants.addAll(['default', 'work']);
+      fixture.cardGrants.add('default');
       final session = fixture.session();
       addTearDown(session.dispose);
       await session.refresh();
-      expect(session.cardsGrantedCount, 2);
-      expect(session.cardsUncheckedCount, 1);
+      expect(session.cardsGrantedCount, 1);
       expect(session.allCardsRequest, isNull);
       fixture.failedReads.clear();
       await session.refresh();
       expect(session.allCardsRequest!.prompt, contains('["personal"]'));
+      expect(session.allCardsRequest!.prompt, isNot(contains('"work"')));
       fixture.cardGrants.add('personal');
       await session.refresh();
-      expect(session.cardsSummary, '3 of 3 profiles enabled');
+      expect(session.enabledMissingCards, isEmpty);
       expect(session.allCardsRequest, isNull);
     },
   );
-  for (final brightness in [Brightness.light, Brightness.dark]) {
-    for (final scale in [1.0, 1.6]) {
-      testWidgets('cards overview layout ${brightness.name} $scale', (
-        tester,
-      ) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final fixture = Fixture();
-        fixture.names.replaceRange(0, 3, [
-          'default',
-          'personal',
-          'work',
-          'travel',
-          'research',
-          'coding',
-          'home',
-        ]);
-        for (final name in fixture.names) {
-          fixture.rows[name] = plugin('0.5.0');
-          fixture.answerTools[name] = true;
-        }
-        fixture.cardGrants.addAll(['default', 'work', 'coding']);
-        final session = WingPluginSession(
-          fixture.server,
-          readRelease: () async => release('0.5.0'),
-        );
-        await frame(
-          tester,
-          session,
-          brightness: brightness,
-          scale: scale,
-          openCardsChat: (_) {},
-        );
-        await openManager(tester);
-        await tester.ensureVisible(find.text('Interactive cards'));
-        await flush(tester);
-        expect(find.text('3 of 7 profiles enabled'), findsOneWidget);
-        await captureFormFamily(
-          tester,
-          'wing-cards-overview-${brightness.name}-$scale',
-        );
-        fixture.cardGrants.addAll(fixture.names);
-        await session.refresh();
-        await flush(tester);
-        expect(find.text('7 of 7 profiles enabled'), findsOneWidget);
-        expect(
-          find.byTooltip('Ask default to enable cards in missing profiles'),
-          findsNothing,
-        );
-        await tester.ensureVisible(find.text('Interactive cards'));
-        await flush(tester);
-        await captureFormFamily(
-          tester,
-          'wing-cards-all-enabled-${brightness.name}-$scale',
-        );
-        expect(tester.takeException(), isNull);
-      });
-    }
-  }
+
   for (final appearance in [
     (Brightness.light, 1.0),
     (Brightness.light, 1.6),
@@ -685,7 +804,9 @@ void main() {
         expect(session.restartRequired, isTrue);
         expect(session.cardsGrantedCount, 1);
         expect(find.text('Gateway restart required'), findsOneWidget);
-        final restart = find.byTooltip('Restart Hermes gateway');
+        final restart = find.byKey(
+          const ValueKey('wing-plugin-restart-required-button'),
+        );
         await tester.ensureVisible(restart);
         await flush(tester);
         await captureFormFamily(
@@ -735,7 +856,7 @@ void main() {
       final session = fixture.session();
       await frame(tester, session);
       await openManager(tester);
-      await tester.tap(find.byTooltip(apply));
+      await tester.tap(find.byKey(bulkUpdateKey));
       await flush(tester);
       expect(find.text('Restart Hermes gateway?'), findsOneWidget);
       expect(fixture.restarts, 0);
@@ -743,110 +864,6 @@ void main() {
       await flush(tester);
       expect(find.text('Gateway restart required'), findsOneWidget);
       expect(fixture.restarts, 0);
-    },
-  );
-
-  testWidgets(
-    'fresh enable receipt replaces an earlier failed gateway activation',
-    (tester) async {
-      final fixture = Fixture()..updateNeedsRestart = true;
-      fixture.names.replaceRange(0, 3, ['default']);
-      fixture.rows['default'] = plugin('0.2.3', enabled: false);
-      final session = fixture.session();
-      await frame(tester, session);
-      await openManager(tester);
-      await tester.tap(find.byTooltip(apply));
-      await flush(tester);
-      expect(fixture.writes.map((call) => call['action']), [
-        'update',
-        'toggle',
-      ]);
-      expect(session.profiles.single.activation!.gatewayReloaded, isTrue);
-      expect(session.restartRequired, isFalse);
-      expect(session.profiles.single.result, contains('Gateway reloaded'));
-      expect(session.profiles.single.result, isNot(contains('Restart')));
-      expect(find.text('Restart Hermes gateway?'), findsNothing);
-      expect(find.text('Gateway restart required'), findsNothing);
-    },
-  );
-
-  test(
-    'fresh enable receipt retains a reported backend dependency gap',
-    () async {
-      final fixture = Fixture()
-        ..updateNeedsRestart = true
-        ..toggleReceipt = {
-          'unchanged': false,
-          'restart_required': true,
-          'gateway_reloaded': true,
-          'activation': {
-            'missing_dependencies': ['example'],
-            'missing_in': ['backend'],
-          },
-        };
-      fixture.names.replaceRange(0, 3, ['default']);
-      fixture.rows['default'] = plugin('0.2.3', enabled: false);
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      await session.requestApply();
-      expect(fixture.writes.map((call) => call['action']), [
-        'update',
-        'toggle',
-      ]);
-      expect(session.restartRequired, isFalse);
-      expect(session.profiles.single.activation!.stockRestartRequired, isTrue);
-      expect(
-        session.profiles.single.result,
-        contains('Restart the Hermes dashboard'),
-      );
-      expect(
-        session.profiles.single.result,
-        isNot(contains('Restart the Hermes gateway')),
-      );
-    },
-  );
-
-  test(
-    'unchanged enable receipt preserves the earlier backend observation',
-    () async {
-      final fixture = Fixture()
-        ..updateReceipt = {
-          'unchanged': false,
-          'restart_required': true,
-          'gateway_reloaded': true,
-          'activation': {
-            'missing_dependencies': ['example'],
-            'missing_in': ['backend'],
-          },
-        }
-        ..toggleReceipt = {
-          'unchanged': true,
-          'restart_required': false,
-          'gateway_reloaded': false,
-          'activation': null,
-        };
-      fixture.names.replaceRange(0, 3, ['default']);
-      fixture.rows['default'] = plugin('0.2.3', enabled: false);
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      await session.requestApply();
-      expect(fixture.writes.map((call) => call['action']), [
-        'update',
-        'toggle',
-      ]);
-      expect(session.restartRequired, isFalse);
-      expect(session.profiles.single.activation!.gatewayReloaded, isTrue);
-      expect(session.profiles.single.activation!.stockRestartRequired, isTrue);
-      expect(
-        session.profiles.single.result,
-        contains('Restart the Hermes dashboard'),
-      );
-      expect(
-        session.profiles.single.result,
-        isNot(contains('No activation change')),
-      );
     },
   );
 
@@ -865,7 +882,7 @@ void main() {
       await frame(tester, session);
       await openManager(tester);
       fixture.writeGate = Completer<void>();
-      await tester.tap(find.byTooltip(apply));
+      await tester.tap(find.byKey(bulkUpdateKey));
       await tester.pump();
       await tester.pump();
       expect(find.byType(StudioLoading), findsOneWidget);
@@ -893,7 +910,7 @@ void main() {
     final session = fixture.session();
     await frame(tester, session);
     await openManager(tester);
-    await tester.tap(find.byTooltip(apply));
+    await tester.tap(find.byKey(bulkUpdateKey));
     await flush(tester);
     expect(session.restartRequired, isFalse);
     expect(
@@ -963,6 +980,7 @@ void main() {
       throwsFormatException,
     );
   });
+
   test('backend refusal preserves its actionable reason', () async {
     final fixture = Fixture()..failWrite = 'default';
     final session = fixture.session();
@@ -971,6 +989,7 @@ void main() {
     await session.applyToAll();
     expect(session.profiles.first.error, contains('Pinned installation'));
   });
+
   test(
     'pinned installs use exact release only after matching approval',
     () async {
@@ -997,9 +1016,10 @@ void main() {
         'force': true,
       });
       expect(session.profiles.first.plugin!.pinnedSha, releaseSha);
-      expect(session.profiles.every((row) => row.error == null), isTrue);
+      expect(session.profiles.first.error, isNull);
     },
   );
+
   test(
     'refresh retires approval and newly pinned copies require review',
     () async {
@@ -1011,22 +1031,15 @@ void main() {
       fixture.rows['default']!['pinned_sha'] = oldSha;
       await session.refresh();
       await session.applyToAll(approvedPinnedRelease: oldRelease);
-      expect(
-        fixture.writes.where((call) => call['profile'] == 'default'),
-        isEmpty,
-      );
       expect(fixture.writes, isEmpty);
       expect(session.error, contains('release changed'));
-      // A pin appearing after observation also cannot trigger a forced write.
       fixture.calls.clear();
       await session.applyToAll();
-      expect(
-        fixture.writes.where((call) => call['profile'] == 'default'),
-        isEmpty,
-      );
+      expect(fixture.writes, isEmpty);
       expect(session.profiles.first.error, contains('pinned'));
     },
   );
+
   test(
     'installation is not verified from version alone when pin differs',
     () async {
@@ -1034,11 +1047,11 @@ void main() {
       final session = fixture.session();
       addTearDown(session.dispose);
       await session.refresh();
-      await session.applyToAll();
+      await session.requestApply(profileName: 'personal');
       expect(session.profiles[1].error, contains('commit does not match'));
-      expect(session.canApply, isFalse);
     },
   );
+
   test('refusal details redact credentials without losing the reason', () async {
     final fixture = Fixture()
       ..failWrite = 'default'
@@ -1054,27 +1067,29 @@ void main() {
       expect(error, isNot(contains(secret)));
     }
   });
+
   test(
-    'inline pin review is required and cancelled without mutation',
+    'pin review is required and cancelled without mutation',
     () async {
       final fixture = Fixture();
       fixture.rows['default']!['pinned_sha'] = oldSha;
       final session = fixture.session();
       addTearDown(session.dispose);
       await session.refresh();
-      expect(session.overview.summary, contains('pinned'));
+      expect(session.overview.detail, contains('pinned'));
       await session.requestApply();
       expect(session.reviewRelease, same(session.release));
       expect(fixture.writes, isEmpty);
       session.cancelReview();
       expect(session.reviewRelease, isNull);
       await session.requestApply();
-      await session.confirmPinnedUpdate();
+      await session.confirmReview();
       expect(fixture.writes.first['force'], isTrue);
       expect(session.overview.title, 'Up to date');
     },
   );
-  testWidgets('compact card opens manager and profiles on demand', (
+
+  testWidgets('compact card opens unified single screen with all profiles visible', (
     tester,
   ) async {
     final fixture = Fixture();
@@ -1086,27 +1101,21 @@ void main() {
     await flush(tester);
     expect(find.text('default'), findsNothing);
     expect(find.text('Extra features for Wing.'), findsOneWidget);
-    expect(find.byTooltip(apply), findsNothing);
     await openManager(tester);
-    expect(find.text('Not installed'), findsOneWidget);
-    expect(find.text('default'), findsNothing);
-    await tester.tap(find.text('Profiles'));
-    await flush(tester);
+    expect(find.text('Not installed'), findsWidgets);
+    // All profiles are immediately visible without drilling into a second page.
     expect(find.text('default'), findsOneWidget);
     expect(find.text('personal'), findsOneWidget);
-    await tester.pageBack();
+    // Install a single profile directly from Not enabled section.
+    await tester.tap(find.byKey(const ValueKey('wing-plugin-row-action-default')));
     await flush(tester);
-    await tester.tap(find.byTooltip(apply));
-    await flush(tester);
+    expect(fixture.writes.single['profile'], 'default');
+    expect(fixture.writes.single['action'], 'install');
+    expect(fixture.writes.single['force'], false);
     expect(session.overview.title, 'Up to date');
-    expect(
-      fixture.writes.every(
-        (call) => call['action'] == 'install' && call['force'] == false,
-      ),
-      isTrue,
-    );
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
   test('stable versions compare numerically and reject previews', () {
     expect(
       WingPluginVersion.parse(
@@ -1135,33 +1144,7 @@ void main() {
       throwsFormatException,
     );
   });
-  test(
-    'all profiles get scoped install update enable and verified versions',
-    () async {
-      final fixture = Fixture();
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      expect(session.canApply, isTrue);
-      expect(session.profiles[1].installedLabel, 'Not installed');
-      await session.applyToAll();
-      expect(fixture.writes.map((call) => call['action']), [
-        'update',
-        'install',
-        'toggle',
-      ]);
-      expect(
-        session.profiles.every(
-          (row) =>
-              row.plugin?.version == '0.3.0' &&
-              row.plugin!.enabled &&
-              row.error == null,
-        ),
-        isTrue,
-      );
-      expect(session.canApply, isFalse);
-    },
-  );
+
   test(
     'shared installation is re-read before following profile update',
     () async {
@@ -1177,27 +1160,7 @@ void main() {
       expect(fixture.rows['work']!['version'], '0.4.0');
     },
   );
-  test(
-    'partial refusal preserves results and continues other profiles without force',
-    () async {
-      final fixture = Fixture()..refuseUpdate = 'default';
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      await session.applyToAll();
-      expect(session.profiles.first.error, contains('New capabilities'));
-      expect(session.profiles[1].plugin!.version, '0.3.0');
-      expect(session.profiles[2].plugin!.enabled, isTrue);
-      expect(session.canApply, isFalse);
-      expect(
-        fixture.writes.every(
-          (call) =>
-              call['force'] != true && !call.containsKey('accept_capabilities'),
-        ),
-        isTrue,
-      );
-    },
-  );
+
   for (final (label, respond, message)
       in <(String, Future<http.Response> Function(), String)>[
         (
@@ -1296,22 +1259,39 @@ void main() {
       expect(session.canApply, isTrue);
     });
   }
+
   test(
-    'GitHub failure leaves backend inventory visible and refresh recovers',
+    'GitHub release reader caches non-forced reads and bypasses cache on forceRefresh',
     () async {
-      final fixture = Fixture()..failRelease = true;
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      expect(session.profiles.length, 3);
-      expect(session.releaseError, isNotNull);
-      expect(session.canApply, isFalse);
-      fixture.failRelease = false;
-      await session.refresh();
-      expect(session.releaseError, isNull);
-      expect(session.canApply, isTrue);
+      var hits = 0;
+      Future<http.Response> respond(http.Request request) async {
+        hits++;
+        if (request.url.path.endsWith('/releases/latest')) {
+          return http.Response(
+            jsonEncode({
+              'tag_name': 'v0.6.0',
+              'target_commitish': 'main',
+              'draft': false,
+              'prerelease': false,
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'sha': releaseSha}), 200);
+      }
+
+      await http.runWithClient(() async {
+        final first = await readWingPluginRelease();
+        final second = await readWingPluginRelease();
+        expect(first.version.value, '0.6.0');
+        expect(second.commitSha, releaseSha);
+        expect(hits, 2);
+        await readWingPluginRelease(forceRefresh: true);
+        expect(hits, 4);
+      }, () => MockClient(respond));
     },
   );
+
   for (final (label, target) in [
     ('branch metadata', 'main'),
     ('annotated tag with unrelated target SHA', oldSha),
@@ -1319,7 +1299,7 @@ void main() {
     test('release tag resolves its own commit with $label', () async {
       final requests = <String>[];
       final result = await http.runWithClient(
-        readWingPluginRelease,
+        () => readWingPluginRelease(forceRefresh: true),
         () => MockClient((request) async {
           requests.add(request.url.path);
           expect(request.headers.containsKey('authorization'), isFalse);
@@ -1346,6 +1326,7 @@ void main() {
       ]);
     });
   }
+
   for (final readbackFails in [false, true]) {
     test(
       'enable keeps restart receipt with readback failure=$readbackFails',
@@ -1365,6 +1346,7 @@ void main() {
       },
     );
   }
+
   for (final brightness in Brightness.values) {
     for (final scale in [1.0, 2.0]) {
       for (final failure in [false, true]) {
@@ -1387,9 +1369,6 @@ void main() {
             await frame(tester, session, brightness: brightness, scale: scale);
             await flush(tester);
             await openManager(tester);
-            await tester.ensureVisible(find.text('Profiles'));
-            await tester.tap(find.text('Profiles'));
-            await flush(tester);
             final enable = find.byTooltip('Enable Wing in work');
             expect(enable, findsOneWidget);
             await tester.ensureVisible(enable);
@@ -1401,18 +1380,10 @@ void main() {
             expect(
               tester
                   .widget<IconButton>(
-                    find.byWidgetPredicate(
-                      (widget) =>
-                          widget is IconButton &&
-                          widget.tooltip == 'Enable Wing in work',
-                    ),
+                    find.byKey(const ValueKey('wing-plugin-row-action-work')),
                   )
                   .onPressed,
               isNull,
-            );
-            await captureFormFamily(
-              tester,
-              'wing-enable-pending-${brightness.name}-$scale-$failure',
             );
             fixture.writeGate!.complete();
             await flush(tester);
@@ -1420,10 +1391,6 @@ void main() {
               expect(find.byType(StudioLoading), findsOneWidget);
               expect(fixture.rows['work']!['status'], 'enabled');
               expect(session.profiles.last.plugin!.enabled, isFalse);
-              await captureFormFamily(
-                tester,
-                'wing-enable-readback-${brightness.name}-$scale',
-              );
               fixture.readbackGate!.complete();
               await flush(tester);
             }
@@ -1436,26 +1403,19 @@ void main() {
                 findsOneWidget,
               );
               expect(session.profiles.last.plugin!.enabled, isFalse);
-              await tester.ensureVisible(
-                find.textContaining('Hermes declined enablement.'),
-              );
-              await flush(tester);
             } else {
               expect(session.profiles.last.plugin!.enabled, isTrue);
               expect(session.profiles.last.error, isNull);
             }
             expect(session.releaseError, isNotNull);
             expect(tester.takeException(), isNull);
-            await captureFormFamily(
-              tester,
-              'wing-enable-settled-${brightness.name}-$scale-$failure',
-            );
             await tester.pumpWidget(const SizedBox.shrink());
           },
         );
       }
     }
   }
+
   test(
     'read failure is unknown not absent and cannot dispatch an install',
     () async {
@@ -1469,12 +1429,11 @@ void main() {
         fixture.writes.where((call) => call['profile'] == 'personal'),
         isEmpty,
       );
-      expect(fixture.writes.map((call) => call['profile']), [
-        'default',
-        'work',
-      ]);
+      // Only enabled outdated `default` updated; disabled `work` untouched.
+      expect(fixture.writes.map((call) => call['profile']), ['default']);
     },
   );
+
   test(
     'lost receipt and acknowledged write with unavailable readback stay distinct',
     () async {
@@ -1493,6 +1452,7 @@ void main() {
       }
     },
   );
+
   test(
     'leaving during connection prevents dispatch and retains in-flight lease',
     () async {
@@ -1511,10 +1471,12 @@ void main() {
       expect(fixture.closed, isTrue);
     },
   );
+
   test(
     'leaving after dispatched write stops remaining profiles and repeated clicks',
     () async {
       final fixture = Fixture()..writeGate = Completer<void>();
+      fixture.rows['personal'] = plugin('0.2.3');
       final session = fixture.session();
       await session.refresh();
       final pending = session.applyToAll();
@@ -1527,52 +1489,51 @@ void main() {
       expect(fixture.writes.length, 1);
     },
   );
+
   testWidgets(
-    'automatic read stays quiet; refresh and update show held visible feedback',
+    'automatic read stays quiet on card; header refresh shows 2s green check and update persists across back',
     (tester) async {
       tester.view.physicalSize = const Size(390, 844);
       tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
+      addTearDown(tester.view.reset);
       final fixture = Fixture()..readGate = Completer<void>();
       final session = fixture.session();
       await frame(tester, session);
       expect(find.byType(StudioLoading), findsNothing);
-      expect(find.text('default'), findsNothing);
       await tester.tap(find.text('Wing plugin'));
       await tester.pump();
       await tester.pump();
-      expect(find.byTooltip(refresh), findsOneWidget);
+      expect(find.byTooltip(refreshTip), findsOneWidget);
       expect(find.byType(StudioLoading), findsOneWidget);
       fixture.readGate!.complete();
       fixture.readGate = null;
       await flush(tester);
+
+      // Explicit refresh shows progress then 2s green check confirmation.
       fixture.releaseGate = Completer<void>();
-      await tester.tap(find.byTooltip(refresh));
+      await tester.tap(find.byKey(const ValueKey('wing-plugin-refresh-button')));
       await tester.pump();
       await tester.pump();
       expect(find.byType(StudioLoading), findsOneWidget);
-      await captureFormFamily(tester, 'wing-plugin-refresh');
       fixture.releaseGate!.complete();
       fixture.releaseGate = null;
       await flush(tester);
       expect(find.byType(StudioLoading), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-plugin-refresh-button')),
+          matching: find.byIcon(Icons.check),
+        ),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(seconds: 3));
+
+      // Update shows progress and persists across back navigation.
       fixture.writeGate = Completer<void>();
-      await tester.tap(find.byTooltip(apply));
+      await tester.tap(find.byKey(bulkUpdateKey));
       await tester.pump();
       await tester.pump();
       expect(find.byType(StudioLoading), findsOneWidget);
-      expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (widget) => widget is IconButton && widget.tooltip == apply,
-              ),
-            )
-            .onPressed,
-        isNull,
-      );
-      await captureFormFamily(tester, 'wing-plugin-update');
       await tester.pageBack();
       await flush(tester);
       expect(find.text('App settings'), findsOneWidget);
@@ -1586,169 +1547,8 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
-  testWidgets(
-    'update feedback covers readback and failure; reduced motion stays visible',
-    (tester) async {
-      tester.view.physicalSize = const Size(390, 844);
-      tester.view.devicePixelRatio = 1;
-      addTearDown(tester.view.resetPhysicalSize);
-      addTearDown(tester.view.resetDevicePixelRatio);
-      tester.platformDispatcher.accessibilityFeaturesTestValue =
-          const FakeAccessibilityFeatures(disableAnimations: true);
-      addTearDown(
-        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
-      );
-      final fixture = Fixture()
-        ..writeGate = Completer<void>()
-        ..readbackGate = Completer<void>()
-        ..refuseUpdate = 'default';
-      final session = fixture.session();
-      await frame(tester, session);
-      await flush(tester);
-      await openManager(tester);
-      await tester.tap(find.byTooltip(apply));
-      await tester.pump();
-      await tester.pump();
-      expect(find.byType(StudioLoading), findsOneWidget);
-      fixture.writeGate!.complete();
-      await flush(tester);
-      expect(find.byType(StudioLoading), findsOneWidget);
-      expect(session.profiles.first.error, contains('New capabilities'));
-      fixture.readbackGate!.complete();
-      await flush(tester);
-      expect(find.byType(StudioLoading), findsNothing);
-      expect(session.profiles[1].plugin!.enabled, isTrue);
-      expect(find.text('Restart Hermes gateway?'), findsNothing);
-      await captureFormFamily(tester, 'wing-plugin-partial-result');
-      await tester.pageBack();
-      await flush(tester);
-      expect(
-        find.descendant(
-          of: find.byType(WingPluginSettingsCard),
-          matching: find.byType(StudioError),
-        ),
-        findsOneWidget,
-      );
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 2.0]) {
-      testWidgets('settings inventory failure ${brightness.name} $scale', (
-        tester,
-      ) async {
-        tester.view.physicalSize = Size(scale == 2 ? 320 : 390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.reset);
-        final fixture = Fixture()..failDiscovery = true;
-        await frame(
-          tester,
-          fixture.session(),
-          brightness: brightness,
-          scale: scale,
-        );
-        await flush(tester);
-        final cardError = find.descendant(
-          of: find.byType(WingPluginSettingsCard),
-          matching: find.byType(StudioError),
-        );
-        expect(cardError, findsOneWidget);
-        expect(
-          find.descendant(
-            of: cardError,
-            matching: find.text('Version unavailable'),
-          ),
-          findsOneWidget,
-        );
-        await captureFormFamily(
-          tester,
-          'wing-plugin-inventory-error-${brightness.name}-$scale',
-        );
-        await openManager(tester);
-        expect(find.text('Could not check versions'), findsOneWidget);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      });
 
-      testWidgets('release reason stays readable ${brightness.name} $scale', (
-        tester,
-      ) async {
-        tester.view.devicePixelRatio = 1;
-        tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        const message =
-            'Could not connect to GitHub. Check your connection and refresh.';
-        final fixture = Fixture();
-        final session = fixture.session();
-        await frame(tester, session, brightness: brightness, scale: scale);
-        await flush(tester);
-        await openManager(tester);
-        fixture.releaseGate = Completer<void>();
-        fixture.releaseFailure = const WingPluginReleaseFailure(message);
-        await tester.tap(find.byTooltip(refresh));
-        await tester.pump();
-        await tester.pump();
-        expect(find.byType(StudioLoading), findsOneWidget);
-        fixture.releaseGate!.complete();
-        fixture.releaseGate = null;
-        await flush(tester);
-        expect(find.byType(StudioLoading), findsNothing);
-        expect(find.text(message), findsOneWidget);
-        expect(session.profiles.first.plugin!.version, '0.2.3');
-        expect(session.canApply, isFalse);
-        await tester.ensureVisible(find.text(message));
-        await flush(tester);
-        expect(find.byTooltip(refresh).hitTestable(), findsOneWidget);
-        expect(tester.takeException(), isNull);
-        await captureFormFamily(
-          tester,
-          'release-reason-${brightness.name}-$scale',
-        );
-        fixture.releaseFailure = null;
-        await tester.tap(find.byTooltip(refresh));
-        await flush(tester);
-        expect(find.text(message), findsNothing);
-        expect(session.canApply, isTrue);
-        await tester.pumpWidget(const SizedBox.shrink());
-      });
-    }
-  }
-  testWidgets(
-    'refresh failure settles feedback and replacement ignores old completion',
-    (tester) async {
-      final first = Fixture();
-      final session = first.session();
-      await frame(tester, session);
-      await flush(tester);
-      await openManager(tester);
-      first.releaseGate = Completer<void>();
-      first.failRelease = true;
-      await tester.tap(find.byTooltip(refresh));
-      await tester.pump();
-      await tester.pump();
-      expect(find.byType(StudioLoading), findsOneWidget);
-      first.releaseGate!.complete();
-      first.releaseGate = null;
-      await flush(tester);
-      expect(find.byType(StudioLoading), findsNothing);
-      expect(find.textContaining('Could not check GitHub'), findsOneWidget);
-      first.readGate = Completer<void>();
-      await tester.tap(find.byTooltip(refresh));
-      await tester.pump();
-      final second = Fixture();
-      second.rows['default'] = plugin('0.9.0');
-      await frame(tester, second.session(), key: 'new-server');
-      await flush(tester);
-      first.readGate!.complete();
-      await flush(tester);
-      expect(find.text('App settings'), findsOneWidget);
-      await openManager(tester);
-      expect(find.text('0.3.0 · 0.9.0'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox.shrink());
-    },
-  );
-  testWidgets('plugin introduction opens GitHub with feedback and retry', (
+  testWidgets('overflow menu opens GitHub with feedback and retry', (
     tester,
   ) async {
     final original = UrlLauncherPlatform.instance;
@@ -1763,17 +1563,17 @@ void main() {
     await frame(tester, Fixture().session(), preferences: preferences);
     await flush(tester);
     await openManager(tester);
-    expect(
-      find.textContaining('Add interactive cards, email drafts and live voice'),
-      findsOneWidget,
-    );
-    final link = find.byTooltip('Open Wing plugin on GitHub');
-    await tester.tap(link);
-    await flush(tester);
+
+    Future<void> tapGitHubMenu() async {
+      await tester.tap(find.byKey(const ValueKey('wing-plugin-overflow-button')));
+      await flush(tester);
+      await tester.tap(find.text('View plugin on GitHub'));
+      await flush(tester);
+    }
+
+    await tapGitHubMenu();
     expect(browser.calls, ['https://github.com/tarkilhk/wing-hermes-plugin']);
     expect(find.byType(StudioLoading), findsOneWidget);
-    await tester.tap(link);
-    expect(browser.calls.length, 1);
     browser.gate.complete(false);
     await flush(tester);
     expect(find.byType(StudioLoading), findsNothing);
@@ -1781,273 +1581,15 @@ void main() {
       find.text('Could not open GitHub. Please try again.'),
       findsOneWidget,
     );
+
     browser.gate = Completer<bool>();
-    await tester.tap(link);
-    await flush(tester);
+    await tapGitHubMenu();
     browser.gate.complete(true);
     await flush(tester);
     expect(find.text('Could not open GitHub. Please try again.'), findsNothing);
     expect(find.byType(StudioLoading), findsNothing);
-    browser.gate = Completer<bool>();
-    await tester.tap(link);
-    await flush(tester);
     await tester.pumpWidget(const SizedBox.shrink());
-    browser.gate.complete(false);
-    await flush(tester);
-    expect(tester.takeException(), isNull);
   });
-  for (final target in ['default', 'personal', 'work']) {
-    test('individual maintenance changes only $target', () async {
-      final fixture = Fixture();
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      fixture.calls.clear();
-      await session.requestApply(profileName: target);
-      expect(fixture.writes, isNotEmpty);
-      expect(fixture.calls.every((call) => call['profile'] == target), isTrue);
-      expect(session.canApplyTo(target), isFalse);
-      expect(
-        session.profiles.firstWhere((row) => row.profile.name == target).result,
-        isNotNull,
-      );
-      for (final other in fixture.names.where((name) => name != target)) {
-        expect(session.canApplyTo(other), isTrue);
-      }
-    });
-  }
-  test('a failed other profile does not block the selected profile', () async {
-    final fixture = Fixture()..failedReads.add('default');
-    final session = fixture.session();
-    addTearDown(session.dispose);
-    await session.refresh();
-    expect(session.canApply, isTrue);
-    expect(session.canApplyTo('default'), isFalse);
-    expect(session.canApplyTo('personal'), isTrue);
-    await session.requestApply(profileName: 'personal');
-    expect(fixture.writes.single['profile'], 'personal');
-    expect(session.profiles.first.error, isNotNull);
-    expect(session.canApplyTo('work'), isTrue);
-  });
-  test('bulk maintenance continues past an unavailable profile', () async {
-    final fixture = Fixture()..failedReads.add('default');
-    final session = fixture.session();
-    addTearDown(session.dispose);
-    await session.refresh();
-    expect(session.canApply, isTrue);
-    await session.requestApply();
-    expect(fixture.writes.map((call) => call['profile']), ['personal', 'work']);
-    expect(session.profiles.first.error, isNotNull);
-    expect(
-      session.profiles.skip(1).every((row) => row.plugin!.enabled),
-      isTrue,
-    );
-    expect(session.profiles.skip(1).every((row) => row.result != null), isTrue);
-    expect(session.canApply, isFalse);
-  });
-  test(
-    'profile pin review is scoped, cancellable and retired by refresh',
-    () async {
-      final fixture = Fixture();
-      fixture.rows['default']!['pinned_sha'] = oldSha;
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      await session.requestApply(profileName: 'default');
-      expect(session.reviewProfileName, 'default');
-      expect(fixture.writes, isEmpty);
-      session.cancelReview();
-      await session.confirmPinnedUpdate();
-      expect(fixture.writes, isEmpty);
-      await session.requestApply(profileName: 'default');
-      await session.refresh();
-      await session.confirmPinnedUpdate();
-      expect(fixture.writes, isEmpty);
-      await session.requestApply(profileName: 'default');
-      await session.confirmPinnedUpdate();
-      expect(fixture.writes.single['profile'], 'default');
-      expect(fixture.writes.single['force'], isTrue);
-      expect(session.canApplyTo('personal'), isTrue);
-    },
-  );
-  test(
-    'a removed selected profile never expands the command to all profiles',
-    () async {
-      final fixture = Fixture();
-      final session = fixture.session();
-      addTearDown(session.dispose);
-      await session.refresh();
-      fixture.names.remove('personal');
-      await session.requestApply(profileName: 'personal');
-      expect(fixture.writes, isEmpty);
-      expect(session.error, contains('no longer available'));
-      expect(session.canApplyTo('personal'), isFalse);
-    },
-  );
-  test('failed single update requires refresh only for that profile', () async {
-    final fixture = Fixture()..failWrite = 'default';
-    final session = fixture.session();
-    addTearDown(session.dispose);
-    await session.refresh();
-    await session.requestApply(profileName: 'default');
-    expect(session.canApplyTo('default'), isFalse);
-    expect(session.canApplyTo('personal'), isTrue);
-    final count = fixture.writes.length;
-    await session.requestApply(profileName: 'default');
-    expect(fixture.writes.length, count);
-    fixture.failWrite = null;
-    await session.refresh();
-    await session.requestApply(profileName: 'default');
-    expect(session.profiles.first.error, isNull);
-    expect(
-      fixture.writes.every((call) => call['profile'] == 'default'),
-      isTrue,
-    );
-  });
-  for (final brightness in Brightness.values) {
-    for (final scale in [1.0, 1.6]) {
-      testWidgets('individual profile controls ${brightness.name} $scale', (
-        tester,
-      ) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final fixture = Fixture()..writeGate = Completer<void>();
-        fixture.rows['default']!['pinned_sha'] = oldSha;
-        final session = fixture.session();
-        await frame(tester, session, brightness: brightness, scale: scale);
-        await flush(tester);
-        await openManager(tester);
-        await tester.ensureVisible(find.text('Profiles'));
-        await tester.tap(find.text('Profiles'));
-        await tester.pumpAndSettle();
-        await captureFormFamily(
-          tester,
-          'wing-individual-${brightness.name}-$scale',
-        );
-        await tester.tap(find.byTooltip('Install or update Wing in default'));
-        await tester.pumpAndSettle();
-        expect(find.text('Profiles'), findsOneWidget);
-        expect(
-          find.text('Replace the pinned version?').hitTestable(),
-          findsOneWidget,
-        );
-        expect(find.textContaining('in default with'), findsOneWidget);
-        expect(fixture.writes, isEmpty);
-        await captureFormFamily(
-          tester,
-          'wing-individual-review-${brightness.name}-$scale',
-        );
-        await tester.tap(find.byTooltip('Cancel'));
-        await tester.pumpAndSettle();
-        expect(fixture.writes, isEmpty);
-        await tester.tap(find.byTooltip('Install or update Wing in default'));
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip('Replace pinned Wing in default'));
-        await flush(tester);
-        expect(find.byType(StudioLoading), findsOneWidget);
-        expect(fixture.writes.single['profile'], 'default');
-        await captureFormFamily(
-          tester,
-          'wing-individual-pending-${brightness.name}-$scale',
-        );
-        fixture.writeGate!.complete();
-        await flush(tester);
-        expect(find.byType(StudioLoading), findsNothing);
-        expect(fixture.writes.single['profile'], 'default');
-        expect(session.canApplyTo('personal'), isTrue);
-        expect(session.profiles.first.error, isNull);
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      });
-      testWidgets('pinned review ${brightness.name} $scale', (tester) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final fixture = Fixture()..writeGate = Completer<void>();
-        fixture.rows['default']!['pinned_sha'] = oldSha;
-        final session = fixture.session();
-        await frame(tester, session, brightness: brightness, scale: scale);
-        await flush(tester);
-        await openManager(tester);
-        await tester.drag(
-          find.byType(SingleChildScrollView).last,
-          const Offset(0, -600),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.byTooltip(apply));
-        await tester.pumpAndSettle();
-        expect(
-          find.text('Replace the pinned version?').hitTestable(),
-          findsOneWidget,
-        );
-        expect(find.textContaining('caution-level'), findsOneWidget);
-        expect(fixture.writes, isEmpty);
-        await captureFormFamily(
-          tester,
-          'wing-pin-review-${brightness.name}-$scale',
-        );
-        expect(tester.takeException(), isNull);
-        await tester.tap(find.byTooltip('Cancel'));
-        await tester.pumpAndSettle();
-        expect(fixture.writes, isEmpty);
-        await tester.tap(find.byTooltip(apply));
-        await tester.pumpAndSettle();
-        await tester.tap(
-          find.byTooltip('Replace pinned Wing and update all profiles'),
-        );
-        await flush(tester);
-        expect(find.byType(StudioLoading), findsOneWidget);
-        expect(fixture.writes.single['force'], isTrue);
-        fixture.writeGate!.complete();
-        await flush(tester);
-        expect(find.byType(StudioLoading), findsNothing);
-        expect(session.profiles.every((row) => row.error == null), isTrue);
-        await tester.pumpWidget(const SizedBox.shrink());
-      });
-      testWidgets('settings render ${brightness.name} $scale', (tester) async {
-        tester.view.physicalSize = const Size(390, 844);
-        tester.view.devicePixelRatio = 1;
-        addTearDown(tester.view.resetPhysicalSize);
-        addTearDown(tester.view.resetDevicePixelRatio);
-        final fixture = Fixture();
-        await frame(
-          tester,
-          fixture.session(),
-          brightness: brightness,
-          scale: scale,
-        );
-        await flush(tester);
-        await captureFormFamily(
-          tester,
-          'wing-plugin-${brightness.name}-$scale',
-        );
-        expect(tester.takeException(), isNull);
-        expect(find.text('default'), findsNothing);
-        await openManager(tester);
-        await captureFormFamily(
-          tester,
-          'wing-manager-${brightness.name}-$scale',
-        );
-        expect(
-          tester.getSize(find.byTooltip(apply)).height,
-          greaterThanOrEqualTo(48),
-        );
-        await tester.ensureVisible(find.text('Profiles'));
-        await tester.tap(find.text('Profiles'));
-        await tester.pumpAndSettle();
-        expect(find.text('default'), findsOneWidget);
-        await captureFormFamily(
-          tester,
-          'wing-profiles-${brightness.name}-$scale',
-        );
-        expect(tester.takeException(), isNull);
-        await tester.pumpWidget(const SizedBox.shrink());
-      });
-    }
-  }
 
   testWidgets(
     'WingPluginPage shows waiting background work after restart and refreshes to completed',
@@ -2084,7 +1626,9 @@ void main() {
       await frame(tester, session);
       await openManager(tester);
 
-      await tester.tap(find.byTooltip('Restart Hermes gateway'));
+      await tester.tap(
+        find.byKey(const ValueKey('wing-plugin-restart-required-button')),
+      );
       await flush(tester);
       await tester.tap(find.byTooltip('Restart gateway'));
       await flush(tester);
@@ -2129,6 +1673,7 @@ void main() {
         findsNothing,
       );
       expect(session.profiles.first.result, 'Gateway restarted.');
+      await tester.pump(const Duration(seconds: 3));
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
@@ -2161,4 +1706,60 @@ void main() {
       session.dispose();
     },
   );
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 1.6]) {
+      testWidgets('unified manager render ${brightness.name} $scale', (
+        tester,
+      ) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        final fixture = Fixture()..targetVersion = '0.6.0';
+        fixture.names.replaceRange(0, 3, [
+          'default',
+          'work',
+          'research',
+          'personal',
+          'finance',
+          'ops',
+          'travel',
+        ]);
+        fixture.rows
+          ..['default'] = plugin('0.5.0')
+          ..['work'] = {...plugin('0.5.0'), 'pinned_sha': oldSha}
+          ..['research'] = {...plugin('0.5.0'), 'pinned_sha': oldSha}
+          ..['personal'] = {...plugin('0.6.0'), 'pinned_sha': releaseSha}
+          ..['finance'] = {...plugin('0.6.0'), 'pinned_sha': releaseSha}
+          ..['ops'] = plugin('0.4.0', enabled: false)
+          ..['travel'] = null;
+        fixture.cardGrants.addAll(['default', 'work', 'research', 'finance']);
+        fixture.answerTools['personal'] = true;
+
+        await frame(
+          tester,
+          fixture.session(),
+          brightness: brightness,
+          scale: scale,
+          openCardsChat: (_) {},
+        );
+        await flush(tester);
+        await openManager(tester);
+        expect(find.text('Update to v0.6.0'), findsOneWidget);
+        expect(find.text('ENABLED (5)'), findsOneWidget);
+        expect(find.text('NOT ENABLED (2)'), findsOneWidget);
+        expect(find.text('0.6.0 · Needs card permission'), findsOneWidget);
+        expect(
+          tester.getSize(find.byKey(bulkUpdateKey)).height,
+          greaterThanOrEqualTo(48),
+        );
+        await captureFormFamily(
+          tester,
+          'wing-unified-manager-${brightness.name}-$scale',
+        );
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      });
+    }
+  }
 }

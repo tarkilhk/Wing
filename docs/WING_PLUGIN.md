@@ -13,18 +13,10 @@ The plugin's version is separate from Wing's Android version.
 ## Install from your phone
 
 1. Connect to the Hermes server you want to change. Open **App settings → Hermes
-   → Wing plugin** to enter the dedicated manager.
-2. Review the installed versions and latest release. Expand **Profiles** to see
-   which profiles need installation, an update or enabling.
-3. Use the action beside the profile where you want voice or email drafts. You
-   can instead use the all-profiles action to install or update across the server.
-   Review any confirmation before continuing.
-4. Read Hermes' activation result for each profile. If the gateway needs a
-   restart, Wing opens a confirmation warning that active work will be interrupted.
-   Confirm to restart directly from Wing, or use the restart icon beside
-   **Gateway restart required** later. A dashboard or Desktop dependency restart
-   is reported separately. When tools or instructions are deferred, open a new
-   chat to use them. Live activation does not require a gateway restart.
+   → Wing plugin** to enter the unified plugin manager.
+2. Profiles where Wing is active appear under **Enabled**; disabled and uninstalled profiles appear under **Not enabled**.
+3. Use the top update action to update all **enabled** profiles that are behind the latest release (disabled and uninstalled profiles are skipped). To install Wing in a new profile or enable a disabled copy, use the action beside that profile under **Not enabled**. Review any capability/hook widening, pinned-commit replacement, or security-scan confirmation before continuing.
+4. Tap any profile row to inspect its commit, activation result, and **Chat cards** settings (`wing_answers` switch and `conversation.cards` permission). If the gateway needs a restart, Wing opens a confirmation warning that active work will be interrupted. Confirm to restart directly from Wing, or use the restart icon beside **Gateway restart required** (or the header overflow menu) later. A dashboard or Desktop dependency restart is reported separately. When tools or instructions are deferred, open a new chat to use them. Live activation does not require a gateway restart.
 
 Install and enable the plugin in every profile where you want these features.
 Enabling it in `default` alone does not enable it in your other profiles.

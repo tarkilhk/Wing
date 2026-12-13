@@ -1721,6 +1721,7 @@ class ProfileGateway {
     String repository, {
     required String ref,
     required bool replaceExisting,
+    bool acceptCapabilities = false,
     required bool Function() canDispatch,
     required void Function() onDispatched,
   }) => _mutatePlugin(
@@ -1730,6 +1731,7 @@ class ProfileGateway {
       'ref': ref,
       'force': replaceExisting,
       'enable': true,
+      if (acceptCapabilities) 'accept_capabilities': true,
     },
     canDispatch: canDispatch,
     onDispatched: onDispatched,
@@ -1737,10 +1739,17 @@ class ProfileGateway {
 
   Future<Map<String, dynamic>> updatePlugin(
     String name, {
+    bool acceptCapabilities = false,
+    bool force = false,
     required bool Function() canDispatch,
     required void Function() onDispatched,
   }) => _mutatePlugin(
-    {'action': 'update', 'name': name},
+    {
+      'action': 'update',
+      'name': name,
+      if (acceptCapabilities) 'accept_capabilities': true,
+      if (force) 'force': true,
+    },
     canDispatch: canDispatch,
     onDispatched: onDispatched,
   );

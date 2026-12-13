@@ -7,7 +7,7 @@ import 'studio_error.dart';
 import 'studio_loading.dart';
 import 'wing_plugin_page.dart';
 
-/// Owns one captured backend across the card and its drill-down routes.
+/// Owns one captured backend across the settings card and the plugin manager route.
 class WingPluginSettingsCard extends StatefulWidget {
   const WingPluginSettingsCard({
     super.key,
@@ -22,7 +22,7 @@ class WingPluginSettingsCard extends StatefulWidget {
 
 class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
   late final WingPluginSession? _session = widget.createSession?.call();
-  final _routes = <MaterialPageRoute<void>>[];
+  MaterialPageRoute<void>? _route;
 
   @override
   void initState() {
@@ -33,21 +33,18 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
   void _openCardsChat(WingCardsChatRequest request) {
     final open = widget.openCardsChat;
     if (open == null) return;
-    for (final page in _routes.reversed.toList()) {
-      if (page.isActive) page.navigator?.removeRoute(page);
+    final route = _route;
+    if (route != null && route.isActive) {
+      route.navigator?.removeRoute(route);
     }
     open(request);
   }
 
-  Future<void> _open({bool profiles = false}) async {
-    if (!mounted || _session == null) return;
-    if (!profiles && _routes.isNotEmpty || profiles && _routes.length > 1) {
-      return;
-    }
+  Future<void> _open() async {
+    if (!mounted || _session == null || _route != null) return;
     final route = MaterialPageRoute<void>(
       builder: (_) => WingPluginPage(
         session: _session,
-        profiles: profiles,
         askForCards: widget.openCardsChat == null
             ? null
             : (profile) => _openCardsChat((
@@ -60,30 +57,29 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
                 final request = _session.allCardsRequest;
                 if (request != null) _openCardsChat(request);
               },
-        openProfiles: () => unawaited(_open(profiles: true)),
       ),
     );
-    _routes.add(route);
+    _route = route;
     try {
       await Navigator.of(context).push(route);
     } finally {
-      _routes.remove(route);
+      if (identical(_route, route)) _route = null;
     }
   }
 
   @override
   void dispose() {
     _session?.dispose();
-    // An underlying connection/settings replacement retires all borrowed pages.
-    final routes = _routes.reversed.toList();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      for (final route in routes) {
+    // An underlying connection/settings replacement retires the borrowed page.
+    final route = _route;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
         final navigator = route.navigator;
         if (route.isActive && navigator != null && navigator.mounted) {
           navigator.removeRoute(route);
         }
-      }
-    });
+      });
+    }
     super.dispose();
   }
 
