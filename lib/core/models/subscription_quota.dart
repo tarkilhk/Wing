@@ -612,6 +612,55 @@ final class ProviderQuotaSnapshot {
     return false;
   }
 
+  /// Returns true when a stock `/api/model/options` response contains at least
+  /// one authenticated non-custom provider without `usage` or `plan_usage` yet.
+  ///
+  /// Stock Hermes populates `account_usage_cache` asynchronously in the
+  /// background when a cached entry is missing or older than 15 minutes
+  /// (`SNAPSHOT_STALE_AFTER_S`), so the first read after idle returns empty
+  /// `usage` while `refresh_account_usage_async` warms the cache in ~1–2s.
+  static bool hasColdBackgroundQuotaCandidates(Map<String, dynamic> response) {
+    final providers = response['providers'];
+    if (providers is! List) return false;
+    for (final row in providers) {
+      if (row is! Map) continue;
+      if (row['authenticated'] != true) continue;
+      if (row['is_user_defined'] == true) continue;
+      final usage = row['usage'];
+      if (usage is Map || row['plan_usage'] is Map) continue;
+      final rawSlug = row['slug'];
+      if (rawSlug is String && rawSlug.trim().isNotEmpty) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /// Returns true when an authenticated built-in subscription or credit
+  /// provider that uses Hermes's background `account_usage_cache` has no
+  /// `usage` or `plan_usage` attached yet.
+  static bool hasColdKnownSubscriptionProvider(Map<String, dynamic> response) {
+    final providers = response['providers'];
+    if (providers is! List) return false;
+    for (final row in providers) {
+      if (row is! Map) continue;
+      if (row['authenticated'] != true) continue;
+      if (row['is_user_defined'] == true) continue;
+      final usage = row['usage'];
+      if (usage is Map || row['plan_usage'] is Map) continue;
+      final rawSlug = row['slug'];
+      if (rawSlug is! String || rawSlug.trim().isEmpty) continue;
+      final norm = _canonicalAlias(rawSlug.trim().toLowerCase());
+      if (norm == 'openai-codex' ||
+          norm == 'anthropic' ||
+          norm == 'openrouter' ||
+          norm == 'nous') {
+        return true;
+      }
+    }
+    return false;
+  }
+
   /// Merges the `usage` blocks from a stock `/api/model/options?picker_usage=1`
   /// response into the base `/api/model/options` response without losing models,
   /// pricing, or other catalog metadata.

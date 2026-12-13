@@ -865,17 +865,19 @@ class ComposerQuotaPill extends StatelessWidget {
                           ),
                           if (trailingText.isNotEmpty) ...[
                             const SizedBox(width: WingSpacing.sm),
-                            Text(
-                              trailingText,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: tokens.typography.label.copyWith(
-                                fontSize: 11,
-                                color: tokens.muted,
-                                letterSpacing: 0,
-                                fontFeatures: const [
-                                  ui.FontFeature.tabularFigures(),
-                                ],
+                            Flexible(
+                              child: Text(
+                                trailingText,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: tokens.typography.label.copyWith(
+                                  fontSize: 11,
+                                  color: tokens.muted,
+                                  letterSpacing: 0,
+                                  fontFeatures: const [
+                                    ui.FontFeature.tabularFigures(),
+                                  ],
+                                ),
                               ),
                             ),
                           ],

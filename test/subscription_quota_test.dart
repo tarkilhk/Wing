@@ -839,5 +839,104 @@ void main() {
       );
       expect(connWindows.containsKey('custom-unavailable-hidden'), isFalse);
     });
+
+    test('retries briefly when Hermes account_usage_cache is cold and never caches empty snapshots', () async {
+      ProfileQuotaSession.clearWarmCache();
+      var reads = 0;
+      final session = ProfileQuotaSession(
+        profiles: const ['default'],
+        cacheKey: 'claw:cold-cache',
+        coldCacheRetryDelays: const [Duration.zero, Duration.zero],
+        clock: () => now,
+        readModelOptions: (_, {required refresh}) async {
+          reads++;
+          if (reads == 1) {
+            // Cold Hermes account_usage_cache: authenticated providers present,
+            // no `usage` yet while Hermes warms them in a background thread.
+            return {
+              'providers': [
+                {
+                  'slug': 'openai-codex',
+                  'name': 'ChatGPT or Codex Subscription',
+                  'authenticated': true,
+                },
+                {
+                  'slug': 'openrouter',
+                  'name': 'OpenRouter',
+                  'authenticated': true,
+                },
+              ],
+            };
+          }
+          return {
+            'providers': [
+              {
+                'slug': 'openai-codex',
+                'name': 'ChatGPT or Codex Subscription',
+                'authenticated': true,
+                'usage': {
+                  'windows': [
+                    {
+                      'label': 'Weekly',
+                      'used_percent': 70,
+                      'resets_at': now.add(const Duration(days: 5)).toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+              {
+                'slug': 'openrouter',
+                'name': 'OpenRouter',
+                'authenticated': true,
+                'usage': {
+                  'windows': [
+                    {'label': 'API key quota', 'used_percent': 9, 'scope': 'account'},
+                  ],
+                },
+              },
+            ],
+          };
+        },
+      );
+      addTearDown(session.dispose);
+
+      expect(await session.load(), isTrue);
+      expect(reads, 2);
+      expect(session.state.snapshots.map((s) => s.providerSlug), [
+        'openai-codex',
+        'openrouter',
+      ]);
+
+      // Empty result is never written to warm cache, so reopening reloads cleanly.
+      ProfileQuotaSession.clearWarmCache();
+      var emptyReads = 0;
+      final emptySession = ProfileQuotaSession(
+        profiles: const ['default'],
+        cacheKey: 'claw:empty',
+        coldCacheRetryDelays: const [Duration.zero],
+        clock: () => now,
+        readModelOptions: (_, {required refresh}) async {
+          emptyReads++;
+          return {
+            'providers': [
+              {'slug': 'openai-codex', 'name': 'Codex', 'authenticated': false},
+            ],
+          };
+        },
+      );
+      addTearDown(emptySession.dispose);
+      expect(await emptySession.load(), isTrue);
+      expect(emptyReads, 1); // Unauthenticated provider triggers zero retries.
+
+      final reopenedEmpty = ProfileQuotaSession(
+        profiles: const ['default'],
+        cacheKey: 'claw:empty',
+        clock: () => now.add(const Duration(seconds: 5)),
+        readModelOptions: (_, {required refresh}) async => {'providers': []},
+      );
+      addTearDown(reopenedEmpty.dispose);
+      expect(reopenedEmpty.state.loadedOnce, isFalse);
+    });
   });
 }

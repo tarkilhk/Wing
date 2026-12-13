@@ -87,6 +87,10 @@ class ProfileQuotaSession extends ChangeNotifier {
   static const int _maxWarmEntries = 16;
   static const Duration _pickerUsageTimeout = Duration(seconds: 12);
   static const Duration _historyTimeout = Duration(seconds: 8);
+  static const List<Duration> _defaultColdCacheRetryDelays = [
+    Duration(milliseconds: 1200),
+    Duration(milliseconds: 2200),
+  ];
   static final Map<String, _WarmQuotaEntry> _warmCache = {};
 
   @visibleForTesting
@@ -100,8 +104,12 @@ class ProfileQuotaSession extends ChangeNotifier {
     this.historyDays = 7,
     this.providerFilter,
     this.cacheKey,
+    List<Duration>? coldCacheRetryDelays,
     DateTime Function()? clock,
   }) : _profiles = List.unmodifiable(profiles),
+       _coldCacheRetryDelays = List.unmodifiable(
+         coldCacheRetryDelays ?? _defaultColdCacheRetryDelays,
+       ),
        _clock = clock ?? DateTime.now {
     final key = cacheKey;
     if (key != null && key.isNotEmpty) {
@@ -124,6 +132,7 @@ class ProfileQuotaSession extends ChangeNotifier {
   final int historyDays;
   final String? providerFilter;
   final String? cacheKey;
+  final List<Duration> _coldCacheRetryDelays;
   final DateTime Function() _clock;
 
   List<ProviderQuotaSnapshot> _snapshots = const [];
@@ -179,7 +188,14 @@ class ProfileQuotaSession extends ChangeNotifier {
   void _saveWarmCache() {
     final key = cacheKey;
     final checkedAt = _checkedAt;
-    if (key == null || key.isEmpty || checkedAt == null) return;
+    // Never poison the warm cache with an empty observation (e.g., when Hermes
+    // had a cold background account_usage_cache on initial open).
+    if (key == null ||
+        key.isEmpty ||
+        checkedAt == null ||
+        _snapshots.isEmpty) {
+      return;
+    }
     _warmCache.remove(key);
     _warmCache[key] = _WarmQuotaEntry(
       snapshots: _snapshots,
@@ -275,38 +291,101 @@ class ProfileQuotaSession extends ChangeNotifier {
                 ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(payload),
               );
               final labelProfile = _profiles.length > 1 ? profile : null;
-              for (final item in ProviderQuotaSnapshot.decodeModelOptions(
+              final initialDecoded = ProviderQuotaSnapshot.decodeModelOptions(
                 payload,
                 profileName: labelProfile,
-              )) {
+              );
+              for (final item in initialDecoded) {
                 addOrReplaceSnapshot(item);
               }
               // Paint fast cached model/options providers immediately before
-              // awaiting any slow on-demand upstream provider probes.
+              // awaiting any cold-cache warm-up or slow on-demand probes.
               publishIntermediateSnapshots();
-              if (pickerUsageReader != null &&
-                  ProviderQuotaSnapshot.hasOnDemandProviders(payload)) {
-                try {
-                  final onDemandPayload = await pickerUsageReader(
-                    profile,
-                  ).timeout(_pickerUsageTimeout);
-                  if (!_accepts(generation)) return;
-                  collectedNonPostpaid.addAll(
-                    ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(
-                      onDemandPayload,
-                    ),
-                  );
-                  for (final item in ProviderQuotaSnapshot.decodeModelOptions(
-                    onDemandPayload,
-                    profileName: labelProfile,
-                  )) {
-                    addOrReplaceSnapshot(item);
-                  }
-                  publishIntermediateSnapshots();
-                } catch (_) {
-                  // On-demand plugin usage failure/timeout never blocks other providers.
-                }
-              }
+
+              final needsColdWarmup =
+                  _coldCacheRetryDelays.isNotEmpty &&
+                  ((initialDecoded.isEmpty &&
+                          ProviderQuotaSnapshot
+                              .hasColdBackgroundQuotaCandidates(payload)) ||
+                      ProviderQuotaSnapshot.hasColdKnownSubscriptionProvider(
+                        payload,
+                      ));
+              final hasOnDemand =
+                  pickerUsageReader != null &&
+                  ProviderQuotaSnapshot.hasOnDemandProviders(payload);
+
+              // Run cold-cache follow-up and on-demand picker_usage concurrently
+              // so neither blocks the other.
+              await Future.wait([
+                if (needsColdWarmup)
+                  () async {
+                    final delays = initialDecoded.isEmpty
+                        ? _coldCacheRetryDelays
+                        : _coldCacheRetryDelays.take(1);
+                    for (final delay in delays) {
+                      await Future<void>.delayed(delay);
+                      if (!_accepts(generation)) return;
+                      try {
+                        final warmed = await readModelOptions(
+                          profile,
+                          refresh: false,
+                        );
+                        if (!_accepts(generation)) return;
+                        collectedNonPostpaid.addAll(
+                          ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(
+                            warmed,
+                          ),
+                        );
+                        final warmedDecoded =
+                            ProviderQuotaSnapshot.decodeModelOptions(
+                              warmed,
+                              profileName: labelProfile,
+                            );
+                        for (final item in warmedDecoded) {
+                          addOrReplaceSnapshot(item);
+                        }
+                        publishIntermediateSnapshots();
+                        final stillColdKnown =
+                            ProviderQuotaSnapshot
+                                .hasColdKnownSubscriptionProvider(warmed);
+                        if (!stillColdKnown &&
+                            (warmedDecoded.isNotEmpty ||
+                                !ProviderQuotaSnapshot
+                                    .hasColdBackgroundQuotaCandidates(
+                                      warmed,
+                                    ))) {
+                          break;
+                        }
+                      } catch (_) {
+                        break;
+                      }
+                    }
+                  }(),
+                if (hasOnDemand)
+                  () async {
+                    try {
+                      final onDemandPayload = await pickerUsageReader(
+                        profile,
+                      ).timeout(_pickerUsageTimeout);
+                      if (!_accepts(generation)) return;
+                      collectedNonPostpaid.addAll(
+                        ProviderQuotaSnapshot.extractNonPostpaidProviderSlugs(
+                          onDemandPayload,
+                        ),
+                      );
+                      for (final item
+                          in ProviderQuotaSnapshot.decodeModelOptions(
+                            onDemandPayload,
+                            profileName: labelProfile,
+                          )) {
+                        addOrReplaceSnapshot(item);
+                      }
+                      publishIntermediateSnapshots();
+                    } catch (_) {
+                      // On-demand plugin usage failure/timeout never blocks other providers.
+                    }
+                  }(),
+              ]);
             } catch (_) {
               failures++;
             }

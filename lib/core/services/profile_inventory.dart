@@ -180,8 +180,8 @@ final class ProfileInventory {
   });
 
   late final quota = _source(() async {
-    final payload = await _profile.read('model/options');
-    final merged = ProviderQuotaSnapshot.hasOnDemandProviders(payload)
+    var payload = await _profile.read('model/options');
+    var merged = ProviderQuotaSnapshot.hasOnDemandProviders(payload)
         ? ProviderQuotaSnapshot.mergeOnDemandPayload(
             payload,
             await _profile
@@ -189,9 +189,22 @@ final class ProfileInventory {
                 .timeout(const Duration(seconds: 6), onTimeout: () => null),
           )
         : payload;
-    return Map<String, AppConnectionQuotaWindow>.unmodifiable(
-      AppConnectionQuotaWindow.decodeModelOptions(merged),
-    );
+    var decoded = AppConnectionQuotaWindow.decodeModelOptions(merged);
+    if (decoded.isEmpty &&
+        ProviderQuotaSnapshot.hasColdBackgroundQuotaCandidates(merged)) {
+      await Future<void>.delayed(const Duration(milliseconds: 1400));
+      final warmed = await _profile
+          .optionalRead('model/options')
+          .timeout(const Duration(seconds: 6), onTimeout: () => null);
+      if (warmed != null) {
+        payload = warmed;
+        merged = ProviderQuotaSnapshot.hasOnDemandProviders(merged)
+            ? ProviderQuotaSnapshot.mergeOnDemandPayload(payload, merged)
+            : payload;
+        decoded = AppConnectionQuotaWindow.decodeModelOptions(merged);
+      }
+    }
+    return Map<String, AppConnectionQuotaWindow>.unmodifiable(decoded);
   });
 
   late final model = _source(() async {
