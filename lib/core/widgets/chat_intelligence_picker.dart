@@ -417,15 +417,28 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                     children: [
                       Row(
                         children: [
-                          Text('Models', style: tokens.typography.section),
-                          const SizedBox(width: 8),
-                          Text(
-                            '${_choices.length}',
-                            style: tokens.typography.label.copyWith(
-                              color: tokens.muted,
+                          Expanded(
+                            child: Row(
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'Models',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: tokens.typography.section,
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${_choices.length}',
+                                  style: tokens.typography.label.copyWith(
+                                    color: tokens.muted,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
-                          const Spacer(),
+                          const SizedBox(width: 4),
                           if (widget.onOpenQuotas != null)
                             StudioButtonPress(
                               child: IconButton(
