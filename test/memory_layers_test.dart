@@ -1,14 +1,21 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/memory_layers.dart';
 import 'package:wing/core/screens/administration/admin_memory_page.dart';
 import 'package:wing/core/screens/administration/admin_memory_provider_config_page.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/memory_layers_session.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/retained_memory_fixture.dart';
 
 Map<String, dynamic> _hindsightMemoryStatus({
   String active = 'hindsight',
@@ -415,6 +422,111 @@ void main() {
       await pending;
       expect(session.state.snapshot, isNull);
     });
+
+    test(
+      'commits snapshot and active provider config atomically and overlaps config with /config',
+      () async {
+        final f = AdministrationFixture();
+        final memoryRead = Completer<Map<String, dynamic>>();
+        final configRead = Completer<Map<String, dynamic>>();
+        final providerConfigRead = Completer<Map<String, dynamic>>();
+        var providerConfigRequested = false;
+
+        f.override = (method, path, query, body) {
+          if (method == 'GET' && path == 'memory') return memoryRead.future;
+          if (method == 'GET' && path == 'config') return configRead.future;
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            providerConfigRequested = true;
+            return providerConfigRead.future;
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        final session = MemoryLayersSession(f.server.profile('personal'));
+        addTearDown(session.dispose);
+
+        final states = <MemoryLayersState>[];
+        session.addListener(() => states.add(session.state));
+
+        final pending = session.refresh();
+        expect(session.state.loading, isTrue);
+        expect(session.state.settled, isFalse);
+
+        // Complete GET /api/memory while GET /api/config is still held:
+        // active provider config starts immediately, but snapshot stays hidden.
+        memoryRead.complete(_hindsightMemoryStatus(active: 'hindsight'));
+        await Future<void>.delayed(Duration.zero);
+        expect(providerConfigRequested, isTrue);
+        expect(session.state.snapshot, isNull);
+        expect(session.state.settled, isFalse);
+
+        // Complete GET /api/config while provider config is still held:
+        // still no partial snapshot publication.
+        configRead.complete({
+          'memory': {
+            'memory_enabled': true,
+            'user_profile_enabled': true,
+            'provider': 'hindsight',
+          },
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(session.state.snapshot, isNull);
+        expect(session.state.settled, isFalse);
+
+        // Complete provider config: snapshot + activeConfig publish together.
+        providerConfigRead.complete(_hindsightProviderConfig());
+        await pending;
+
+        expect(session.state.loading, isFalse);
+        expect(session.state.settled, isTrue);
+        expect(session.state.snapshot?.effectiveExternalProvider, 'hindsight');
+        expect(session.state.activeConfig?.name, 'hindsight');
+        // Never emitted a state with snapshot != null and activeConfig == null.
+        expect(
+          states.where((s) => s.snapshot != null && s.activeConfig == null),
+          isEmpty,
+        );
+      },
+    );
+
+    test(
+      'saveProviderConfig for active provider does not issue a duplicate config GET',
+      () async {
+        final f = AdministrationFixture();
+        var providerConfigGets = 0;
+
+        f.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'memory') {
+            return _hindsightMemoryStatus(active: 'hindsight');
+          }
+          if (method == 'GET' && path == 'config') {
+            return {
+              'memory': {'memory_enabled': true, 'provider': 'hindsight'},
+            };
+          }
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            providerConfigGets++;
+            return _hindsightProviderConfig();
+          }
+          if (method == 'PUT' && path == 'memory/providers/hindsight/config') {
+            return {'ok': true, 'active': 'hindsight'};
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        final session = MemoryLayersSession(f.server.profile('personal'));
+        addTearDown(session.dispose);
+
+        await session.refresh();
+        expect(providerConfigGets, 1);
+
+        final saved = await session.saveProviderConfig('hindsight', {
+          'bank_id': 'updated',
+        });
+        expect(saved, isTrue);
+        expect(providerConfigGets, 2);
+      },
+    );
   });
 
   group('AdminMemoryPage & AdminMemoryProviderConfigPage widgets', () {
@@ -564,5 +676,409 @@ void main() {
       expect(submittedValues.containsKey('api_key'), isFalse);
       expect(tester.takeException(), isNull);
     });
+
+    testWidgets(
+      'holds reveal through all initial reads in both completion orders without layout jump or premature Wing settle',
+      (tester) async {
+        for (final memoriesFirst in [true, false]) {
+          final f = AdministrationFixture();
+          final graphRead = Completer<Map<String, dynamic>>();
+          final memoryRead = Completer<Map<String, dynamic>>();
+          final configRead = Completer<Map<String, dynamic>>();
+          final providerConfigRead = Completer<Map<String, dynamic>>();
+
+          f.override = (method, path, query, body) {
+            if (method == 'GET' && path == 'learning/graph') {
+              return graphRead.future;
+            }
+            if (method == 'GET' && path == 'memory') return memoryRead.future;
+            if (method == 'GET' && path == 'config') return configRead.future;
+            if (method == 'GET' &&
+                path == 'memory/providers/hindsight/config') {
+              return providerConfigRead.future;
+            }
+            throw StateError('Unexpected $method $path');
+          };
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(Brightness.dark),
+              home: StudioLoadingFrame(
+                child: AdminMemoryPage(
+                  key: ValueKey('memory-order-$memoriesFirst'),
+                  profile: f.server.profile('personal'),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          // Frame 0: destination header is immediate, Wing pulses, body waits.
+          expect(find.text('Memory'), findsOneWidget);
+          expect(find.byType(StudioLoading), findsOneWidget);
+          expect(find.text('Search memories'), findsNothing);
+          expect(find.text('Built-in layer'), findsNothing);
+
+          if (memoriesFirst) {
+            // Exact sequence from the recorded regression:
+            // 1. learning/graph finishes first -> must NOT jump to y=0 or stop Wing.
+            graphRead.complete(currentMemoryGraph());
+            await tester.pump();
+            await tester.pump();
+            expect(find.byType(StudioLoading), findsOneWidget);
+            expect(find.text('Search memories'), findsNothing);
+
+            // 2. memory + config finish -> must NOT paint "Loading provider settings…".
+            memoryRead.complete(_hindsightMemoryStatus(active: 'hindsight'));
+            configRead.complete({
+              'memory': {
+                'memory_enabled': true,
+                'user_profile_enabled': true,
+                'provider': 'hindsight',
+              },
+            });
+            await tester.pump();
+            await tester.pump();
+            expect(find.byType(StudioLoading), findsOneWidget);
+            expect(find.text('Loading provider settings…'), findsNothing);
+            expect(find.text('Search memories'), findsNothing);
+
+            // 3. provider config finishes -> everything reveals together once.
+            providerConfigRead.complete(_hindsightProviderConfig());
+          } else {
+            // Reverse order: layers + provider config finish before memories.
+            memoryRead.complete(_hindsightMemoryStatus(active: 'hindsight'));
+            configRead.complete({
+              'memory': {
+                'memory_enabled': true,
+                'user_profile_enabled': true,
+                'provider': 'hindsight',
+              },
+            });
+            providerConfigRead.complete(_hindsightProviderConfig());
+            await tester.pump();
+            await tester.pump();
+            expect(find.byType(StudioLoading), findsOneWidget);
+            expect(find.text('Built-in layer'), findsNothing);
+
+            graphRead.complete(currentMemoryGraph());
+          }
+
+          await tester.pump();
+          await tester.pump();
+          final cardRectOnReveal = tester.getRect(
+            find.byType(MemoryLayersCard),
+          );
+          final searchRectOnReveal = tester.getRect(
+            find.widgetWithText(TextField, 'Search memories'),
+          );
+
+          await tester.pumpAndSettle();
+          expect(find.byType(StudioLoading), findsNothing);
+          expect(find.text('Built-in layer'), findsOneWidget);
+          expect(find.text('Hindsight'), findsOneWidget);
+          expect(find.text('Confirmed ready'), findsOneWidget);
+          expect(find.text('Provider configuration'), findsOneWidget);
+          expect(find.textContaining('Bank ID: hermes-main'), findsOneWidget);
+          expect(find.text('Loading provider settings…'), findsNothing);
+          expect(find.text('First memory'), findsOneWidget);
+
+          // Geometry stays pixel-identical from reveal through settle.
+          expect(
+            tester.getRect(find.byType(MemoryLayersCard)),
+            cardRectOnReveal,
+          );
+          expect(
+            tester.getRect(find.widgetWithText(TextField, 'Search memories')),
+            searchRectOnReveal,
+          );
+          expect(tester.takeException(), isNull);
+        }
+      },
+    );
+
+    testWidgets(
+      'keeps stable geometry during explicit refresh, layers retry, reduced motion, and route disposal',
+      (tester) async {
+        final f = AdministrationFixture();
+        var graphReads = 0;
+        Completer<Map<String, dynamic>>? heldGraphRefresh;
+        var failLayers = true;
+        Completer<Map<String, dynamic>>? heldLayersRetry;
+
+        f.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'learning/graph') {
+            graphReads++;
+            if (heldGraphRefresh != null) return heldGraphRefresh.future;
+            return currentMemoryGraph();
+          }
+          if (method == 'GET' && path == 'memory') {
+            if (heldLayersRetry != null) return heldLayersRetry.future;
+            if (failLayers) {
+              throw const DashboardHttpException(404, 'memory');
+            }
+            return _hindsightMemoryStatus(active: '');
+          }
+          if (method == 'GET' && path == 'config') {
+            if (failLayers) {
+              throw const DashboardHttpException(404, 'config');
+            }
+            return {
+              'memory': {'memory_enabled': true, 'user_profile_enabled': true},
+            };
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: MediaQuery(
+              data: const MediaQueryData(
+                size: Size(390, 844),
+                disableAnimations: true,
+                textScaler: TextScaler.linear(2.0),
+              ),
+              child: StudioLoadingFrame(
+                child: AdminMemoryPage(profile: f.server.profile('personal')),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Layers failed, yet retained memories are immediately usable.
+        expect(find.text('Memory layers'), findsOneWidget);
+        expect(find.text('First memory'), findsOneWidget);
+        final errorCardRect = tester.getRect(find.byType(MemoryLayersCard));
+        final searchRect = tester.getRect(
+          find.widgetWithText(TextField, 'Search memories'),
+        );
+
+        // Retry memory layers while held: error card stays mounted at exact rect,
+        // header Wing pulses, and repeat retry is disabled.
+        heldLayersRetry = Completer<Map<String, dynamic>>();
+        failLayers = false;
+        await tester.tap(find.byTooltip('Retry memory layers'));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(tester.getRect(find.byType(MemoryLayersCard)), errorCardRect);
+        expect(
+          tester.getRect(find.widgetWithText(TextField, 'Search memories')),
+          searchRect,
+        );
+        heldLayersRetry.complete(_hindsightMemoryStatus(active: ''));
+        heldLayersRetry = null;
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('Built-in layer'), findsOneWidget);
+
+        // Explicit Refresh memories while held: header Wing pulses, geometry stays fixed.
+        final settledCardRect = tester.getRect(find.byType(MemoryLayersCard));
+        final settledSearchRect = tester.getRect(
+          find.widgetWithText(TextField, 'Search memories'),
+        );
+        await tester.scrollUntilVisible(
+          find.text('Refresh memories'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        heldGraphRefresh = Completer<Map<String, dynamic>>();
+        await tester.tap(find.text('Refresh memories'));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsOneWidget);
+        // Repeat tap ignored while refreshing.
+        final readsBeforeRepeat = graphReads;
+        await tester.tap(find.text('Refresh memories'));
+        await tester.pump();
+        expect(graphReads, readsBeforeRepeat);
+
+        heldGraphRefresh.complete(currentMemoryGraph());
+        heldGraphRefresh = null;
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+        await tester.drag(find.byType(ListView), const Offset(0, 600));
+        await tester.pumpAndSettle();
+        expect(tester.getRect(find.byType(MemoryLayersCard)), settledCardRect);
+        expect(
+          tester.getRect(find.widgetWithText(TextField, 'Search memories')),
+          settledSearchRect,
+        );
+
+        // Disposal while initial reads are held must not throw.
+        final heldOpen = Completer<Map<String, dynamic>>();
+        f.override = (method, path, query, body) => heldOpen.future;
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: StudioLoadingFrame(
+              child: AdminMemoryPage(
+                key: const ValueKey('disposed-memory'),
+                profile: f.server.profile('personal'),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pumpWidget(const MaterialApp(home: SizedBox.shrink()));
+        heldOpen.complete(currentMemoryGraph());
+        await tester.pumpAndSettle();
+        expect(tester.takeException(), isNull);
+      },
+    );
+
+    const capturePreviews = bool.fromEnvironment(
+      'WING_CAPTURE_MEMORY_PREVIEWS',
+    );
+    testWidgets(
+      'renders AdminMemoryPage previews across themes, loading, error and enlarged text',
+      skip: !capturePreviews,
+      (tester) async {
+        await tester.runAsync(() async {
+          for (final (family, path) in const [
+            ('Roboto', 'build/studio-roboto.ttf'),
+            ('MaterialIcons', 'build/studio-icons.otf'),
+            ('monospace', 'build/studio-mono.ttf'),
+          ]) {
+            final file = File(path);
+            if (file.existsSync()) {
+              await (FontLoader(family)..addFont(
+                    file.readAsBytes().then((b) => b.buffer.asByteData()),
+                  ))
+                  .load();
+            }
+          }
+        });
+
+        Future<void> snap(String name) async {
+          final boundary = tester.renderObject<RenderRepaintBoundary>(
+            find.byKey(const ValueKey('memory-preview-boundary')),
+          );
+          await tester.runAsync(() async {
+            final image = await boundary.toImage(pixelRatio: 2);
+            final bytes = await image.toByteData(
+              format: ui.ImageByteFormat.png,
+            );
+            final out = File('build/design-previews/admin-memory/$name.png');
+            await out.parent.create(recursive: true);
+            await out.writeAsBytes(bytes!.buffer.asUint8List());
+            image.dispose();
+          });
+        }
+
+        Future<void> renderCase({
+          required String name,
+          required Brightness brightness,
+          required Size size,
+          required double textScale,
+          bool holdLoading = false,
+          bool failLayers = false,
+        }) async {
+          tester.view.physicalSize = size;
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.resetPhysicalSize);
+          addTearDown(tester.view.resetDevicePixelRatio);
+
+          final f = AdministrationFixture();
+          final held = Completer<Map<String, dynamic>>();
+          f.override = (method, path, query, body) async {
+            if (holdLoading) return held.future;
+            if (method == 'GET' && path == 'learning/graph') {
+              return currentMemoryGraph();
+            }
+            if (method == 'GET' && path == 'memory') {
+              if (failLayers) {
+                throw const DashboardHttpException(404, 'memory');
+              }
+              return _hindsightMemoryStatus(active: 'hindsight');
+            }
+            if (method == 'GET' && path == 'config') {
+              if (failLayers) {
+                throw const DashboardHttpException(404, 'config');
+              }
+              return {
+                'memory': {
+                  'memory_enabled': true,
+                  'user_profile_enabled': true,
+                  'provider': 'hindsight',
+                },
+              };
+            }
+            if (method == 'GET' &&
+                path == 'memory/providers/hindsight/config') {
+              return _hindsightProviderConfig();
+            }
+            throw StateError('Unexpected $method $path');
+          };
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: const ValueKey('memory-preview-boundary'),
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: wingTheme(brightness),
+                home: MediaQuery(
+                  data: MediaQueryData(
+                    size: size,
+                    textScaler: TextScaler.linear(textScale),
+                  ),
+                  child: StudioLoadingFrame(
+                    child: AdminMemoryPage(
+                      key: ValueKey('preview-$name'),
+                      profile: f.server.profile('personal'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          if (holdLoading) {
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 200));
+            await snap(name);
+            held.complete(currentMemoryGraph());
+          } else {
+            await tester.pumpAndSettle();
+            await snap(name);
+          }
+          expect(tester.takeException(), isNull);
+        }
+
+        await renderCase(
+          name: 'dark-1x-loading',
+          brightness: Brightness.dark,
+          size: const Size(390, 844),
+          textScale: 1.0,
+          holdLoading: true,
+        );
+        await renderCase(
+          name: 'dark-1x-settled',
+          brightness: Brightness.dark,
+          size: const Size(390, 844),
+          textScale: 1.0,
+        );
+        await renderCase(
+          name: 'light-1x-settled',
+          brightness: Brightness.light,
+          size: const Size(390, 844),
+          textScale: 1.0,
+        );
+        await renderCase(
+          name: 'dark-2x-settled',
+          brightness: Brightness.dark,
+          size: const Size(320, 690),
+          textScale: 2.0,
+        );
+        await renderCase(
+          name: 'light-2x-error',
+          brightness: Brightness.light,
+          size: const Size(320, 690),
+          textScale: 2.0,
+          failLayers: true,
+        );
+      },
+    );
   });
 }

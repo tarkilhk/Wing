@@ -21,7 +21,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/retained_memory_session_test.dart test/retained_memory_view_test.dart
+  flutter test --no-pub test/memory_layers_test.dart test/retained_memory_session_test.dart test/retained_memory_view_test.dart
   ```
 
 - **Device/external entry:** follow the user path on an authorized instance and capture its trigger/result. The host command does not establish that boundary. Report the attempted route and any missing driver or prerequisite.

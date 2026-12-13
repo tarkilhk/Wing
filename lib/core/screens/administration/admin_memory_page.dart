@@ -25,12 +25,35 @@ class AdminMemoryPage extends StatefulWidget {
 class _AdminMemoryPageState extends State<AdminMemoryPage> {
   late final session = RetainedMemoryCatalogSession(widget.profile);
   late final layersSession = MemoryLayersSession(widget.profile);
+  bool _opening = true;
+  bool _refreshing = false;
 
   @override
   void initState() {
     super.initState();
-    session.refresh();
-    layersSession.refresh();
+    _loadInitial();
+  }
+
+  Future<void> _loadInitial() async {
+    try {
+      await Future.wait([session.refresh(), layersSession.refresh()]);
+    } finally {
+      if (mounted) {
+        setState(() => _opening = false);
+      }
+    }
+  }
+
+  Future<void> _runExplicitRefresh(Future<void> Function() action) async {
+    if (_refreshing) return;
+    setState(() => _refreshing = true);
+    try {
+      await action();
+    } finally {
+      if (mounted) {
+        setState(() => _refreshing = false);
+      }
+    }
   }
 
   @override
@@ -109,9 +132,16 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
         final rows = data?.cards ?? const <RetainedMemoryCard>[];
         final visible = session.cards;
 
+        final loadingActive =
+            _opening || _refreshing || layers.switching || layers.savingConfig;
+        final loadingLabel = layers.switching || layers.savingConfig
+            ? 'Updating memory provider'
+            : (_opening ? 'Loading memory' : 'Refreshing memory');
+
         return ReadRecovery(
           shouldRetry: () =>
-              session.reading.canRecover || layersSession.state.canRecover,
+              !_opening &&
+              (session.reading.canRecover || layersSession.state.canRecover),
           retry: () async {
             await Future.wait([
               if (session.reading.canRecover) session.refresh(),
@@ -119,160 +149,175 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
             ]);
           },
           child: StudioPageLoading(
-            active: layers.switching || layers.savingConfig,
-            label: 'Updating memory provider',
-            child: StudioLoadingRegion(
-              available: reading.value != null || layers.snapshot != null,
-              busy: reading.loading || layers.loading,
-              label: 'Loading memory',
-              child: ListView(
-                padding: const EdgeInsets.all(16),
-                children: [
-                  if (!(data == null &&
-                      reading.error != null &&
-                      layers.snapshot == null)) ...[
-                    MemoryLayersCard(
-                      state: layers,
-                      onRefresh: layersSession.refresh,
-                      onSwitchProvider: _openProviderSwitcher,
-                      onOpenProviderConfig: (providerName) =>
-                          _openProviderConfig(
-                            providerName,
-                            label: layers.snapshot
-                                ?.providerNamed(providerName)
-                                ?.displayName,
-                            initialConfig: layers.activeConfig,
-                          ),
-                    ),
-                    const SizedBox(height: 12),
-                  ],
-                  if (reading.error case final error?)
-                    AdminNotice.error(
-                      '${reading.checkedAt == null ? '' : 'Last checked ${TimeOfDay.fromDateTime(reading.checkedAt!).format(context)}. '}$error',
-                      retry: reading.loading
-                          ? null
-                          : () {
-                              session.refresh();
-                              if (layers.snapshot == null) {
-                                layersSession.refresh();
-                              }
-                            },
-                    ),
-                  if (data != null) ...[
-                    viewportSelection(
-                      TextField(
-                        decoration: const InputDecoration(
-                          labelText: 'Search memories',
-                          prefixIcon: Icon(Icons.search),
-                        ),
-                        onChanged: session.searchFor,
-                        selectionWidthStyle: .tight,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    Text(
-                      'Read only',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 8),
-                    if (rows.isEmpty)
-                      Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Nothing remembered yet',
-                            style: Theme.of(context).textTheme.titleLarge,
-                          ),
-                          const AdminNotice(
-                            'No retained memories in this profile.',
-                          ),
-                          StudioButtonPress(
-                            child: TextButton(
-                              onPressed: () => adminPushProfile(
-                                context,
-                                session.profile,
-                                (context, profile) => AdminSettingsPage(
-                                  profile: profile,
-                                  title: 'Memory settings',
-                                  fields: memoryFields,
+            active: loadingActive,
+            label: loadingLabel,
+            child: _opening
+                ? const SizedBox.shrink()
+                : TweenAnimationBuilder<double>(
+                    tween: Tween(begin: 0, end: 1),
+                    duration: MediaQuery.disableAnimationsOf(context)
+                        ? Duration.zero
+                        : const Duration(milliseconds: 150),
+                    curve: Curves.easeOutCubic,
+                    builder: (context, opacity, child) =>
+                        Opacity(opacity: opacity, child: child),
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (!(data == null &&
+                            reading.error != null &&
+                            layers.snapshot == null)) ...[
+                          MemoryLayersCard(
+                            state: layers,
+                            onRefresh: () =>
+                                _runExplicitRefresh(layersSession.refresh),
+                            onSwitchProvider: _openProviderSwitcher,
+                            onOpenProviderConfig: (providerName) =>
+                                _openProviderConfig(
+                                  providerName,
+                                  label: layers.snapshot
+                                      ?.providerNamed(providerName)
+                                      ?.displayName,
+                                  initialConfig: layers.activeConfig,
                                 ),
+                          ),
+                          const SizedBox(height: 12),
+                        ],
+                        if (reading.error case final error?)
+                          AdminNotice.error(
+                            '${reading.checkedAt == null ? '' : 'Last checked ${TimeOfDay.fromDateTime(reading.checkedAt!).format(context)}. '}$error',
+                            retry: (_refreshing || reading.loading)
+                                ? null
+                                : () => _runExplicitRefresh(() async {
+                                    await Future.wait([
+                                      session.refresh(),
+                                      if (layers.snapshot == null)
+                                        layersSession.refresh(),
+                                    ]);
+                                  }),
+                          ),
+                        if (data != null) ...[
+                          viewportSelection(
+                            TextField(
+                              decoration: const InputDecoration(
+                                labelText: 'Search memories',
+                                prefixIcon: Icon(Icons.search),
                               ),
-                              child: const Text('Memory settings'),
+                              onChanged: session.searchFor,
+                              selectionWidthStyle: .tight,
                             ),
                           ),
-                        ],
-                      ),
-                    if (rows.isNotEmpty && visible.isEmpty)
-                      const AdminNotice('No matching memories.'),
-                    for (final entry in visible)
-                      StudioButtonPress(
-                        child: ListTile(
-                          title: Text(entry.title),
-                          subtitle: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                entry.preview,
-                                maxLines: 3,
-                                overflow: TextOverflow.ellipsis,
+                          const SizedBox(height: 12),
+                          Text(
+                            'Read only',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          const SizedBox(height: 8),
+                          if (rows.isEmpty)
+                            Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(
+                                  'Nothing remembered yet',
+                                  style: Theme.of(context).textTheme.titleLarge,
+                                ),
+                                const AdminNotice(
+                                  'No retained memories in this profile.',
+                                ),
+                                StudioButtonPress(
+                                  child: TextButton(
+                                    onPressed: () => adminPushProfile(
+                                      context,
+                                      session.profile,
+                                      (context, profile) => AdminSettingsPage(
+                                        profile: profile,
+                                        title: 'Memory settings',
+                                        fields: memoryFields,
+                                      ),
+                                    ),
+                                    child: const Text('Memory settings'),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          if (rows.isNotEmpty && visible.isEmpty)
+                            const AdminNotice('No matching memories.'),
+                          for (final entry in visible)
+                            StudioButtonPress(
+                              child: ListTile(
+                                title: Text(entry.title),
+                                subtitle: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      entry.preview,
+                                      maxLines: 3,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                    Text(
+                                      'Source: ${entry.source.name}',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ],
+                                ),
+                                trailing: const Icon(Icons.chevron_right),
+                                onTap: () => adminPushProfile(
+                                  context,
+                                  session.profile,
+                                  (context, profile) => AdminMemoryDetail(
+                                    profile: profile,
+                                    identity: entry.identity,
+                                  ),
+                                ),
                               ),
-                              Text(
-                                'Source: ${entry.source.name}',
-                                style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          const SizedBox(height: 16),
+                          Wrap(
+                            spacing: 8,
+                            children: [
+                              StudioButtonPress(
+                                child: TextButton.icon(
+                                  onPressed: (_refreshing || reading.loading)
+                                      ? null
+                                      : () => _runExplicitRefresh(
+                                          session.refresh,
+                                        ),
+                                  icon: const Icon(Icons.refresh, size: 18),
+                                  label: const Text('Refresh memories'),
+                                ),
+                              ),
+                              StudioButtonPress(
+                                child: TextButton(
+                                  onPressed: () => showDialog<void>(
+                                    context: context,
+                                    builder: (context) => StudioDialog(
+                                      title: const Text('Why read only?'),
+                                      content: const Text(
+                                        'You can read and copy these memories. Editing and deleting are unavailable in this Wing view. Retention and character budgets are available in Memory settings.',
+                                      ),
+                                      actions: [
+                                        StudioButtonPress(
+                                          child: IconButton(
+                                            tooltip: 'Close',
+                                            onPressed: () =>
+                                                Navigator.pop(context),
+                                            icon: const Icon(Icons.close),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                  child: const Text('Why read only?'),
+                                ),
                               ),
                             ],
                           ),
-                          trailing: const Icon(Icons.chevron_right),
-                          onTap: () => adminPushProfile(
-                            context,
-                            session.profile,
-                            (context, profile) => AdminMemoryDetail(
-                              profile: profile,
-                              identity: entry.identity,
-                            ),
-                          ),
-                        ),
-                      ),
-                    const SizedBox(height: 16),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        StudioButtonPress(
-                          child: TextButton.icon(
-                            onPressed: session.refresh,
-                            icon: const Icon(Icons.refresh, size: 18),
-                            label: const Text('Refresh memories'),
-                          ),
-                        ),
-                        StudioButtonPress(
-                          child: TextButton(
-                            onPressed: () => showDialog<void>(
-                              context: context,
-                              builder: (context) => StudioDialog(
-                                title: const Text('Why read only?'),
-                                content: const Text(
-                                  'You can read and copy these memories. Editing and deleting are unavailable in this Wing view. Retention and character budgets are available in Memory settings.',
-                                ),
-                                actions: [
-                                  StudioButtonPress(
-                                    child: IconButton(
-                                      tooltip: 'Close',
-                                      onPressed: () => Navigator.pop(context),
-                                      icon: const Icon(Icons.close),
-                                    ),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            child: const Text('Why read only?'),
-                          ),
-                        ),
+                        ],
                       ],
                     ),
-                  ],
-                ],
-              ),
-            ),
+                  ),
           ),
         );
       },
@@ -298,9 +343,6 @@ class MemoryLayersCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final snapshot = state.snapshot;
     if (snapshot == null) {
-      if (state.loading) {
-        return const SizedBox.shrink();
-      }
       if (state.error != null) {
         return AdminGroup(
           children: [
@@ -322,7 +364,7 @@ class MemoryLayersCard extends StatelessWidget {
                 child: IconButton(
                   tooltip: 'Retry memory layers',
                   icon: const Icon(Icons.refresh),
-                  onPressed: onRefresh,
+                  onPressed: state.busy ? null : onRefresh,
                 ),
               ),
             ),
@@ -451,12 +493,7 @@ class MemoryLayersCard extends StatelessWidget {
                 'Provider configuration',
                 style: TextStyle(fontWeight: FontWeight.w600),
               ),
-              subtitle: state.loadingConfig && activeConfig == null
-                  ? Text(
-                      'Loading provider settings…',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    )
-                  : facts.isNotEmpty
+              subtitle: facts.isNotEmpty
                   ? Padding(
                       padding: const EdgeInsets.only(top: 4),
                       child: Wrap(
