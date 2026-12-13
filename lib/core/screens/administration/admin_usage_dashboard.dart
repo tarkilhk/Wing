@@ -12,7 +12,6 @@ import '../../theme/wing_theme.dart';
 import '../../theme/wing_window_class.dart';
 import '../../widgets/adaptive_inspector_pane.dart';
 import '../../widgets/read_recovery.dart';
-import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_loading.dart';
 import '../../widgets/subscription_quota_view.dart';
@@ -295,12 +294,15 @@ class _UsageDashboardState extends State<UsageDashboard> {
     final windowLayout = WingWindowLayout.of(context);
     final quotaLoading =
         _tab == UsageDashboardTab.live && _quotaSession?.state.loading == true;
+    final quotaLoadedOnce = _quotaSession?.state.loadedOnce == true;
     return StudioPageLoading(
       active: _tab == UsageDashboardTab.live
           ? quotaLoading
           : (_opening || _refreshing || _periodWait != null),
       label: _tab == UsageDashboardTab.live
-          ? 'Loading provider quotas'
+          ? (quotaLoadedOnce
+                ? 'Refreshing provider quotas'
+                : 'Loading provider quotas')
           : (_opening || _periodWait != null || data == null
                 ? 'Loading usage'
                 : 'Refreshing usage'),
@@ -408,28 +410,15 @@ class _UsageDashboardState extends State<UsageDashboard> {
               children: [
                 Expanded(child: _buildTabSwitcher(context)),
                 const SizedBox(width: WingSpacing.xs),
-                StudioCheckAction(
-                  key: const ValueKey('usage-live-refresh'),
-                  busy: qState.loading,
-                  onCheck: _refreshQuotasOnly,
-                  builder:
-                      (
-                        context, {
-                        required busy,
-                        required confirmed,
-                        required onPressed,
-                      }) => StudioButtonPress(
-                        child: IconButton(
-                          tooltip: 'Refresh provider quotas',
-                          onPressed: onPressed,
-                          icon: StudioCheckIcon(
-                            icon: Icons.refresh,
-                            busy: busy,
-                            confirmed: confirmed,
-                            busySemanticsLabel: 'Refreshing provider quotas',
-                          ),
-                        ),
-                      ),
+                StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('usage-live-refresh'),
+                    tooltip: 'Refresh provider quotas',
+                    onPressed: qState.loading
+                        ? null
+                        : () => unawaited(_refreshQuotasOnly()),
+                    icon: const Icon(Icons.refresh, size: 20),
+                  ),
                 ),
               ],
             ),
@@ -995,7 +984,12 @@ class _UsageDashboardState extends State<UsageDashboard> {
                       child: IconButton(
                         tooltip: 'Refresh usage',
                         onPressed:
-                            _opening || _refreshing ? null : _refreshUsage,
+                            _opening ||
+                                _refreshing ||
+                                (_tab == UsageDashboardTab.live &&
+                                    _quotaSession?.state.loading == true)
+                            ? null
+                            : _refreshUsage,
                         icon: const Icon(Icons.refresh, size: 18),
                       ),
                     ),

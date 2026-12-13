@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -15,7 +17,10 @@ import 'package:wing/core/services/usage_analytics_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_intelligence_picker.dart';
 import 'package:wing/core/widgets/quota_display_settings_card.dart';
+import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/subscription_quota_view.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
 
 void main() {
   final fixedNow = DateTime.utc(2026, 12, 13, 12, 0, 0);
@@ -376,6 +381,173 @@ void main() {
     expect(find.text('\$2.00 today'), findsOneWidget);
     expect(find.byKey(const ValueKey('quota-linear-time-notch')), findsWidgets);
   });
+
+  for (final config in const [
+    (brightness: Brightness.dark, scale: 1.0, reducedMotion: false),
+    (brightness: Brightness.light, scale: 2.0, reducedMotion: true),
+  ]) {
+    testWidgets(
+      'Usage Providers pulses header Wing without duplicate refresh spinner (${config.brightness.name} ${config.scale}x)',
+      (tester) async {
+        tester.view.physicalSize = Size(config.scale == 1.0 ? 390 : 320, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        var now = DateTime(2026, 12, 14, 12, 0, 5);
+        Completer<Map<String, dynamic>>? gate;
+        var failNext = false;
+        Map<String, dynamic> quotaPayload() => {
+          'providers': [
+            {
+              'slug': 'openai-codex',
+              'name': 'OpenAI subscription',
+              'usage': {
+                'windows': [
+                  {
+                    'label': 'Session',
+                    'used_percent': 42,
+                    'resets_at': now
+                        .toUtc()
+                        .add(const Duration(hours: 3))
+                        .toIso8601String(),
+                    'scope': 'account',
+                  },
+                ],
+              },
+            },
+          ],
+        };
+
+        final repo = UsageAnalyticsRepository(
+          read: (profile, endpoint, query) async =>
+              endpoint == 'analytics/usage' ? {'daily': []} : {'models': []},
+          apiPricing: ({refresh = false}) async => ModelsDevPrices({}),
+        );
+        addTearDown(repo.close);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(config.brightness),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context).copyWith(
+                textScaler: TextScaler.linear(config.scale),
+                disableAnimations: config.reducedMotion,
+                alwaysUse24HourFormat: true,
+              ),
+              child: child!,
+            ),
+            home: StudioLoadingFrame(
+              child: Builder(
+                builder: (context) => Scaffold(
+                  appBar: WingAppBar(
+                    context: context,
+                    title: const Text('Usage'),
+                  ),
+                  body: UsageDashboard(
+                    clock: () => now,
+                    createSession: () => UsageAnalyticsSession(
+                      UsageAnalyticsReader(repo, const ['butler']),
+                    ),
+                    createQuotaSession: () => ProfileQuotaSession(
+                      profiles: const ['butler'],
+                      clock: () => now,
+                      readModelOptions: (_, {required refresh}) async {
+                        final pending = gate;
+                        if (pending != null) {
+                          return pending.future;
+                        }
+                        if (failNext) {
+                          throw StateError('Quota backend unreachable');
+                        }
+                        return quotaPayload();
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        // Hold initial Providers load and switch tabs.
+        gate = Completer<Map<String, dynamic>>();
+        await tester.tap(find.byKey(const ValueKey('usage-tab-live')));
+        await tester.pump();
+        await tester.pump();
+
+        final refreshButton = find.byKey(const ValueKey('usage-live-refresh'));
+        expect(refreshButton, findsOneWidget);
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(
+          find.descendant(
+            of: refreshButton,
+            matching: find.byIcon(Icons.refresh),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.widget<IconButton>(refreshButton).onPressed, isNull);
+
+        // Switching back to Hermes while Providers load is held retires the
+        // Providers header wait; switching back restores it until settled.
+        await tester.tap(find.byKey(const ValueKey('usage-tab-history')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsNothing);
+        await tester.tap(find.byKey(const ValueKey('usage-tab-live')));
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        // Complete initial load: header Wing settles and refresh re-enables.
+        gate.complete(quotaPayload());
+        gate = null;
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('OpenAI subscription'), findsOneWidget);
+        expect(find.text('Checked 12:00:05'), findsOneWidget);
+        expect(tester.widget<IconButton>(refreshButton).onPressed, isNotNull);
+
+        // Explicit refresh while held: header Wing pulses over retained cards,
+        // no duplicate CircularProgressIndicator, refresh disabled.
+        now = DateTime(2026, 12, 14, 12, 0, 19);
+        gate = Completer<Map<String, dynamic>>();
+        await tester.tap(refreshButton);
+        await tester.pump();
+        await tester.pump();
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.text('OpenAI subscription'), findsOneWidget);
+        expect(tester.widget<IconButton>(refreshButton).onPressed, isNull);
+
+        // Complete refresh: Wing settles and timestamp updates.
+        gate.complete(quotaPayload());
+        gate = null;
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.text('Checked 12:00:19'), findsOneWidget);
+        expect(tester.widget<IconButton>(refreshButton).onPressed, isNotNull);
+
+        // Failed explicit refresh: Wing settles, cards stay visible with retry.
+        failNext = true;
+        await tester.tap(refreshButton);
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byType(StudioRetryNotice), findsOneWidget);
+        expect(tester.widget<IconButton>(refreshButton).onPressed, isNotNull);
+        await tester.scrollUntilVisible(
+          find.text('OpenAI subscription'),
+          200,
+          scrollable: find.byType(Scrollable).first,
+        );
+        expect(find.text('OpenAI subscription'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
 
   testWidgets('QuotaDisplaySettingsCard saves all 4 quota preferences', (
     tester,
