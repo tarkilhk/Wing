@@ -409,14 +409,15 @@ void main() {
   );
 
   testWidgets(
-    'direct profile choices retain canonical administration ownership',
+    'direct profile choices switch Administration locally and retain canonical ownership',
     (tester) async {
       await show(tester, Brightness.dark);
       expect(find.byType(ProfileSelector), findsOneWidget);
       expect(find.text('Change'), findsNothing);
       await tester.tap(find.byKey(const ValueKey('profile-work')));
       await tester.pumpAndSettle();
-      expect(controller.current?.scope.profileName, 'work');
+      // Switching in Administration does not disturb the active chat workspace.
+      expect(controller.current?.scope.profileName, 'personal');
       expect(find.byType(BottomSheet), findsNothing);
       expect(
         tester
@@ -432,6 +433,393 @@ void main() {
             .last
             .$3['profile'],
         'work',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final (brightness, scale, width) in [
+    (Brightness.light, 1.0, 390.0),
+    (Brightness.dark, 1.0, 390.0),
+    (Brightness.light, 2.0, 320.0),
+    (Brightness.dark, 2.0, 320.0),
+  ]) {
+    testWidgets(
+      'profile switch updates immediately with header Wing and stable placeholders ${brightness.name} $scale',
+      (tester) async {
+        profiles.discovery = const ProfileDiscovery(
+          profiles: [
+            HermesProfile(name: 'personal'),
+            HermesProfile(
+              name: 'work',
+              description: 'Client delivery and code review workspace.',
+            ),
+          ],
+          currentName: 'personal',
+          activeName: 'personal',
+        );
+        await controller.switchProfile('personal');
+        await show(tester, brightness, scale: scale, width: width);
+        final workCompleters = <String, Completer<Map<String, dynamic>>>{};
+        admin.override = (method, path, query, body) {
+          if (query['profile'] == 'work') {
+            return (workCompleters[path] = Completer<Map<String, dynamic>>())
+                .future;
+          }
+          return admin.send(method, path, query, body);
+        };
+
+        await tester.ensureVisible(find.byKey(const ValueKey('profile-work')));
+        await tester.tap(find.byKey(const ValueKey('profile-work')));
+        // Frame 1: immediate switch before any work read completes.
+        await tester.pump();
+        // Post-frame loading publication from StudioPageLoading to StudioLoadingSlot.
+        await tester.pump();
+
+        expect(controller.current?.scope.profileName, 'personal');
+        expect(controller.switching, isFalse);
+        expect(
+          tester
+              .widget<ProfileSelector>(find.byType(ProfileSelector))
+              .selectedProfile,
+          'work',
+        );
+        expect(find.text('Server A · work'), findsOneWidget);
+        expect(
+          find.text('Client delivery and code review workspace.'),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('studio-loading-slot')),
+            matching: find.byType(StudioLoading),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('overview-row-placeholder-access')),
+          findsOneWidget,
+        );
+        if (scale == 1.0) {
+          expect(
+            find.byKey(const ValueKey('overview-model-title-placeholder')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('overview-model-metadata-placeholder')),
+            findsOneWidget,
+          );
+        } else {
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('Models and reasoning')),
+            120,
+            scrollable: find
+                .byWidgetPredicate(
+                  (w) => w is Scrollable && w.axisDirection == AxisDirection.down,
+                )
+                .first,
+          );
+          expect(
+            find.byKey(const ValueKey('overview-model-title-placeholder')),
+            findsOneWidget,
+          );
+          expect(
+            find.byKey(const ValueKey('overview-model-metadata-placeholder')),
+            findsOneWidget,
+          );
+        }
+        // No redundant visible Loading… captions alongside the header Wing.
+        expect(find.text('Loading…'), findsNothing);
+        expect(find.text('Loading schedules…'), findsNothing);
+
+        await screenshot(
+          tester,
+          '${brightness.name}-$scale-profile-switch-loading',
+          settle: false,
+        );
+
+        final accessRectBefore = scale == 1.0
+            ? tester.getRect(find.byKey(const ValueKey('Connections')))
+            : null;
+        final modelRectBefore = tester.getRect(
+          find.byKey(const ValueKey('Models and reasoning')),
+        );
+
+        // Settle reads in staggered order; header Wing stays until last settles.
+        workCompleters['model/info']!.complete({
+          'model': 'gpt-6.1-sol',
+          'provider': 'codex',
+        });
+        await tester.pump();
+        await tester.pump();
+        expect(find.text('gpt-6.1-sol'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('overview-model-metadata-placeholder')),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('studio-loading-slot')),
+            matching: find.byType(StudioLoading),
+          ),
+          findsOneWidget,
+        );
+
+        workCompleters['config']!.complete({
+          'agent': {'reasoning_effort': 'high'},
+          'memory': {'memory_enabled': true, 'memory_char_limit': 2200},
+          'approvals': {'mode': 'smart'},
+          'compression': {'enabled': true},
+        });
+        workCompleters['providers/oauth']!.complete({'providers': []});
+        workCompleters['mcp/servers']!.complete({'servers': []});
+        workCompleters['skills']!.complete({'data': []});
+        workCompleters['tools/toolsets']!.complete({'data': []});
+        await tester.pump();
+        await tester.pump();
+        // cron/jobs still held -> header Wing remains active.
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('studio-loading-slot')),
+            matching: find.byType(StudioLoading),
+          ),
+          findsOneWidget,
+        );
+
+        workCompleters['cron/jobs']!.complete({'data': []});
+        await tester.pumpAndSettle();
+
+        expect(
+          find.descendant(
+            of: find.byKey(const ValueKey('studio-loading-slot')),
+            matching: find.byType(StudioLoading),
+          ),
+          findsNothing,
+        );
+        expect(find.text('codex · Reasoning high'), findsOneWidget);
+        if (accessRectBefore != null) {
+          expect(
+            tester.getRect(find.byKey(const ValueKey('Connections'))).top,
+            accessRectBefore.top,
+          );
+        }
+        if (scale == 1.0) {
+          final modelRectAfter = tester.getRect(
+            find.byKey(const ValueKey('Models and reasoning')),
+          );
+          expect(modelRectAfter.height, modelRectBefore.height);
+        }
+        await screenshot(
+          tester,
+          '${brightness.name}-$scale-profile-switch-settled',
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'rapid profile switching stays responsive while reads are held and ignores stale completions',
+    (tester) async {
+      await show(tester, Brightness.dark);
+      final workCompleters = <String, Completer<Map<String, dynamic>>>{};
+      admin.override = (method, path, query, body) {
+        if (query['profile'] == 'work') {
+          return (workCompleters[path] = Completer<Map<String, dynamic>>())
+              .future;
+        }
+        return admin.send(method, path, query, body);
+      };
+
+      await tester.tap(find.byKey(const ValueKey('profile-work')));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester
+            .widget<ProfileSelector>(find.byType(ProfileSelector))
+            .selectedProfile,
+        'work',
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+
+      // Immediately switch back to personal while work is still held.
+      await tester.tap(find.byKey(const ValueKey('profile-personal')));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        tester
+            .widget<ProfileSelector>(find.byType(ProfileSelector))
+            .selectedProfile,
+        'personal',
+      );
+      expect(find.text('Server A · personal'), findsOneWidget);
+      // Cached personal observations appear immediately with no header Wing.
+      expect(find.text('Research model'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsNothing,
+      );
+
+      // Completing superseded work reads does not affect personal.
+      for (final entry in workCompleters.entries) {
+        entry.value.complete(
+          entry.key == 'model/info'
+              ? {'model': 'stale-work-model', 'provider': 'work'}
+              : {'data': [], 'providers': [], 'servers': []},
+        );
+      }
+      await tester.pumpAndSettle();
+      expect(find.text('Research model'), findsOneWidget);
+      expect(find.text('stale-work-model'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'explicit refresh pulses header Wing over retained content while returning from an editor stays quiet',
+    (tester) async {
+      await show(tester, Brightness.dark);
+      expect(find.text('Research model'), findsOneWidget);
+
+      // Explicit header refresh shows Wing over retained data, disables repeat
+      // refresh, keeps ProfileSelector operable, and settles on failure.
+      final refreshCompleters = <String, Completer<Map<String, dynamic>>>{};
+      admin.override = (method, path, query, body) =>
+          (refreshCompleters[path] = Completer<Map<String, dynamic>>()).future;
+
+      await tester.tap(find.byTooltip('Refresh administration'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Research model'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.ancestor(
+                of: find.byIcon(Icons.refresh),
+                matching: find.byType(IconButton),
+              ),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester
+            .widget<ProfileSelector>(find.byType(ProfileSelector))
+            .onSelected,
+        isNotNull,
+      );
+
+      for (final completer in refreshCompleters.values) {
+        completer.completeError(StateError('offline'));
+      }
+      final refreshButton = find.ancestor(
+        of: find.byIcon(Icons.refresh),
+        matching: find.byType(IconButton),
+      );
+      for (
+        var attempt = 0;
+        attempt < 40 &&
+            tester.widget<IconButton>(refreshButton).onPressed == null;
+        attempt++
+      ) {
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Research model'), findsOneWidget);
+      expect(find.text('Refresh unavailable'), findsWidgets);
+
+      // Returning from an editor refreshes targeted observations quietly.
+      admin.override = null;
+      await tester.tap(find.byKey(const ValueKey('Models and reasoning')));
+      await tester.pumpAndSettle();
+      final returnConfig = Completer<Map<String, dynamic>>();
+      admin.override = (method, path, query, body) =>
+          path == 'config' ? returnConfig.future : admin.send(method, path, query, body);
+      await tester.pageBack();
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsNothing,
+      );
+      returnConfig.complete({
+        'memory': {'memory_enabled': true, 'memory_char_limit': 2000},
+      });
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'reduced motion renders static header Wing during held profile switch',
+    (tester) async {
+      tester.platformDispatcher.accessibilityFeaturesTestValue =
+          const FakeAccessibilityFeatures(disableAnimations: true);
+      addTearDown(
+        tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+      );
+      await show(tester, Brightness.dark);
+      final workCompleters = <String, Completer<Map<String, dynamic>>>{};
+      admin.override = (method, path, query, body) {
+        if (query['profile'] == 'work') {
+          return (workCompleters[path] = Completer<Map<String, dynamic>>())
+              .future;
+        }
+        return admin.send(method, path, query, body);
+      };
+
+      await tester.tap(find.byKey(const ValueKey('profile-work')));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('overview-model-title-placeholder')),
+        findsOneWidget,
+      );
+
+      for (final completer in workCompleters.values) {
+        completer.complete({'data': [], 'providers': [], 'servers': []});
+      }
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-loading-slot')),
+          matching: find.byType(StudioLoading),
+        ),
+        findsNothing,
       );
       expect(tester.takeException(), isNull);
     },

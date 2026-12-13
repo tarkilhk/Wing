@@ -36,6 +36,8 @@ class ProfileOperationalOverviewSummary extends ProfileOverviewSummary {
     required super.modelMetadata,
     required super.modelAttention,
     required super.rows,
+    super.modelLoading,
+    super.modelMetadataLoading,
     required Iterable<ProfileOperationalAttention> operationalAttention,
   }) : operationalAttention = List.unmodifiable(operationalAttention);
 
@@ -65,10 +67,34 @@ class ProfileOverviewSession extends ChangeNotifier {
   String get storageNamespace => overviewOwner.profile.scope.storageNamespace;
   bool _disposed = false;
   int _refreshes = 0;
+  int _explicitRefreshes = 0;
   String? _refreshError;
   bool get refreshing => !_disposed && _refreshes > 0;
+  bool get explicitRefreshing => !_disposed && _explicitRefreshes > 0;
   String? get refreshError => _refreshError;
   final _taskWaiters = <VoidCallback, Completer<void>>{};
+
+  bool _observationPendingInitial(String key) {
+    final observation = overviewOwner.observations[key];
+    return observation != null &&
+        observation.data == null &&
+        observation.loading;
+  }
+
+  /// True while at least one uncached section is still completing its initial
+  /// read for this profile.
+  bool get hasPendingInitialReads {
+    if (_disposed) return false;
+    if (taskOwner.tasks == null && taskOwner.loading) return true;
+    for (final key in AdministrationOverview.endpoints.keys) {
+      if (_observationPendingInitial(key)) return true;
+    }
+    return false;
+  }
+
+  /// Header Wing feedback covers explicit refreshes and uncached initial loads;
+  /// background refreshes over populated observations remain quiet.
+  bool get showHeaderLoading => explicitRefreshing || hasPendingInitialReads;
 
   static const _reads = <ProfileOverviewDestination, Set<String>>{
     ProfileOverviewDestination.models: {'model', 'config', 'access'},
@@ -86,20 +112,30 @@ class ProfileOverviewSession extends ChangeNotifier {
   }
 
   /// Entry observes the captured profile without refreshing the workspace.
-  Future<void> load() => _refresh(keys: null, refreshWorkspace: false, reuseFresh: true);
+  Future<void> load() => _refresh(
+    keys: null,
+    refreshWorkspace: false,
+    reuseFresh: true,
+    explicit: false,
+  );
 
   /// Header and pull-to-refresh join the actual reads and workspace refresh.
   /// Targeted owner reads retain independent generations and observations.
-  Future<void> refresh({Set<String>? keys}) =>
-      _refresh(keys: keys, refreshWorkspace: keys == null);
+  Future<void> refresh({Set<String>? keys}) => _refresh(
+    keys: keys,
+    refreshWorkspace: keys == null,
+    explicit: keys == null,
+  );
 
   Future<void> _refresh({
     required Set<String>? keys,
     required bool refreshWorkspace,
     bool reuseFresh = false,
+    bool explicit = false,
   }) async {
     if (_disposed) return;
     _refreshes++;
+    if (explicit) _explicitRefreshes++;
     _refreshError = null;
     _changed();
     try {
@@ -120,6 +156,7 @@ class ProfileOverviewSession extends ChangeNotifier {
       if (!_disposed) _refreshError = administrationError(error);
     } finally {
       _refreshes--;
+      if (explicit) _explicitRefreshes--;
       _changed();
     }
   }
@@ -239,6 +276,10 @@ class ProfileOverviewSession extends ChangeNotifier {
     final model = modelData == null
         ? null
         : ConfiguredModel.fromInfo(modelData);
+    final modelLoading = model == null && modelObservation?.loading == true;
+    final modelMetadataLoading = modelData == null
+        ? modelObservation?.loading == true
+        : _observationPendingInitial('config');
     final title = model?.hasModel == true
         ? model!.model
         : modelObservation?.loading == true
@@ -264,14 +305,28 @@ class ProfileOverviewSession extends ChangeNotifier {
       ProfileOverviewDestination destination,
       OverviewText text, {
       String? detail,
+      bool loading = false,
     }) {
       rows[destination] = ProfileOverviewRow(
         destination: destination,
         summary: text,
         detail: detail,
         attention: _attention(destination),
+        loading: loading,
       );
     }
+
+    final configLoading = _observationPendingInitial('config');
+    final skillsLoading =
+        _observationPendingInitial('skills') ||
+        (overviewOwner.observations['skills']?.data != null &&
+            _observationPendingInitial('tools'));
+    final accessData = overviewOwner.observations['access']?.data;
+    final accessLoading =
+        _observationPendingInitial('access') ||
+        (accessData != null &&
+            _providers(accessData).any((p) => p.hasCredential) &&
+            _observationPendingInitial('connectors'));
 
     row(
       ProfileOverviewDestination.identity,
@@ -297,6 +352,7 @@ class ProfileOverviewSession extends ChangeNotifier {
           ),
         );
       }),
+      loading: configLoading,
     );
     row(
       ProfileOverviewDestination.behavior,
@@ -307,6 +363,7 @@ class ProfileOverviewSession extends ChangeNotifier {
           '${approval is String ? 'Approvals $approval' : 'Approval mode unavailable'} · ${compression is bool ? (compression ? 'Compression on' : 'Compression off') : 'Setting unavailable'}',
         );
       }),
+      loading: configLoading,
     );
     row(
       ProfileOverviewDestination.skills,
@@ -326,6 +383,7 @@ class ProfileOverviewSession extends ChangeNotifier {
           }),
         );
       }),
+      loading: skillsLoading,
     );
     row(
       ProfileOverviewDestination.plugins,
@@ -354,8 +412,10 @@ class ProfileOverviewSession extends ChangeNotifier {
           }),
         );
       }),
+      loading: accessLoading,
     );
     final tasks = taskOwner.tasks;
+    final tasksLoading = tasks == null && taskOwner.loading;
     final upcoming =
         tasks
             ?.where(
@@ -396,12 +456,15 @@ class ProfileOverviewSession extends ChangeNotifier {
       ProfileOverviewDestination.scheduledTasks,
       activity,
       detail: upcoming?.firstOrNull?.title,
+      loading: tasksLoading,
     );
     return ProfileOperationalOverviewSummary(
       modelTitle: title,
       modelMetadata: metadata,
       modelAttention: _attention(ProfileOverviewDestination.models),
       rows: rows,
+      modelLoading: modelLoading,
+      modelMetadataLoading: modelMetadataLoading,
       operationalAttention: operationalAttention,
     );
   }

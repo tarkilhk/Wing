@@ -73,11 +73,13 @@ class ProfileOverviewRow {
     required this.summary,
     this.attention,
     this.detail,
+    this.loading = false,
   });
   final ProfileOverviewDestination destination;
   final OverviewText summary;
   final String? attention;
   final String? detail;
+  final bool loading;
 }
 
 class ProfileOverviewSummary {
@@ -86,9 +88,13 @@ class ProfileOverviewSummary {
     required this.modelMetadata,
     required this.modelAttention,
     required Map<ProfileOverviewDestination, ProfileOverviewRow> rows,
+    this.modelLoading = false,
+    this.modelMetadataLoading = false,
   }) : rows = Map.unmodifiable(rows);
   final String modelTitle;
   final OverviewText modelMetadata;
   final String? modelAttention;
   final Map<ProfileOverviewDestination, ProfileOverviewRow> rows;
+  final bool modelLoading;
+  final bool modelMetadataLoading;
 }

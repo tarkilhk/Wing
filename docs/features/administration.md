@@ -17,8 +17,12 @@ Choose Hermes administration from the drawer or open Bot settings for a chosen b
 Read failures with an available retry place a single icon-only recovery action inside the notice. Fallback-model reloads show the header Wing until settlement and block repeat reads. The administration fallback suite holds the request through repeated failure and success.
 
 The selected profile’s model, skill, tool, sign-in and MCP summaries reuse
-results up to 30 minutes old when you open Administration. **Refresh profile status**
-requests an update. Health checks remain separate.
+results up to 30 minutes old when you open Administration or switch back to a
+cached profile. Selecting a profile chip in Administration switches the screen
+immediately without waiting on or changing the active chat workspace profile,
+showing the shared header Wing and static placeholders while uncached sections
+load. **Refresh administration** (header button or pull-to-refresh) requests an
+update with the header Wing over retained content. Health checks remain separate.
 
 ## Driving it with Wing harnesses
 
@@ -39,7 +43,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 ## Gotchas
 
-Bot settings does not switch the chat workspace profile. Refresh reads configuration; it does not run every diagnostic or tool.
+Selecting a profile in Administration or Bot settings does not switch the chat workspace profile. Refresh reads configuration; it does not run every diagnostic or tool.
 
 Health uses the connection owner's observed chat endpoint support. A reachable
 standalone Dashboard remains a failed connection finding even when provider

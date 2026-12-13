@@ -196,6 +196,9 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
     final model = summary.modelTitle;
     final metadata = _text(summary.modelMetadata);
     final attention = summary.modelAttention;
+    final titleStyle = theme.textTheme.titleLarge?.copyWith(
+      fontWeight: FontWeight.w600,
+    );
     return _group([
       StudioButtonPress(
         child: InkWell(
@@ -223,14 +226,25 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
                   ],
                 ),
                 const SizedBox(height: 4),
-                Text(
-                  model,
-                  style: theme.textTheme.titleLarge?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
+                if (summary.modelLoading)
+                  _OverviewPlaceholderLine(
+                    key: const ValueKey('overview-model-title-placeholder'),
+                    style: titleStyle,
+                    widthFactor: 0.52,
+                    semanticsLabel: model,
+                  )
+                else
+                  Text(model, style: titleStyle),
                 const SizedBox(height: 4),
-                Text(metadata, style: theme.textTheme.bodySmall),
+                if (summary.modelMetadataLoading)
+                  _OverviewPlaceholderLine(
+                    key: const ValueKey('overview-model-metadata-placeholder'),
+                    style: theme.textTheme.bodySmall,
+                    widthFactor: 0.62,
+                    semanticsLabel: metadata,
+                  )
+                else
+                  Text(metadata, style: theme.textTheme.bodySmall),
                 if (attention != null) ...[
                   const SizedBox(height: 4),
                   AdminAttention(attention),
@@ -277,6 +291,18 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
     detail: row.detail,
     title: row.destination.label,
     subtitle: _text(row.summary),
+    loading: row.loading,
+    placeholderKey: ValueKey(
+      'overview-row-placeholder-${row.destination.name}',
+    ),
+    placeholderWidthFactor: switch (row.destination) {
+      ProfileOverviewDestination.access => 0.72,
+      ProfileOverviewDestination.memory => 0.68,
+      ProfileOverviewDestination.behavior => 0.64,
+      ProfileOverviewDestination.skills => 0.74,
+      ProfileOverviewDestination.scheduledTasks => 0.56,
+      _ => 0.62,
+    },
     onTap: widget.destinations[row.destination] == null
         ? null
         : () => _openDestination(row.destination),
@@ -287,11 +313,16 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
     listenable: session,
     builder: (context, _) {
       final summary = session.summary;
-      return StudioRefresh(
-        available: true,
-        label: 'Refreshing profile',
-        onRefresh: session.refresh,
-        child: ListView(
+      return StudioPageLoading(
+        active: session.showHeaderLoading,
+        label: session.explicitRefreshing
+            ? 'Refreshing profile'
+            : 'Loading profile',
+        child: StudioRefresh(
+          available: false,
+          label: 'Refreshing profile',
+          onRefresh: session.refresh,
+          child: ListView(
           controller: _scrollController,
           key: PageStorageKey('admin-overview:${session.storageNamespace}'),
           padding: const EdgeInsets.fromLTRB(16, 4, 16, 24),
@@ -335,9 +366,63 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
             ],
           ],
         ),
+      ),
       );
     },
   );
+}
+
+class _OverviewPlaceholderLine extends StatelessWidget {
+  const _OverviewPlaceholderLine({
+    super.key,
+    required this.style,
+    required this.widthFactor,
+    required this.semanticsLabel,
+  });
+
+  final TextStyle? style;
+  final double widthFactor;
+  final String semanticsLabel;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final fontSize =
+        style?.fontSize ?? DefaultTextStyle.of(context).style.fontSize ?? 14;
+    final barHeight = (MediaQuery.textScalerOf(context).scale(fontSize) * 0.62)
+        .clamp(10.0, 26.0);
+    return Semantics(
+      label: semanticsLabel,
+      excludeSemantics: true,
+      child: SizedBox(
+        width: double.infinity,
+        child: Stack(
+          alignment: AlignmentDirectional.centerStart,
+          children: [
+            // The real style's line box owns the placeholder's height across
+            // normal and enlarged text scales so settlement never shifts rows.
+            Visibility(
+              visible: false,
+              maintainSize: true,
+              maintainAnimation: true,
+              maintainState: true,
+              child: Text('M', maxLines: 1, style: style),
+            ),
+            FractionallySizedBox(
+              widthFactor: widthFactor,
+              child: DecoratedBox(
+                decoration: BoxDecoration(
+                  color: tokens.border.withValues(alpha: .45),
+                  borderRadius: BorderRadius.circular(4),
+                ),
+                child: SizedBox(width: double.infinity, height: barHeight),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 }
 
 /// Compact grouped rows keep changed observations visible without moving the
@@ -350,6 +435,9 @@ class _ProfileOverviewRow extends StatefulWidget {
     this.attention,
     this.detail,
     this.icon,
+    this.loading = false,
+    this.placeholderKey,
+    this.placeholderWidthFactor = 0.64,
     this.onTap,
   });
 
@@ -358,6 +446,9 @@ class _ProfileOverviewRow extends StatefulWidget {
   final String? attention;
   final String? detail;
   final IconData? icon;
+  final bool loading;
+  final Key? placeholderKey;
+  final double placeholderWidthFactor;
   final VoidCallback? onTap;
 
   @override
@@ -371,7 +462,9 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
   @override
   void didUpdateWidget(_ProfileOverviewRow oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.subtitle != widget.subtitle &&
+    if (!oldWidget.loading &&
+        !widget.loading &&
+        oldWidget.subtitle != widget.subtitle &&
         !oldWidget.subtitle.toLowerCase().contains('loading') &&
         !oldWidget.subtitle.contains('Schedules unavailable') &&
         !MediaQuery.disableAnimationsOf(context)) {
@@ -421,7 +514,15 @@ class _ProfileOverviewRowState extends State<_ProfileOverviewRow> {
               ],
               if (widget.detail case final detail?)
                 Text(detail, style: theme.textTheme.bodySmall),
-              Text(widget.subtitle, style: theme.textTheme.bodySmall),
+              if (widget.loading)
+                _OverviewPlaceholderLine(
+                  key: widget.placeholderKey,
+                  style: theme.textTheme.bodySmall,
+                  widthFactor: widget.placeholderWidthFactor,
+                  semanticsLabel: widget.subtitle,
+                )
+              else
+                Text(widget.subtitle, style: theme.textTheme.bodySmall),
             ],
           ),
           trailing: widget.onTap == null

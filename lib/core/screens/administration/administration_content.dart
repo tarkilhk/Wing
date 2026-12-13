@@ -102,6 +102,8 @@ class _HermesAdministrationContentState
   String? _guideOverrideKey;
   bool _guideOpen = true;
   ProfileOverviewSession? _overviewSession;
+  String? _localProfileName;
+  String? _lastWorkspaceProfileName;
   String? _healthProfileName;
   bool _refreshingHealth = false;
   bool get _checkingProfile => _healthSession.checking(_profile?.name);
@@ -199,6 +201,7 @@ class _HermesAdministrationContentState
   @override
   void initState() {
     super.initState();
+    _lastWorkspaceProfileName = widget.controller.current?.scope.profileName;
     if (widget.healthOnly) {
       _healthProfileName = _profile?.name;
       _operatorTools = HealthOperatorToolsSession(_server);
@@ -218,6 +221,11 @@ class _HermesAdministrationContentState
 
   void _workspaceChanged() {
     if (!mounted) return;
+    final workspaceName = widget.controller.current?.scope.profileName;
+    if (workspaceName != _lastWorkspaceProfileName) {
+      _lastWorkspaceProfileName = workspaceName;
+      _localProfileName = null;
+    }
     final name = _profile?.name;
     if (widget.healthOnly && name != _healthProfileName) {
       _healthProfileName = name;
@@ -226,6 +234,16 @@ class _HermesAdministrationContentState
     _selectOverviewProfile();
     _guideOverrideKey = null;
     _behaviorInitialField = null;
+    setState(() {});
+  }
+
+  void _selectAdminProfile(String choice) {
+    if (choice == _profile?.name) return;
+    if (widget.controller.discovery?.named(choice) == null) return;
+    _localProfileName = choice;
+    _guideOverrideKey = null;
+    _behaviorInitialField = null;
+    _selectOverviewProfile();
     setState(() {});
   }
 
@@ -282,8 +300,13 @@ class _HermesAdministrationContentState
   }
 
   ProfileAdministration? get _profile {
-    final name = widget.controller.current?.scope.profileName;
-    if (name == null || widget.controller.discovery?.named(name) == null) {
+    final discovery = widget.controller.discovery;
+    final workspaceName = widget.controller.current?.scope.profileName;
+    final localName = !widget.healthOnly ? _localProfileName : null;
+    final name = localName != null && discovery?.named(localName) != null
+        ? localName
+        : workspaceName;
+    if (name == null || discovery?.named(name) == null) {
       return null;
     }
     return _server.profile(name);
@@ -297,7 +320,15 @@ class _HermesAdministrationContentState
       (context) => AdminProfilesPage(
         createSession: () => ProfilesManagementSession(
           server: _server,
-          openProfile: controller.switchProfile,
+          openProfile: (name) async {
+            final opened = await controller.switchProfile(name);
+            if (opened && mounted) {
+              _localProfileName = null;
+              _selectOverviewProfile();
+              setState(() {});
+            }
+            return opened;
+          },
         ),
         footer: _AdminProfileArchiveHost(profile: archiveProfile),
       ),
@@ -632,12 +663,7 @@ class _HermesAdministrationContentState
             selectedProfile: name,
             padding: EdgeInsets.zero,
             trailing: manageAction,
-            onSelected: widget.controller.switching
-                ? null
-                : (choice) async {
-                    await widget.controller.switchProfile(choice);
-                    if (mounted) setState(() {});
-                  },
+            onSelected: _selectAdminProfile,
           );
     if (!manage || profiles.isNotEmpty) return selector;
     return Row(
@@ -1283,11 +1309,7 @@ class _HermesAdministrationContentState
             child: IconButton(
               tooltip: 'Refresh administration',
               icon: const Icon(Icons.refresh),
-              onPressed:
-                  _overviewSession?.refreshing == true ||
-                      widget.controller.switching
-                  ? null
-                  : _refresh,
+              onPressed: _overviewSession?.refreshing == true ? null : _refresh,
             ),
           ),
           if (supportsInspector && profile != null)
@@ -1300,7 +1322,7 @@ class _HermesAdministrationContentState
         ],
       ),
       body: StudioLoadingRegion(
-        available: true,
+        available: profile != null,
         busy: widget.controller.switching,
         label: 'Switching profile',
         child: Column(

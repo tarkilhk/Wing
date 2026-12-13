@@ -342,4 +342,122 @@ void main() {
       expect(session.summary.modelTitle, 'new');
     },
   );
+
+  test(
+    'initial load reports header loading and section flags until last uncached read settles',
+    () async {
+      final completers = <String, Completer<Map<String, dynamic>>>{};
+      fixture.override = (_, path, _, _) =>
+          (completers[path] = Completer<Map<String, dynamic>>()).future;
+      final load = session.load();
+      expect(session.explicitRefreshing, isFalse);
+      expect(session.hasPendingInitialReads, isTrue);
+      expect(session.showHeaderLoading, isTrue);
+      expect(session.summary.modelLoading, isTrue);
+      expect(session.summary.modelMetadataLoading, isTrue);
+      expect(
+        session.summary.rows[ProfileOverviewDestination.access]!.loading,
+        isTrue,
+      );
+      expect(
+        session.summary.rows[ProfileOverviewDestination.memory]!.loading,
+        isTrue,
+      );
+      expect(
+        session.summary.rows[ProfileOverviewDestination.skills]!.loading,
+        isTrue,
+      );
+      expect(
+        session
+            .summary
+            .rows[ProfileOverviewDestination.scheduledTasks]!
+            .loading,
+        isTrue,
+      );
+      expect(
+        session.summary.rows[ProfileOverviewDestination.identity]!.loading,
+        isFalse,
+      );
+
+      // Complete model/info first: title appears, metadata still waits for config.
+      completers['model/info']!.complete({
+        'model': 'gpt-6.1-sol',
+        'provider': 'openai-codex',
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(session.summary.modelLoading, isFalse);
+      expect(session.summary.modelTitle, 'gpt-6.1-sol');
+      expect(session.summary.modelMetadataLoading, isTrue);
+      expect(session.showHeaderLoading, isTrue);
+
+      // Complete everything except cron/jobs: header wait stays active for tasks.
+      completers['config']!.complete({
+        'agent': {'reasoning_effort': 'high'},
+        'memory': {'memory_enabled': true, 'memory_char_limit': 2200},
+        'approvals': {'mode': 'smart'},
+        'compression': {'enabled': true},
+      });
+      completers['providers/oauth']!.complete({'providers': []});
+      completers['mcp/servers']!.complete({'servers': []});
+      completers['skills']!.complete({'data': []});
+      completers['tools/toolsets']!.complete({'data': []});
+      await Future<void>.delayed(Duration.zero);
+      expect(session.summary.modelMetadataLoading, isFalse);
+      expect(
+        session.summary.rows[ProfileOverviewDestination.memory]!.loading,
+        isFalse,
+      );
+      expect(
+        session.summary.rows[ProfileOverviewDestination.skills]!.loading,
+        isFalse,
+      );
+      expect(
+        session
+            .summary
+            .rows[ProfileOverviewDestination.scheduledTasks]!
+            .loading,
+        isTrue,
+      );
+      expect(session.showHeaderLoading, isTrue);
+
+      // Failing the final uncached read settles both the row and header wait.
+      completers['cron/jobs']!.completeError(StateError('offline'));
+      await load;
+      expect(session.hasPendingInitialReads, isFalse);
+      expect(session.showHeaderLoading, isFalse);
+      expect(
+        session
+            .summary
+            .rows[ProfileOverviewDestination.scheduledTasks]!
+            .loading,
+        isFalse,
+      );
+    },
+  );
+
+  test(
+    'explicit refresh activates header loading over cached data while targeted returns stay quiet',
+    () async {
+      await session.load();
+      expect(session.showHeaderLoading, isFalse);
+
+      final returnPending = Completer<Map<String, dynamic>>();
+      fixture.override = (_, _, _, _) => returnPending.future;
+      final returning = session.returnedFrom(ProfileOverviewDestination.memory);
+      expect(session.explicitRefreshing, isFalse);
+      expect(session.showHeaderLoading, isFalse);
+      returnPending.complete({'memory': {'memory_enabled': true}});
+      await returning;
+
+      final refreshPending = Completer<Map<String, dynamic>>();
+      fixture.override = (_, _, _, _) => refreshPending.future;
+      final explicit = session.refresh();
+      expect(session.explicitRefreshing, isTrue);
+      expect(session.showHeaderLoading, isTrue);
+      refreshPending.complete({'data': [], 'providers': [], 'servers': []});
+      await explicit;
+      expect(session.explicitRefreshing, isFalse);
+      expect(session.showHeaderLoading, isFalse);
+    },
+  );
 }
