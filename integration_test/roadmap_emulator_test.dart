@@ -2235,7 +2235,13 @@ void main() {
       tester,
       find.byKey(const ValueKey('project-create-confirm')),
     );
-    await _pumpUntil(tester, () => find.text('New project').evaluate().isEmpty);
+    await _pumpUntil(
+      tester,
+      () =>
+          find.text('New project').evaluate().isEmpty &&
+          tester.view.viewInsets.bottom == 0 &&
+          find.text('Roadmap integration').evaluate().isNotEmpty,
+    );
 
     expect(harness.fixture.projectCreates.single, {
       'name': 'Roadmap integration',
@@ -2267,7 +2273,12 @@ void main() {
       tester,
       find.byKey(const ValueKey('project-edit-confirm')),
     );
-    await _settle(tester);
+    await _pumpUntil(
+      tester,
+      () =>
+          tester.view.viewInsets.bottom == 0 &&
+          find.text('Roadmap renamed').evaluate().isNotEmpty,
+    );
     expect(harness.fixture.projectUpdates.single, {
       'id': 'roadmap-created',
       'name': 'Roadmap renamed',
