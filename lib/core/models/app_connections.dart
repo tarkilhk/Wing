@@ -57,6 +57,7 @@ final class AppConnectionQuotaWindow {
     this.usedPercent,
     this.resetsAt,
     this.windowDuration,
+    this.isUnavailable = false,
     this.snapshot,
   });
 
@@ -64,6 +65,7 @@ final class AppConnectionQuotaWindow {
   final double? usedPercent;
   final DateTime? resetsAt;
   final Duration? windowDuration;
+  final bool isUnavailable;
   final ProviderQuotaSnapshot? snapshot;
 
   bool get isExhausted => usedPercent != null && usedPercent! >= 100.0;
@@ -94,13 +96,20 @@ final class AppConnectionQuotaWindow {
   }
 
   String summaryLabel(DateTime now) {
+    if (isUnavailable) return 'Usage unavailable';
     final trimmed = label.trim();
     final active = isActiveAt(now);
     final showPercent = usedPercent != null && (resetsAt == null || active);
     final pace = active ? paceAt(now) : null;
+    final precision = snapshot?.precision ?? 0;
+    final pctLabel = showPercent
+        ? (precision == 1
+              ? '${usedPercent!.clamp(0.0, 100.0).toStringAsFixed(1)}%'
+              : '${usedPercent!.round().clamp(0, 100)}%')
+        : null;
     final parts = <String>[
       if (trimmed.isNotEmpty) trimmed,
-      if (showPercent) '${usedPercent!.round().clamp(0, 100)}%',
+      ?pctLabel,
       if (pace?.isAheadOfPace == true && pace?.compactPaceLabel != null)
         '${pace!.compactPaceLabel!} pace',
       if (resetsAt != null) remainingLabel(now),
@@ -121,7 +130,16 @@ final class AppConnectionQuotaWindow {
     final result = <String, AppConnectionQuotaWindow>{};
     for (final snapshot in snapshots) {
       final meter = snapshot.tightestMeter(current);
-      if (meter == null) continue;
+      if (meter == null) {
+        if (snapshot.unavailable) {
+          result[snapshot.providerSlug] = AppConnectionQuotaWindow(
+            label: 'Usage unavailable',
+            isUnavailable: true,
+            snapshot: snapshot,
+          );
+        }
+        continue;
+      }
       result[snapshot.providerSlug] = AppConnectionQuotaWindow(
         label: meter.label,
         usedPercent: meter.usedPercent,

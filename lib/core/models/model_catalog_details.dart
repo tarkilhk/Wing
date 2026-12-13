@@ -144,16 +144,41 @@ class SubscriptionAccount {
   final DateTime? resetsAt;
 }
 
+/// One model's percentage share of a persistent pooled allowance (proportion of
+/// usage so far, never a separate per-model cap).
+class AccountUsageModelShare {
+  const AccountUsageModelShare({required this.modelId, required this.percent});
+  final String modelId;
+  final double percent;
+}
+
 /// Single-account windows and pooled accounts are distinct observations.
 /// No cross-account percentage or recovery time is manufactured.
 class ProviderAccountUsage {
   ProviderAccountUsage({
     required Iterable<AccountUsageWindow> windows,
     required Iterable<SubscriptionAccount> accounts,
+    Iterable<AccountUsageModelShare> modelShares = const [],
+    this.unavailable = false,
+    this.showUnavailable = false,
+    this.unavailableReason,
+    this.summaryLabel,
+    this.precision = 0,
+    this.warnUsedPercent,
+    this.dangerUsedPercent,
   }) : windows = List.unmodifiable(windows),
-       accounts = List.unmodifiable(accounts);
+       accounts = List.unmodifiable(accounts),
+       modelShares = List.unmodifiable(modelShares);
   final List<AccountUsageWindow> windows;
   final List<SubscriptionAccount> accounts;
+  final List<AccountUsageModelShare> modelShares;
+  final bool unavailable;
+  final bool showUnavailable;
+  final String? unavailableReason;
+  final String? summaryLabel;
+  final int precision;
+  final double? warnUsedPercent;
+  final double? dangerUsedPercent;
 }
 
 class ModelProvider {

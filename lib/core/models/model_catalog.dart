@@ -57,9 +57,38 @@ class ModelCatalog {
     ];
   }
 
+  static List<AccountUsageModelShare> _modelShares(Object? value) {
+    if (value is! List) return const [];
+    return [
+      for (final entry in value)
+        if (entry is Map &&
+            _text(entry['model_id']) != null &&
+            entry['percent'] is num &&
+            (entry['percent'] as num).isFinite &&
+            (entry['percent'] as num) > 0)
+          AccountUsageModelShare(
+            modelId: _text(entry['model_id'])!,
+            percent: (entry['percent'] as num).toDouble(),
+          ),
+    ];
+  }
+
+  static double? _percentThreshold(Object? value) {
+    if (value is! num || !value.isFinite) return null;
+    final pct = value.toDouble();
+    return pct >= 0 && pct <= 100 ? pct : null;
+  }
+
   static ProviderAccountUsage? _usage(Object? value) {
     if (value is! Map) return null;
     final raw = value['accounts'];
+    final persistent = value['display_mode'] == 'persistent';
+    final rawShowUnavailable = value['show_unavailable'];
+    final showUnavailable = rawShowUnavailable is bool
+        ? rawShowUnavailable
+        : persistent;
+    final rawPrecision = value['precision'];
+    final precision = rawPrecision == 1 ? 1 : 0;
     return ProviderAccountUsage(
       windows: _windows(value['windows']),
       accounts: [
@@ -78,6 +107,14 @@ class ModelCatalog {
                 resetsAt: _date(a['resets_at']),
               ),
       ],
+      modelShares: _modelShares(value['model_shares']),
+      unavailable: value['unavailable'] == true,
+      showUnavailable: showUnavailable,
+      unavailableReason: _text(value['unavailable_reason']),
+      summaryLabel: _text(value['summary_label']),
+      precision: precision,
+      warnUsedPercent: _percentThreshold(value['warn_used_percent']),
+      dangerUsedPercent: _percentThreshold(value['danger_used_percent']),
     );
   }
 

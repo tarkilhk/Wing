@@ -1,6 +1,10 @@
 import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/app_preferences.dart';
@@ -21,6 +25,8 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/subscription_quota_view.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
+
+const _captureQuotaShares = bool.fromEnvironment('CAPTURE_QUOTA_SHARES');
 
 void main() {
   final fixedNow = DateTime.utc(2026, 12, 13, 12, 0, 0);
@@ -706,6 +712,172 @@ void main() {
         );
         expect(find.text('~\$2.00/day avg'), findsOneWidget);
         expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
+    'ProviderQuotaCard renders model_shares breakdown and unavailable state across themes and 200% text',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 14, 12, 0);
+      final reset = now.add(const Duration(days: 18));
+      final googleShares = ProviderQuotaSnapshot(
+        providerSlug: 'google-ai-ultra',
+        providerName: 'Google AI Ultra plan',
+        pattern: SubscriptionQuotaPattern.rollingWindow,
+        precision: 1,
+        meters: [
+          QuotaMeterObservation(
+            id: 'monthly allowance',
+            label: 'Monthly allowance',
+            usedFraction: 0.246,
+            resetsAt: reset,
+            windowDuration: const Duration(days: 30),
+            precision: 1,
+            warnUsedPercent: 80,
+            dangerUsedPercent: 95,
+          ),
+        ],
+        modelShares: const [
+          QuotaModelShare(modelId: 'gemini-3.1-pro-preview', percent: 68.4),
+          QuotaModelShare(modelId: 'gemini-3.1-flash-preview', percent: 31.6),
+        ],
+      );
+      final googleUnavailable = ProviderQuotaSnapshot(
+        providerSlug: 'google-ai-ultra',
+        providerName: 'Google AI Ultra plan',
+        pattern: SubscriptionQuotaPattern.rollingWindow,
+        unavailable: true,
+        unavailableReason: 'Usage temporarily unavailable',
+      );
+
+      // Composer pill stays quiet in nearOrFastPace for unavailable, shows cleanly in always.
+      expect(
+        ComposerQuotaPill.shouldShow(
+          snapshot: googleUnavailable,
+          now: now,
+          options: const QuotaDisplayOptions(
+            composerCue: ComposerQuotaCueMode.nearOrFastPace,
+          ),
+        ),
+        isFalse,
+      );
+      expect(
+        ComposerQuotaPill.shouldShow(
+          snapshot: googleUnavailable,
+          now: now,
+          options: const QuotaDisplayOptions(
+            composerCue: ComposerQuotaCueMode.always,
+          ),
+        ),
+        isTrue,
+      );
+
+      if (_captureQuotaShares) {
+        final candidates = [
+          'build/studio-roboto.ttf',
+          '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+        ];
+        for (final path in candidates) {
+          final font = File(path);
+          if (font.existsSync()) {
+            final loader = FontLoader('Roboto')
+              ..addFont(
+                Future.value(ByteData.sublistView(font.readAsBytesSync())),
+              );
+            await loader.load();
+            break;
+          }
+        }
+      }
+
+      const captureKey = Key('quota-shares-capture');
+      for (final brightness in Brightness.values) {
+        for (final scale in [1.0, 2.0]) {
+          tester.view.physicalSize = const Size(390, 620);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: captureKey,
+              child: MediaQuery(
+                data: MediaQueryData(
+                  size: const Size(390, 620),
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: MaterialApp(
+                  theme: wingTheme(brightness),
+                  home: Scaffold(
+                    body: SingleChildScrollView(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        children: [
+                          ProviderQuotaCard(snapshot: googleShares, now: now),
+                          const SizedBox(height: 12),
+                          ProviderQuotaCard(
+                            snapshot: googleUnavailable,
+                            now: now,
+                          ),
+                          const SizedBox(height: 12),
+                          ComposerQuotaPill(
+                            snapshot: googleUnavailable,
+                            now: now,
+                            options: const QuotaDisplayOptions(
+                              composerCue: ComposerQuotaCueMode.always,
+                            ),
+                            onTap: () {},
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.text('24.6% used'), findsOneWidget);
+          expect(find.byKey(const ValueKey('quota-model-shares')), findsOneWidget);
+          final barSegments = find.descendant(
+            of: find.byKey(const ValueKey('quota-model-shares-bar')),
+            matching: find.byType(ColoredBox),
+          );
+          expect(barSegments, findsAtLeastNWidgets(2));
+          expect(tester.getSize(barSegments.first).height, 5.0);
+          expect(find.text('Usage by model'), findsOneWidget);
+          expect(find.text('gemini-3.1-pro-preview'), findsOneWidget);
+          expect(find.text('68.4%'), findsOneWidget);
+          expect(find.text('gemini-3.1-flash-preview'), findsOneWidget);
+          expect(find.text('31.6%'), findsOneWidget);
+          expect(find.text('Unavailable'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('quota-unavailable-reason')),
+            findsOneWidget,
+          );
+          expect(find.text('Usage temporarily unavailable'), findsOneWidget);
+          expect(find.text('Usage unavailable'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          if (_captureQuotaShares) {
+            final boundary = tester.renderObject<RenderRepaintBoundary>(
+              find.byKey(captureKey),
+            );
+            await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final directory = Directory('build/design-previews/quota-shares')
+                ..createSync(recursive: true);
+              await File(
+                '${directory.path}/${brightness.name}-$scale.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+        }
       }
     },
   );

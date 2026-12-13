@@ -724,5 +724,120 @@ void main() {
         'google-ai-ultra',
       ]);
     });
+
+    test('decodes persistent model_shares, precision, thresholds, and show_unavailable', () {
+      final reset = now.add(const Duration(days: 18));
+      final payload = {
+        'providers': [
+          {
+            'slug': 'google-ai-ultra',
+            'name': 'Google AI Ultra plan',
+            'models': ['gemini-3.1-pro-preview', 'gemini-3.1-flash-preview'],
+            'usage': {
+              'display_mode': 'persistent',
+              'precision': 1,
+              'warn_used_percent': 80,
+              'danger_used_percent': 95,
+              'show_unavailable': true,
+              'summary_label': 'Google AI Ultra monthly allowance',
+              'windows': [
+                {
+                  'label': 'Monthly allowance',
+                  'used_percent': 82.4,
+                  'resets_at': reset.toIso8601String(),
+                  'scope': 'account',
+                },
+              ],
+              'model_shares': [
+                {'model_id': 'google/gemini-3.1-pro-preview', 'percent': 68.4},
+                {'model_id': 'gemini-3.1-flash-preview', 'percent': 31.6},
+                {'model_id': 'ignored-zero', 'percent': 0},
+                {'model_id': '', 'percent': 12},
+              ],
+            },
+          },
+          {
+            'slug': 'custom-unavailable-shown',
+            'name': 'Google AI Ultra (outage)',
+            'models': ['gemini-3.1-pro-preview'],
+            'usage': {
+              'display_mode': 'persistent',
+              'show_unavailable': true,
+              'unavailable': true,
+              'summary_label': 'Google AI Ultra monthly allowance',
+            },
+          },
+          {
+            'slug': 'custom-unavailable-hidden',
+            'name': 'Hidden provider',
+            'models': ['hidden-model'],
+            'usage': {
+              'display_mode': 'low_only',
+              'show_unavailable': false,
+              'unavailable': true,
+            },
+          },
+        ],
+      };
+
+      final snapshots = ProviderQuotaSnapshot.decodeModelOptions(payload);
+      expect(snapshots.map((s) => s.providerSlug), [
+        'google-ai-ultra',
+        'custom-unavailable-shown',
+      ]);
+
+      final google = snapshots.first;
+      expect(google.planName, isNull);
+      expect(google.precision, 1);
+      expect(google.unavailable, isFalse);
+      expect(google.meters.single.valueLabel, '82.4% used');
+      expect(google.meters.single.windowDuration, const Duration(days: 30));
+      expect(google.meters.single.severityAt(now), QuotaSeverity.warning);
+      expect(google.modelShares, hasLength(2));
+      expect(google.modelShares[0].displayName, 'gemini-3.1-pro-preview');
+      expect(google.modelShares[0].formattedPercent(precision: 1), '68.4%');
+      expect(google.modelShares[1].displayName, 'gemini-3.1-flash-preview');
+      expect(google.modelShares[1].formattedPercent(precision: 1), '31.6%');
+
+      final unavailable = snapshots[1];
+      expect(unavailable.unavailable, isTrue);
+      expect(unavailable.unavailableReason, 'Usage temporarily unavailable');
+      expect(unavailable.hasAnyData, isTrue);
+      expect(unavailable.overallSeverity(now), QuotaSeverity.normal);
+      expect(unavailable.shouldAlertComposer(now), isFalse);
+      expect(unavailable.compactSummary(now), 'Usage unavailable');
+
+      // ModelCatalog + fromModelProvider preserve identical fields.
+      final catalog = ModelCatalog.fromOptions(payload);
+      final fromCatalogGoogle = ProviderQuotaSnapshot.fromModelProvider(
+        catalog.provider('google-ai-ultra')!,
+      )!;
+      expect(fromCatalogGoogle.meters.single.valueLabel, '82.4% used');
+      expect(fromCatalogGoogle.modelShares, hasLength(2));
+
+      final fromCatalogUnavail = ProviderQuotaSnapshot.fromModelProvider(
+        catalog.provider('custom-unavailable-shown')!,
+      )!;
+      expect(fromCatalogUnavail.unavailable, isTrue);
+      expect(
+        ProviderQuotaSnapshot.fromModelProvider(
+          catalog.provider('custom-unavailable-hidden')!,
+        ),
+        isNull,
+      );
+
+      // Admin -> Connections quota windows preserve decimal precision and unavailable badge.
+      final connWindows = AppConnectionQuotaWindow.decodeModelOptions(
+        payload,
+        now: now,
+      );
+      expect(connWindows['google-ai-ultra']!.summaryLabel(now), contains('82.4%'));
+      expect(connWindows['custom-unavailable-shown']!.isUnavailable, isTrue);
+      expect(
+        connWindows['custom-unavailable-shown']!.summaryLabel(now),
+        'Usage unavailable',
+      );
+      expect(connWindows.containsKey('custom-unavailable-hidden'), isFalse);
+    });
   });
 }

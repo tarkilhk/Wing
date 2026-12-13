@@ -224,6 +224,29 @@ Duration? knownQuotaWindowDuration({required String id, required String label}) 
   return null;
 }
 
+/// One model's share of a persistent pooled allowance (proportion of usage so
+/// far, never a separate per-model limit).
+final class QuotaModelShare {
+  const QuotaModelShare({required this.modelId, required this.percent});
+
+  final String modelId;
+  final double percent;
+
+  String get displayName {
+    final trimmed = modelId.trim();
+    final slash = trimmed.lastIndexOf('/');
+    return slash >= 0 && slash < trimmed.length - 1
+        ? trimmed.substring(slash + 1)
+        : trimmed;
+  }
+
+  String formattedPercent({int precision = 1}) {
+    final clamped = percent.clamp(0.0, 100.0);
+    if (precision == 0) return '${clamped.round()}%';
+    return '${clamped.toStringAsFixed(1)}%';
+  }
+}
+
 /// One measurable quota or allowance bar.
 final class QuotaMeterObservation {
   const QuotaMeterObservation({
@@ -235,6 +258,9 @@ final class QuotaMeterObservation {
     this.windowDuration,
     this.showRemaining = false,
     this.detail,
+    this.precision = 0,
+    this.warnUsedPercent,
+    this.dangerUsedPercent,
   });
 
   final String id;
@@ -254,6 +280,13 @@ final class QuotaMeterObservation {
   final bool showRemaining;
   final String? detail;
 
+  /// Decimal precision (`0` or `1`) declared by the provider's usage policy.
+  final int precision;
+
+  /// Optional provider-declared warning/danger percentage thresholds (`0..100`).
+  final double? warnUsedPercent;
+  final double? dangerUsedPercent;
+
   double get usedPercent => (usedFraction.clamp(0.0, 1.0)) * 100.0;
   double get leftFraction => (1.0 - usedFraction).clamp(0.0, 1.0);
   bool get isExhausted => usedFraction >= 1.0;
@@ -270,9 +303,15 @@ final class QuotaMeterObservation {
   QuotaSeverity severityAt(DateTime now) {
     final active = isActiveAt(now);
     if (!active) return QuotaSeverity.normal;
-    if (isExhausted) return QuotaSeverity.danger;
+    var warnPct = warnUsedPercent ?? 85.0;
+    var dangerPct = dangerUsedPercent ?? 100.0;
+    if (!warnPct.isFinite || !dangerPct.isFinite || dangerPct < warnPct) {
+      warnPct = 85.0;
+      dangerPct = 100.0;
+    }
+    if (isExhausted || usedPercent >= dangerPct) return QuotaSeverity.danger;
     final pace = paceAt(now);
-    if (usedFraction >= 0.85 || pace?.isAheadOfPace == true) {
+    if (usedPercent >= warnPct || pace?.isAheadOfPace == true) {
       return QuotaSeverity.warning;
     }
     return QuotaSeverity.normal;
@@ -282,6 +321,10 @@ final class QuotaMeterObservation {
     if (showRemaining) {
       if (leftFraction > 0 && leftFraction < 0.01) return '<1% left';
       return '${(leftFraction * 100).floor()}% left';
+    }
+    if (precision == 1) {
+      if (usedFraction > 0 && usedPercent < 0.1) return '<0.1% used';
+      return '${usedPercent.clamp(0.0, 100.0).toStringAsFixed(1)}% used';
     }
     if (usedFraction > 0 && usedFraction < 0.01) return '<1% used';
     return '${usedPercent.round().clamp(0, 100)}% used';
@@ -360,12 +403,17 @@ final class ProviderQuotaSnapshot {
     this.creditsPay,
     Iterable<QuotaMeterObservation> meters = const [],
     Iterable<PooledQuotaAccount> accounts = const [],
+    Iterable<QuotaModelShare> modelShares = const [],
+    this.unavailable = false,
+    this.unavailableReason,
+    this.precision = 0,
     this.remainingCreditsUsd,
     this.todaySpendUsd,
     this.weekSpendUsd,
     this.dailyTargetUsd,
   }) : meters = List.unmodifiable(meters),
-       accounts = List.unmodifiable(accounts);
+       accounts = List.unmodifiable(accounts),
+       modelShares = List.unmodifiable(modelShares);
 
   final String providerSlug;
   final String providerName;
@@ -376,6 +424,10 @@ final class ProviderQuotaSnapshot {
   final bool? creditsPay;
   final List<QuotaMeterObservation> meters;
   final List<PooledQuotaAccount> accounts;
+  final List<QuotaModelShare> modelShares;
+  final bool unavailable;
+  final String? unavailableReason;
+  final int precision;
   final double? remainingCreditsUsd;
   final double? todaySpendUsd;
   final double? weekSpendUsd;
@@ -388,7 +440,8 @@ final class ProviderQuotaSnapshot {
       accounts.isNotEmpty ||
       remainingCreditsUsd != null ||
       todaySpendUsd != null ||
-      pausedLabel != null;
+      pausedLabel != null ||
+      unavailable;
 
   /// All active meters across top-level windows and pooled accounts.
   Iterable<QuotaMeterObservation> get allMeters sync* {
@@ -514,6 +567,7 @@ final class ProviderQuotaSnapshot {
     if (todaySpendUsd != null) {
       return '\$${todaySpendUsd!.toStringAsFixed(2)} today';
     }
+    if (unavailable) return 'Usage unavailable';
     return 'Ready';
   }
 
@@ -532,6 +586,10 @@ final class ProviderQuotaSnapshot {
     creditsPay: creditsPay,
     meters: meters,
     accounts: accounts,
+    modelShares: modelShares,
+    unavailable: unavailable,
+    unavailableReason: unavailableReason,
+    precision: precision,
     remainingCreditsUsd: remainingCreditsUsd ?? this.remainingCreditsUsd,
     todaySpendUsd: todaySpendUsd ?? this.todaySpendUsd,
     weekSpendUsd: weekSpendUsd ?? this.weekSpendUsd,
@@ -717,9 +775,39 @@ final class ProviderQuotaSnapshot {
       }
 
       final usage = row['usage'];
+      final modelShares = <QuotaModelShare>[];
+      var isUnavailable = false;
+      String? unavailableReason;
+      var precision = 0;
+      double? warnUsedPercent;
+      double? dangerUsedPercent;
+
       if (usage is Map) {
+        precision = usage['precision'] == 1 ? 1 : 0;
+        warnUsedPercent = _percentThreshold(usage['warn_used_percent']);
+        dangerUsedPercent = _percentThreshold(usage['danger_used_percent']);
         if (plan == null) {
-          _collectUsageWindows(usage['windows'], meters);
+          _collectUsageWindows(
+            usage['windows'],
+            meters,
+            precision: precision,
+            warnUsedPercent: warnUsedPercent,
+            dangerUsedPercent: dangerUsedPercent,
+          );
+        }
+        _collectModelShares(usage['model_shares'], modelShares);
+        final persistent = usage['display_mode'] == 'persistent';
+        final rawShowUnavailable = usage['show_unavailable'];
+        final showUnavailable = rawShowUnavailable is bool
+            ? rawShowUnavailable
+            : persistent;
+        if (usage['unavailable'] == true && showUnavailable) {
+          isUnavailable = true;
+          final rawReason = usage['unavailable_reason'];
+          unavailableReason =
+              rawReason is String && rawReason.trim().isNotEmpty
+              ? rawReason.trim()
+              : 'Usage temporarily unavailable';
         }
         final rawAccounts = usage['accounts'];
         if (rawAccounts is List) {
@@ -738,7 +826,13 @@ final class ProviderQuotaSnapshot {
                     .firstOrNull ??
                 AccountUsageState.unknown;
             final acctMeters = <QuotaMeterObservation>[];
-            _collectUsageWindows(entry['windows'], acctMeters);
+            _collectUsageWindows(
+              entry['windows'],
+              acctMeters,
+              precision: precision,
+              warnUsedPercent: warnUsedPercent,
+              dangerUsedPercent: dangerUsedPercent,
+            );
             final acctReset = providerStatusDate(entry['resets_at']);
             if (acctMeters.isEmpty &&
                 acctState == AccountUsageState.limited &&
@@ -780,7 +874,10 @@ final class ProviderQuotaSnapshot {
         }
       }
 
-      if (meters.isEmpty && accounts.isEmpty && plan?.pauseLabel == null) {
+      if (meters.isEmpty &&
+          accounts.isEmpty &&
+          plan?.pauseLabel == null &&
+          !isUnavailable) {
         continue;
       }
 
@@ -790,23 +887,23 @@ final class ProviderQuotaSnapshot {
           ? SubscriptionQuotaPattern.prepaidCredits
           : SubscriptionQuotaPattern.rollingWindow;
 
-      final summaryLabel = usage is Map && usage['summary_label'] is String
-          ? (usage['summary_label'] as String).trim()
-          : '';
-      final effectivePlanName = plan?.plan ??
-          (summaryLabel.isNotEmpty ? summaryLabel : null);
-
       results.add(
         ProviderQuotaSnapshot(
           providerSlug: slug,
           providerName: name,
           pattern: pattern,
           profileName: profileName,
-          planName: effectivePlanName,
+          planName: plan?.plan,
           pausedLabel: plan?.pauseLabel,
           creditsPay: plan?.creditsPay,
           meters: meters,
           accounts: accounts,
+          modelShares: modelShares,
+          unavailable: isUnavailable && meters.isEmpty && accounts.isEmpty,
+          unavailableReason: isUnavailable && meters.isEmpty && accounts.isEmpty
+              ? unavailableReason
+              : null,
+          precision: precision,
         ),
       );
     }
@@ -824,6 +921,11 @@ final class ProviderQuotaSnapshot {
     final meters = <QuotaMeterObservation>[];
     final accounts = <PooledQuotaAccount>[];
     final plan = provider.planUsage;
+
+    final modelShares = <QuotaModelShare>[];
+    var isUnavailable = false;
+    String? unavailableReason;
+    var precision = 0;
 
     if (plan != null) {
       final isFree =
@@ -858,6 +960,7 @@ final class ProviderQuotaSnapshot {
         );
       }
     } else if (provider.usage case final usage?) {
+      precision = usage.precision;
       for (final w in usage.windows) {
         if (!_windowMatchesModel(w.label, w.scope, activeModel)) continue;
         meters.add(
@@ -871,8 +974,21 @@ final class ProviderQuotaSnapshot {
               id: w.label,
               label: w.label,
             ),
+            precision: usage.precision,
+            warnUsedPercent: usage.warnUsedPercent,
+            dangerUsedPercent: usage.dangerUsedPercent,
           ),
         );
+      }
+      for (final share in usage.modelShares) {
+        modelShares.add(
+          QuotaModelShare(modelId: share.modelId, percent: share.percent),
+        );
+      }
+      if (usage.unavailable && usage.showUnavailable) {
+        isUnavailable = true;
+        unavailableReason =
+            usage.unavailableReason ?? 'Usage temporarily unavailable';
       }
       for (final acct in usage.accounts) {
         accounts.add(
@@ -894,6 +1010,9 @@ final class ProviderQuotaSnapshot {
                       id: w.label,
                       label: w.label,
                     ),
+                    precision: usage.precision,
+                    warnUsedPercent: usage.warnUsedPercent,
+                    dangerUsedPercent: usage.dangerUsedPercent,
                   ),
             ],
           ),
@@ -901,7 +1020,10 @@ final class ProviderQuotaSnapshot {
       }
     }
 
-    if (meters.isEmpty && accounts.isEmpty && plan?.pauseLabel == null) {
+    if (meters.isEmpty &&
+        accounts.isEmpty &&
+        plan?.pauseLabel == null &&
+        !isUnavailable) {
       return null;
     }
 
@@ -920,6 +1042,12 @@ final class ProviderQuotaSnapshot {
       creditsPay: plan?.creditsPay,
       meters: meters,
       accounts: accounts,
+      modelShares: modelShares,
+      unavailable: isUnavailable && meters.isEmpty && accounts.isEmpty,
+      unavailableReason: isUnavailable && meters.isEmpty && accounts.isEmpty
+          ? unavailableReason
+          : null,
+      precision: precision,
     );
   }
 
@@ -1006,10 +1134,36 @@ final class ProviderQuotaSnapshot {
     return true;
   }
 
+  static double? _percentThreshold(Object? value) {
+    if (value is! num || !value.isFinite) return null;
+    final pct = value.toDouble();
+    return pct >= 0 && pct <= 100 ? pct : null;
+  }
+
+  static void _collectModelShares(
+    Object? rawShares,
+    List<QuotaModelShare> out,
+  ) {
+    if (rawShares is! List) return;
+    for (final entry in rawShares) {
+      if (entry is! Map) continue;
+      final rawId = entry['model_id'];
+      final rawPct = entry['percent'];
+      if (rawId is! String || rawId.trim().isEmpty) continue;
+      if (rawPct is! num || !rawPct.isFinite || rawPct <= 0) continue;
+      out.add(
+        QuotaModelShare(modelId: rawId.trim(), percent: rawPct.toDouble()),
+      );
+    }
+  }
+
   static void _collectUsageWindows(
     Object? rawWindows,
-    List<QuotaMeterObservation> out,
-  ) {
+    List<QuotaMeterObservation> out, {
+    int precision = 0,
+    double? warnUsedPercent,
+    double? dangerUsedPercent,
+  }) {
     if (rawWindows is! List) return;
     for (final entry in rawWindows) {
       if (entry is! Map) continue;
@@ -1038,6 +1192,9 @@ final class ProviderQuotaSnapshot {
           resetsAt: reset,
           windowDuration: knownQuotaWindowDuration(id: label, label: label),
           detail: detail?.isEmpty == true ? null : detail,
+          precision: precision,
+          warnUsedPercent: warnUsedPercent,
+          dangerUsedPercent: dangerUsedPercent,
         ),
       );
     }

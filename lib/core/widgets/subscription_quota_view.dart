@@ -324,7 +324,16 @@ class ProviderQuotaCard extends StatelessWidget {
                       ),
                   ],
                 ),
-                if (snapshot.planName case final plan? when plan.isNotEmpty)
+                if (snapshot.unavailable &&
+                    snapshot.meters.isEmpty &&
+                    snapshot.accounts.isEmpty)
+                  _QuotaBadge(
+                    label: 'Unavailable',
+                    color: tokens.muted,
+                    filled: false,
+                  )
+                else if (snapshot.planName case final plan?
+                    when plan.isNotEmpty)
                   Text(
                     plan,
                     style: tokens.typography.label.copyWith(
@@ -432,6 +441,19 @@ class ProviderQuotaCard extends StatelessWidget {
                 ],
               ),
             ],
+            if (snapshot.unavailable &&
+                snapshot.meters.isEmpty &&
+                snapshot.accounts.isEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              Text(
+                snapshot.unavailableReason ?? 'Usage temporarily unavailable',
+                key: const ValueKey('quota-unavailable-reason'),
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  color: tokens.muted,
+                ),
+              ),
+            ],
             if (snapshot.meters.isNotEmpty) ...[
               const SizedBox(height: WingSpacing.sm),
               for (var i = 0; i < snapshot.meters.length; i++) ...[
@@ -442,6 +464,13 @@ class ProviderQuotaCard extends StatelessWidget {
                   showPaceNotch: options.showPaceNotch,
                 ),
               ],
+            ],
+            if (snapshot.modelShares.isNotEmpty) ...[
+              const SizedBox(height: WingSpacing.sm),
+              _ModelSharesSection(
+                shares: snapshot.modelShares,
+                precision: snapshot.precision,
+              ),
             ],
             if (snapshot.accounts.isNotEmpty) ...[
               const SizedBox(height: WingSpacing.sm),
@@ -485,6 +514,122 @@ class ProviderQuotaCard extends StatelessWidget {
             if (trailingSlot case final slot?) ...[
               const Divider(height: WingSpacing.lg),
               slot,
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _ModelSharesSection extends StatelessWidget {
+  const _ModelSharesSection({required this.shares, required this.precision});
+
+  final List<QuotaModelShare> shares;
+  final int precision;
+
+  static List<Color> _palette(WingTokens tokens, Brightness brightness) {
+    final dark = brightness == Brightness.dark;
+    return [
+      tokens.accent,
+      dark ? const Color(0xFF8B7CF6) : const Color(0xFF6352D9),
+      tokens.warning,
+      tokens.success,
+      dark ? const Color(0xFFF08C5A) : const Color(0xFFC85D28),
+      tokens.muted,
+    ];
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final colors = _palette(tokens, Theme.of(context).brightness);
+    final effectivePrecision = precision == 0 ? 0 : 1;
+    final semanticsSummary = shares
+        .map(
+          (s) =>
+              '${s.displayName} ${s.formattedPercent(precision: effectivePrecision)}',
+        )
+        .join(', ');
+
+    return Semantics(
+      label: 'Usage by model: $semanticsSummary',
+      child: Container(
+        key: const ValueKey('quota-model-shares'),
+        padding: const EdgeInsets.only(top: WingSpacing.sm),
+        decoration: BoxDecoration(
+          border: Border(top: BorderSide(color: tokens.border)),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Usage by model',
+              style: tokens.typography.label.copyWith(
+                fontSize: 11,
+                letterSpacing: 0,
+                color: tokens.muted,
+              ),
+            ),
+            const SizedBox(height: WingSpacing.xs),
+            ClipRRect(
+              key: const ValueKey('quota-model-shares-bar'),
+              borderRadius: BorderRadius.circular(999),
+              child: SizedBox(
+                height: 5,
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    for (var i = 0; i < shares.length; i++) ...[
+                      if (i > 0)
+                        SizedBox(
+                          width: 1.5,
+                          child: ColoredBox(color: tokens.surface),
+                        ),
+                      Expanded(
+                        flex: (shares[i].percent * 10).round().clamp(1, 10000),
+                        child: ColoredBox(color: colors[i % colors.length]),
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(height: WingSpacing.xs),
+            for (var i = 0; i < shares.length; i++) ...[
+              if (i > 0) const SizedBox(height: 3),
+              Row(
+                children: [
+                  Container(
+                    width: 8,
+                    height: 8,
+                    decoration: BoxDecoration(
+                      color: colors[i % colors.length],
+                      borderRadius: BorderRadius.circular(2),
+                    ),
+                  ),
+                  const SizedBox(width: WingSpacing.xs),
+                  Expanded(
+                    child: Text(
+                      shares[i].displayName,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: tokens.typography.body.copyWith(fontSize: 12),
+                    ),
+                  ),
+                  const SizedBox(width: WingSpacing.sm),
+                  Text(
+                    shares[i].formattedPercent(precision: effectivePrecision),
+                    style: tokens.typography.label.copyWith(
+                      fontSize: 12,
+                      color: tokens.onSurface,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 0,
+                      fontFeatures: const [ui.FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ],
+              ),
             ],
           ],
         ),
