@@ -212,7 +212,11 @@ void main() {
     });
   }
 
-  Future<void> navigate(WidgetTester tester, AppDestination destination) async {
+  Future<void> navigate(
+    WidgetTester tester,
+    AppDestination destination, {
+    bool settle = true,
+  }) async {
     if (find.byType(AppDrawer).evaluate().isEmpty) {
       await tester.tap(find.byTooltip('Open navigation menu'));
       await tester.pumpAndSettle();
@@ -223,7 +227,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(item.hitTestable(), findsOneWidget);
     await tester.tap(item);
-    await tester.pumpAndSettle();
+    if (settle) {
+      await tester.pumpAndSettle();
+    } else {
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
     expect(find.byType(AppDrawer), findsNothing);
   }
 
@@ -1060,7 +1069,7 @@ void main() {
       await controller.switchProfile('work');
       expect(controller.current!.scope.profileName, 'work');
       await show(tester);
-      await navigate(tester, AppDestination.administration);
+      await navigate(tester, AppDestination.administration, settle: false);
       const parentPaths = {
         '/api/config',
         '/api/model/info',
