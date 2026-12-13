@@ -3,6 +3,7 @@ import '../models/app_connections.dart';
 import '../models/hosted_connector_accounts.dart';
 import '../models/messaging_platforms.dart';
 import '../models/provider_access.dart';
+import '../models/subscription_quota.dart';
 import 'installed_wing_client_identity.dart';
 import 'profile_model_catalog.dart';
 import 'connector_inventory.dart';
@@ -18,7 +19,9 @@ import 'dart:typed_data';
 
 import '../models/hermes_profile.dart';
 import '../models/administration_operation.dart';
+import '../models/memory_layers.dart';
 import '../models/model_choice.dart';
+import '../models/retained_memory.dart';
 import '../models/settings_edit.dart';
 import '../models/profile_identity_edit.dart';
 import 'connection_manager.dart';
@@ -175,12 +178,21 @@ class AdministrationRepository {
       () => ProfileModelCatalog(
         scope: profile(name).scope,
         apiPricing: _apiPricing,
-        read: ({required refresh, required explicitOnly}) =>
-            read('model/options', {
-              'profile': name,
-              if (refresh) 'refresh': '1',
-              if (explicitOnly) 'explicit_only': '1',
-            }),
+        read: ({required refresh, required explicitOnly}) async {
+          final payload = await read('model/options', {
+            'profile': name,
+            if (refresh) 'refresh': '1',
+            if (explicitOnly) 'explicit_only': '1',
+          });
+          if (!ProviderQuotaSnapshot.hasOnDemandProviders(payload)) {
+            return payload;
+          }
+          final onDemand = await optionalRead('model/options', {
+            'profile': name,
+            'picker_usage': '1',
+          });
+          return ProviderQuotaSnapshot.mergeOnDemandPayload(payload, onDemand);
+        },
       ),
     );
   }
@@ -573,6 +585,8 @@ class ProfileAdministration {
       () => ProfileInventory._(this),
     );
   }
+
+  ProfileInventory? get maybeInventory => server._closed ? null : inventory;
 
   ProfileModelCatalog get modelCatalog => server._modelCatalog(name);
 

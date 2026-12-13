@@ -590,6 +590,50 @@ void main() {
         session.state.nonPostpaidProviderSlugs,
         containsAll(['openai-codex', 'google-ai-ultra', 'openrouter']),
       );
+
+      // Merging picker_usage=1 into base model/options preserves models and
+      // populates AppConnectionQuotaWindow for Admin -> Connections too.
+      final merged = ProviderQuotaSnapshot.mergeOnDemandPayload(
+        {
+          'providers': [
+            {
+              'slug': 'google-ai-ultra',
+              'name': 'Google AI Ultra plan',
+              'models': ['gemini-4-neon'],
+              'usage': {'on_demand': true},
+            },
+          ],
+        },
+        {
+          'providers': [
+            {
+              'slug': 'google-ai-ultra',
+              'name': 'Google AI Ultra plan',
+              'models': [],
+              'usage': {
+                'on_demand': true,
+                'windows': [
+                  {
+                    'label': 'Gemini Models · 5-hour',
+                    'used_percent': 10,
+                    'resets_at': now
+                        .add(const Duration(hours: 2, minutes: 8))
+                        .toIso8601String(),
+                    'scope': 'account',
+                  },
+                ],
+              },
+            },
+          ],
+        },
+      );
+      final providersList = merged['providers'] as List;
+      expect((providersList.single as Map)['models'], ['gemini-4-neon']);
+      final connWindows = AppConnectionQuotaWindow.decodeModelOptions(
+        merged,
+        now: now,
+      );
+      expect(connWindows['google-ai-ultra']?.usedPercent, 10);
     });
   });
 }

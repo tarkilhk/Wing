@@ -179,13 +179,21 @@ final class ProfileInventory {
     );
   });
 
-  late final quota = _source(
-    () async => Map<String, AppConnectionQuotaWindow>.unmodifiable(
-      AppConnectionQuotaWindow.decodeModelOptions(
-        await _profile.read('model/options'),
-      ),
-    ),
-  );
+  late final quota = _source(() async {
+    final payload = await _profile.read('model/options');
+    final merged = ProviderQuotaSnapshot.hasOnDemandProviders(payload)
+        ? ProviderQuotaSnapshot.mergeOnDemandPayload(
+            payload,
+            await _profile.optionalRead(
+              'model/options',
+              const {'picker_usage': '1'},
+            ),
+          )
+        : payload;
+    return Map<String, AppConnectionQuotaWindow>.unmodifiable(
+      AppConnectionQuotaWindow.decodeModelOptions(merged),
+    );
+  });
 
   late final model = _source(() async {
     final selected = ConfiguredModel.fromInfo(
@@ -247,8 +255,55 @@ final class ProfileInventory {
     await connections;
   }
 
+  RetainedMemoryGraph? _cachedMemoryGraph;
+  DateTime? _cachedMemoryGraphAt;
+  MemoryLayersSnapshot? _cachedMemoryLayers;
+  final _cachedMemoryProviderConfigs = <String, MemoryProviderConfig>{};
+  String? _cachedConfiguredMemoryProvider;
+
+  RetainedMemoryGraph? get cachedMemoryGraph => _cachedMemoryGraph;
+  DateTime? get cachedMemoryGraphAt => _cachedMemoryGraphAt;
+  MemoryLayersSnapshot? get cachedMemoryLayers => _cachedMemoryLayers;
+  Map<String, MemoryProviderConfig> get cachedMemoryProviderConfigs =>
+      Map.unmodifiable(_cachedMemoryProviderConfigs);
+  String? get cachedConfiguredMemoryProvider =>
+      _cachedConfiguredMemoryProvider;
+
+  void noteConfigMemoryProvider(Map<String, dynamic> config) {
+    if (_profile.server._closed) return;
+    final memory = config['memory'];
+    if (memory is! Map) return;
+    final raw = memory['provider'];
+    if (raw is String) {
+      _cachedConfiguredMemoryProvider = normalizeExternalMemoryProvider(raw);
+    }
+  }
+
+  void cacheMemoryGraph(RetainedMemoryGraph graph, DateTime checkedAt) {
+    if (_profile.server._closed) return;
+    _cachedMemoryGraph = graph;
+    _cachedMemoryGraphAt = checkedAt;
+  }
+
+  void cacheMemoryLayers(
+    MemoryLayersSnapshot snapshot,
+    Map<String, MemoryProviderConfig> providerConfigs,
+  ) {
+    if (_profile.server._closed) return;
+    _cachedMemoryLayers = snapshot;
+    _cachedConfiguredMemoryProvider = snapshot.effectiveExternalProvider;
+    _cachedMemoryProviderConfigs
+      ..clear()
+      ..addAll(providerConfigs);
+  }
+
   void _dispose() {
     _profile.server.connectorInventory.removeListener(_syncConnectors);
+    _cachedMemoryGraph = null;
+    _cachedMemoryGraphAt = null;
+    _cachedMemoryLayers = null;
+    _cachedConfiguredMemoryProvider = null;
+    _cachedMemoryProviderConfigs.clear();
     for (final source in {...sources.values, ...overview.values, quota}) {
       source.dispose();
     }

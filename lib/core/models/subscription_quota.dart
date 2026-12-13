@@ -554,6 +554,53 @@ final class ProviderQuotaSnapshot {
     return false;
   }
 
+  /// Merges the `usage` blocks from a stock `/api/model/options?picker_usage=1`
+  /// response into the base `/api/model/options` response without losing models,
+  /// pricing, or other catalog metadata.
+  static Map<String, dynamic> mergeOnDemandPayload(
+    Map<String, dynamic> base,
+    Map<String, dynamic>? onDemand,
+  ) {
+    if (onDemand == null) return base;
+    final onDemandProviders = onDemand['providers'];
+    if (onDemandProviders is! List || onDemandProviders.isEmpty) return base;
+
+    final bySlug = <String, Map<String, dynamic>>{};
+    for (final row in onDemandProviders) {
+      if (row is! Map) continue;
+      final rawSlug = row['slug'];
+      if (rawSlug is! String || rawSlug.trim().isEmpty) continue;
+      if (row['usage'] is! Map) continue;
+      bySlug[rawSlug.trim().toLowerCase()] = Map<String, dynamic>.from(row);
+    }
+    if (bySlug.isEmpty) return base;
+
+    final baseProviders = base['providers'];
+    final merged = <Object?>[];
+    final matchedSlugs = <String>{};
+    if (baseProviders is List) {
+      for (final row in baseProviders) {
+        if (row is Map) {
+          final rawSlug = row['slug'];
+          final slug = rawSlug is String ? rawSlug.trim().toLowerCase() : '';
+          final extra = slug.isEmpty ? null : bySlug[slug];
+          if (extra != null) {
+            matchedSlugs.add(slug);
+            merged.add({...row, 'usage': extra['usage']});
+            continue;
+          }
+        }
+        merged.add(row);
+      }
+    }
+    for (final entry in bySlug.entries) {
+      if (!matchedSlugs.contains(entry.key)) {
+        merged.add(entry.value);
+      }
+    }
+    return {...base, 'providers': merged};
+  }
+
   /// Collects canonical provider slugs from `/api/model/options` that are
   /// covered by subscriptions, plan allowances, on-demand quotas, or prepaid
   /// credits so they are never double-counted as pay-as-you-go API spend.

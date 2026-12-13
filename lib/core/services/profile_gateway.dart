@@ -10,6 +10,7 @@ import 'remote_files_client.dart';
 import 'models_dev_pricing.dart';
 import 'skill_reader_session.dart';
 import '../models/skill_reader.dart';
+import '../models/subscription_quota.dart';
 import 'connection_access.dart';
 // Named transport seams keep request functions injectable.
 // ignore_for_file: prefer_initializing_formals
@@ -776,10 +777,24 @@ class ProfileGateway {
   late final modelCatalog = ProfileModelCatalog(
     scope: scope,
     apiPricing: _apiPricing,
-    read: ({required refresh, required explicitOnly}) => read('model/options', {
-      if (refresh) 'refresh': '1',
-      if (explicitOnly) 'explicit_only': '1',
-    }),
+    read: ({required refresh, required explicitOnly}) async {
+      final payload = await read('model/options', {
+        if (refresh) 'refresh': '1',
+        if (explicitOnly) 'explicit_only': '1',
+      });
+      if (!ProviderQuotaSnapshot.hasOnDemandProviders(payload)) {
+        return payload;
+      }
+      try {
+        final onDemand = await _getRequest('model/options', {
+          'profile': scope.profileName,
+          'picker_usage': '1',
+        });
+        return ProviderQuotaSnapshot.mergeOnDemandPayload(payload, onDemand);
+      } catch (_) {
+        return payload;
+      }
+    },
   );
   final ScopedGet _getRequest;
   final ScopedRpc _rpcRequest;
