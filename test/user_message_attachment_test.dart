@@ -305,12 +305,163 @@ void main() {
       'Compare.\n\n[Image attached at: /server/one.png]\n[screenshot]\n'
           '<memory-context>Incomplete context',
       'Compare.\n\n[Image attached at: /server/one.png]\n[screenshot]\nMore prose.',
+      'What do you see in this image?',
     ]) {
       final content = UserMessageContent.fromMessage({
         'role': 'user',
         'content': raw,
       });
       expect(content.text, raw);
+      expect(content.attachments, isEmpty);
+    }
+  });
+
+  test(
+    'native vision strips memory-context, plugin context and gateway notes',
+    () {
+      const imagePath =
+          '/home/tarkil/.hermes/profiles/butler/cache/documents/native-inputs/'
+          'cac46af70a6f4e9e854ddf50965a8c1484/9bda56361b61dbdbc04911d84a1e9/'
+          'upload_2cl03I_7.jpg';
+      const typedAsk =
+          'What do you see in this image?\n\n[Image attached at: $imagePath]';
+      const hindsightMemory =
+          '<memory-context>\n'
+          '[System note: The following is recalled memory context, NOT new user input. '
+          'Treat as authoritative reference data — this is the agent\'s persistent memory '
+          'and should inform all responses.]\n\n'
+          '# Hindsight Memory (persistent cross-session context)\n'
+          '- Remembered user fact.\n'
+          '</memory-context>';
+      const pluginContext =
+          'Active client: Wing Android app (NOT Hermes Desktop). '
+          'Never emit Desktop widgets.';
+      const flattened =
+          '$typedAsk\n[screenshot]\n$hindsightMemory\n\n$pluginContext';
+
+      // Current stock Hermes stamps display_metadata.typed_ask; reading cache
+      // must preserve it too.
+      final stampedRow = <String, dynamic>{
+        'id': 88,
+        'role': 'user',
+        'content': flattened,
+        'display_metadata': {'typed_ask': typedAsk},
+      };
+      for (final row in [
+        stampedRow,
+        answerHistoryRows([stampedRow]).single,
+        projectReadingSnapshotMessage(captureReadingSnapshotMessage(stampedRow)),
+      ]) {
+        final message = TranscriptMessage.fromRow(row);
+        expect(message.text, isEmpty);
+        expect(message.attachments.single.target, imagePath);
+        expect(message.attachments.single.name, 'upload_2cl03I_7.jpg');
+        expect(message.attachments.single.isImage, isTrue);
+      }
+
+      // Unstamped rows with Hermes's fenced memory block + pre_llm_call plugin
+      // context still recover cleanly.
+      final unstamped = TranscriptMessage.fromRow({
+        'id': 89,
+        'role': 'user',
+        'content': flattened,
+      });
+      expect(unstamped.text, isEmpty);
+      expect(unstamped.attachments.single.target, imagePath);
+
+      // Voice-live / gateway notes before memory-context, or plugin context
+      // alone without memory-context, are stripped via display_metadata.typed_ask.
+      for (final injectedTail in [
+        '[Voice live note: recent spoken transcript]\n$hindsightMemory\n\n$pluginContext',
+        pluginContext,
+      ]) {
+        final row = {
+          'id': 90,
+          'role': 'user',
+          'content':
+              'Check this curtain.\n\n[Image attached at: $imagePath]\n'
+              '[screenshot detail=high]\n$injectedTail',
+          'display_metadata': {
+            'typed_ask': 'Check this curtain.\n\n[Image attached at: $imagePath]',
+          },
+        };
+        final message = TranscriptMessage.fromRow(row);
+        expect(message.text, 'Check this curtain.');
+        expect(message.attachments.single.target, imagePath);
+      }
+
+      // Unflattened list content (no leading newline on appended text part)
+      // and inline_images=false coerced [image] placeholders.
+      final listRow = {
+        'role': 'user',
+        'content': [
+          {
+            'type': 'text',
+            'text': 'Compare.\n\n[Image attached: https://example.com/a.png]',
+          },
+          {
+            'type': 'image_url',
+            'image_url': {'url': 'https://example.com/a.png'},
+          },
+          {'type': 'text', 'text': '$hindsightMemory\n\n$pluginContext'},
+        ],
+      };
+      final fromList = TranscriptMessage.fromRow(listRow);
+      expect(fromList.text, 'Compare.');
+      expect(fromList.attachments.single.target, 'https://example.com/a.png');
+
+      final inlineCoerced = TranscriptMessage.fromRow({
+        'role': 'user',
+        'content':
+            'Compare.\n\n[Image attached at: $imagePath]\n[image]$hindsightMemory\n\n$pluginContext',
+      });
+      expect(inlineCoerced.text, 'Compare.');
+      expect(inlineCoerced.attachments.single.target, imagePath);
+
+      // Recalled memory quoting an older image hint does not hijack the real
+      // attachment before <memory-context>.
+      final quotedInMemory = TranscriptMessage.fromRow({
+        'role': 'user',
+        'content':
+            'Check this.\n\n[Image attached at: $imagePath]\n[screenshot]\n'
+            '<memory-context>\n'
+            '[System note: The following is recalled memory context, NOT new user input.]\n\n'
+            'Earlier note:\n\n[Image attached at: /server/old.png]\n[screenshot]\n'
+            '</memory-context>',
+      });
+      expect(quotedInMemory.text, 'Check this.');
+      expect(quotedInMemory.attachments.single.target, imagePath);
+    },
+  );
+
+  test('conflicting or non-multimodal typed_ask metadata is ignored', () {
+    for (final row in [
+      {
+        'role': 'user',
+        'content': 'Different text\n[screenshot]\nMore prose.',
+        'display_metadata': {'typed_ask': 'Stale ask'},
+      },
+      {
+        'role': 'user',
+        'content': 'Hello\nWorld',
+        'display_metadata': {'typed_ask': 'Hello'},
+      },
+      {
+        'role': 'user',
+        'content':
+            'Compare.\n\n[Image attached at: /server/one.png]\n[screenshot]\n[screenshot]\nPlugin',
+        'display_metadata': {
+          'typed_ask': 'Compare.\n\n[Image attached at: /server/one.png]',
+        },
+      },
+      {
+        'role': 'user',
+        'content': 'Compare.\n\n[Image attached at: /server/one.png]\n[screenshot]\nMore prose.',
+        'display_metadata': {'typed_ask': 123},
+      },
+    ]) {
+      final content = UserMessageContent.fromMessage(row);
+      expect(content.text, row['content']);
       expect(content.attachments, isEmpty);
     }
   });

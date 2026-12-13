@@ -248,6 +248,58 @@ void main() {
       expect(message.attachments, isEmpty);
     }
   });
+
+  test(
+    'typed_ask survives reading cache without bloating prepared reference context',
+    () {
+      const reference = ComposerReference(
+        kind: ComposerReferenceKind.file,
+        token: '@file:/work/note.md',
+        target: '/work/note.md',
+      );
+      const authored = 'Compare @file:/work/note.md with this photo';
+      const path = '/cache/upload.jpg';
+      final prepared = PreparedComposerMessage(
+        message: authored,
+        context: 'huge context ' * 10000,
+        references: const [reference],
+      );
+      final typedAsk = '${prepared.wireText}\n\n[Image attached at: $path]';
+      final row = <String, dynamic>{
+        'role': 'user',
+        'content':
+            '$typedAsk\n[screenshot]\nActive client: Wing Android app (NOT Hermes Desktop).',
+        'display_metadata': {'typed_ask': typedAsk},
+      };
+      final saved = roundtrip(row);
+      expect(jsonEncode(saved).length, lessThan(4096));
+      final metadata = saved['display_metadata'] as Map<String, dynamic>;
+      expect(
+        PreparedComposerMessage.parse(metadata['typed_ask'] as String)!.context,
+        '',
+      );
+      for (final value in [row, saved]) {
+        final message = TranscriptMessage.fromRow(value);
+        expect(message.text, authored);
+        expect(message.attachments.single.target, path);
+        expect(message.attachments.single.isImage, isTrue);
+      }
+
+      // Assistant rows and malformed values never retain typed_ask.
+      final assistant = roundtrip({
+        'role': 'assistant',
+        'content': 'Reply',
+        'display_metadata': {'typed_ask': 'ignored'},
+      });
+      expect(assistant['display_metadata'], isNull);
+      final malformed = roundtrip({
+        'role': 'user',
+        'content': 'Hello',
+        'display_metadata': {'typed_ask': 42},
+      });
+      expect(malformed['display_metadata'], isNull);
+    },
+  );
   test(
     'tool reading facts survive without timestamps or execution authority',
     () {

@@ -114,11 +114,27 @@ class UserMessageContent {
       'display_content': display,
     });
     // Native vision replaces refs with tool-readable path hints. Flattened
-    // history retains these hints, matching screenshot stand-ins and sometimes
-    // a final model-only memory block. Require the complete producer suffix
-    // and image evidence so literal examples remain authored text.
-    final native = _nativeImageContent(text, imageParts.length);
-    if (native != null) {
+    // history retains these hints, matching screenshot/image stand-ins and
+    // per-turn injected context (memory recall, pre_llm_call plugin context,
+    // gateway/voice notes). When Hermes stamps display_metadata.typed_ask,
+    // verify it against the content prefix and image evidence first; otherwise
+    // require a complete producer suffix so literal examples remain prose.
+    final typedAsk = _typedAskContent(message, text, imageParts.length);
+    final native = typedAsk == null
+        ? _nativeImageContent(text, imageParts.length)
+        : null;
+    if (typedAsk != null) {
+      text = typedAsk.text;
+      if (typedAsk.usedNativeTargets) {
+        for (final target in typedAsk.targets) {
+          add(target, true);
+        }
+      } else {
+        for (final image in imageParts) {
+          add(image.target, true, image.name);
+        }
+      }
+    } else if (native != null) {
       text = native.text;
       for (final target in native.targets) {
         add(target, true);
@@ -146,7 +162,7 @@ class UserMessageContent {
     // Only remove a complete matching suffix backed by explicit image refs.
     final lines = text.split('\n');
     var placeholders = 0;
-    while (lines.isNotEmpty && lines.last == '[screenshot]') {
+    while (lines.isNotEmpty && _isImagePlaceholderLine(lines.last)) {
       lines.removeLast();
       placeholders++;
     }
@@ -157,33 +173,167 @@ class UserMessageContent {
   }
 }
 
+const _defaultImageCaption = 'What do you see in this image?';
+
 final _referenceLine = RegExp(
   r'''^[ \t]*@(file|image):("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+)[ \t]*\r?$''',
   multiLine: true,
 );
 
+bool _isImagePlaceholderLine(String line) =>
+    line == '[screenshot]' ||
+    line == '[screenshot detail=low]' ||
+    line == '[screenshot detail=high]' ||
+    line == '[screenshot detail=auto]' ||
+    line == '[image]';
+
+int _countImagePlaceholders(String block) =>
+    _imagePlaceholderLine.allMatches(block.replaceAll('\r\n', '\n')).length;
+
+List<String>? _extractNativeTargets(String block) {
+  final targets = <String>[];
+  for (final line in block.split(RegExp(r'\r?\n'))) {
+    String target;
+    if (line.startsWith('[Image attached at: ')) {
+      target = line.substring('[Image attached at: '.length, line.length - 1);
+    } else if (line.startsWith('[Image attached: ')) {
+      target = line.substring('[Image attached: '.length, line.length - 1);
+    } else {
+      return null;
+    }
+    if (target.trim().isEmpty) return null;
+    targets.add(target);
+  }
+  return targets.isEmpty ? null : targets;
+}
+
+String _stripDefaultImageCaption(String caption) =>
+    caption == _defaultImageCaption ? '' : caption;
+
+({String text, List<String> targets, bool usedNativeTargets})? _typedAskContent(
+  Map<String, dynamic> message,
+  String text,
+  int imagePartCount,
+) {
+  final rawAsk = answerMessageDisplayMetadata(message)['typed_ask'];
+  if (rawAsk is! String || rawAsk.trim().isEmpty) return null;
+  final ask = answerMessageDisplayText({
+    'role': 'user',
+    'content': rawAsk,
+  }).replaceAll('\r\n', '\n');
+  if (ask.isEmpty) return null;
+  final normalized = text.replaceAll('\r\n', '\n');
+  if (!normalized.startsWith(ask)) return null;
+  final tail = normalized.substring(ask.length);
+  final placeholderMatch = _leadingImagePlaceholders.firstMatch(tail);
+  final placeholderBlock = placeholderMatch?.group(1) ?? '';
+  final placeholders = placeholderBlock.isEmpty
+      ? 0
+      : _countImagePlaceholders(placeholderBlock);
+  final afterPlaceholders = placeholderMatch == null
+      ? tail
+      : tail.substring(placeholderMatch.end);
+  if (placeholders == 0) {
+    if (imagePartCount == 0) return null;
+  } else {
+    final hasInlineImagePlaceholder = placeholderBlock.contains('\n[image]');
+    if (afterPlaceholders.isNotEmpty &&
+        !afterPlaceholders.startsWith('\n') &&
+        !hasInlineImagePlaceholder) {
+      return null;
+    }
+  }
+  final hintsMatch = _trailingNativeHints.firstMatch(ask);
+  if (hintsMatch != null) {
+    final targets = _extractNativeTargets(hintsMatch.group(1)!);
+    if (targets == null) return null;
+    if (placeholders != 0 && placeholders != targets.length) return null;
+    if (imagePartCount != 0 && imagePartCount != targets.length) return null;
+    final caption = _stripDefaultImageCaption(
+      ask.substring(0, hintsMatch.start).trimRight(),
+    );
+    return (text: caption, targets: targets, usedNativeTargets: true);
+  }
+  return (text: ask, targets: const <String>[], usedNativeTargets: false);
+}
+
 ({String text, List<String> targets})? _nativeImageContent(
   String text,
   int imagePartCount,
 ) {
-  final match = _nativeImageSuffix.firstMatch(text);
-  if (match == null) return null;
-  final targets = match.group(1)!.split(RegExp(r'\r?\n')).map((line) {
-    return line.substring('[Image attached at: '.length, line.length - 1);
-  }).toList();
-  if (targets.any((target) => target.trim().isEmpty)) return null;
-  final placeholders = '\n[screenshot]'
-      .allMatches(match.group(2)!.replaceAll('\r\n', '\n'))
-      .length;
-  if (placeholders != 0 && placeholders != targets.length) return null;
-  if (imagePartCount != 0 && imagePartCount != targets.length) return null;
-  if (placeholders == 0 && imagePartCount == 0) return null;
-  return (text: text.substring(0, match.start).trimRight(), targets: targets);
+  final matches = _nativeImageBlock.allMatches(text).toList();
+  for (final match in matches.reversed) {
+    final targets = _extractNativeTargets(match.group(1)!);
+    if (targets == null) continue;
+    final placeholderBlock = match.group(2)!;
+    final placeholders = _countImagePlaceholders(placeholderBlock);
+    if (placeholders != 0 && placeholders != targets.length) continue;
+    if (imagePartCount != 0 && imagePartCount != targets.length) continue;
+    if (placeholders == 0 && imagePartCount == 0) continue;
+    final remainder = text.substring(match.end);
+    final allowAdjacentContext =
+        placeholders == 0 ||
+        placeholderBlock.replaceAll('\r\n', '\n').contains('\n[image]');
+    if (!_isValidNativeImageRemainder(
+      remainder,
+      allowAdjacentContext: allowAdjacentContext,
+    )) {
+      continue;
+    }
+    final caption = _stripDefaultImageCaption(
+      text.substring(0, match.start).trimRight(),
+    );
+    return (text: caption, targets: targets);
+  }
+  return null;
 }
 
-final _nativeImageSuffix = RegExp(
-  r'(?:^|\r?\n\r?\n)'
-  r'(\[Image attached at: [^\r\n\]]+\](?:\r?\n\[Image attached at: [^\r\n\]]+\])*)'
-  r'((?:\r?\n\[screenshot\])*)'
-  r'(?:\r?\n<memory-context>[\s\S]*?</memory-context>)?$',
+bool _isValidNativeImageRemainder(
+  String remainder, {
+  required bool allowAdjacentContext,
+}) {
+  if (remainder.trim().isEmpty) return true;
+  final openMatch =
+      (allowAdjacentContext
+              ? _optionalNewlineMemoryOpen
+              : _requiredNewlineMemoryOpen)
+          .firstMatch(remainder);
+  if (openMatch == null) return false;
+  final closeIndex = remainder.indexOf('</memory-context>', openMatch.end);
+  if (closeIndex < 0) return false;
+  final inside = remainder.substring(openMatch.end, closeIndex);
+  final afterClose = remainder.substring(
+    closeIndex + '</memory-context>'.length,
+  );
+  if (afterClose.trim().isEmpty) return true;
+  // compose_multimodal_context_part joins Hermes's fenced memory block and any
+  // pre_llm_call plugin context with a blank line.
+  return _memoryContextSystemNote.hasMatch(inside) &&
+      _blankLinePrefix.hasMatch(afterClose);
+}
+
+final _imagePlaceholderLine = RegExp(
+  r'\n\[(?:screenshot(?: detail=(?:low|high|auto))?|image)\]',
 );
+
+final _leadingImagePlaceholders = RegExp(
+  r'^((?:\n\[(?:screenshot(?: detail=(?:low|high|auto))?|image)\])+)',
+);
+
+final _trailingNativeHints = RegExp(
+  r'(?:^|\n\n)'
+  r'(\[Image attached(?: at)?: [^\n\]]+\](?:\n\[Image attached(?: at)?: [^\n\]]+\])*)$',
+);
+
+final _nativeImageBlock = RegExp(
+  r'(?:^|\r?\n\r?\n)'
+  r'(\[Image attached(?: at)?: [^\r\n\]]+\](?:\r?\n\[Image attached(?: at)?: [^\r\n\]]+\])*)'
+  r'((?:\r?\n\[(?:screenshot(?: detail=(?:low|high|auto))?|image)\])*)',
+);
+
+final _requiredNewlineMemoryOpen = RegExp(r'^\r?\n<memory-context>');
+final _optionalNewlineMemoryOpen = RegExp(r'^(?:\r?\n)?<memory-context>');
+final _memoryContextSystemNote = RegExp(
+  r'^\r?\n\[System note:\s*The following is recalled memory context,\s*NOT new user input\.',
+);
+final _blankLinePrefix = RegExp(r'^\r?\n\r?\n');

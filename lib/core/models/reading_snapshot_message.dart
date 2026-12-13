@@ -47,6 +47,7 @@ Map<String, dynamic> captureReadingSnapshotMessage(Map<String, dynamic> row) =>
             'display_text',
             'model_only',
             'submission_id',
+            if (row['role'] == 'user') 'typed_ask',
           ])
             if (metadata.containsKey(key)) key: metadata[key],
           if (metadata['content_refused'] case final Map refused)
@@ -144,6 +145,24 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
       submission.isNotEmpty &&
       submission.length <= 256) {
     displayMetadata['submission_id'] = submission;
+  }
+  final typedAsk = metadata['typed_ask'];
+  if (result['role'] == 'user' &&
+      typedAsk is String &&
+      typedAsk.trim().isNotEmpty) {
+    final prepared = PreparedComposerMessage.parse(typedAsk);
+    final projectedAsk = prepared == null
+        ? typedAsk
+        : PreparedComposerMessage(
+            message: prepared.message,
+            context: '',
+            references: prepared.references,
+            fileReferences: prepared.fileReferences,
+            imageReferences: prepared.imageReferences,
+          ).wireText;
+    if (projectedAsk.length <= 65536) {
+      displayMetadata['typed_ask'] = projectedAsk;
+    }
   }
   final refused = metadata['content_refused'];
   if (result['display_kind'] == 'content_refused' && refused is Map) {
