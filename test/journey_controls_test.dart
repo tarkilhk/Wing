@@ -129,4 +129,56 @@ void main() {
       );
     }
   });
+
+  testWidgets('dragViewportToControl avoids a right-edge overlay rail', (
+    tester,
+  ) async {
+    var railDrags = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 360,
+            height: 240,
+            child: Stack(
+              children: [
+                SingleChildScrollView(
+                  key: const ValueKey('scroll-with-rail'),
+                  child: Column(
+                    children: [
+                      const SizedBox(height: 500),
+                      TextButton(
+                        key: const ValueKey('bottom-action'),
+                        onPressed: () {},
+                        child: const Text('Confirm'),
+                      ),
+                    ],
+                  ),
+                ),
+                Positioned(
+                  right: 0,
+                  top: 40,
+                  width: 24,
+                  height: 160,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onVerticalDragUpdate: (_) => railDrags++,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final target = find.byKey(const ValueKey('bottom-action'));
+    final drags = await dragViewportToControl(
+      tester,
+      find.byKey(const ValueKey('scroll-with-rail')),
+      target,
+    );
+    expect(drags, greaterThan(0));
+    expect(railDrags, 0);
+    expect(target.hitTestable(), findsOneWidget);
+  });
 }

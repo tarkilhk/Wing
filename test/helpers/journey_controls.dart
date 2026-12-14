@@ -81,8 +81,10 @@ Future<int> dragViewportToControl(
         ? viewport.top - bounds.top
         : viewport.bottom - bounds.bottom;
     final movement = distance.clamp(-viewport.height, viewport.height);
+    // Drag in the leading gutter beside any nested form viewport so right-edge
+    // scrub rails (such as TranscriptTimelineRail) do not intercept the scroll.
     final gesture = await tester.startGesture(
-      Offset(viewport.right - 8, viewport.center.dy),
+      Offset(viewport.left + 8, viewport.center.dy),
     );
     // Cross the touch threshold first, then move by the remaining visible gap.
     // This is still a real drag; exact small viewports must not oscillate past
