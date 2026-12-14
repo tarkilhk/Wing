@@ -54,8 +54,12 @@ extension PumpMarkdownWidget on WidgetTester {
             .isNotEmpty) {
       await ensureVisible(toggle);
       await pump(const Duration(milliseconds: 300));
-      expect(toggle.hitTestable(), findsOneWidget);
-      await tap(toggle);
+      final heading = find
+          .descendant(of: toggle, matching: find.byType(Text))
+          .first;
+      expect(heading.hitTestable(at: const Alignment(-.8, 0)), findsOneWidget);
+      final rect = getRect(heading);
+      await tapAt(rect.centerLeft + Offset(rect.width * 0.1, 0));
       await pump();
       await pump(const Duration(milliseconds: 300));
     }
