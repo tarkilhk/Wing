@@ -366,6 +366,87 @@ void main() {
     },
   );
 
+  test(
+    'displayUpdateTarget shortens full Git SHAs while preserving SemVer labels',
+    () {
+      const fullSha = '055c8653c7d32c616518101732e3349be3b41a95';
+      expect(ProfilePlugin.formatUpdateTarget(fullSha), '055c8653');
+      expect(ProfilePlugin.formatUpdateTarget('2.6.0'), '2.6.0');
+      expect(ProfilePlugin.formatUpdateTarget('v2.6.0'), 'v2.6.0');
+      expect(ProfilePlugin.formatUpdateTarget('   '), isNull);
+
+      ProfilePlugin buildPlugin({
+        String? catalogVersion,
+        String? updateTarget,
+        String? catalogSha,
+      }) => ProfilePlugin(
+        key: 'tarkil-agent-skills',
+        name: 'tarkil-agent-skills',
+        source: 'git',
+        description: 'Shared skills',
+        status: ProfilePluginStatus.enabled,
+        version: '2.5.1',
+        installedSha: 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa',
+        catalogVersion: catalogVersion,
+        catalogSha: catalogSha,
+        updateAvailable: true,
+        updateTarget: updateTarget,
+        pinnedSha: null,
+      );
+
+      expect(
+        buildPlugin(updateTarget: fullSha).displayUpdateTarget,
+        '055c8653',
+      );
+      expect(
+        buildPlugin(
+          catalogVersion: '2.6.0',
+          updateTarget: fullSha,
+        ).displayUpdateTarget,
+        '2.6.0',
+      );
+      expect(
+        buildPlugin(catalogSha: fullSha).displayUpdateTarget,
+        '055c8653',
+      );
+    },
+  );
+
+  testWidgets('full 40-char SHA update_target renders shortened in list and detail', (
+    tester,
+  ) async {
+    const fullSha = '055c8653c7d32c616518101732e3349be3b41a95';
+    final fixture = _PluginsFixture();
+    fixture.row.addAll({
+      'name': 'tarkil-agent-skills',
+      'key': 'tarkil-agent-skills',
+      'version': '2.5.1',
+      'update_available': true,
+      'update_target': fullSha,
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: wingTheme(Brightness.dark),
+        home: AdminPluginsPage(
+          createSession: () =>
+              ProfilePluginsSession(fixture.server.profile('work')),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Update 055c8653'), findsOneWidget);
+    expect(find.text('Update $fullSha'), findsNothing);
+
+    await tester.tap(find.byKey(const ValueKey('plugin-row-tarkil-agent-skills')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Update available (055c8653)'), findsOneWidget);
+    expect(find.text('Update available ($fullSha)'), findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final dark in [false, true]) {
     for (final scale in [1.0, 2.0]) {
       testWidgets('maintenance pending and results $dark $scale', (

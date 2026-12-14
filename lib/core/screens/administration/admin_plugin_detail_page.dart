@@ -1097,10 +1097,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                   pluginName: plugin.name,
                                   reason: skipped?.reason,
                                 );
-                          final target =
-                              plugin.catalogVersion ??
-                              plugin.updateTarget ??
-                              plugin.catalogSha;
+                          final target = plugin.displayUpdateTarget;
                           final isReview =
                               maintenance?.status ==
                               PluginUpdateStatus.needsReview;
@@ -1648,11 +1645,7 @@ class _ProvenanceSection extends StatelessWidget {
             if (plugin.updateAvailable == true)
               _MetaRow(
                 label: 'Update available',
-                value:
-                    plugin.catalogVersion ??
-                    plugin.updateTarget ??
-                    plugin.catalogSha ??
-                    'Newer version available',
+                value: plugin.displayUpdateTarget ?? 'Newer version available',
               ),
             if (plugin.hasDesktopHalf)
               Padding(
