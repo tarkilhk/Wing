@@ -357,12 +357,10 @@ class ProfileQuotaSession extends ChangeNotifier {
 
               final needsColdWarmup =
                   _coldCacheRetryDelays.isNotEmpty &&
-                  ((initialDecoded.isEmpty &&
-                          ProviderQuotaSnapshot
-                              .hasColdBackgroundQuotaCandidates(payload)) ||
-                      ProviderQuotaSnapshot.hasColdKnownSubscriptionProvider(
-                        payload,
-                      ));
+                  ProviderQuotaSnapshot.needsColdCacheWarmup(
+                    payload,
+                    hasDecodedAny: initialDecoded.isNotEmpty,
+                  );
               final hasOnDemand =
                   pickerUsageReader != null &&
                   ProviderQuotaSnapshot.hasOnDemandProviders(payload);
@@ -398,15 +396,10 @@ class ProfileQuotaSession extends ChangeNotifier {
                           addOrReplaceSnapshot(item);
                         }
                         publishIntermediateSnapshots();
-                        final stillColdKnown =
-                            ProviderQuotaSnapshot
-                                .hasColdKnownSubscriptionProvider(warmed);
-                        if (!stillColdKnown &&
-                            (warmedDecoded.isNotEmpty ||
-                                !ProviderQuotaSnapshot
-                                    .hasColdBackgroundQuotaCandidates(
-                                      warmed,
-                                    ))) {
+                        if (!ProviderQuotaSnapshot.needsColdCacheWarmup(
+                          warmed,
+                          hasDecodedAny: warmedDecoded.isNotEmpty,
+                        )) {
                           break;
                         }
                       } catch (_) {

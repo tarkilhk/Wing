@@ -665,6 +665,18 @@ final class ProviderQuotaSnapshot {
     return false;
   }
 
+  /// Returns true when a `/api/model/options` response warrants a short
+  /// follow-up read to pick up asynchronous Hermes `account_usage_cache`
+  /// warm-up: either no quotas have decoded yet and a non-custom provider
+  /// lacks usage, or a known background-cached subscription/credit provider
+  /// still has no `usage` / `plan_usage` attached.
+  static bool needsColdCacheWarmup(
+    Map<String, dynamic> response, {
+    required bool hasDecodedAny,
+  }) =>
+      (!hasDecodedAny && hasColdBackgroundQuotaCandidates(response)) ||
+      hasColdKnownSubscriptionProvider(response);
+
   /// Merges the `usage` blocks from a stock `/api/model/options?picker_usage=1`
   /// response into the base `/api/model/options` response without losing models,
   /// pricing, or other catalog metadata.
@@ -1195,9 +1207,13 @@ final class ProviderQuotaSnapshot {
   static String _canonicalAlias(String slug) => switch (slug) {
     'claude-code' || 'anthropic' || 'claude' => 'anthropic',
     'openai-codex' || 'codex' => 'openai-codex',
+    'antigravity' ||
     'antigravity-oauth' ||
+    'antigravity_oauth' ||
     'google-antigravity' ||
-    'agy-oauth' => 'antigravity-oauth',
+    'google_antigravity' ||
+    'agy-oauth' ||
+    'agy_oauth' => 'antigravity-oauth',
     'google-ai-ultra' ||
     'google_ai_ultra' ||
     'google-account' ||

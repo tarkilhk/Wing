@@ -180,28 +180,30 @@ final class ProfileInventory {
   });
 
   late final quota = _source(() async {
-    var payload = await _profile.read('model/options');
-    var merged = ProviderQuotaSnapshot.hasOnDemandProviders(payload)
-        ? ProviderQuotaSnapshot.mergeOnDemandPayload(
-            payload,
-            await _profile
-                .optionalRead('model/options', const {'picker_usage': '1'})
-                .timeout(const Duration(seconds: 6), onTimeout: () => null),
-          )
-        : payload;
+    final payload = await _profile.read('model/options');
+    final onDemand = ProviderQuotaSnapshot.hasOnDemandProviders(payload)
+        ? await _profile
+              .optionalRead('model/options', const {'picker_usage': '1'})
+              .timeout(const Duration(seconds: 6), onTimeout: () => null)
+        : null;
+    final merged = ProviderQuotaSnapshot.mergeOnDemandPayload(
+      payload,
+      onDemand,
+    );
     var decoded = AppConnectionQuotaWindow.decodeModelOptions(merged);
-    if (decoded.isEmpty &&
-        ProviderQuotaSnapshot.hasColdBackgroundQuotaCandidates(merged)) {
-      await Future<void>.delayed(const Duration(milliseconds: 1400));
+    if (ProviderQuotaSnapshot.needsColdCacheWarmup(
+      merged,
+      hasDecodedAny: decoded.isNotEmpty,
+    )) {
+      await Future<void>.delayed(_profile.server._coldQuotaWarmupDelay);
       final warmed = await _profile
           .optionalRead('model/options')
           .timeout(const Duration(seconds: 6), onTimeout: () => null);
       if (warmed != null) {
-        payload = warmed;
-        merged = ProviderQuotaSnapshot.hasOnDemandProviders(merged)
-            ? ProviderQuotaSnapshot.mergeOnDemandPayload(payload, merged)
-            : payload;
-        decoded = AppConnectionQuotaWindow.decodeModelOptions(merged);
+        decoded = {
+          ...decoded,
+          ...AppConnectionQuotaWindow.decodeModelOptions(warmed),
+        };
       }
     }
     return Map<String, AppConnectionQuotaWindow>.unmodifiable(decoded);

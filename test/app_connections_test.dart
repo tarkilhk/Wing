@@ -894,4 +894,206 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  testWidgets(
+    'Connections warms cold Antigravity quota alongside warm Codex and on-demand Google AI Ultra',
+    (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final now = DateTime.now().toUtc();
+      final codexReset = now.add(const Duration(days: 4, hours: 10));
+      final monthlyReset = now.add(const Duration(days: 17, hours: 14));
+      final geminiReset = now.add(const Duration(days: 5, hours: 2));
+
+      final f = _ConnectionsFixture();
+      final baseSend = f.http.override!;
+      var baseModelOptionsReads = 0;
+
+      f.http.override = (method, path, query, body) async {
+        if (path == 'providers/oauth') {
+          return {
+            'providers': [
+              {
+                'id': 'openai-codex',
+                'name': 'ChatGPT / Codex',
+                'flow': 'device_code',
+                'status': {'logged_in': true, 'source_label': 'chatgpt'},
+              },
+              {
+                'id': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'flow': 'pkce',
+                'status': {
+                  'logged_in': true,
+                  'source_label': 'user@gmail.com',
+                },
+              },
+              {
+                'id': 'antigravity',
+                'name': 'Google Antigravity (OAuth)',
+                'flow': 'external',
+                'status': {'logged_in': true},
+              },
+            ],
+          };
+        }
+        if (path == 'model/options') {
+          if (query['picker_usage'] == '1') {
+            return {
+              'providers': [
+                {
+                  'slug': 'google-ai-ultra',
+                  'name': 'Google AI Ultra plan',
+                  'models': ['gemini-4-neon'],
+                  'authenticated': true,
+                  'usage': {
+                    'display_mode': 'persistent',
+                    'precision': 1,
+                    'windows': [
+                      {
+                        'label': 'Monthly allowance',
+                        'used_percent': 45.0,
+                        'resets_at': monthlyReset.toIso8601String(),
+                        'scope': 'account',
+                      },
+                    ],
+                  },
+                },
+              ],
+            };
+          }
+          baseModelOptionsReads++;
+          if (baseModelOptionsReads >= 2) {
+            return {
+              'providers': [
+                {
+                  'slug': 'openai-codex',
+                  'name': 'ChatGPT / Codex',
+                  'models': ['gpt-5-codex'],
+                  'authenticated': true,
+                  'usage': {
+                    'windows': [
+                      {
+                        'label': 'Weekly',
+                        'used_percent': 82.0,
+                        'resets_at': codexReset.toIso8601String(),
+                        'scope': 'account',
+                      },
+                    ],
+                  },
+                },
+                {
+                  'slug': 'google-ai-ultra',
+                  'name': 'Google AI Ultra plan',
+                  'models': ['gemini-4-neon'],
+                  'authenticated': true,
+                  'usage': {'on_demand': true},
+                },
+                {
+                  'slug': 'antigravity-oauth',
+                  'name': 'Google Antigravity (OAuth)',
+                  'models': ['gemini-4-neon'],
+                  'authenticated': true,
+                  'usage': {
+                    'windows': [
+                      {
+                        'label': 'Gemini 7d',
+                        'used_percent': 26.6,
+                        'resets_at': geminiReset.toIso8601String(),
+                        'scope': 'account',
+                      },
+                    ],
+                  },
+                },
+              ],
+            };
+          }
+          return {
+            'providers': [
+              {
+                'slug': 'openai-codex',
+                'name': 'ChatGPT / Codex',
+                'models': ['gpt-5-codex'],
+                'authenticated': true,
+                'usage': {
+                  'windows': [
+                    {
+                      'label': 'Weekly',
+                      'used_percent': 82.0,
+                      'resets_at': codexReset.toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+              {
+                'slug': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'models': ['gemini-4-neon'],
+                'authenticated': true,
+                'usage': {'on_demand': true},
+              },
+              {
+                'slug': 'antigravity-oauth',
+                'name': 'Google Antigravity (OAuth)',
+                'models': ['gemini-4-neon'],
+                'authenticated': true,
+              },
+            ],
+          };
+        }
+        return baseSend(method, path, query, body);
+      };
+
+      final server = f.http.server;
+      final scoped = AdministrationRepository(
+        coldQuotaWarmupDelay: Duration.zero,
+        connectionId: server.connectionId,
+        connectionIdentity: server.connectionIdentity,
+        connectionLabel: server.connectionLabel,
+        request: server.request,
+        settingsWrite: server.settingsWrite,
+        ownedMutation: server.ownedMutation,
+        gateway: server.gateway,
+      );
+      addTearDown(server.close);
+      addTearDown(scoped.close);
+
+      final profile = scoped.profile('default');
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(
+              profile,
+              initialFilter: AppConnectionsFilter.providers,
+            ),
+            onOpenProvider: (_, _) async {},
+            onOpenHostedApp: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(baseModelOptionsReads, 2);
+      expect(
+        find.byKey(const ValueKey('connection-quota-provider:openai-codex')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('connection-quota-provider:google-ai-ultra')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('connection-quota-provider:antigravity')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Monthly allowance · 45.0%'), findsOneWidget);
+      expect(find.textContaining('Gemini 7d · 27%'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

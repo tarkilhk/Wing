@@ -1233,5 +1233,96 @@ void main() {
         expect(primaryHistory?.windowLabel, 'Gemini 7d');
       },
     );
+
+    test(
+      'canonicalizes all Antigravity provider aliases and flags cold warmup even when other quotas decoded',
+      () {
+        final gemReset = now.add(const Duration(days: 4, hours: 6));
+        final windows = AppConnectionQuotaWindow.decodeModelOptions({
+          'providers': [
+            {
+              'slug': 'antigravity-oauth',
+              'name': 'Google Antigravity (OAuth)',
+              'authenticated': true,
+              'usage': {
+                'windows': [
+                  {
+                    'label': 'Gemini 7d',
+                    'used_percent': 26.6,
+                    'resets_at': gemReset.toIso8601String(),
+                    'scope': 'account',
+                  },
+                ],
+              },
+            },
+          ],
+        }, now: now);
+
+        for (final alias in const [
+          'antigravity',
+          'antigravity-oauth',
+          'antigravity_oauth',
+          'google-antigravity',
+          'google_antigravity',
+          'agy-oauth',
+          'agy_oauth',
+        ]) {
+          final matched = AppConnectionQuotaWindow.lookupForProvider(
+            windows,
+            alias,
+          );
+          expect(matched?.label, 'Gemini 7d', reason: 'alias=$alias');
+        }
+
+        final coldPayload = {
+          'providers': [
+            {
+              'slug': 'openai-codex',
+              'authenticated': true,
+              'usage': {
+                'windows': [
+                  {
+                    'label': 'Weekly',
+                    'used_percent': 82.0,
+                    'resets_at': gemReset.toIso8601String(),
+                  },
+                ],
+              },
+            },
+            {
+              'slug': 'antigravity',
+              'authenticated': true,
+            },
+          ],
+        };
+        expect(
+          ProviderQuotaSnapshot.needsColdCacheWarmup(
+            coldPayload,
+            hasDecodedAny: true,
+          ),
+          isTrue,
+        );
+        expect(
+          ProviderQuotaSnapshot.needsColdCacheWarmup({
+            'providers': [
+              {
+                'slug': 'antigravity',
+                'authenticated': true,
+                'usage': {
+                  'windows': [
+                    {
+                      'label': 'Gemini 7d',
+                      'used_percent': 26.6,
+                      'resets_at': gemReset.toIso8601String(),
+                    },
+                  ],
+                },
+              },
+            ],
+          }, hasDecodedAny: true),
+          isFalse,
+        );
+      },
+    );
   });
 }

@@ -224,6 +224,7 @@ class AdministrationRepository {
   AdministrationRepository({
     ApiPricingRead? apiPricing,
     DateTime Function()? inventoryClock,
+    Duration coldQuotaWarmupDelay = const Duration(milliseconds: 1400),
     required this.connectionId,
     required this.connectionIdentity,
     required this.connectionLabel,
@@ -239,10 +240,13 @@ class AdministrationRepository {
   }) : // The named dependency is an injectable public seam.
        _inventoryClock = inventoryClock ?? DateTime.now,
        // ignore: prefer_initializing_formals
+       _coldQuotaWarmupDelay = coldQuotaWarmupDelay,
+       // ignore: prefer_initializing_formals
        _apiPricing = apiPricing,
        // ignore: prefer_initializing_formals
        _settingsWrite = settingsWrite,
        _close = close ?? _noop;
+  final Duration _coldQuotaWarmupDelay;
   static void _noop() {}
 
   /// Only the write response can establish a definite rejection. A later
