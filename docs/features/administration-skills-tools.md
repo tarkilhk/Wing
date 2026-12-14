@@ -48,7 +48,11 @@ all updates completed. Availability checking may take up to two minutes per
 request because Hermes contacts recorded sources.
 
 For installing or updating the Wing companion across every profile, use either
-the **Wing companion plugin** row in **Agent plugins** or the
+the **Wing companion plugin** row in **Agent plugins**, the **Deploy to profiles**
+action on a plugin's detail page or install confirmation dialog (which lets you
+select individual profiles or **All** / **Needs sync** on the server and install,
+update, or switch Wing Companion's channel sequentially in one batch with live
+`StudioOperationBanner` progress and per-profile results), or the
 [Wing plugin section in App settings](app-preferences-backup.md).
 
 **Agent plugins** switches between **Installed** and **Market** tabs, with

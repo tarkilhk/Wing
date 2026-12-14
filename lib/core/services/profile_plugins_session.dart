@@ -28,6 +28,8 @@ class ProfilePluginsSession extends ChangeNotifier {
   final Future<WingPluginRelease> Function({bool forceRefresh})
       _readWingRelease;
   ProfileAdministration get profile => _profile;
+  Future<WingPluginRelease> Function({bool forceRefresh}) get readWingRelease =>
+      _readWingRelease;
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
   WorkspaceScope get profileScope => _profile.scope;

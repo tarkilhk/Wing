@@ -436,6 +436,11 @@
       "feature": "administration-health",
       "library": "lib/core/models/operator_tools.dart"
     },
+    "lib/core/models/plugin_multi_profile_deploy.dart": {
+      "role": "domain",
+      "feature": "administration-connectors",
+      "library": "lib/core/models/plugin_multi_profile_deploy.dart"
+    },
     "lib/core/models/profile_capabilities.dart": {
       "role": "domain",
       "feature": "capabilities",
@@ -911,10 +916,20 @@
       "feature": "administration",
       "library": "lib/core/screens/administration/admin_personalities_page.dart"
     },
+    "lib/core/screens/administration/admin_plugin_deploy_page.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_plugin_deploy_page.dart"
+    },
     "lib/core/screens/administration/admin_plugin_detail_page.dart": {
       "role": "view",
       "feature": "administration-connectors",
       "library": "lib/core/screens/administration/admin_plugin_detail_page.dart"
+    },
+    "lib/core/screens/administration/admin_plugin_dialogs.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/screens/administration/admin_plugin_dialogs.dart"
     },
     "lib/core/screens/administration/admin_plugin_skills_page.dart": {
       "role": "view",
@@ -1875,6 +1890,11 @@
       "role": "platform",
       "feature": "attachments-and-sharing",
       "library": "lib/core/services/platform_share.dart"
+    },
+    "lib/core/services/plugin_multi_profile_deploy_session.dart": {
+      "role": "application",
+      "feature": "administration-connectors",
+      "library": "lib/core/services/plugin_multi_profile_deploy_session.dart"
     },
     "lib/core/services/profile_capabilities_session.dart": {
       "role": "application",

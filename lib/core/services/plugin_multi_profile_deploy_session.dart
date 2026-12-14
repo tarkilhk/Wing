@@ -1,0 +1,1052 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../models/hermes_profile.dart';
+import '../models/plugin_multi_profile_deploy.dart';
+import '../models/profile_plugins.dart';
+import '../models/wing_plugin.dart';
+import 'administration_repository.dart';
+import 'profile_plugins_session.dart';
+import 'wing_plugin_releases.dart';
+
+/// Single owner for discovering every profile's installation status for one
+/// [PluginDeployTarget] on a server and sequentially deploying/syncing that
+/// plugin across user-selected profiles using stock per-profile Hermes RPCs.
+class PluginMultiProfileDeploySession extends ChangeNotifier {
+  PluginMultiProfileDeploySession({
+    required this._server,
+    required PluginDeployTarget target,
+    required this._currentProfileName,
+    this._currentProfileSession,
+    Future<WingPluginRelease> Function({bool forceRefresh})? readWingRelease,
+  }) : _readWingRelease = readWingRelease ?? readWingPluginRelease,
+       _state = PluginMultiProfileDeployState(
+         target: target,
+         loadingInventory: true,
+         inventoryError: null,
+         profiles: const [],
+         deploying: false,
+         cancelling: false,
+         activeProfileName: null,
+         completedCount: 0,
+         totalSelectedCount: 0,
+         hasFinishedRun: false,
+       );
+
+  /// Creates a server-wide deploy session from an existing captured
+  /// [ProfilePluginsSession], keeping [AdministrationRepository] out of views.
+  factory PluginMultiProfileDeploySession.fromProfileSession(
+    ProfilePluginsSession session,
+    PluginDeployTarget target,
+  ) => PluginMultiProfileDeploySession(
+    server: session.profile.server,
+    target: target,
+    currentProfileName: session.profileName,
+    currentProfileSession: session,
+    readWingRelease: session.readWingRelease,
+  );
+
+  static const int _inventoryConcurrency = 3;
+
+  final AdministrationRepository _server;
+  final String _currentProfileName;
+  final ProfilePluginsSession? _currentProfileSession;
+  final Future<WingPluginRelease> Function({bool forceRefresh}) _readWingRelease;
+
+  PluginMultiProfileDeployState _state;
+  PluginMultiProfileDeployState get state => _state;
+
+  String get connectionLabel => _server.connectionLabel;
+  String get currentProfileName => _currentProfileName;
+
+  WorkspaceScope scopeForProfile(String profileName) =>
+      _server.profile(profileName).scope;
+
+  int _generation = 0;
+  bool _disposed = false;
+  bool _cancelRequested = false;
+
+  void _publish(PluginMultiProfileDeployState next) {
+    if (_disposed) return;
+    _state = next;
+    notifyListeners();
+  }
+
+  /// Switches the target Wing update channel before a batch runs.
+  void selectWingChannel(WingPluginChannel channel) {
+    if (_disposed ||
+        !_state.canChangeChannel ||
+        channel == WingPluginChannel.pinned ||
+        _state.target.effectiveWingChannel == channel) {
+      return;
+    }
+    _publish(
+      PluginMultiProfileDeployState(
+        target: _state.target.withWingChannel(channel),
+        loadingInventory: _state.loadingInventory,
+        inventoryError: _state.inventoryError,
+        profiles: [
+          for (final row in _state.profiles)
+            row.copyWith(
+              phase: ProfileDeployPhase.idle,
+              clearOutcomeSummary: true,
+              needsRestart: false,
+              needsCardsReapproval: false,
+            ),
+        ],
+        deploying: false,
+        cancelling: false,
+        activeProfileName: null,
+        completedCount: 0,
+        totalSelectedCount: 0,
+        hasFinishedRun: false,
+        wingCatalogVersion: _state.wingCatalogVersion,
+        wingGithubVersion: _state.wingGithubVersion,
+      ),
+    );
+  }
+
+  /// Discovers all canonical profiles on the server and reads each profile's
+  /// plugin inventory in bounded parallel batches.
+  Future<void> load({bool forceRefresh = false}) async {
+    if (_disposed || _state.deploying) return;
+    final generation = ++_generation;
+    _server.retain();
+    try {
+      _publish(
+        PluginMultiProfileDeployState(
+          target: _state.target,
+          loadingInventory: true,
+          inventoryError: null,
+          profiles: [
+            for (final row in _state.profiles)
+              row.copyWith(
+                loading: true,
+                clearInventoryError: true,
+                phase: ProfileDeployPhase.idle,
+                clearOutcomeSummary: true,
+                needsRestart: false,
+                needsCardsReapproval: false,
+              ),
+          ],
+          deploying: false,
+          cancelling: false,
+          activeProfileName: null,
+          completedCount: 0,
+          totalSelectedCount: 0,
+          hasFinishedRun: false,
+          wingCatalogVersion: _state.wingCatalogVersion,
+          wingGithubVersion: _state.wingGithubVersion,
+        ),
+      );
+
+      final discovery = await _server.discover();
+      if (_disposed || generation != _generation) return;
+
+      final ordered = List<HermesProfile>.from(discovery.profiles)
+        ..sort((a, b) {
+          if (a.name == _currentProfileName && b.name != _currentProfileName) {
+            return -1;
+          }
+          if (b.name == _currentProfileName && a.name != _currentProfileName) {
+            return 1;
+          }
+          return HermesProfile.compareForDisplay(a, b);
+        });
+
+      var rows = [
+        for (final profile in ordered)
+          ProfilePluginDeployStatus(
+            profile: profile,
+            isCurrent: profile.name == _currentProfileName,
+            loading: true,
+          ),
+      ];
+      _publish(
+        PluginMultiProfileDeployState(
+          target: _state.target,
+          loadingInventory: true,
+          inventoryError: null,
+          profiles: rows,
+          deploying: false,
+          cancelling: false,
+          activeProfileName: null,
+          completedCount: 0,
+          totalSelectedCount: 0,
+          hasFinishedRun: false,
+          wingCatalogVersion: _state.wingCatalogVersion,
+          wingGithubVersion: _state.wingGithubVersion,
+        ),
+      );
+
+      if (_state.target.isWingCompanion) {
+        unawaited(_loadWingVersions(generation, forceRefresh: forceRefresh));
+      }
+
+      // Read per-profile inventories with bounded concurrency.
+      var cursor = 0;
+      Future<void> worker() async {
+        while (true) {
+          if (_disposed || generation != _generation) return;
+          final index = cursor++;
+          if (index >= ordered.length) return;
+          final profile = ordered[index];
+          final result = await _inspectProfileInventory(
+            profile,
+            forceRefresh: forceRefresh,
+          );
+          if (_disposed || generation != _generation) return;
+          rows = [
+            for (var i = 0; i < rows.length; i++)
+              i == index ? result : rows[i],
+          ];
+          _publish(
+            PluginMultiProfileDeployState(
+              target: _state.target,
+              loadingInventory: rows.any((r) => r.loading),
+              inventoryError: null,
+              profiles: rows,
+              deploying: false,
+              cancelling: false,
+              activeProfileName: null,
+              completedCount: 0,
+              totalSelectedCount: 0,
+              hasFinishedRun: false,
+              wingCatalogVersion: _state.wingCatalogVersion,
+              wingGithubVersion: _state.wingGithubVersion,
+            ),
+          );
+        }
+      }
+
+      final workerCount = ordered.length < _inventoryConcurrency
+          ? ordered.length
+          : _inventoryConcurrency;
+      if (workerCount > 0) {
+        await Future.wait([for (var i = 0; i < workerCount; i++) worker()]);
+      }
+      if (_disposed || generation != _generation) return;
+      _publish(
+        PluginMultiProfileDeployState(
+          target: _state.target,
+          loadingInventory: false,
+          inventoryError: null,
+          profiles: rows,
+          deploying: false,
+          cancelling: false,
+          activeProfileName: null,
+          completedCount: 0,
+          totalSelectedCount: 0,
+          hasFinishedRun: false,
+          wingCatalogVersion: _state.wingCatalogVersion,
+          wingGithubVersion: _state.wingGithubVersion,
+        ),
+      );
+    } catch (_) {
+      if (_disposed || generation != _generation) return;
+      _publish(
+        PluginMultiProfileDeployState(
+          target: _state.target,
+          loadingInventory: false,
+          inventoryError:
+              'Could not load profiles from ${_server.connectionLabel}. Check the connection and retry.',
+          profiles: _state.profiles,
+          deploying: false,
+          cancelling: false,
+          activeProfileName: null,
+          completedCount: 0,
+          totalSelectedCount: 0,
+          hasFinishedRun: false,
+          wingCatalogVersion: _state.wingCatalogVersion,
+          wingGithubVersion: _state.wingGithubVersion,
+        ),
+      );
+    } finally {
+      _server.release();
+    }
+  }
+
+  Future<void> _loadWingVersions(
+    int generation, {
+    required bool forceRefresh,
+  }) async {
+    String? catalogVersion = _state.wingCatalogVersion;
+    String? githubVersion = _state.wingGithubVersion;
+
+    final current = _currentProfileSession;
+    if (current != null) {
+      final cachedCatalog = current.state.catalog
+          .where((e) => e.name == 'wing')
+          .map((e) => e.version)
+          .where((v) => v.isNotEmpty)
+          .firstOrNull;
+      if (cachedCatalog != null) catalogVersion = cachedCatalog;
+      if (current.state.wingGithubVersion != null) {
+        githubVersion = current.state.wingGithubVersion;
+      }
+    }
+
+    try {
+      final release = await _readWingRelease(forceRefresh: forceRefresh);
+      if (!_disposed && generation == _generation) {
+        githubVersion = release.version.value;
+      }
+    } catch (_) {
+      // GitHub version badge is optional metadata; keep going silently.
+    }
+
+    if (catalogVersion == null && current != null) {
+      try {
+        await current.loadCatalog(forceRefresh: forceRefresh);
+        if (!_disposed && generation == _generation) {
+          catalogVersion = current.state.catalog
+              .where((e) => e.name == 'wing')
+              .map((e) => e.version)
+              .where((v) => v.isNotEmpty)
+              .firstOrNull;
+        }
+      } catch (_) {}
+    }
+
+    if (_disposed || generation != _generation) return;
+    _publish(
+      PluginMultiProfileDeployState(
+        target: _state.target,
+        loadingInventory: _state.loadingInventory,
+        inventoryError: _state.inventoryError,
+        profiles: _state.profiles,
+        deploying: _state.deploying,
+        cancelling: _state.cancelling,
+        activeProfileName: _state.activeProfileName,
+        completedCount: _state.completedCount,
+        totalSelectedCount: _state.totalSelectedCount,
+        hasFinishedRun: _state.hasFinishedRun,
+        wingCatalogVersion: catalogVersion,
+        wingGithubVersion: githubVersion,
+      ),
+    );
+  }
+
+  Future<ProfilePluginDeployStatus> _inspectProfileInventory(
+    HermesProfile profile, {
+    required bool forceRefresh,
+  }) async {
+    final current = _currentProfileSession;
+    if (!forceRefresh &&
+        current != null &&
+        profile.name == _currentProfileName &&
+        current.state.hasObservation &&
+        current.state.error == null) {
+      final matched = _state.target.matchIn(current.state.rows);
+      return ProfilePluginDeployStatus(
+        profile: profile,
+        isCurrent: true,
+        loading: false,
+        installed: matched,
+      );
+    }
+
+    final session = ProfilePluginsSession(
+      _server.profile(profile.name),
+      readWingRelease: _readWingRelease,
+    );
+    try {
+      await session.refresh();
+      final s = session.state;
+      if (s.error != null && !s.hasObservation) {
+        return ProfilePluginDeployStatus(
+          profile: profile,
+          isCurrent: profile.name == _currentProfileName,
+          loading: false,
+          inventoryError: 'Could not read plugins',
+        );
+      }
+      return ProfilePluginDeployStatus(
+        profile: profile,
+        isCurrent: profile.name == _currentProfileName,
+        loading: false,
+        installed: _state.target.matchIn(s.rows),
+      );
+    } finally {
+      session.dispose();
+    }
+  }
+
+  /// Requests stopping the active batch after the in-flight profile settles.
+  void cancelRemaining() {
+    if (_disposed || !_state.deploying || _cancelRequested) return;
+    _cancelRequested = true;
+    _publish(
+      PluginMultiProfileDeployState(
+        target: _state.target,
+        loadingInventory: _state.loadingInventory,
+        inventoryError: _state.inventoryError,
+        profiles: _state.profiles,
+        deploying: true,
+        cancelling: true,
+        activeProfileName: _state.activeProfileName,
+        completedCount: _state.completedCount,
+        totalSelectedCount: _state.totalSelectedCount,
+        hasFinishedRun: false,
+        wingCatalogVersion: _state.wingCatalogVersion,
+        wingGithubVersion: _state.wingGithubVersion,
+      ),
+    );
+  }
+
+  /// Sequentially deploys or syncs [target] across [selectedProfileNames].
+  ///
+  /// When Hermes blocks an install or update on a caution security scan or
+  /// widened-capability review, invokes [onReview] once. Approving a caution
+  /// scan applies to remaining profiles in this same batch; declining skips
+  /// remaining unstarted profiles for the same source.
+  Future<void> deploy(
+    Set<String> selectedProfileNames, {
+    required Future<bool> Function(ProfilePluginDeployReview review) onReview,
+  }) async {
+    if (_disposed || _state.deploying || _state.loadingInventory) return;
+    final target = _state.target;
+    final queue = [
+      for (final row in _state.profiles)
+        if (selectedProfileNames.contains(row.profile.name) &&
+            row.inventoryError == null)
+          row.profile.name,
+    ];
+    if (queue.isEmpty) return;
+
+    final generation = ++_generation;
+    _cancelRequested = false;
+    var approvedCautionForBatch = false;
+    var approvedCapabilitiesForBatch = false;
+    var completed = 0;
+
+    var rows = [
+      for (final row in _state.profiles)
+        queue.contains(row.profile.name)
+            ? row.copyWith(
+                phase: ProfileDeployPhase.queued,
+                clearOutcomeSummary: true,
+                needsRestart: false,
+                needsCardsReapproval: false,
+              )
+            : row.copyWith(
+                phase: ProfileDeployPhase.idle,
+                clearOutcomeSummary: true,
+                needsRestart: false,
+                needsCardsReapproval: false,
+              ),
+    ];
+
+    void publishProgress({
+      required bool deploying,
+      String? activeProfileName,
+      bool hasFinishedRun = false,
+    }) {
+      _publish(
+        PluginMultiProfileDeployState(
+          target: target,
+          loadingInventory: false,
+          inventoryError: null,
+          profiles: rows,
+          deploying: deploying,
+          cancelling: deploying && _cancelRequested,
+          activeProfileName: activeProfileName,
+          completedCount: completed,
+          totalSelectedCount: queue.length,
+          hasFinishedRun: hasFinishedRun,
+          wingCatalogVersion: _state.wingCatalogVersion,
+          wingGithubVersion: _state.wingGithubVersion,
+        ),
+      );
+    }
+
+    void updateRow(
+      String profileName,
+      ProfilePluginDeployStatus Function(ProfilePluginDeployStatus) transform,
+    ) {
+      rows = [
+        for (final row in rows)
+          row.profile.name == profileName ? transform(row) : row,
+      ];
+    }
+
+    _server.retain();
+    try {
+      publishProgress(deploying: true, activeProfileName: queue.first);
+
+      var stopBatchReason = '';
+      for (final profileName in queue) {
+        if (_disposed || generation != _generation) return;
+        if (_cancelRequested || stopBatchReason.isNotEmpty) {
+          final reason = stopBatchReason.isNotEmpty
+              ? stopBatchReason
+              : 'Cancelled before dispatch';
+          updateRow(
+            profileName,
+            (row) => row.copyWith(
+              phase: ProfileDeployPhase.skipped,
+              outcomeSummary: reason,
+            ),
+          );
+          completed++;
+          publishProgress(deploying: true, activeProfileName: null);
+          continue;
+        }
+
+        final currentRow = rows.firstWhere(
+          (r) => r.profile.name == profileName,
+        );
+        updateRow(
+          profileName,
+          (row) => row.copyWith(
+            phase: ProfileDeployPhase.running,
+            outcomeSummary: target.isWingCompanion && row.isInstalled
+                ? 'Switching to ${target.effectiveWingChannel.label}…'
+                : row.isInstalled
+                ? 'Updating ${target.displayName}…'
+                : 'Installing ${target.displayName}…',
+          ),
+        );
+        publishProgress(deploying: true, activeProfileName: profileName);
+
+        final session = ProfilePluginsSession(
+          _server.profile(profileName),
+          readWingRelease: _readWingRelease,
+        );
+        try {
+          await session.refresh();
+          if (_disposed || generation != _generation) return;
+          if (session.state.error != null && !session.state.hasObservation) {
+            updateRow(
+              profileName,
+              (row) => row.copyWith(
+                phase: ProfileDeployPhase.failed,
+                outcomeSummary:
+                    session.state.error ?? 'Could not reach this profile.',
+              ),
+            );
+            completed++;
+            publishProgress(deploying: true, activeProfileName: profileName);
+            continue;
+          }
+
+          final existing = target.matchIn(session.state.rows);
+          final deployResult = await _deployOneProfile(
+            session: session,
+            profile: currentRow.profile,
+            existing: existing,
+            target: target,
+            approvedCaution: approvedCautionForBatch,
+            approvedCapabilities: approvedCapabilitiesForBatch,
+            onRequestReview: (review) async {
+              updateRow(
+                profileName,
+                (row) => row.copyWith(
+                  phase: ProfileDeployPhase.awaitingReview,
+                  outcomeSummary: 'Waiting for your confirmation',
+                ),
+              );
+              publishProgress(deploying: true, activeProfileName: profileName);
+              final approved = await onReview(review);
+              if (!_disposed && generation == _generation) {
+                updateRow(
+                  profileName,
+                  (row) => row.copyWith(
+                    phase: ProfileDeployPhase.running,
+                    outcomeSummary: approved
+                        ? 'Applying approved install…'
+                        : 'Skipped after review',
+                  ),
+                );
+                publishProgress(
+                  deploying: true,
+                  activeProfileName: profileName,
+                );
+              }
+              return approved;
+            },
+          );
+          if (_disposed || generation != _generation) return;
+
+          if (deployResult.approvedCaution) {
+            approvedCautionForBatch = true;
+          }
+          if (deployResult.approvedCapabilities) {
+            approvedCapabilitiesForBatch = true;
+          }
+          if (deployResult.declinedScanReview) {
+            stopBatchReason = 'Skipped after security-scan review';
+          }
+
+          final refreshedRow = target.matchIn(session.state.rows);
+          updateRow(
+            profileName,
+            (row) => row.copyWith(
+              installed: refreshedRow ?? row.installed,
+              phase: deployResult.phase,
+              outcomeSummary: deployResult.summary,
+              needsRestart: deployResult.needsRestart,
+              needsCardsReapproval: deployResult.needsCardsReapproval,
+            ),
+          );
+
+          // Keep the caller's live current-profile session synchronized.
+          if (profileName == _currentProfileName &&
+              deployResult.phase == ProfileDeployPhase.succeeded) {
+            final callerSession = _currentProfileSession;
+            if (callerSession != null) {
+              unawaited(_syncCallerSession(callerSession, target));
+            }
+          }
+        } finally {
+          session.dispose();
+        }
+
+        completed++;
+        publishProgress(deploying: true, activeProfileName: profileName);
+      }
+
+      if (_disposed || generation != _generation) return;
+      publishProgress(
+        deploying: false,
+        activeProfileName: null,
+        hasFinishedRun: true,
+      );
+    } finally {
+      _server.release();
+    }
+  }
+
+  Future<void> _syncCallerSession(
+    ProfilePluginsSession callerSession,
+    PluginDeployTarget target,
+  ) async {
+    try {
+      await callerSession.refresh();
+      if (target.isWingCompanion) {
+        await callerSession.loadWingCards(forceRefresh: true);
+      }
+    } catch (_) {
+      // Best-effort parent sync; the deploy screen already shows true results.
+    }
+  }
+
+  Future<_SingleProfileDeployResult> _deployOneProfile({
+    required ProfilePluginsSession session,
+    required HermesProfile profile,
+    required ProfilePlugin? existing,
+    required PluginDeployTarget target,
+    required bool approvedCaution,
+    required bool approvedCapabilities,
+    required Future<bool> Function(ProfilePluginDeployReview review)
+    onRequestReview,
+  }) async {
+    if (target.isWingCompanion) {
+      return _deployWingToProfile(
+        session: session,
+        profile: profile,
+        existing: existing,
+        channel: target.effectiveWingChannel,
+        approvedCaution: approvedCaution,
+        onRequestReview: onRequestReview,
+      );
+    }
+
+    // Non-Wing plugin:
+    // 1. Not installed -> installPlugin (with caution review loop)
+    if (existing == null) {
+      return _installNonWingToProfile(
+        session: session,
+        profile: profile,
+        target: target,
+        approvedCaution: approvedCaution,
+        onRequestReview: onRequestReview,
+      );
+    }
+
+    // 2. Installed & disabled with no update -> enable in place
+    if (!existing.enabled && existing.updateAvailable != true) {
+      await session.toggle(existing, true);
+      if (session.state.error != null) {
+        return _SingleProfileDeployResult(
+          phase: ProfileDeployPhase.failed,
+          summary: session.state.error!,
+        );
+      }
+      final restartRequired =
+          session.state.acknowledgement?.restartRequired == true;
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.succeeded,
+        summary: restartRequired
+            ? 'Enabled · Restart Hermes to apply'
+            : existing.version.isNotEmpty
+            ? 'Enabled v${existing.version}'
+            : 'Enabled',
+        needsRestart: restartRequired,
+      );
+    }
+
+    // 3. Installed & update available (or user explicitly requested sync) -> updatePlugin
+    var acceptCaps = approvedCapabilities;
+    var forceScan = approvedCaution;
+    var learnedCaution = false;
+    var learnedCaps = false;
+
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final outcome = await session.updatePlugin(
+        existing,
+        acceptCapabilities: acceptCaps,
+        force: forceScan,
+      );
+      if (outcome == null || session.state.error != null) {
+        return _SingleProfileDeployResult(
+          phase: ProfileDeployPhase.failed,
+          summary:
+              session.state.error ?? 'Could not update ${target.displayName}.',
+        );
+      }
+      if (outcome.kind == PluginSingleUpdateKind.consentRequired) {
+        final detailText = outcome.deltaLines.isNotEmpty
+            ? outcome.deltaLines.join('\n')
+            : (outcome.error?.isNotEmpty == true
+                  ? outcome.error!
+                  : 'This update adds new capabilities. Confirm to continue.');
+        final approved = await onRequestReview(
+          ProfilePluginDeployReview.capabilityConsent(
+            profileName: profile.name,
+            profileLabel: profile.label,
+            pluginName: outcome.name,
+            detail: detailText,
+          ),
+        );
+        if (!approved) {
+          return const _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.skipped,
+            summary: 'Skipped · New capabilities not approved',
+          );
+        }
+        acceptCaps = true;
+        learnedCaps = true;
+        continue;
+      }
+      if (outcome.kind == PluginSingleUpdateKind.scanBlocked) {
+        final errorText = outcome.error ?? '';
+        if (!outcome.canForceScan) {
+          return _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.blocked,
+            summary: errorText.isNotEmpty
+                ? errorText
+                : 'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'})',
+          );
+        }
+        if (forceScan) {
+          return _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.blocked,
+            summary: errorText.isNotEmpty
+                ? errorText
+                : 'Blocked by security scan.',
+          );
+        }
+        final approved = await onRequestReview(
+          ProfilePluginDeployReview.scanBlocked(
+            profileName: profile.name,
+            profileLabel: profile.label,
+            pluginName: outcome.name,
+            scanVerdict: outcome.scanVerdict,
+            scanFindings: outcome.scanFindings,
+            canForceScan: outcome.canForceScan,
+            isInstall: false,
+            fallbackDetail: outcome.error,
+          ),
+        );
+        if (!approved) {
+          return const _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.skipped,
+            summary: 'Skipped after security-scan review',
+            declinedScanReview: true,
+          );
+        }
+        forceScan = true;
+        learnedCaution = true;
+        continue;
+      }
+
+      // Ensure enabled if it was previously disabled.
+      final refreshed = target.matchIn(session.state.rows);
+      var needsRestart = outcome.activation?.needsRestart == true;
+      if (refreshed != null && !refreshed.enabled) {
+        await session.toggle(refreshed, true);
+        if (session.state.error != null) {
+          return _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.failed,
+            summary: session.state.error!,
+          );
+        }
+        needsRestart =
+            needsRestart ||
+            session.state.acknowledgement?.restartRequired == true;
+      }
+      final ver = (refreshed?.version.isNotEmpty ?? false)
+          ? ' v${refreshed!.version}'
+          : '';
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.succeeded,
+        summary: outcome.kind == PluginSingleUpdateKind.unchanged
+            ? 'Already current$ver'
+            : needsRestart
+            ? 'Updated$ver · Needs restart'
+            : 'Updated$ver',
+        needsRestart: needsRestart,
+        approvedCaution: learnedCaution,
+        approvedCapabilities: learnedCaps,
+      );
+    }
+
+    return const _SingleProfileDeployResult(
+      phase: ProfileDeployPhase.failed,
+      summary: 'Update did not complete.',
+    );
+  }
+
+  Future<_SingleProfileDeployResult> _installNonWingToProfile({
+    required ProfilePluginsSession session,
+    required HermesProfile profile,
+    required PluginDeployTarget target,
+    required bool approvedCaution,
+    required Future<bool> Function(ProfilePluginDeployReview review)
+    onRequestReview,
+  }) async {
+    var force = approvedCaution;
+    var learnedCaution = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final outcome = await session.installPlugin(
+        catalogName: target.catalogName,
+        repo: target.repo,
+        displayName: target.displayName,
+        inspectedSha: target.inspectedSha,
+        enable: true,
+        force: force,
+      );
+      if (outcome == null || session.state.error != null) {
+        return _SingleProfileDeployResult(
+          phase: ProfileDeployPhase.failed,
+          summary:
+              session.state.error ?? 'Could not install ${target.displayName}.',
+        );
+      }
+      if (outcome.isScanBlocked) {
+        if (!outcome.canForceScan || force) {
+          return _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.blocked,
+            summary:
+                outcome.error ??
+                'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'})',
+          );
+        }
+        final approved = await onRequestReview(
+          ProfilePluginDeployReview.scanBlocked(
+            profileName: profile.name,
+            profileLabel: profile.label,
+            pluginName: outcome.pluginName,
+            scanVerdict: outcome.scanVerdict,
+            scanFindings: outcome.scanFindings,
+            canForceScan: outcome.canForceScan,
+            isInstall: true,
+            fallbackDetail: outcome.error,
+          ),
+        );
+        if (!approved) {
+          return const _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.skipped,
+            summary: 'Skipped after security-scan review',
+            declinedScanReview: true,
+          );
+        }
+        force = true;
+        learnedCaution = true;
+        continue;
+      }
+
+      final refreshed = target.matchIn(session.state.rows);
+      final ver = (refreshed?.version.isNotEmpty ?? false)
+          ? ' v${refreshed!.version}'
+          : '';
+      final needsRestart = outcome.activation?.needsRestart == true;
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.succeeded,
+        summary: needsRestart
+            ? 'Installed$ver · Needs restart'
+            : 'Installed$ver',
+        needsRestart: needsRestart,
+        approvedCaution: learnedCaution,
+      );
+    }
+    return const _SingleProfileDeployResult(
+      phase: ProfileDeployPhase.failed,
+      summary: 'Install did not complete.',
+    );
+  }
+
+  Future<_SingleProfileDeployResult> _deployWingToProfile({
+    required ProfilePluginsSession session,
+    required HermesProfile profile,
+    required ProfilePlugin? existing,
+    required WingPluginChannel channel,
+    required bool approvedCaution,
+    required Future<bool> Function(ProfilePluginDeployReview review)
+    onRequestReview,
+  }) async {
+    if (existing != null && existing.isUserInstall) {
+      final outcome = await session.switchWingChannel(channel, enable: true);
+      if (outcome == null || session.state.error != null) {
+        return _SingleProfileDeployResult(
+          phase: ProfileDeployPhase.failed,
+          summary:
+              session.state.error ??
+              'Could not switch Wing Companion to ${channel.label}.',
+        );
+      }
+      if (outcome.isScanBlocked) {
+        return _SingleProfileDeployResult(
+          phase: ProfileDeployPhase.blocked,
+          summary:
+              outcome.error ??
+              'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'}).',
+        );
+      }
+      final refreshed = session.state.rows
+          .where((r) => r.isWingCompanion)
+          .firstOrNull;
+      final ver = (refreshed?.version.isNotEmpty ?? false)
+          ? ' v${refreshed!.version}'
+          : '';
+      final needsCards =
+          channel == WingPluginChannel.githubMain &&
+          session.state.wingCards?.granted == false;
+      final needsRestart = outcome.activation?.needsRestart == true;
+      final actionWord = existing.wingChannel != channel
+          ? 'Switched to ${channel.label}$ver'
+          : 'Synced ${channel.label}$ver';
+      final suffix = needsCards
+          ? ' · Re-approve conversation.cards'
+          : needsRestart
+          ? ' · Needs restart'
+          : '';
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.succeeded,
+        summary: '$actionWord$suffix',
+        needsRestart: needsRestart,
+        needsCardsReapproval: needsCards,
+      );
+    }
+
+    // Fresh Wing install on this profile.
+    var force = approvedCaution;
+    var learnedCaution = false;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final outcome = await session.installPlugin(
+        catalogName: channel == WingPluginChannel.catalog ? 'wing' : null,
+        repo: channel == WingPluginChannel.githubMain
+            ? WingPluginRelease.repository
+            : null,
+        displayName: 'Wing Companion',
+        enable: true,
+        force: force,
+      );
+      if (outcome == null || session.state.error != null) {
+        return _SingleProfileDeployResult(
+          phase: ProfileDeployPhase.failed,
+          summary:
+              session.state.error ?? 'Could not install Wing Companion.',
+        );
+      }
+      if (outcome.isScanBlocked) {
+        if (!outcome.canForceScan || force) {
+          return _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.blocked,
+            summary:
+                outcome.error ??
+                'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'}).',
+          );
+        }
+        final approved = await onRequestReview(
+          ProfilePluginDeployReview.scanBlocked(
+            profileName: profile.name,
+            profileLabel: profile.label,
+            pluginName: outcome.pluginName,
+            scanVerdict: outcome.scanVerdict,
+            scanFindings: outcome.scanFindings,
+            canForceScan: outcome.canForceScan,
+            isInstall: true,
+            fallbackDetail: outcome.error,
+          ),
+        );
+        if (!approved) {
+          return const _SingleProfileDeployResult(
+            phase: ProfileDeployPhase.skipped,
+            summary: 'Skipped after security-scan review',
+            declinedScanReview: true,
+          );
+        }
+        force = true;
+        learnedCaution = true;
+        continue;
+      }
+
+      await session.loadWingCards(forceRefresh: true);
+      final refreshed = session.state.rows
+          .where((r) => r.isWingCompanion)
+          .firstOrNull;
+      final ver = (refreshed?.version.isNotEmpty ?? false)
+          ? ' v${refreshed!.version}'
+          : '';
+      final needsCards = session.state.wingCards?.granted == false;
+      final needsRestart = outcome.activation?.needsRestart == true;
+      final suffix = needsCards
+          ? ' · Approve conversation.cards in chat'
+          : needsRestart
+          ? ' · Needs restart'
+          : '';
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.succeeded,
+        summary: 'Installed$ver · ${channel.label}$suffix',
+        needsRestart: needsRestart,
+        needsCardsReapproval: needsCards,
+        approvedCaution: learnedCaution,
+      );
+    }
+
+    return const _SingleProfileDeployResult(
+      phase: ProfileDeployPhase.failed,
+      summary: 'Wing install did not complete.',
+    );
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _generation++;
+    super.dispose();
+  }
+}
+
+final class _SingleProfileDeployResult {
+  const _SingleProfileDeployResult({
+    required this.phase,
+    required this.summary,
+    this.needsRestart = false,
+    this.needsCardsReapproval = false,
+    this.approvedCaution = false,
+    this.approvedCapabilities = false,
+    this.declinedScanReview = false,
+  });
+
+  final ProfileDeployPhase phase;
+  final String summary;
+  final bool needsRestart;
+  final bool needsCardsReapproval;
+  final bool approvedCaution;
+  final bool approvedCapabilities;
+  final bool declinedScanReview;
+}

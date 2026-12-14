@@ -5562,6 +5562,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/models/plugin_multi_profile_deploy.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/models/profile_capabilities.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
@@ -6037,7 +6042,17 @@
       "provenance": "tracked"
     },
     {
+      "path": "lib/core/screens/administration/admin_plugin_deploy_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/screens/administration/admin_plugin_detail_page.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/screens/administration/admin_plugin_dialogs.dart",
       "area": "lib",
       "provenance": "tracked"
     },
@@ -7005,6 +7020,11 @@
       "path": "lib/core/services/platform_share.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "lib/core/services/plugin_multi_profile_deploy_session.dart",
+      "area": "lib",
+      "provenance": "tracked"
     },
     {
       "path": "lib/core/services/profile_capabilities_session.dart",
@@ -8530,6 +8550,11 @@
       "path": "test/adaptive_workspace_shell_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/admin_plugin_deploy_test.dart",
+      "area": "test",
+      "provenance": "tracked"
     },
     {
       "path": "test/admin_plugins_detail_and_market_test.dart",
@@ -11292,11 +11317,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "test/studio_operation_banner_test.dart",
-      "area": "test",
-      "provenance": "tracked"
-    },
-    {
       "path": "test/studio_error_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -11320,6 +11340,11 @@
       "path": "test/studio_loading_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
+    },
+    {
+      "path": "test/studio_operation_banner_test.dart",
+      "area": "test",
+      "provenance": "tracked"
     },
     {
       "path": "test/studio_selection_test.dart",
