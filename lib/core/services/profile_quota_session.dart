@@ -27,6 +27,7 @@ final class ProfileQuotaState {
     required this.loading,
     required this.loadedOnce,
     Iterable<QuotaHistorySeries> historySeries = const [],
+    this.historyAvailable = false,
     Iterable<String> nonPostpaidProviderSlugs = const [],
     this.checkedAt,
     this.error,
@@ -37,6 +38,11 @@ final class ProfileQuotaState {
 
   final List<ProviderQuotaSnapshot> snapshots;
   final List<QuotaHistorySeries> historySeries;
+
+  /// True when Hermes served the optional Wing Companion `/quota-history/v1`
+  /// endpoint for at least one profile in this scope (stays false on vanilla
+  /// Hermes where the route returns 404/405).
+  final bool historyAvailable;
   final Set<String> nonPostpaidProviderSlugs;
   final bool loading;
   final bool loadedOnce;
@@ -64,12 +70,14 @@ final class _WarmQuotaEntry {
   const _WarmQuotaEntry({
     required this.snapshots,
     required this.historySeries,
+    required this.historyAvailable,
     required this.nonPostpaidProviderSlugs,
     required this.checkedAt,
   });
 
   final List<ProviderQuotaSnapshot> snapshots;
   final List<QuotaHistorySeries> historySeries;
+  final bool historyAvailable;
   final Set<String> nonPostpaidProviderSlugs;
   final DateTime checkedAt;
 }
@@ -118,6 +126,7 @@ class ProfileQuotaSession extends ChangeNotifier {
           _clock().difference(cached.checkedAt) <= _warmCacheTtl) {
         _snapshots = cached.snapshots;
         _historySeries = cached.historySeries;
+        _historyAvailable = cached.historyAvailable;
         _nonPostpaidProviderSlugs = cached.nonPostpaidProviderSlugs;
         _checkedAt = cached.checkedAt;
         _loadedOnce = true;
@@ -137,6 +146,7 @@ class ProfileQuotaSession extends ChangeNotifier {
 
   List<ProviderQuotaSnapshot> _snapshots = const [];
   List<QuotaHistorySeries> _historySeries = const [];
+  bool _historyAvailable = false;
   Set<String> _nonPostpaidProviderSlugs = const {};
   final Set<String> _historyUnsupportedProfiles = {};
   DateTime? _checkedAt;
@@ -151,6 +161,7 @@ class ProfileQuotaSession extends ChangeNotifier {
   ProfileQuotaState get state => ProfileQuotaState(
     snapshots: _snapshots,
     historySeries: _historySeries,
+    historyAvailable: _historyAvailable,
     nonPostpaidProviderSlugs: _nonPostpaidProviderSlugs,
     loading: _loading,
     loadedOnce: _loadedOnce,
@@ -200,6 +211,7 @@ class ProfileQuotaSession extends ChangeNotifier {
     _warmCache[key] = _WarmQuotaEntry(
       snapshots: _snapshots,
       historySeries: _historySeries,
+      historyAvailable: _historyAvailable,
       nonPostpaidProviderSlugs: _nonPostpaidProviderSlugs,
       checkedAt: checkedAt,
     );
@@ -230,11 +242,58 @@ class ProfileQuotaSession extends ChangeNotifier {
 
       final collected = <ProviderQuotaSnapshot>[];
       final collectedNonPostpaid = <String>{};
-      final collectedHistory = <QuotaHistorySeries>[];
+      final collectedHistoryByProfile = <String, List<QuotaHistorySeries>>{};
+      final onDemandSnapshotsByProfile = <String, List<ProviderQuotaSnapshot>>{};
       var historySucceeded = false;
       var failures = 0;
       final pickerUsageReader = readPickerUsage;
       final historyReader = readQuotaHistory;
+
+      List<QuotaHistorySeries> flattenedHistory() => [
+        for (final profile in _profiles)
+          ...?collectedHistoryByProfile[profile],
+      ];
+
+      Future<bool> loadHistoryForProfile(String profile) async {
+        if (historyReader == null ||
+            _historyUnsupportedProfiles.contains(profile)) {
+          return false;
+        }
+        try {
+          final payload = await historyReader(
+            profile,
+            days: historyDays,
+          ).timeout(_historyTimeout);
+          if (!_accepts(generation)) return false;
+          if (payload == null) {
+            _historyUnsupportedProfiles.add(profile);
+            return false;
+          }
+          historySucceeded = true;
+          _historyAvailable = true;
+          final decoded = QuotaHistorySeries.decodePayload(
+            payload,
+            profileName: _profiles.length > 1 ? profile : null,
+          );
+          final filtered = [
+            for (final series in decoded)
+              if (providerFilter == null ||
+                  ProviderQuotaSnapshot.matchesProviderSlug(
+                    series.providerSlug,
+                    providerFilter!,
+                  ))
+                series,
+          ];
+          collectedHistoryByProfile[profile] = filtered;
+          _historySeries = List.unmodifiable(flattenedHistory());
+          _saveWarmCache();
+          notifyListeners();
+          return true;
+        } catch (_) {
+          // Optional plugin read: never fail or block live provider quotas.
+          return false;
+        }
+      }
 
       void addOrReplaceSnapshot(ProviderQuotaSnapshot item) {
         if (providerFilter != null &&
@@ -373,12 +432,16 @@ class ProfileQuotaSession extends ChangeNotifier {
                           onDemandPayload,
                         ),
                       );
-                      for (final item
-                          in ProviderQuotaSnapshot.decodeModelOptions(
+                      final onDemandDecoded =
+                          ProviderQuotaSnapshot.decodeModelOptions(
                             onDemandPayload,
                             profileName: labelProfile,
-                          )) {
+                          );
+                      for (final item in onDemandDecoded) {
                         addOrReplaceSnapshot(item);
+                      }
+                      if (onDemandDecoded.isNotEmpty) {
+                        onDemandSnapshotsByProfile[profile] = onDemandDecoded;
                       }
                       publishIntermediateSnapshots();
                     } catch (_) {
@@ -393,46 +456,40 @@ class ProfileQuotaSession extends ChangeNotifier {
         if (historyReader != null)
           for (final profile in _profiles)
             if (!_historyUnsupportedProfiles.contains(profile))
-              () async {
-                try {
-                  final payload = await historyReader(
-                    profile,
-                    days: historyDays,
-                  ).timeout(_historyTimeout);
-                  if (!_accepts(generation)) return;
-                  if (payload == null) {
-                    _historyUnsupportedProfiles.add(profile);
-                    return;
-                  }
-                  historySucceeded = true;
-                  final decoded = QuotaHistorySeries.decodePayload(
-                    payload,
-                    profileName: _profiles.length > 1 ? profile : null,
-                  );
-                  for (final series in decoded) {
-                    if (providerFilter == null ||
-                        ProviderQuotaSnapshot.matchesProviderSlug(
-                          series.providerSlug,
-                          providerFilter!,
-                        )) {
-                      collectedHistory.add(series);
-                    }
-                  }
-                  if (collectedHistory.isNotEmpty) {
-                    _historySeries = List.unmodifiable(collectedHistory);
-                    _saveWarmCache();
-                    notifyListeners();
-                  }
-                } catch (_) {
-                  // Optional plugin read: never fail or block live provider quotas.
-                }
-              }(),
+              loadHistoryForProfile(profile),
       ]);
 
       if (!_accepts(generation)) return;
 
+      // On-demand providers (such as google-ai-ultra) populate Hermes's
+      // account_usage_cache only after picker_usage=1 finishes, which races
+      // with the parallel quota-history/v1 read above. When history is active
+      // and an on-demand provider lacks a 2+ sample curve yet, re-read history
+      // once so the freshly cached snapshot is recorded and returned now.
+      if (historySucceeded && onDemandSnapshotsByProfile.isNotEmpty) {
+        final profilesNeedingFollowUp = <String>[];
+        for (final entry in onDemandSnapshotsByProfile.entries) {
+          final existing = collectedHistoryByProfile[entry.key] ?? const [];
+          final needsFollowUp = entry.value.any((snap) {
+            final primary = QuotaHistorySeries.pickPrimaryFor(existing, snap);
+            return primary == null || primary.points.length < 2;
+          });
+          if (needsFollowUp) {
+            profilesNeedingFollowUp.add(entry.key);
+          }
+        }
+        if (profilesNeedingFollowUp.isNotEmpty) {
+          await Future.wait([
+            for (final profile in profilesNeedingFollowUp)
+              loadHistoryForProfile(profile),
+          ]);
+          if (!_accepts(generation)) return;
+        }
+      }
+
       if (historySucceeded) {
-        _historySeries = List.unmodifiable(collectedHistory);
+        _historyAvailable = true;
+        _historySeries = List.unmodifiable(flattenedHistory());
       }
 
       if (failures == _profiles.length) {

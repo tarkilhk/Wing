@@ -1166,6 +1166,11 @@ final class ProviderQuotaSnapshot {
   static String _canonicalAlias(String slug) => switch (slug) {
     'claude-code' || 'anthropic' || 'claude' => 'anthropic',
     'openai-codex' || 'codex' => 'openai-codex',
+    'google-ai-ultra' ||
+    'google_ai_ultra' ||
+    'google-account' ||
+    'solstice' ||
+    'solstice-oauth' => 'google-ai-ultra',
     _ => slug,
   };
 
@@ -1297,15 +1302,21 @@ final class QuotaHistorySeries {
       ? null
       : knownQuotaWindowDuration(id: windowLabel, label: windowLabel);
 
-  String get displayLabel {
-    if (isCreditsSeries) return 'Credits balance';
-    final lower = windowLabel.trim().toLowerCase();
+  String get displayLabel =>
+      isCreditsSeries ? 'Credits balance' : formatWindowLabel(windowLabel);
+
+  /// Formats a raw Hermes quota window label into the compact 7d chart header
+  /// label shared by populated and collecting trend frames.
+  static String formatWindowLabel(String rawLabel) {
+    final trimmed = rawLabel.trim();
+    if (trimmed.isEmpty) return 'Quota';
+    final lower = trimmed.toLowerCase();
     return switch (lower) {
       'session' || 'current session' => '5h session',
       'weekly' || 'current week' => '7d weekly',
       'day' || 'daily' => 'Daily',
       'month' || 'monthly' => 'Monthly',
-      _ => windowLabel,
+      _ => trimmed,
     };
   }
 
@@ -1458,14 +1469,16 @@ final class QuotaHistorySeries {
   }
 
   /// Selects the most informative 7-day trend series to display inside
-  /// [ProviderQuotaCard] for [snapshot].
+  /// [ProviderQuotaCard] for [snapshot]. Includes 1-sample series so freshly
+  /// tracked providers can plot their initial observation while multi-sample
+  /// series always take priority.
   static QuotaHistorySeries? pickPrimaryFor(
     Iterable<QuotaHistorySeries> all,
     ProviderQuotaSnapshot snapshot,
   ) {
     final matching = [
       for (final series in all)
-        if (series.points.length >= 2 &&
+        if (series.points.isNotEmpty &&
             series.profileName == snapshot.profileName &&
             ProviderQuotaSnapshot.matchesProviderSlug(
               series.providerSlug,
@@ -1476,21 +1489,26 @@ final class QuotaHistorySeries {
     if (matching.isEmpty) return null;
 
     if (snapshot.pattern == SubscriptionQuotaPattern.prepaidCredits) {
+      QuotaHistorySeries? fallbackSingle;
       for (final series in matching) {
-        if (series.isCreditsSeries) return series;
+        if (!series.isCreditsSeries) continue;
+        if (series.points.length >= 2) return series;
+        fallbackSingle ??= series;
       }
+      if (fallbackSingle != null) return fallbackSingle;
     }
 
     int score(QuotaHistorySeries s) {
-      if (s.isCreditsSeries) return 10;
+      final multiPointBonus = s.points.length >= 2 ? 1000 : 0;
+      if (s.isCreditsSeries) return multiPointBonus + 10;
       final dur = s.windowDuration;
       final scopeBonus = s.scope.toLowerCase() == 'account' || s.scope == 'all'
           ? 20
           : 0;
-      if (dur == null) return 15 + scopeBonus;
-      if (dur.inDays >= 7) return 100 + scopeBonus;
-      if (dur.inHours >= 24) return 80 + scopeBonus;
-      return 50 + scopeBonus;
+      if (dur == null) return multiPointBonus + 15 + scopeBonus;
+      if (dur.inDays >= 7) return multiPointBonus + 100 + scopeBonus;
+      if (dur.inHours >= 24) return multiPointBonus + 80 + scopeBonus;
+      return multiPointBonus + 50 + scopeBonus;
     }
 
     matching.sort((a, b) {

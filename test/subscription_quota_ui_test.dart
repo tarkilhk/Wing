@@ -8,13 +8,16 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/app_preferences.dart';
+import 'package:wing/core/models/chat_account_usage.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_catalog_details.dart';
 import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/models/subscription_quota.dart';
 import 'package:wing/core/screens/administration/admin_usage_dashboard.dart';
+import 'package:wing/core/screens/chat_account_usage_screen.dart';
 import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/chat_account_usage_session.dart';
 import 'package:wing/core/services/profile_quota_session.dart';
 import 'package:wing/core/services/usage_analytics.dart';
 import 'package:wing/core/services/usage_analytics_session.dart';
@@ -877,6 +880,245 @@ void main() {
               image.dispose();
             });
           }
+        }
+      }
+    },
+  );
+
+  testWidgets(
+    'ChatAccountUsageScreen omits raw ASCII text on active structured card and renders empty/1-sample 7d trend frames',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 15, 0, 51);
+      final googleReset = now.add(const Duration(days: 17, hours: 15));
+      final codexReset = now.add(const Duration(days: 4, hours: 11));
+
+      if (_captureQuotaShares) {
+        final candidates = [
+          'build/studio-roboto.ttf',
+          '/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf',
+        ];
+        for (final path in candidates) {
+          final font = File(path);
+          if (font.existsSync()) {
+            final loader = FontLoader('Roboto')
+              ..addFont(
+                Future.value(ByteData.sublistView(font.readAsBytesSync())),
+              );
+            await loader.load();
+            break;
+          }
+        }
+      }
+
+      const captureKey = Key('account-usage-clean-capture');
+      for (final brightness in Brightness.values) {
+        for (final scale in [1.0, 2.0]) {
+          ProfileQuotaSession.clearWarmCache();
+          final authority = ChangeNotifier();
+          addTearDown(authority.dispose);
+          final chatSession = ChatAccountUsageSession(
+            authority,
+            () => (
+              runtimeId: 'rt-1',
+              model: 'gemini-4-neon',
+              provider: 'google-ai-ultra',
+              title: 'Casual friendly greeting',
+              ready: true,
+              replayEpoch: null,
+              authorityEpoch: null,
+            ),
+            (_) async => ChatAccountUsage.fromJson({
+              'lines': [
+                'Google AI Ultra monthly allowance: 45.0% used (55.0% remaining)',
+                '[#########-----------]',
+                'Resets in 17d 15h (2027-01-01 16:00 +08)',
+                'Share of usage by model:',
+                '  gemini-4-neon: 100.0%',
+              ],
+              'nous_lines': ['Nous credits', 'Total usable: \$18.50'],
+              'nous_route': false,
+            }),
+          );
+          final quotaSession = ProfileQuotaSession(
+            profiles: const ['default'],
+            clock: () => now,
+            readModelOptions: (_, {required refresh}) async => {
+              'providers': [
+                {
+                  'slug': 'google-ai-ultra',
+                  'name': 'Google AI Ultra plan',
+                  'authenticated': true,
+                  'usage': {
+                    'display_mode': 'persistent',
+                    'precision': 1,
+                    'windows': [
+                      {
+                        'label': 'Monthly allowance',
+                        'used_percent': 45.0,
+                        'resets_at': googleReset.toIso8601String(),
+                        'scope': 'account',
+                      },
+                    ],
+                    'model_shares': [
+                      {'model_id': 'gemini-4-neon', 'percent': 100.0},
+                    ],
+                  },
+                },
+                {
+                  'slug': 'openai-codex',
+                  'name': 'ChatGPT or Codex Subscription',
+                  'authenticated': true,
+                  'usage': {
+                    'windows': [
+                      {
+                        'label': 'Weekly',
+                        'used_percent': 82.0,
+                        'resets_at': codexReset.toIso8601String(),
+                        'scope': 'account',
+                      },
+                    ],
+                  },
+                },
+                {
+                  'slug': 'anthropic',
+                  'name': 'Anthropic',
+                  'authenticated': true,
+                  'usage': {
+                    'windows': [
+                      {
+                        'label': 'Current week',
+                        'used_percent': 30.0,
+                        'resets_at': codexReset.toIso8601String(),
+                        'scope': 'account',
+                      },
+                    ],
+                  },
+                },
+              ],
+            },
+            readQuotaHistory: (_, {required days}) async => {
+              'contractVersion': 1,
+              'days': days,
+              'series': [
+                // 2+ points -> full curve
+                {
+                  'provider': 'openai-codex',
+                  'window_label': 'Weekly',
+                  'scope': 'account',
+                  'points': [
+                    {
+                      'ts_ms': now
+                          .subtract(const Duration(hours: 18))
+                          .millisecondsSinceEpoch,
+                      'used_fraction': 0.68,
+                      'resets_at_ms': codexReset.millisecondsSinceEpoch,
+                    },
+                    {
+                      'ts_ms': now.millisecondsSinceEpoch,
+                      'used_fraction': 0.82,
+                      'resets_at_ms': codexReset.millisecondsSinceEpoch,
+                    },
+                  ],
+                },
+                // 1 point -> single plotted point
+                {
+                  'provider': 'anthropic',
+                  'window_label': 'Current week',
+                  'scope': 'account',
+                  'points': [
+                    {
+                      'ts_ms': now.millisecondsSinceEpoch,
+                      'used_fraction': 0.30,
+                      'resets_at_ms': codexReset.millisecondsSinceEpoch,
+                    },
+                  ],
+                },
+                // 0 points for google-ai-ultra -> clean Collecting 7d frame
+              ],
+            },
+          );
+
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 960);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: captureKey,
+              child: MediaQuery(
+                data: MediaQueryData(
+                  size: Size(scale == 1 ? 390 : 320, 960),
+                  textScaler: TextScaler.linear(scale),
+                ),
+                child: MaterialApp(
+                  theme: wingTheme(brightness),
+                  home: ChatAccountUsageScreen(
+                    session: chatSession,
+                    chatTitle: 'Casual friendly greeting',
+                    quotaSession: quotaSession,
+                    activeProviderSlug: 'google-ai-ultra',
+                    clock: () => now,
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          // Raw CLI ASCII bar and duplicated prose are NOT dumped inside the card.
+          expect(find.textContaining('[#########'), findsNothing);
+          expect(
+            find.textContaining('Google AI Ultra monthly allowance: 45.0%'),
+            findsNothing,
+          );
+          // Structured Google AI Ultra card + Collecting 7d chart frame ARE shown.
+          expect(find.text('Google AI Ultra plan'), findsOneWidget);
+          expect(find.text('45.0% used'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('quota-history-chart-google-ai-ultra')),
+            findsOneWidget,
+          );
+          expect(find.text('7d trend · Monthly allowance'), findsOneWidget);
+          expect(find.text('Collecting'), findsOneWidget);
+          // Separate Nous account remains in its own dedicated card.
+          expect(
+            find.byKey(const ValueKey('account-usage-nous-card')),
+            findsOneWidget,
+          );
+          expect(find.text('Separate Nous account'), findsOneWidget);
+          // 1-sample and 2+-sample charts both render cleanly.
+          expect(
+            find.byKey(const ValueKey('quota-history-chart-anthropic')),
+            findsOneWidget,
+          );
+          expect(find.text('1 sample'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('quota-history-chart-openai-codex')),
+            findsOneWidget,
+          );
+          expect(find.text('68% → 82%'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+
+          if (_captureQuotaShares) {
+            final boundary = tester.renderObject<RenderRepaintBoundary>(
+              find.byKey(captureKey),
+            );
+            await tester.runAsync(() async {
+              final image = await boundary.toImage();
+              final bytes = await image.toByteData(
+                format: ui.ImageByteFormat.png,
+              );
+              final directory = Directory(
+                'build/design-previews/account-usage-clean',
+              )..createSync(recursive: true);
+              await File(
+                '${directory.path}/${brightness.name}-$scale.png',
+              ).writeAsBytes(bytes!.buffer.asUint8List());
+              image.dispose();
+            });
+          }
+
+          await tester.pumpWidget(const SizedBox.shrink());
         }
       }
     },

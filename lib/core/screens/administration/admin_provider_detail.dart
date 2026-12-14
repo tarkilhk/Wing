@@ -264,6 +264,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                   historySeries: quotaState.historyFor(
                     quotaState.snapshots.first,
                   ),
+                  showEmptyHistory: quotaState.historyAvailable,
                 ),
               ],
               const SizedBox(height: WingSpacing.md),

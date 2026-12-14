@@ -276,6 +276,7 @@ class ProviderQuotaCard extends StatelessWidget {
     required this.now,
     this.options = QuotaDisplayOptions.defaults,
     this.historySeries,
+    this.showEmptyHistory = false,
     this.highlightAsCurrentChat = false,
     this.trailingSlot,
   });
@@ -284,8 +285,61 @@ class ProviderQuotaCard extends StatelessWidget {
   final DateTime now;
   final QuotaDisplayOptions options;
   final QuotaHistorySeries? historySeries;
+
+  /// When true (the server exposes Wing Companion's `/quota-history/v1`), show
+  /// a consistent 7d trend frame even before 2+ samples have been collected for
+  /// this provider. Stays false on vanilla Hermes.
+  final bool showEmptyHistory;
   final bool highlightAsCurrentChat;
   final Widget? trailingSlot;
+
+  QuotaMeterObservation? _primaryTrendMeter() {
+    final candidates = snapshot.allMeters.toList();
+    if (candidates.isEmpty) return null;
+    int score(QuotaMeterObservation m) {
+      final dur = m.windowDuration;
+      final scopeBonus = m.scope.toLowerCase() == 'account' || m.scope == 'all'
+          ? 20
+          : 0;
+      if (dur == null) return 15 + scopeBonus;
+      if (dur.inDays >= 7) return 100 + scopeBonus;
+      if (dur.inHours >= 24) return 80 + scopeBonus;
+      return 50 + scopeBonus;
+    }
+
+    candidates.sort((a, b) => score(b).compareTo(score(a)));
+    return candidates.first;
+  }
+
+  String _emptyHistoryLabel() {
+    if (snapshot.pattern == SubscriptionQuotaPattern.prepaidCredits) {
+      return 'Credits balance';
+    }
+    final primary = _primaryTrendMeter();
+    if (primary != null) {
+      return QuotaHistorySeries.formatWindowLabel(primary.label);
+    }
+    return 'Quota';
+  }
+
+  ({DateTime start, DateTime end})? _fallbackLinearWindow() {
+    if (snapshot.pattern == SubscriptionQuotaPattern.prepaidCredits) {
+      return null;
+    }
+    final meter = _primaryTrendMeter();
+    final duration = meter?.windowDuration;
+    final reset = meter?.resetsAt;
+    if (duration == null || reset == null || !reset.isAfter(now)) {
+      return null;
+    }
+    return (start: reset.subtract(duration), end: reset);
+  }
+
+  bool get _tracksHistory =>
+      snapshot.pattern != SubscriptionQuotaPattern.postpaidSpend &&
+      (snapshot.meters.isNotEmpty ||
+          snapshot.accounts.isNotEmpty ||
+          snapshot.remainingCreditsUsd != null);
 
   @override
   Widget build(BuildContext context) {
@@ -495,11 +549,15 @@ class ProviderQuotaCard extends StatelessWidget {
                 ),
               ),
             ],
-            if (historySeries case final series?
-                when series.points.length >= 2) ...[
+            if ((historySeries != null && historySeries!.points.isNotEmpty) ||
+                (showEmptyHistory && _tracksHistory)) ...[
               const SizedBox(height: WingSpacing.sm),
               QuotaHistoryChart(
-                series: series,
+                series: historySeries,
+                providerSlug: snapshot.providerSlug,
+                fallbackLabel: _emptyHistoryLabel(),
+                fallbackLinearWindow: _fallbackLinearWindow(),
+                precision: snapshot.precision,
                 now: now,
                 showPaceReference: options.showPaceNotch,
                 accentColor: _severityColor(
@@ -1024,6 +1082,7 @@ class LiveQuotasPanel extends StatelessWidget {
               now: now,
               options: options,
               historySeries: state.historyFor(combined[i]),
+              showEmptyHistory: state.historyAvailable,
               highlightAsCurrentChat:
                   activeMatch != null && identical(combined[i], activeMatch),
               trailingSlot:
@@ -1061,71 +1120,106 @@ class _StableLoadingPlaceholder extends StatelessWidget {
 
 /// Compact 7-day provider quota or credit drawdown chart backed by optional
 /// `wing-hermes-plugin` history (`GET /api/plugins/wing/quota-history/v1`).
+///
+/// Renders cleanly across 0 samples (`Collecting` empty frame), 1 sample
+/// (single observed point on the 7-day grid), and 2+ samples (full curve).
 class QuotaHistoryChart extends StatelessWidget {
   const QuotaHistoryChart({
     super.key,
-    required this.series,
+    this.series,
+    String? providerSlug,
+    this.fallbackLabel = 'Quota',
+    this.fallbackLinearWindow,
+    this.precision = 0,
     required this.now,
     required this.accentColor,
     this.days = 7,
     this.showPaceReference = true,
-  });
+  }) : providerSlug = providerSlug ?? '';
 
-  final QuotaHistorySeries series;
+  final QuotaHistorySeries? series;
+  final String providerSlug;
+  final String fallbackLabel;
+  final ({DateTime start, DateTime end})? fallbackLinearWindow;
+  final int precision;
   final DateTime now;
   final Color accentColor;
   final int days;
   final bool showPaceReference;
 
+  String _formatPercent(double fraction) {
+    final pct = (fraction * 100.0).clamp(0.0, 100.0);
+    return precision == 1 ? '${pct.toStringAsFixed(1)}%' : '${pct.round()}%';
+  }
+
   @override
   Widget build(BuildContext context) {
     final tokens = WingTokens.of(context);
-    final first = series.points.first;
-    final last = series.points.last;
-    final resets = series.resetBoundaryIndices;
-    final peak = series.peakBeforeLastReset;
-    final avgBurn = series.averageDailyCreditBurnUsd;
+    final activeSeries = series;
+    final points = activeSeries?.points ?? const <QuotaHistoryPoint>[];
+    final effectiveSlug = providerSlug.isNotEmpty
+        ? providerSlug
+        : (activeSeries?.providerSlug ?? '');
+    final displayLabel = activeSeries?.displayLabel ?? fallbackLabel;
+    final isCreditsSeries = activeSeries?.isCreditsSeries ?? false;
+    final activeWindow =
+        activeSeries?.activeLinearWindow(now) ??
+        (isCreditsSeries ? null : fallbackLinearWindow);
 
     final String summaryText;
     final String semanticsText;
-    if (series.isCreditsSeries) {
-      final startBal = first.creditsRemainingUsd;
-      final endBal = last.creditsRemainingUsd;
-      if (avgBurn != null) {
-        summaryText = '~\$${avgBurn.toStringAsFixed(2)}/day avg';
-      } else if (startBal != null && endBal != null) {
-        summaryText =
-            '\$${startBal.toStringAsFixed(2)} → \$${endBal.toStringAsFixed(2)}';
-      } else {
-        summaryText = '${series.points.length} samples';
-      }
+    final bool summaryMuted;
+    if (points.isEmpty) {
+      summaryText = 'Collecting';
+      summaryMuted = true;
       semanticsText =
-          '$days-day credit balance trend for ${series.displayLabel}: $summaryText.';
+          '$days-day trend for $displayLabel: collecting samples.';
+    } else if (points.length == 1) {
+      summaryText = '1 sample';
+      summaryMuted = true;
+      semanticsText =
+          '$days-day trend for $displayLabel: 1 sample collected.';
     } else {
-      final startPct = first.usedFraction != null
-          ? (first.usedFraction! * 100).round()
-          : null;
-      final endPct = last.usedFraction != null
-          ? (last.usedFraction! * 100).round()
-          : null;
-      if (peak != null) {
-        summaryText = 'Prev peak ${(peak * 100).round()}%';
-      } else if (startPct != null && endPct != null) {
-        summaryText = '$startPct% → $endPct%';
+      summaryMuted = false;
+      final first = points.first;
+      final last = points.last;
+      final resets = activeSeries!.resetBoundaryIndices;
+      final peak = activeSeries.peakBeforeLastReset;
+      final avgBurn = activeSeries.averageDailyCreditBurnUsd;
+      if (isCreditsSeries) {
+        final startBal = first.creditsRemainingUsd;
+        final endBal = last.creditsRemainingUsd;
+        if (avgBurn != null) {
+          summaryText = '~\$${avgBurn.toStringAsFixed(2)}/day avg';
+        } else if (startBal != null && endBal != null) {
+          summaryText =
+              '\$${startBal.toStringAsFixed(2)} → \$${endBal.toStringAsFixed(2)}';
+        } else {
+          summaryText = '${points.length} samples';
+        }
+        semanticsText =
+            '$days-day credit balance trend for $displayLabel: $summaryText.';
       } else {
-        summaryText = '${series.points.length} samples';
+        if (peak != null) {
+          summaryText = 'Prev peak ${_formatPercent(peak)}';
+        } else if (first.usedFraction != null && last.usedFraction != null) {
+          summaryText =
+              '${_formatPercent(first.usedFraction!)} → ${_formatPercent(last.usedFraction!)}';
+        } else {
+          summaryText = '${points.length} samples';
+        }
+        final resetNote = resets.isEmpty
+            ? ''
+            : ', ${resets.length} ${resets.length == 1 ? 'reset' : 'resets'}';
+        semanticsText =
+            '$days-day trend for $displayLabel: $summaryText$resetNote.';
       }
-      final resetNote = resets.isEmpty
-          ? ''
-          : ', ${resets.length} ${resets.length == 1 ? 'reset' : 'resets'}';
-      semanticsText =
-          '$days-day trend for ${series.displayLabel}: $summaryText$resetNote.';
     }
 
     return Semantics(
       label: semanticsText,
       child: Container(
-        key: ValueKey('quota-history-chart-${series.providerSlug}'),
+        key: ValueKey('quota-history-chart-$effectiveSlug'),
         padding: const EdgeInsets.fromLTRB(
           WingSpacing.sm,
           WingSpacing.xs,
@@ -1147,7 +1241,7 @@ class QuotaHistoryChart extends StatelessWidget {
               runSpacing: 2,
               children: [
                 Text(
-                  '${days}d trend · ${series.displayLabel}',
+                  '${days}d trend · $displayLabel',
                   style: tokens.typography.label.copyWith(
                     fontSize: 11,
                     letterSpacing: 0,
@@ -1159,8 +1253,8 @@ class QuotaHistoryChart extends StatelessWidget {
                   style: tokens.typography.label.copyWith(
                     fontSize: 11,
                     letterSpacing: 0,
-                    color: tokens.onSurface,
-                    fontWeight: FontWeight.w600,
+                    color: summaryMuted ? tokens.muted : tokens.onSurface,
+                    fontWeight: summaryMuted ? FontWeight.w500 : FontWeight.w600,
                     fontFeatures: const [ui.FontFeature.tabularFigures()],
                   ),
                 ),
@@ -1171,7 +1265,8 @@ class QuotaHistoryChart extends StatelessWidget {
               height: 58,
               child: CustomPaint(
                 painter: _QuotaHistoryPainter(
-                  series: series,
+                  series: activeSeries,
+                  activeWindow: activeWindow,
                   now: now,
                   days: days,
                   accentColor: accentColor,
@@ -1195,9 +1290,9 @@ class QuotaHistoryChart extends StatelessWidget {
                     color: tokens.muted,
                   ),
                 ),
-                if (!series.isCreditsSeries &&
+                if (!isCreditsSeries &&
                     showPaceReference &&
-                    series.activeLinearWindow(now) != null)
+                    activeWindow != null)
                   Text(
                     'Dashed = linear pace',
                     style: tokens.typography.label.copyWith(
@@ -1226,6 +1321,7 @@ class QuotaHistoryChart extends StatelessWidget {
 class _QuotaHistoryPainter extends CustomPainter {
   _QuotaHistoryPainter({
     required this.series,
+    required this.activeWindow,
     required this.now,
     required this.days,
     required this.accentColor,
@@ -1235,7 +1331,8 @@ class _QuotaHistoryPainter extends CustomPainter {
     required this.showPaceReference,
   });
 
-  final QuotaHistorySeries series;
+  final QuotaHistorySeries? series;
+  final ({DateTime start, DateTime end})? activeWindow;
   final DateTime now;
   final int days;
   final Color accentColor;
@@ -1246,17 +1343,18 @@ class _QuotaHistoryPainter extends CustomPainter {
 
   @override
   void paint(Canvas canvas, Size size) {
-    if (size.width <= 4 || size.height <= 4 || series.points.length < 2) {
+    if (size.width <= 4 || size.height <= 4) {
       return;
     }
 
     const topPad = 4.0;
     const bottomPad = 4.0;
     final plotHeight = size.height - topPad - bottomPad;
-    final endMs = math.max(
-      now.toUtc().millisecondsSinceEpoch,
-      series.points.last.timestamp.toUtc().millisecondsSinceEpoch,
-    );
+    final points = series?.points ?? const <QuotaHistoryPoint>[];
+    final latestPointMs = points.isEmpty
+        ? now.toUtc().millisecondsSinceEpoch
+        : points.last.timestamp.toUtc().millisecondsSinceEpoch;
+    final endMs = math.max(now.toUtc().millisecondsSinceEpoch, latestPointMs);
     final startMs = endMs - Duration(days: days).inMilliseconds;
     final spanMs = math.max(1, endMs - startMs);
 
@@ -1284,12 +1382,23 @@ class _QuotaHistoryPainter extends CustomPainter {
       gridPaint,
     );
 
-    if (series.isCreditsSeries) {
+    final activeSeries = series;
+    if (activeSeries != null && activeSeries.isCreditsSeries) {
       final values = [
-        for (final p in series.points)
+        for (final p in points)
           if (p.creditsRemainingUsd != null) p.creditsRemainingUsd!,
       ];
-      if (values.length < 2) return;
+      if (values.isEmpty) return;
+      if (values.length == 1) {
+        final pt = points.firstWhere((p) => p.creditsRemainingUsd != null);
+        _drawCurve(
+          canvas,
+          size,
+          [Offset(xFor(pt.timestamp), topPad + plotHeight * 0.5)],
+          topPad + plotHeight,
+        );
+        return;
+      }
       final minVal = values.reduce(math.min);
       final maxVal = values.reduce(math.max);
       final low = math.max(0.0, minVal * 0.85);
@@ -1300,7 +1409,7 @@ class _QuotaHistoryPainter extends CustomPainter {
       }
 
       final offsets = <Offset>[
-        for (final p in series.points)
+        for (final p in points)
           if (p.creditsRemainingUsd != null)
             Offset(xFor(p.timestamp), yForUsd(p.creditsRemainingUsd!)),
       ];
@@ -1312,12 +1421,12 @@ class _QuotaHistoryPainter extends CustomPainter {
         topPad + plotHeight * (1.0 - frac.clamp(0.0, 1.0));
 
     // Vertical dashed reset markers.
-    final resetIndices = series.resetBoundaryIndices;
+    final resetIndices = activeSeries?.resetBoundaryIndices ?? const <int>[];
     final resetPaint = Paint()
       ..color = resetColor
       ..strokeWidth = 1;
     for (final idx in resetIndices) {
-      final x = xFor(series.points[idx].timestamp);
+      final x = xFor(points[idx].timestamp);
       _drawDashedLine(
         canvas,
         Offset(x, topPad),
@@ -1329,39 +1438,38 @@ class _QuotaHistoryPainter extends CustomPainter {
     }
 
     // Dashed linear-pace diagonal across the active rolling window (0% -> 100%).
-    if (showPaceReference) {
-      final activeWindow = series.activeLinearWindow(now);
-      if (activeWindow != null) {
-        final wStartMs = activeWindow.start.toUtc().millisecondsSinceEpoch;
-        final wEndMs = activeWindow.end.toUtc().millisecondsSinceEpoch;
-        final wSpan = math.max(1, wEndMs - wStartMs);
-        final clippedStartMs = math.max(startMs, wStartMs);
-        final clippedEndMs = math.min(endMs, wEndMs);
-        if (clippedEndMs > clippedStartMs) {
-          final startFrac = ((clippedStartMs - wStartMs) / wSpan).clamp(0.0, 1.0);
-          final endFrac = ((clippedEndMs - wStartMs) / wSpan).clamp(0.0, 1.0);
-          final p0 = Offset(
-            ((clippedStartMs - startMs) / spanMs).clamp(0.0, 1.0) * size.width,
-            yForFraction(startFrac),
-          );
-          final p1 = Offset(
-            ((clippedEndMs - startMs) / spanMs).clamp(0.0, 1.0) * size.width,
-            yForFraction(endFrac),
-          );
-          final pacePaint = Paint()
-            ..color = paceColor
-            ..strokeWidth = 1.25;
-          _drawDashedLine(canvas, p0, p1, pacePaint, dash: 4, gap: 3);
-        }
+    if (showPaceReference && activeWindow != null) {
+      final wStartMs = activeWindow!.start.toUtc().millisecondsSinceEpoch;
+      final wEndMs = activeWindow!.end.toUtc().millisecondsSinceEpoch;
+      final wSpan = math.max(1, wEndMs - wStartMs);
+      final clippedStartMs = math.max(startMs, wStartMs);
+      final clippedEndMs = math.min(endMs, wEndMs);
+      if (clippedEndMs > clippedStartMs) {
+        final startFrac = ((clippedStartMs - wStartMs) / wSpan).clamp(0.0, 1.0);
+        final endFrac = ((clippedEndMs - wStartMs) / wSpan).clamp(0.0, 1.0);
+        final p0 = Offset(
+          ((clippedStartMs - startMs) / spanMs).clamp(0.0, 1.0) * size.width,
+          yForFraction(startFrac),
+        );
+        final p1 = Offset(
+          ((clippedEndMs - startMs) / spanMs).clamp(0.0, 1.0) * size.width,
+          yForFraction(endFrac),
+        );
+        final pacePaint = Paint()
+          ..color = paceColor
+          ..strokeWidth = 1.25;
+        _drawDashedLine(canvas, p0, p1, pacePaint, dash: 4, gap: 3);
       }
     }
+
+    if (points.isEmpty) return;
 
     // Split segments at reset boundaries so the curve visually resets cleanly.
     final resetSet = resetIndices.toSet();
     final segments = <List<Offset>>[];
     var current = <Offset>[];
-    for (var i = 0; i < series.points.length; i++) {
-      final p = series.points[i];
+    for (var i = 0; i < points.length; i++) {
+      final p = points[i];
       if (p.usedFraction == null) continue;
       if (resetSet.contains(i) && current.isNotEmpty) {
         segments.add(current);
@@ -1443,6 +1551,7 @@ class _QuotaHistoryPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _QuotaHistoryPainter oldDelegate) =>
       oldDelegate.series != series ||
+      oldDelegate.activeWindow != activeWindow ||
       oldDelegate.now != now ||
       oldDelegate.accentColor != accentColor ||
       oldDelegate.gridColor != gridColor ||

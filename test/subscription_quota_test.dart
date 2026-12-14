@@ -938,5 +938,154 @@ void main() {
       addTearDown(reopenedEmpty.dispose);
       expect(reopenedEmpty.state.loadedOnce, isFalse);
     });
+
+    test(
+      'tracks historyAvailable and re-reads quota-history after on-demand picker_usage completes',
+      () async {
+        ProfileQuotaSession.clearWarmCache();
+        var historyReads = 0;
+        var pickerFinished = false;
+        final pickerGate = Completer<Map<String, dynamic>>();
+        final reset = now.add(const Duration(days: 17, hours: 15));
+
+        final session = ProfileQuotaSession(
+          profiles: const ['default'],
+          cacheKey: 'claw:on-demand-history',
+          clock: () => now,
+          readModelOptions: (_, {required refresh}) async => {
+            'providers': [
+              {
+                'slug': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'authenticated': true,
+                'usage': {'on_demand': true, 'display_mode': 'persistent'},
+              },
+            ],
+          },
+          readPickerUsage: (_) async {
+            final res = await pickerGate.future;
+            pickerFinished = true;
+            return res;
+          },
+          readQuotaHistory: (_, {required days}) async {
+            historyReads++;
+            if (!pickerFinished) {
+              // Parallel read landed before picker_usage=1 populated Hermes's cache.
+              return {'contractVersion': 1, 'days': days, 'series': <Object>[]};
+            }
+            return {
+              'contractVersion': 1,
+              'days': days,
+              'series': [
+                {
+                  'provider': 'google-account',
+                  'window_label': 'Monthly allowance',
+                  'scope': 'account',
+                  'points': [
+                    {
+                      'ts_ms': now.millisecondsSinceEpoch,
+                      'used_fraction': 0.45,
+                      'resets_at_ms': reset.millisecondsSinceEpoch,
+                    },
+                  ],
+                },
+              ],
+            };
+          },
+        );
+        addTearDown(session.dispose);
+
+        final loadFuture = session.load();
+        await Future<void>.delayed(Duration.zero);
+        expect(historyReads, 1);
+        expect(session.state.historyAvailable, isTrue);
+
+        pickerGate.complete({
+          'providers': [
+            {
+              'slug': 'google-ai-ultra',
+              'name': 'Google AI Ultra plan',
+              'usage': {
+                'on_demand': true,
+                'display_mode': 'persistent',
+                'precision': 1,
+                'windows': [
+                  {
+                    'label': 'Monthly allowance',
+                    'used_percent': 45.0,
+                    'resets_at': reset.toIso8601String(),
+                    'scope': 'account',
+                  },
+                ],
+              },
+            },
+          ],
+        });
+
+        expect(await loadFuture, isTrue);
+        expect(historyReads, 2);
+        expect(session.state.historyAvailable, isTrue);
+        final google = session.state.forProvider('google-ai-ultra')!;
+        final series = session.state.historyFor(google);
+        expect(series, isNotNull);
+        expect(series!.points, hasLength(1));
+        expect(series.points.single.usedFraction, 0.45);
+        expect(series.displayLabel, 'Monthly allowance');
+
+        // Warm cache preserves historyAvailable across instant reopens.
+        final reopened = ProfileQuotaSession(
+          profiles: const ['default'],
+          cacheKey: 'claw:on-demand-history',
+          clock: () => now.add(const Duration(seconds: 5)),
+          readModelOptions: (_, {required refresh}) async => {'providers': []},
+        );
+        addTearDown(reopened.dispose);
+        expect(reopened.state.historyAvailable, isTrue);
+
+        // Vanilla Hermes (404 -> null) keeps historyAvailable false and never retries.
+        var vanillaHistoryReads = 0;
+        final vanillaSession = ProfileQuotaSession(
+          profiles: const ['default'],
+          clock: () => now,
+          readModelOptions: (_, {required refresh}) async => {
+            'providers': [
+              {
+                'slug': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'authenticated': true,
+                'usage': {'on_demand': true},
+              },
+            ],
+          },
+          readPickerUsage: (_) async => {
+            'providers': [
+              {
+                'slug': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'usage': {
+                  'on_demand': true,
+                  'windows': [
+                    {
+                      'label': 'Monthly allowance',
+                      'used_percent': 45.0,
+                      'resets_at': reset.toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          readQuotaHistory: (_, {required days}) async {
+            vanillaHistoryReads++;
+            return null;
+          },
+        );
+        addTearDown(vanillaSession.dispose);
+        expect(await vanillaSession.load(), isTrue);
+        expect(vanillaHistoryReads, 1);
+        expect(vanillaSession.state.historyAvailable, isFalse);
+      },
+    );
   });
 }

@@ -67,11 +67,34 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
     style: tokens.typography.body.copyWith(color: tokens.onSurface),
   );
 
+  Widget _buildSeparateNousCard(
+    BuildContext context,
+    ChatAccountUsage report,
+  ) {
+    final tokens = WingTokens.of(context);
+    return Card(
+      key: const ValueKey('account-usage-nous-card'),
+      child: Padding(
+        padding: const EdgeInsets.all(WingSpacing.md),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              report.nousRoute ? 'Nous account' : 'Separate Nous account',
+              style: tokens.typography.section.copyWith(fontSize: 14),
+            ),
+            const SizedBox(height: WingSpacing.sm),
+            _reportLines(tokens, report.nousLines),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildChatReportSection(
     BuildContext context,
-    ChatAccountUsageSession session, {
-    required bool inlineInsideProviderCard,
-  }) {
+    ChatAccountUsageSession session,
+  ) {
     final tokens = WingTokens.of(context);
     final report = session.report;
     return Column(
@@ -91,10 +114,9 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
             const SizedBox(height: WingSpacing.lg),
           ],
           if (report != null) ...[
-            if (!inlineInsideProviderCard &&
-                (report.lines.isNotEmpty ||
-                    !report.nousRoute ||
-                    report.nousLines.isEmpty)) ...[
+            if (report.lines.isNotEmpty ||
+                !report.nousRoute ||
+                report.nousLines.isEmpty) ...[
               Text('This chat', style: tokens.typography.section),
               const SizedBox(height: WingSpacing.sm),
             ],
@@ -231,29 +253,41 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
                       ),
                       const SizedBox(height: WingSpacing.lg),
                       if (hasActiveCard) ...[
-                        ProviderQuotaCard(
-                          key: ValueKey(
-                            'quota-card-active-${snapshots.first.providerSlug}',
+                        if (session.retired)
+                          const StudioError(
+                            'This chat is no longer open.',
+                            detail: 'Go back to return to your workspace.',
+                          )
+                        else ...[
+                          if (session.error case final error?) ...[
+                            StudioRetryNotice(
+                              message: error,
+                              onRetry: busy ? null : _refreshAll,
+                            ),
+                            const SizedBox(height: WingSpacing.lg),
+                          ],
+                          ProviderQuotaCard(
+                            key: ValueKey(
+                              'quota-card-active-${snapshots.first.providerSlug}',
+                            ),
+                            snapshot: snapshots.first,
+                            now: _now(),
+                            options: widget.quotaOptions,
+                            historySeries: quotaState?.historyFor(
+                              snapshots.first,
+                            ),
+                            showEmptyHistory:
+                                quotaState?.historyAvailable ?? false,
+                            highlightAsCurrentChat: true,
                           ),
-                          snapshot: snapshots.first,
-                          now: _now(),
-                          options: widget.quotaOptions,
-                          historySeries: quotaState?.historyFor(
-                            snapshots.first,
-                          ),
-                          highlightAsCurrentChat: true,
-                          trailingSlot: _buildChatReportSection(
-                            context,
-                            session,
-                            inlineInsideProviderCard: true,
-                          ),
-                        ),
+                          if (session.report case final report?
+                              when report.nousLines.isNotEmpty) ...[
+                            const SizedBox(height: WingSpacing.md),
+                            _buildSeparateNousCard(context, report),
+                          ],
+                        ],
                       ] else ...[
-                        _buildChatReportSection(
-                          context,
-                          session,
-                          inlineInsideProviderCard: false,
-                        ),
+                        _buildChatReportSection(context, session),
                       ],
                       if (snapshots.length > (hasActiveCard ? 1 : 0)) ...[
                         const SizedBox(height: WingSpacing.xl),
@@ -294,6 +328,8 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
                             now: _now(),
                             options: widget.quotaOptions,
                             historySeries: quotaState?.historyFor(snapshots[i]),
+                            showEmptyHistory:
+                                quotaState?.historyAvailable ?? false,
                           ),
                         ],
                       ],
