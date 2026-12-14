@@ -16,6 +16,7 @@ import 'android_share_intent_service.dart';
 import 'attachment_draft_service.dart';
 import 'attachment_image_worker.dart';
 import 'composer_draft_store.dart';
+import 'media_preview_service.dart';
 
 class _QueueEntry {
   _QueueEntry(
@@ -890,6 +891,12 @@ class ComposerSession {
     return _attachments.previewSource(file);
   }
 
+  AttachmentVideoPreviewSource? videoPreview(String id) {
+    final file = _allFiles.where((v) => v.id == id).firstOrNull;
+    if (file == null || !file.isVideo) return null;
+    return _attachments.videoPreviewSource(file);
+  }
+
   Iterable<AttachmentDraft> get _allFiles sync* {
     yield* _files;
     for (final item in _queue) {
@@ -1657,22 +1664,45 @@ class ComposerSession {
       },
     );
     final files = work.value.attachments;
+    final display = List<UserMessageAttachment>.unmodifiable([
+      for (final file in files)
+        UserMessageAttachment(
+          name: file.name,
+          target: file.isImage ? file.imagePath! : file.refText!,
+          isImage: file.isImage,
+        ),
+    ]);
+    // Seed uploaded video thumbnails from their local staged files before
+    // settle() deletes the staged copies so the sent bubble renders instantly.
+    for (var index = 0; index < files.length; index++) {
+      final file = files[index];
+      if (!file.isVideo) continue;
+      final attachment = display[index];
+      final source = _attachments.videoPreviewSource(file);
+      final cached = source.peekThumbnail() ?? await source.readThumbnail();
+      if (cached != null) {
+        unawaited(
+          VideoThumbnailCache.shared.seed(
+            videoThumbnailScope,
+            attachment.remotePath,
+            cached,
+          ),
+        );
+      }
+    }
     return (
       fileReferences: refs,
       images: List<({String path, String mime})>.unmodifiable([
         for (final file in files)
           if (file.isImage) (path: file.imagePath!, mime: file.mediaType),
       ]),
-      display: List<UserMessageAttachment>.unmodifiable([
-        for (final file in files)
-          UserMessageAttachment(
-            name: file.name,
-            target: file.isImage ? file.imagePath! : file.refText!,
-            isImage: file.isImage,
-          ),
-      ]),
+      display: display,
     );
   }
+
+  /// Canonical cache scope for this chat's uploaded/displayed video thumbnails.
+  String get videoThumbnailScope =>
+      'chat:${_store.connectionIdentity}:${key.workspace.profileName}:${key.sessionId}';
 
   Future<void> prepareDispatch(
     ComposerSubmission ticket, {

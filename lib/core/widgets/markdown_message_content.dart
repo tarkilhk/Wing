@@ -48,6 +48,7 @@ class MarkdownMessageContent extends StatefulWidget {
   final Future<void> Function(ChatOutput output)? onOpenRemoteFile;
   final Future<bool> Function(ChatOutput output)? onDownloadRemoteFile;
   final Future<Uint8List> Function(String path)? loadImage;
+  final Object? videoThumbnailScope;
   final bool deliverables;
   final String? documentPath;
   final String? initialFragment;
@@ -61,6 +62,7 @@ class MarkdownMessageContent extends StatefulWidget {
     this.onOpenRemoteFile,
     this.onDownloadRemoteFile,
     this.loadImage,
+    this.videoThumbnailScope,
     this.deliverables = false,
     this.documentPath,
     this.initialFragment,
@@ -141,6 +143,7 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
         widget.initialFragment != oldWidget.initialFragment ||
         (widget.onHeadings == null) != (oldWidget.onHeadings == null) ||
         widget.loadImage != oldWidget.loadImage ||
+        widget.videoThumbnailScope != oldWidget.videoThumbnailScope ||
         widget.onOpenRemoteFile != oldWidget.onOpenRemoteFile ||
         widget.onDownloadRemoteFile != oldWidget.onDownloadRemoteFile) {
       _content = null;
@@ -157,6 +160,7 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
     if (widget.deliverables != oldWidget.deliverables ||
         widget.loadImages != oldWidget.loadImages ||
         widget.loadImage != oldWidget.loadImage ||
+        widget.videoThumbnailScope != oldWidget.videoThumbnailScope ||
         widget.documentPath != oldWidget.documentPath ||
         widget.onOpenRemoteFile != oldWidget.onOpenRemoteFile ||
         widget.onDownloadRemoteFile != oldWidget.onDownloadRemoteFile) {
@@ -335,6 +339,8 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
         onOpen: widget.onOpenRemoteFile,
         onDownload: widget.onDownloadRemoteFile,
         loadImage: widget.loadImage,
+        loadImages: widget.loadImages,
+        videoThumbnailScope: widget.videoThumbnailScope,
       );
     }
     return ChatInlineImage(
@@ -429,6 +435,7 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
           maxWidth: MediaQuery.sizeOf(context).width,
           loadImages: widget.loadImages,
           loadImage: widget.loadImage,
+          videoThumbnailScope: widget.videoThumbnailScope,
         ),
     };
     _headingKeys.clear();
@@ -578,6 +585,7 @@ class _DeliverableBuilder extends MarkdownElementBuilder {
     required this.maxWidth,
     required this.loadImages,
     this.loadImage,
+    this.videoThumbnailScope,
   });
 
   final Future<void> Function(ChatOutput)? onOpen;
@@ -585,6 +593,7 @@ class _DeliverableBuilder extends MarkdownElementBuilder {
   final double maxWidth;
   final bool loadImages;
   final Future<Uint8List> Function(String path)? loadImage;
+  final Object? videoThumbnailScope;
 
   @override
   Widget visitElementAfterWithContext(
@@ -614,6 +623,8 @@ class _DeliverableBuilder extends MarkdownElementBuilder {
         onOpen: onOpen,
         onDownload: onDownload,
         loadImage: loadImage,
+        loadImages: loadImages,
+        videoThumbnailScope: videoThumbnailScope,
       ),
     );
   }

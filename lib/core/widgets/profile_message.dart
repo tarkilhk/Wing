@@ -79,6 +79,7 @@ class ProfileMessage extends StatelessWidget {
   final Future<void> Function(ChatOutput output)? onShareRemoteFile;
   final Future<bool> Function(ChatOutput output)? onDownloadRemoteFile;
   final UserAttachmentImageLoader? loadAttachmentImage;
+  final Object? videoThumbnailScope;
   final VoidCallback? onReply;
   final VoidCallback? onReadAloud;
   final bool readingAloud;
@@ -104,6 +105,7 @@ class ProfileMessage extends StatelessWidget {
     this.onShareRemoteFile,
     this.onDownloadRemoteFile,
     this.loadAttachmentImage,
+    this.videoThumbnailScope,
     this.onReply,
     this.onReadAloud,
     this.readingAloud = false,
@@ -200,6 +202,10 @@ class ProfileMessage extends StatelessWidget {
                             onDownload: onDownloadRemoteFile == null
                                 ? null
                                 : _downloadAttachment,
+                            onOpenFile: onOpenRemoteFile == null
+                                ? null
+                                : _openAttachment,
+                            videoThumbnailScope: videoThumbnailScope,
                           ),
                         ),
                       Material(
@@ -337,6 +343,7 @@ class ProfileMessage extends StatelessWidget {
                                     loadImage: loadAttachmentImage,
                                     onOpenRemoteFile: onOpenRemoteFile,
                                     onDownloadRemoteFile: onDownloadRemoteFile,
+                                    videoThumbnailScope: videoThumbnailScope,
                                     deliverables: !incoming,
                                   ),
                                 ),
@@ -354,6 +361,10 @@ class ProfileMessage extends StatelessWidget {
                               onDownload: onDownloadRemoteFile == null
                                   ? null
                                   : _downloadAttachment,
+                              onOpenFile: onOpenRemoteFile == null
+                                  ? null
+                                  : _openAttachment,
+                              videoThumbnailScope: videoThumbnailScope,
                             ),
                           ),
                         ClipRRect(
@@ -628,7 +639,17 @@ class ProfileMessage extends StatelessWidget {
       onDownloadRemoteFile!(
         ChatOutput(
           kind: attachment.isImage ? ChatOutputKind.image : ChatOutputKind.file,
-          path: attachment.target,
+          path: attachment.remotePath,
+          url: null,
+          label: attachment.name,
+        ),
+      );
+
+  Future<void> _openAttachment(UserMessageAttachment attachment) =>
+      onOpenRemoteFile!(
+        ChatOutput(
+          kind: attachment.isImage ? ChatOutputKind.image : ChatOutputKind.file,
+          path: attachment.remotePath,
           url: null,
           label: attachment.name,
         ),
@@ -866,6 +887,7 @@ class ProfileMessage extends StatelessWidget {
       onOpenRemoteFile: onOpenRemoteFile,
       onDownloadRemoteFile: onDownloadRemoteFile,
       loadImage: loadAttachmentImage,
+      videoThumbnailScope: videoThumbnailScope,
       deliverables: true,
     );
     return Padding(
@@ -898,6 +920,8 @@ class ProfileMessage extends StatelessWidget {
                 onDownload: onDownloadRemoteFile == null
                     ? null
                     : _downloadAttachment,
+                onOpenFile: onOpenRemoteFile == null ? null : _openAttachment,
+                videoThumbnailScope: videoThumbnailScope,
               ),
             ),
           Padding(

@@ -3,14 +3,263 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
+import '../models/media_reference.dart';
 import '../models/user_message_content.dart';
+import '../services/media_preview_service.dart';
 import '../services/owned_remote_files.dart';
+import '../services/remote_files_client.dart';
 import '../theme/wing_theme.dart';
 import 'chat_image_preview.dart';
 import 'resource_filename.dart';
 import 'studio_error.dart';
 
 typedef UserAttachmentImageLoader = Future<Uint8List> Function(String path);
+
+/// Studio appearance payload shared with Android's native `MediaPreviewActivity`.
+Map<String, int> studioMediaAppearance(ThemeData theme) => {
+  'dark': theme.brightness == Brightness.dark ? 1 : 0,
+  'surface': theme.colorScheme.surface.toARGB32(),
+  'text': theme.colorScheme.onSurface.toARGB32(),
+  'accent': theme.colorScheme.primary.toARGB32(),
+  'onAccent': theme.colorScheme.onPrimary.toARGB32(),
+  'error': theme.colorScheme.error.toARGB32(),
+};
+
+/// Shared Studio video thumbnail card used by sent messages, composer drafts
+/// and deliverable video replies.
+class VideoThumbnailSurface extends StatelessWidget {
+  const VideoThumbnailSurface({
+    super.key,
+    required this.semanticLabel,
+    this.tooltip,
+    this.thumbnailBytes,
+    this.badgeLabel,
+    this.compact = false,
+    this.loading = false,
+    this.opening = false,
+    this.onTap,
+    this.width,
+    this.height,
+    this.constraints,
+    this.borderRadius = WingRadius.card,
+    this.badgeEndInset,
+  });
+
+  final String semanticLabel;
+  final String? tooltip;
+  final Uint8List? thumbnailBytes;
+  final String? badgeLabel;
+  final bool compact;
+  final bool loading;
+  final bool opening;
+  final VoidCallback? onTap;
+  final double? width;
+  final double? height;
+  final BoxConstraints? constraints;
+  final BorderRadius borderRadius;
+  final double? badgeEndInset;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final playSize = compact ? 32.0 : 48.0;
+    final playIconSize = compact ? 20.0 : 28.0;
+    final spinnerSize = compact ? 16.0 : 22.0;
+    final pillInset = compact ? 4.0 : 8.0;
+
+    Widget content;
+    if (loading) {
+      content = SizedBox(
+        width: width ?? (compact ? 96 : 240),
+        height: height ?? (compact ? 96 : 180),
+        child: Center(
+          child: SizedBox.square(
+            dimension: compact ? 24 : 32,
+            child: CircularProgressIndicator(
+              strokeWidth: compact ? 2 : 3,
+              value: reducedMotion ? 0.75 : null,
+              semanticsLabel: 'Loading video thumbnail',
+            ),
+          ),
+        ),
+      );
+    } else {
+      final hasFrame = thumbnailBytes != null && thumbnailBytes!.isNotEmpty;
+      final base = hasFrame
+          ? Image.memory(
+              thumbnailBytes!,
+              width: width,
+              height: height,
+              fit: BoxFit.cover,
+              alignment: Alignment.center,
+              gaplessPlayback: true,
+              excludeFromSemantics: true,
+              errorBuilder: (_, _, _) => ColoredBox(
+                color: colors.surfaceContainerHighest,
+                child: SizedBox(
+                  width: width ?? (compact ? 96 : 240),
+                  height: height ?? (compact ? 96 : 135),
+                  child: Center(
+                    child: Icon(
+                      Icons.movie_outlined,
+                      size: compact ? 24 : 32,
+                      color: colors.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+              ),
+            )
+          : ColoredBox(
+              color: colors.surfaceContainerHighest,
+              child: SizedBox(
+                width: width ?? (compact ? 96 : 240),
+                height: height ?? (compact ? 96 : 135),
+                child: Center(
+                  child: Icon(
+                    Icons.movie_outlined,
+                    size: compact ? 24 : 32,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
+              ),
+            );
+      content = Stack(
+        fit: compact ? StackFit.expand : StackFit.passthrough,
+        alignment: Alignment.center,
+        children: [
+          base,
+          if (hasFrame)
+            Positioned(
+              left: 0,
+              right: 0,
+              bottom: 0,
+              height: compact ? 28 : 44,
+              child: IgnorePointer(
+                child: DecoratedBox(
+                  decoration: BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Colors.transparent,
+                        Colors.black.withValues(alpha: 0.42),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (hasFrame || onTap != null || opening)
+            Positioned.fill(
+              child: IgnorePointer(
+                child: Center(
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.58),
+                      shape: BoxShape.circle,
+                      border: Border.all(
+                        color: Colors.white.withValues(alpha: 0.28),
+                      ),
+                    ),
+                    child: SizedBox.square(
+                      dimension: playSize,
+                      child: Center(
+                        child: opening
+                            ? SizedBox.square(
+                                dimension: spinnerSize,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2.2,
+                                  color: Colors.white,
+                                  value: reducedMotion ? 0.75 : null,
+                                  semanticsLabel: 'Opening video',
+                                ),
+                              )
+                            : Icon(
+                                Icons.play_arrow_rounded,
+                                color: Colors.white,
+                                size: playIconSize,
+                              ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (badgeLabel case final badge? when badge.isNotEmpty)
+            Positioned.directional(
+              textDirection: Directionality.of(context),
+              start: pillInset,
+              end: badgeEndInset ?? pillInset,
+              bottom: pillInset,
+              child: IgnorePointer(
+                child: Align(
+                  alignment: AlignmentDirectional.bottomStart,
+                  child: DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.74),
+                      borderRadius: WingRadius.control,
+                    ),
+                    child: Padding(
+                      padding: EdgeInsets.symmetric(
+                        horizontal: compact ? 4 : 6,
+                        vertical: 2,
+                      ),
+                      child: Text(
+                        badge,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: compact ? 11 : 12,
+                          fontWeight: FontWeight.w500,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      );
+    }
+
+    Widget surface = ClipRRect(
+      borderRadius: borderRadius,
+      child: Material(
+        color: colors.surfaceContainerHigh,
+        borderRadius: borderRadius,
+        child: onTap == null
+            ? content
+            : StudioButtonPress(
+                child: InkWell(
+                  onTap: opening ? null : onTap,
+                  child: content,
+                ),
+              ),
+      ),
+    );
+    if (constraints != null) {
+      surface = ConstrainedBox(constraints: constraints!, child: surface);
+    } else if (width != null || height != null) {
+      surface = SizedBox(width: width, height: height, child: surface);
+    }
+    if (tooltip != null) {
+      surface = Tooltip(
+        message: tooltip!,
+        excludeFromSemantics: true,
+        child: surface,
+      );
+    }
+    return Semantics(
+      button: onTap != null,
+      label: semanticLabel,
+      child: ExcludeSemantics(child: surface),
+    );
+  }
+}
 
 class _AttachmentPreviewFailure extends StatelessWidget {
   const _AttachmentPreviewFailure({
@@ -92,6 +341,9 @@ class UserMessageAttachmentTile extends StatefulWidget {
   final ValueChanged<ImageProvider>? onImageReady;
   final int additionalImages;
   final Future<bool> Function(UserMessageAttachment)? onDownload;
+  final Future<void> Function(UserMessageAttachment)? onOpenFile;
+  final Object? videoThumbnailScope;
+  final MediaPreviewService? mediaPreview;
 
   const UserMessageAttachmentTile({
     super.key,
@@ -105,6 +357,9 @@ class UserMessageAttachmentTile extends StatefulWidget {
     this.onImageReady,
     this.additionalImages = 0,
     this.onDownload,
+    this.onOpenFile,
+    this.videoThumbnailScope,
+    this.mediaPreview,
   });
 
   @override
@@ -119,15 +374,23 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
   bool _downloading = false;
   String? _downloadError;
   int _downloadGeneration = 0;
+  bool _videoOpening = false;
+  String? _videoOpenError;
+  int _videoOpenGeneration = 0;
   bool _acquired = false;
   int _generation = 0;
   ImageProvider? _currentProvider;
+  VideoThumbnail? _cachedVideoThumbnail;
   late Future<ImageProvider>? _image = _load();
+  late Future<VideoThumbnail?>? _videoThumbnail = _loadVideo();
 
   String get _remainingImagesLabel {
     final count = widget.additionalImages;
     return '$count more ${count == 1 ? 'image' : 'images'}';
   }
+
+  Object? get _effectiveVideoScope =>
+      widget.videoThumbnailScope ?? widget.loadImage;
 
   Future<ImageProvider>? _load() {
     _failed = false;
@@ -138,6 +401,39 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
     return widget.loadImages && widget.attachment.isImage
         ? _imageProvider()
         : null;
+  }
+
+  Future<VideoThumbnail?>? _loadVideo() {
+    _cachedVideoThumbnail = null;
+    if (!widget.loadImages ||
+        !widget.attachment.isVideo ||
+        widget.loadImage == null) {
+      return null;
+    }
+    final scope = _effectiveVideoScope!;
+    final remotePath = widget.attachment.remotePath;
+    final cached = VideoThumbnailCache.shared.peek(scope, remotePath);
+    if (cached != null) {
+      _cachedVideoThumbnail = cached;
+      _acquired = true;
+      return Future<VideoThumbnail?>.value(cached);
+    }
+    final generation = _generation;
+    return VideoThumbnailCache.shared
+        .loadRemote(
+          scope: scope,
+          target: remotePath,
+          filename: widget.attachment.name,
+          loadBytes: widget.loadImage!,
+          service: widget.mediaPreview,
+        )
+        .then((thumbnail) {
+          if (mounted && generation == _generation) {
+            _acquired = true;
+            _cachedVideoThumbnail = thumbnail;
+          }
+          return thumbnail;
+        });
   }
 
   @override
@@ -156,13 +452,15 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed &&
         widget.imageServerAvailable &&
-        (_failed || !_acquired && _image != null)) {
+        (_failed ||
+            !_acquired && (_image != null || _videoThumbnail != null))) {
       _retry();
     }
   }
 
   void _retry() => setState(() {
     _image = _load();
+    _videoThumbnail = _loadVideo();
   });
 
   Future<ImageProvider> _imageProvider() async {
@@ -190,15 +488,23 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
       _downloadGeneration++;
       _downloading = false;
       _downloadError = null;
+      _videoOpenGeneration++;
+      _videoOpening = false;
+      _videoOpenError = null;
     }
     if (oldWidget.attachment.target != widget.attachment.target ||
+        oldWidget.attachment.name != widget.attachment.name ||
         oldWidget.loadImage != widget.loadImage ||
         oldWidget.loadImages != widget.loadImages ||
         oldWidget.attachment.isImage != widget.attachment.isImage ||
+        oldWidget.videoThumbnailScope != widget.videoThumbnailScope ||
+        oldWidget.mediaPreview != widget.mediaPreview ||
         (!oldWidget.imageServerAvailable &&
             widget.imageServerAvailable &&
-            (_failed || !_acquired && _image != null))) {
+            (_failed ||
+                !_acquired && (_image != null || _videoThumbnail != null)))) {
       _image = _load();
+      _videoThumbnail = _loadVideo();
     } else if (oldWidget.imageServerReconnecting &&
         !widget.imageServerReconnecting &&
         _failed) {
@@ -222,36 +528,112 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
     );
   }
 
-  Widget _fileCard() {
+  Future<void> _openVideo() async {
+    if (_videoOpening) return;
+    final loadImage = widget.loadImage;
+    final onOpenFile = widget.onOpenFile;
+    if (loadImage == null && onOpenFile == null) return;
+    final generation = ++_videoOpenGeneration;
+    final appearance = studioMediaAppearance(Theme.of(context));
+    final service = widget.mediaPreview ?? const MediaPreviewService();
+    setState(() {
+      _videoOpening = true;
+      _videoOpenError = null;
+    });
+    try {
+      var opened = false;
+      if (loadImage != null) {
+        final bytes = await loadImage(widget.attachment.remotePath);
+        if (!mounted || generation != _videoOpenGeneration) return;
+        if (bytes.isNotEmpty && bytes.length <= MediaPreviewService.maxBytes) {
+          opened = await service.open(
+            RemoteFileDownload(filename: widget.attachment.name, bytes: bytes),
+            title: widget.attachment.name,
+            appearance: appearance,
+          );
+        }
+      }
+      if (!opened && mounted && generation == _videoOpenGeneration) {
+        if (onOpenFile != null) {
+          await onOpenFile(widget.attachment);
+        } else {
+          setState(
+            () => _videoOpenError =
+                'This video could not be played on this device.',
+          );
+        }
+      }
+    } catch (_) {
+      if (mounted && generation == _videoOpenGeneration) {
+        if (onOpenFile != null && loadImage != null) {
+          try {
+            await onOpenFile(widget.attachment);
+          } catch (_) {
+            if (mounted && generation == _videoOpenGeneration) {
+              setState(
+                () => _videoOpenError =
+                    'This video could not be played on this device.',
+              );
+            }
+          }
+        } else {
+          setState(
+            () => _videoOpenError =
+                'This video could not be played on this device.',
+          );
+        }
+      }
+    } finally {
+      if (mounted && generation == _videoOpenGeneration) {
+        setState(() => _videoOpening = false);
+      }
+    }
+  }
+
+  Widget _fileCard({bool retryVideoThumbnail = false}) {
     final theme = Theme.of(context);
     final attachment = widget.attachment;
+    final isVideo = attachment.isVideo;
     if (widget.previewSize case final size?) {
       return Semantics(
-        label: 'Image: ${attachment.name}',
+        label: '${isVideo ? 'Video' : 'Image'}: ${attachment.name}',
         child: SizedBox.fromSize(
           size: size,
           child: Material(
             color: theme.colorScheme.surfaceContainerHigh,
             borderRadius: WingRadius.card,
-            child: const Center(child: Icon(Icons.image_outlined)),
+            child: Center(
+              child: Icon(
+                isVideo ? Icons.movie_outlined : Icons.image_outlined,
+              ),
+            ),
           ),
         ),
       );
     }
-    return Container(
-      width: 240,
+    final canOpenVideo =
+        isVideo && (widget.loadImage != null || widget.onOpenFile != null);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final content = Padding(
       padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surfaceContainerHigh,
-        borderRadius: WingRadius.card,
-        border: Border.all(color: theme.colorScheme.outlineVariant),
-      ),
       child: Row(
         children: [
-          Icon(
-            Icons.insert_drive_file_outlined,
-            color: theme.colorScheme.onSurfaceVariant,
-          ),
+          if (_videoOpening)
+            SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(
+                strokeWidth: 2,
+                value: reducedMotion ? 0.75 : null,
+                semanticsLabel: 'Opening ${attachment.name}',
+              ),
+            )
+          else
+            Icon(
+              isVideo
+                  ? Icons.movie_outlined
+                  : Icons.insert_drive_file_outlined,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
           const SizedBox(width: 12),
           Expanded(
             child: Column(
@@ -274,8 +656,40 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
               ],
             ),
           ),
+          if (retryVideoThumbnail)
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Retry video thumbnail',
+                style: IconButton.styleFrom(
+                  minimumSize: const Size.square(48),
+                  visualDensity: VisualDensity.standard,
+                ),
+                onPressed: _retry,
+                icon: const Icon(Icons.refresh, size: 20),
+              ),
+            ),
         ],
       ),
+    );
+    return Container(
+      width: 240,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surfaceContainerHigh,
+        borderRadius: WingRadius.card,
+        border: Border.all(color: theme.colorScheme.outlineVariant),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: canOpenVideo
+          ? Material(
+              type: MaterialType.transparency,
+              child: StudioButtonPress(
+                child: InkWell(
+                  onTap: _videoOpening ? null : _openVideo,
+                  child: content,
+                ),
+              ),
+            )
+          : content,
     );
   }
 
@@ -307,30 +721,40 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
   @override
   Widget build(BuildContext context) {
     final preview = _preview();
-    if (widget.onDownload == null) return preview;
+    if (widget.onDownload == null && _videoOpenError == null) return preview;
     return Column(
       mainAxisSize: MainAxisSize.min,
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
         preview,
-        StudioButtonPress(
-          child: IconButton(
-            tooltip: 'Download ${widget.attachment.name}',
-            onPressed: _downloading ? null : _download,
-            icon: _downloading
-                ? SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(
-                      strokeWidth: 2,
-                      value: MediaQuery.disableAnimationsOf(context)
-                          ? .75
-                          : null,
-                      semanticsLabel: 'Downloading ${widget.attachment.name}',
-                    ),
-                  )
-                : const Icon(Icons.download_outlined, size: 20),
+        if (_videoOpenError case final error?) ...[
+          const SizedBox(height: WingSpacing.xs),
+          ConstrainedBox(
+            constraints: BoxConstraints(
+              maxWidth: widget.previewSize?.width ?? 240,
+            ),
+            child: StudioError(error),
           ),
-        ),
+        ],
+        if (widget.onDownload != null)
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Download ${widget.attachment.name}',
+              onPressed: _downloading ? null : _download,
+              icon: _downloading
+                  ? SizedBox.square(
+                      dimension: 20,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        value: MediaQuery.disableAnimationsOf(context)
+                            ? .75
+                            : null,
+                        semanticsLabel: 'Downloading ${widget.attachment.name}',
+                      ),
+                    )
+                  : const Icon(Icons.download_outlined, size: 20),
+            ),
+          ),
         if (_downloadError case final error?) StudioError(error),
       ],
     );
@@ -379,7 +803,82 @@ class _UserMessageAttachmentTileState extends State<UserMessageAttachmentTile>
     );
   }
 
+  Widget _videoPreview() {
+    final maxWidth = widget.previewSize?.width ?? 240;
+    final maxHeight = widget.previewSize?.height ?? 320;
+    final minHeight = widget.previewSize?.height ?? 135;
+    final canOpen = widget.loadImage != null || widget.onOpenFile != null;
+
+    Widget buildThumb(VideoThumbnail thumbnail) {
+      final duration = thumbnail.formattedDuration;
+      final badge = duration ?? widget.attachment.extension;
+      final label = duration == null
+          ? 'Play video: ${widget.attachment.name}'
+          : 'Play video: ${widget.attachment.name}, $duration';
+      return VideoThumbnailSurface(
+        key: const ValueKey('user-video-thumbnail'),
+        thumbnailBytes: thumbnail.bytes,
+        badgeLabel: badge,
+        semanticLabel: label,
+        tooltip: 'Play ${widget.attachment.name}',
+        opening: _videoOpening,
+        onTap: canOpen ? _openVideo : null,
+        width: maxWidth,
+        constraints: BoxConstraints(
+          minWidth: maxWidth,
+          maxWidth: maxWidth,
+          minHeight: minHeight,
+          maxHeight: maxHeight,
+        ),
+      );
+    }
+
+    if (_cachedVideoThumbnail case final cached?) {
+      return buildThumb(cached);
+    }
+    return FutureBuilder<VideoThumbnail?>(
+      future: _videoThumbnail,
+      builder: (context, snapshot) {
+        if (snapshot.connectionState != ConnectionState.done) {
+          return VideoThumbnailSurface(
+            key: const ValueKey('user-video-thumbnail-loading'),
+            semanticLabel: 'Loading video thumbnail: ${widget.attachment.name}',
+            loading: true,
+            width: maxWidth,
+            height: widget.previewSize?.height ?? 180,
+          );
+        }
+        if (snapshot.hasError) {
+          _failed = true;
+          if (widget.imageServerReconnecting && !_failureShown) {
+            return VideoThumbnailSurface(
+              key: const ValueKey('user-video-thumbnail-loading'),
+              semanticLabel:
+                  'Loading video thumbnail: ${widget.attachment.name}',
+              loading: true,
+              width: maxWidth,
+              height: widget.previewSize?.height ?? 180,
+            );
+          }
+          _failureShown = true;
+          return _fileCard(retryVideoThumbnail: true);
+        }
+        final thumbnail = snapshot.data;
+        if (thumbnail == null) {
+          return _fileCard();
+        }
+        _failed = false;
+        return buildThumb(thumbnail);
+      },
+    );
+  }
+
   Widget _preview() {
+    if (widget.loadImages &&
+        widget.attachment.isVideo &&
+        _videoThumbnail != null) {
+      return _videoPreview();
+    }
     if (!widget.loadImages || !widget.attachment.isImage) {
       return _withGalleryCount(_fileCard());
     }
@@ -475,9 +974,15 @@ class UserMessageAttachments extends StatefulWidget {
     this.imageServerAvailable = true,
     this.imageServerReconnecting = false,
     this.onDownload,
+    this.onOpenFile,
+    this.videoThumbnailScope,
+    this.mediaPreview,
   });
 
   final Future<bool> Function(UserMessageAttachment)? onDownload;
+  final Future<void> Function(UserMessageAttachment)? onOpenFile;
+  final Object? videoThumbnailScope;
+  final MediaPreviewService? mediaPreview;
   final List<UserMessageAttachment> attachments;
   final double width;
   final UserAttachmentImageLoader? loadImage;
@@ -520,6 +1025,9 @@ class _UserMessageAttachmentsState extends State<UserMessageAttachments> {
     imageServerAvailable: widget.imageServerAvailable,
     imageServerReconnecting: widget.imageServerReconnecting,
     onDownload: widget.onDownload,
+    onOpenFile: widget.onOpenFile,
+    videoThumbnailScope: widget.videoThumbnailScope,
+    mediaPreview: widget.mediaPreview,
     onImageReady: (provider) {
       if (mounted) _previewProviders[attachment.target] = provider;
     },

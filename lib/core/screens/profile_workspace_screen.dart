@@ -3038,6 +3038,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           message: entry.message,
           senderAppearance: snapshot.data,
           loadAttachmentImage: _resourceCallbacks(chat).image,
+          videoThumbnailScope: chat.composer.videoThumbnailScope,
           attachmentImagesAvailable: attachmentImagesAvailable,
           attachmentImagesReconnecting: attachmentImagesReconnecting,
           onOpenRemoteFile: _resourceCallbacks(chat).open,
@@ -3094,6 +3095,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       readingAloud:
           _voiceOutput.owner == controller.voiceReplyKey(chat, message),
       loadAttachmentImage: _resourceCallbacks(chat).image,
+      videoThumbnailScope: chat.composer.videoThumbnailScope,
       attachmentImagesAvailable: attachmentImagesAvailable,
       attachmentImagesReconnecting: attachmentImagesReconnecting,
       onOpenRemoteFile: _resourceCallbacks(chat).open,
@@ -4175,28 +4177,50 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                         for (final (index, file) in composerAttachments.indexed)
                           ComposerAttachmentSlot(
                             key: ValueKey(('composer-attachment-slot', index)),
-                            child: ComposerAttachmentTile(
+                            child: Builder(
                               key: ValueKey(file.id),
-                              name: file.name,
-                              kind: file.kind,
-                              error: file.error,
-                              previewImage: file.isImage
-                                  ? AttachmentPreviewImage(
-                                      chat.composer.preview(file.id),
-                                    )
-                                  : null,
-                              readPreview: file.isImage
-                                  ? chat.composer.preview(file.id).readBytes
-                                  : null,
-                              onRemove:
-                                  !controller.canRemoveAttachment(chat, file.id)
-                                  ? null
-                                  : () => _run(
-                                      () => controller.removeAttachment(
+                              builder: (_) {
+                                final videoPreview = file.isVideo
+                                    ? chat.composer.videoPreview(file.id)
+                                    : null;
+                                return ComposerAttachmentTile(
+                                  name: file.name,
+                                  kind: file.kind,
+                                  isVideo: file.isVideo,
+                                  videoThumbnailKey: videoPreview,
+                                  error: file.error,
+                                  previewImage: file.isImage
+                                      ? AttachmentPreviewImage(
+                                          chat.composer.preview(file.id),
+                                        )
+                                      : null,
+                                  readPreview: file.isImage
+                                      ? chat.composer.preview(file.id).readBytes
+                                      : null,
+                                  initialVideoThumbnail: videoPreview
+                                      ?.peekThumbnail(),
+                                  readVideoThumbnail:
+                                      videoPreview?.readThumbnail,
+                                  onPlayVideo: videoPreview == null
+                                      ? null
+                                      : (appearance) => videoPreview
+                                            .openPlayback(
+                                              appearance: appearance,
+                                            ),
+                                  onRemove:
+                                      !controller.canRemoveAttachment(
                                         chat,
                                         file.id,
-                                      ),
-                                    ),
+                                      )
+                                      ? null
+                                      : () => _run(
+                                          () => controller.removeAttachment(
+                                            chat,
+                                            file.id,
+                                          ),
+                                        ),
+                                );
+                              },
                             ),
                           ),
                         if (attachmentPreparation != null)

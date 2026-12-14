@@ -1,6 +1,7 @@
 import 'composer_reference.dart';
 import 'attachment_draft.dart';
 import 'composer_action.dart';
+import 'media_reference.dart';
 
 /// Identity belongs to the queue entry, not a particular uncertainty snapshot.
 final class ComposerQueueId {
@@ -26,6 +27,8 @@ final class ComposerAttachmentObservation {
   final String? error;
   final String? refText;
   bool get isImage => kind == AttachmentDraftKind.image;
+  bool get isVideo =>
+      !isImage && isSupportedVideoMedia(name, mimeType: mediaType);
 }
 
 final class ComposerQueueObservation {

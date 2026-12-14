@@ -7,6 +7,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as image;
 import 'package:wing/core/models/attachment_draft.dart';
+import 'package:wing/core/models/media_reference.dart';
 import 'package:wing/core/presentation/attachment_preview_image.dart';
 import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/widgets/composer_attachment_tile.dart';
@@ -526,6 +527,71 @@ void main() {
       );
       expect(tester.getRect(remove), bounds);
       await tester.tap(remove);
+      await tester.pump();
+      expect(removes, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'composer video tile renders 96dp thumbnail with duration, held playback and removal',
+    (tester) async {
+      final png = Uint8List.fromList([
+        0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D,
+        0x49, 0x48, 0x44, 0x52, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01,
+        0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4, 0x89, 0x00, 0x00, 0x00,
+        0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0x60, 0x60, 0xF8,
+        0x0F, 0x00, 0x01, 0x04, 0x01, 0x00, 0x18, 0xDD, 0x8D, 0xB4, 0x00, 0x00,
+        0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE, 0x42, 0x60, 0x82,
+      ]);
+      var removes = 0;
+      var plays = 0;
+      final playGate = Completer<bool>();
+      final thumbGate = Completer<VideoThumbnail?>();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Center(
+              child: ComposerAttachmentTile(
+                name: 'recording.mp4',
+                kind: AttachmentDraftKind.genericFile,
+                isVideo: true,
+                videoThumbnailKey: 'video-1',
+                previewImage: null,
+                readVideoThumbnail: () => thumbGate.future,
+                onPlayVideo: (_) {
+                  plays++;
+                  return playGate.future;
+                },
+                onRemove: () => removes++,
+              ),
+            ),
+          ),
+        ),
+      );
+      final tile = find.byKey(const ValueKey('composer-video-thumbnail'));
+      expect(tile, findsOneWidget);
+      expect(tester.getSize(tile), const Size(96, 96));
+      expect(find.text('MP4'), findsOneWidget);
+
+      thumbGate.complete(VideoThumbnail(bytes: png, durationMs: 9000));
+      await tester.pumpAndSettle();
+      expect(find.text('0:09'), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+
+      // Tap plays video with immediate spinner and blocks duplicate taps.
+      await tester.tap(tile);
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(tile);
+      await tester.pump();
+      expect(plays, 1);
+
+      playGate.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      await tester.tap(find.byTooltip('Remove recording.mp4'));
       await tester.pump();
       expect(removes, 1);
       expect(tester.takeException(), isNull);

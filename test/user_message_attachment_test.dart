@@ -10,13 +10,19 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:image/image.dart' as img;
 import 'package:wing/core/models/answer_versions.dart';
+import 'package:wing/core/models/chat_output.dart';
+import 'package:wing/core/models/media_reference.dart';
 import 'package:wing/core/models/user_message_content.dart';
 import 'package:wing/core/models/reading_snapshot_message.dart';
+import 'package:wing/core/services/media_preview_service.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_image_preview.dart';
+import 'package:wing/core/widgets/composer_attachment_tile.dart';
+import 'package:wing/core/widgets/deliverable_attachment.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/user_message_attachment.dart';
+import 'package:wing/core/models/attachment_draft.dart';
 
 Future<void> settleImages(WidgetTester tester) async {
   await tester.pump();
@@ -94,20 +100,25 @@ void main() {
   });
 
   setUpAll(() async {
-    if (!const bool.fromEnvironment('CAPTURE_ATTACHMENTS')) return;
-    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
-    for (final entry in {
-      'Roboto': 'Roboto-Regular.ttf',
-      'MaterialIcons': 'MaterialIcons-Regular.otf',
-    }.entries) {
-      final loader = FontLoader(entry.key)
-        ..addFont(
-          File(
-            '$directory/${entry.value}',
-          ).readAsBytes().then(ByteData.sublistView),
-        );
-      await loader.load();
+    if (!const bool.fromEnvironment('CAPTURE_ATTACHMENTS') &&
+        !const bool.fromEnvironment('CAPTURE_VIDEO_THUMBNAILS')) {
+      return;
     }
+    const directory = String.fromEnvironment('CAPTURE_FONT_DIR');
+    if (directory.isNotEmpty) {
+      for (final entry in {
+        'Roboto': 'Roboto-Regular.ttf',
+        'MaterialIcons': 'MaterialIcons-Regular.otf',
+      }.entries) {
+        final file = File('$directory/${entry.value}');
+        if (await file.exists()) {
+          final loader = FontLoader(entry.key)
+            ..addFont(file.readAsBytes().then(ByteData.sublistView));
+          await loader.load();
+        }
+      }
+    }
+    if (!const bool.fromEnvironment('CAPTURE_ATTACHMENTS')) return;
     for (final name in [
       'conversation-dark',
       'analytics-dark',
@@ -2013,5 +2024,341 @@ void main() {
         }
       });
     }
+  }
+
+  Uint8List makeVideoFrame({
+    required int width,
+    required int height,
+    required int r,
+    required int g,
+    required int b,
+  }) {
+    final frame = img.Image(width: width, height: height);
+    img.fill(frame, color: img.ColorRgb8(r, g, b));
+    img.fillRect(
+      frame,
+      x1: width ~/ 6,
+      y1: height ~/ 4,
+      x2: width * 5 ~/ 6,
+      y2: height * 3 ~/ 4,
+      color: img.ColorRgb8((r + 45).clamp(0, 255), (g + 55).clamp(0, 255), (b + 35).clamp(0, 255)),
+    );
+    return Uint8List.fromList(img.encodeJpg(frame, quality: 85));
+  }
+
+  testWidgets(
+    'sent video renders thumbnail with play badge, duration, held play feedback, retry and passive fallback',
+    (tester) async {
+      VideoThumbnailCache.shared.clear();
+      addTearDown(VideoThumbnailCache.shared.clear);
+      const channel = MethodChannel(MediaPreviewService.channelName);
+      final thumbBytes = makeVideoFrame(width: 240, height: 420, r: 24, g: 72, b: 84);
+      final playGate = Completer<bool>();
+      final openedCalls = <Map<Object?, Object?>>[];
+      tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+        call,
+      ) async {
+        if (call.method == 'thumbnailFromBytes') {
+          return {
+            'bytes': thumbBytes,
+            'durationMs': 14200,
+            'width': 240,
+            'height': 420,
+          };
+        }
+        if (call.method == 'open') {
+          openedCalls.add(call.arguments as Map<Object?, Object?>);
+          return playGate.future;
+        }
+        return null;
+      });
+      addTearDown(
+        () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+          channel,
+          null,
+        ),
+      );
+
+      final fetches = <String>[];
+      var failFirstFetch = true;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              padding: const EdgeInsets.all(16),
+              child: ProfileMessage(
+                message: TranscriptMessage.fromRow(const {
+                  'role': 'user',
+                  'content':
+                      '@file:/uploads/Screen_Recording_20261214.mp4\n\nCheck the walls here',
+                  'timestamp': 1797259080,
+                }),
+                loadAttachmentImage: (path) async {
+                  fetches.add(path);
+                  if (failFirstFetch) {
+                    failFirstFetch = false;
+                    throw StateError('offline');
+                  }
+                  return Uint8List.fromList([0, 0, 0, 24, 102, 116, 121, 112]);
+                },
+                onDownloadRemoteFile: (_) async => true,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Failed thumbnail fetch degrades to the video card with retry action.
+      expect(fetches, ['/uploads/Screen_Recording_20261214.mp4']);
+      expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
+      expect(find.byTooltip('Retry video thumbnail'), findsOneWidget);
+
+      // Retrying succeeds and replaces the card with the video thumbnail.
+      await tester.tap(find.byTooltip('Retry video thumbnail'));
+      await settleImages(tester);
+      expect(find.byKey(const ValueKey('user-video-thumbnail')), findsOneWidget);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(find.text('0:14'), findsOneWidget);
+      expect(
+        find.byTooltip('Download Screen_Recording_20261214.mp4'),
+        findsOneWidget,
+      );
+
+      // Tapping the thumbnail shows immediate spinner in the play circle and blocks duplicates.
+      await tester.tap(find.byKey(const ValueKey('user-video-thumbnail')));
+      await tester.pump();
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('user-video-thumbnail')));
+      await tester.pump();
+      expect(openedCalls, hasLength(1));
+      expect(openedCalls.single['title'], 'Screen_Recording_20261214.mp4');
+      expect(openedCalls.single['mimeType'], 'video/mp4');
+
+      playGate.complete(true);
+      await tester.pumpAndSettle();
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byIcon(Icons.play_arrow_rounded), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'optimistic @file video receipt hits pre-seeded cache without downloading and passive snapshot skips loads',
+    (tester) async {
+      VideoThumbnailCache.shared.clear();
+      addTearDown(VideoThumbnailCache.shared.clear);
+      const scope = 'chat:conn1:default:s1';
+      final thumb = VideoThumbnail(
+        bytes: makeVideoFrame(width: 320, height: 180, r: 40, g: 90, b: 70),
+        durationMs: 65000,
+        width: 320,
+        height: 180,
+      );
+      await VideoThumbnailCache.shared.seed(scope, '/srv/clip.mp4', thumb);
+
+      var remoteCalls = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ProfileMessage(
+              message: TranscriptMessage.fromRow({
+                'role': 'user',
+                'content': 'Watch this',
+                'submitted_attachments': const [
+                  UserMessageAttachment(
+                    name: 'clip.mp4',
+                    target: '@file:/srv/clip.mp4',
+                    isImage: false,
+                  ),
+                ],
+              }),
+              videoThumbnailScope: scope,
+              loadAttachmentImage: (_) async {
+                remoteCalls++;
+                return Uint8List(0);
+              },
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(remoteCalls, 0);
+      expect(find.byKey(const ValueKey('user-video-thumbnail')), findsOneWidget);
+      expect(find.text('1:05'), findsOneWidget);
+
+      // Passive snapshot (loadImages: false) never fetches and renders video icon card.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ProfileMessage(
+              loadImages: false,
+              message: TranscriptMessage.fromRow(const {
+                'role': 'user',
+                'content': '@file:/srv/other.mp4\n\nPassive check',
+              }),
+              loadAttachmentImage: (_) async {
+                remoteCalls++;
+                return Uint8List(0);
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(remoteCalls, 0);
+      expect(find.byKey(const ValueKey('user-video-thumbnail')), findsNothing);
+      expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final config in [
+    (width: 390.0, scale: 1.0, brightness: Brightness.dark, name: 'dark-390-1x'),
+    (width: 390.0, scale: 1.0, brightness: Brightness.light, name: 'light-390-1x'),
+    (width: 320.0, scale: 2.0, brightness: Brightness.dark, name: 'dark-320-2x'),
+    (width: 320.0, scale: 2.0, brightness: Brightness.light, name: 'light-320-2x'),
+  ]) {
+    testWidgets('video thumbnail layout stays clean (${config.name})', (
+      tester,
+    ) async {
+      VideoThumbnailCache.shared.clear();
+      addTearDown(VideoThumbnailCache.shared.clear);
+      const scope = 'capture-scope';
+      final portraitThumb = VideoThumbnail(
+        bytes: makeVideoFrame(width: 240, height: 420, r: 32, g: 82, b: 96),
+        durationMs: 27000,
+        width: 240,
+        height: 420,
+      );
+      final landscapeThumb = VideoThumbnail(
+        bytes: makeVideoFrame(width: 360, height: 202, r: 78, g: 58, b: 102),
+        durationMs: 125000,
+        width: 360,
+        height: 202,
+      );
+      await VideoThumbnailCache.shared.seed(
+        scope,
+        '/srv/Screen_Recording_20261214_223748_Samsung.mp4',
+        portraitThumb,
+      );
+      await VideoThumbnailCache.shared.seed(
+        scope,
+        '/srv/render_preview.mp4',
+        landscapeThumb,
+      );
+
+      final boundary = GlobalKey();
+      tester.view.physicalSize = Size(config.width, config.scale > 1 ? 1320 : 960);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(config.brightness),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: TextScaler.linear(config.scale)),
+            child: child!,
+          ),
+          home: RepaintBoundary(
+            key: boundary,
+            child: Scaffold(
+              body: SingleChildScrollView(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    ProfileMessage(
+                      message: TranscriptMessage.fromRow(const {
+                        'role': 'user',
+                        'content':
+                            '@file:/srv/Screen_Recording_20261214_223748_Samsung.mp4\n\nwhen I\'m moving around, I want walls to be mostly transparent while I\'m inside them.',
+                        'timestamp': 1797259080,
+                      }),
+                      videoThumbnailScope: scope,
+                      loadAttachmentImage: (_) async => Uint8List(0),
+                      onDownloadRemoteFile: (_) async => true,
+                      onOpenRemoteFile: (_) async {},
+                    ),
+                    const SizedBox(height: 16),
+                    DeliverableAttachment(
+                      output: const ChatOutput(
+                        kind: ChatOutputKind.file,
+                        path: '/srv/render_preview.mp4',
+                        url: null,
+                        label: 'render_preview.mp4',
+                      ),
+                      videoThumbnailScope: scope,
+                      loadImage: (_) async => Uint8List(0),
+                      onOpen: (_) async {},
+                      onDownload: (_) async => true,
+                    ),
+                    const SizedBox(height: 16),
+                    ComposerAttachmentStrip(
+                      preparing: false,
+                      children: [
+                        ComposerAttachmentSlot(
+                          child: ComposerAttachmentTile(
+                            name: 'Screen_Recording.mp4',
+                            kind: AttachmentDraftKind.genericFile,
+                            isVideo: true,
+                            previewImage: null,
+                            initialVideoThumbnail: portraitThumb,
+                            onPlayVideo: (_) async => true,
+                            onRemove: () {},
+                          ),
+                        ),
+                        ComposerAttachmentSlot(
+                          child: ComposerAttachmentTile(
+                            name: 'notes.pdf',
+                            kind: AttachmentDraftKind.genericFile,
+                            previewImage: null,
+                            onRemove: () {},
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await settleImages(tester);
+      expect(find.byKey(const ValueKey('user-video-thumbnail')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('deliverable-video-thumbnail')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('composer-video-thumbnail')),
+        findsOneWidget,
+      );
+      expect(find.text('0:27'), findsNWidgets(2));
+      expect(find.text('2:05'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+
+      if (const bool.fromEnvironment('CAPTURE_VIDEO_THUMBNAILS')) {
+        await tester.runAsync(() async {
+          final render =
+              boundary.currentContext!.findRenderObject()!
+                  as RenderRepaintBoundary;
+          final image = await render.toImage(pixelRatio: 2.0);
+          final data = await image.toByteData(format: ui.ImageByteFormat.png);
+          final file = File(
+            'build/design-previews/video-thumbnails-${config.name}.png',
+          );
+          await file.parent.create(recursive: true);
+          await file.writeAsBytes(data!.buffer.asUint8List());
+          image.dispose();
+        });
+      }
+    });
   }
 }

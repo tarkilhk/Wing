@@ -1,4 +1,5 @@
 import 'answer_versions.dart';
+import 'media_reference.dart';
 
 /// An attachment in a sent user message. Paths always belong to the server.
 class UserMessageAttachment {
@@ -11,6 +12,26 @@ class UserMessageAttachment {
     required this.target,
     required this.isImage,
   });
+
+  bool get isVideo =>
+      !isImage &&
+      (isSupportedVideoMedia(name) || isSupportedVideoMedia(remotePath));
+
+  /// Canonical server path, stripping any `@file:` / `@image:` upload receipt
+  /// prefix and optional quotes.
+  String get remotePath {
+    final trimmed = target.trim();
+    final match = _referencePrefix.firstMatch(trimmed);
+    if (match == null) return target;
+    var value = match.group(1)!;
+    if (value.length >= 2 &&
+        ((value.startsWith('"') && value.endsWith('"')) ||
+            (value.startsWith("'") && value.endsWith("'")) ||
+            (value.startsWith('`') && value.endsWith('`')))) {
+      value = value.substring(1, value.length - 1);
+    }
+    return value;
+  }
 
   /// Passive metadata for the reading cache, without bytes or upload authority.
   bool get canCacheReadingMetadata =>
@@ -178,6 +199,10 @@ const _defaultImageCaption = 'What do you see in this image?';
 final _referenceLine = RegExp(
   r'''^[ \t]*@(file|image):("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+)[ \t]*\r?$''',
   multiLine: true,
+);
+
+final _referencePrefix = RegExp(
+  r'''^@(?:file|image):("[^"\n]+"|'[^'\n]+'|`[^`\n]+`|\S+)$''',
 );
 
 bool _isImagePlaceholderLine(String line) =>

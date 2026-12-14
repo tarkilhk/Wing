@@ -12,7 +12,7 @@ Feature ID: `attachments-and-sharing`.
 
 ## How to get to it (user POV)
 
-Tap `+` for the tray above the composer. **Photo library** opens the system photo and video picker at the top left. **Files** is at the top right. The row starts with **Camera** for photo or video capture. Camera opens in Standard quality (compact photo and 720p bitrate-capped video) and offers an **HD** toggle in the top right for full-resolution photos and 1080p video, resetting to Standard on each new launch. With access, swipe through the latest 30 photos and videos. Tap one to add it immediately to the draft. Hold the first item to select several, tap to toggle more, then confirm with the checkmark. Clearing the last selection restores single taps. Tap a picker icon for one item or hold it for multiple items. Camera returns to the originating draft even when another share is waiting for review. For a shortcut, hold `+` and slide up to Photo library, Camera or Files. Release to choose or slide away to cancel. You can also paste supported content or share to Wing from another Android app. Review the staged draft, remove or cancel an item, then Send.
+Tap `+` for the tray above the composer. **Photo library** opens the system photo and video picker at the top left. **Files** is at the top right. The row starts with **Camera** for photo or video capture. Camera opens in Standard quality (compact photo and 720p bitrate-capped video) and offers an **HD** toggle in the top right for full-resolution photos and 1080p video, resetting to Standard on each new launch. With access, swipe through the latest 30 photos and videos. Tap one to add it immediately to the draft. Hold the first item to select several, tap to toggle more, then confirm with the checkmark. Clearing the last selection restores single taps. Tap a picker icon for one item or hold it for multiple items. Camera returns to the originating draft even when another share is waiting for review. For a shortcut, hold `+` and slide up to Photo library, Camera or Files. Release to choose or slide away to cancel. You can also paste supported content or share to Wing from another Android app. Staged photos and videos appear as 96 dp thumbnails in the composer strip (videos include a play badge and duration); tap a thumbnail to preview or play it, use × to remove it, then Send.
 
 On startup, Wing tries to add an unfinished capture to its original draft. If it cannot prepare the file, Fleet keeps the incoming item and shows the reason. **Review** opens the destination chooser without adding the file again. Confirm to retry or choose a different chat. Back leaves the item pending.
 
@@ -97,5 +97,10 @@ refused image must leave the draft usable and must not become sendable content.
 An upload failure or missing staged file shows a readable error beside that
 attachment, with Remove still available. Failed transcript image previews keep
 Retry available in the tile and gallery; the original attachment remains intact.
-`test/composer_attachment_preparation_test.dart` and
-`test/user_message_attachment_test.dart` cover these recovery surfaces.
+Sent video attachments show a cached video-frame thumbnail with a play badge
+and duration (pre-seeded locally on send so no re-download is needed), open the
+native media player on tap, and fall back to a video card with Retry on fetch
+failure or when a remote video exceeds the 32 MiB preview budget.
+`test/composer_attachment_preparation_test.dart`,
+`test/attachment_preview_image_test.dart`, `test/media_preview_service_test.dart`
+and `test/user_message_attachment_test.dart` cover these surfaces.

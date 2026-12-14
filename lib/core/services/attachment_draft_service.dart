@@ -7,8 +7,10 @@ import 'dart:typed_data';
 import 'package:path_provider/path_provider.dart';
 
 import '../models/attachment_draft.dart';
+import '../models/media_reference.dart';
 import 'attachment_image_preflight.dart';
 import 'attachment_image_worker.dart';
+import 'media_preview_service.dart';
 
 /// Maximum number of mixed image/file drafts in a Remote Gateway composer.
 const maxRemoteAttachmentDrafts = 40;
@@ -130,6 +132,61 @@ final class AttachmentPreviewSource {
     _metadata,
     _isImage,
     _sanitized,
+    _mediaType,
+  );
+}
+
+/// An immutable thumbnail and playback capability for one app-managed staged
+/// video. Upload/error state is excluded from identity so tile futures survive
+/// unrelated draft updates.
+final class AttachmentVideoPreviewSource {
+  AttachmentVideoPreviewSource._(this._owner, AttachmentDraft draft)
+    : _metadata = (
+        id: draft.id,
+        path: draft.cachedPath,
+        bytes: draft.byteLength,
+      ),
+      _name = draft.name,
+      _isVideo = draft.isVideo,
+      _mediaType = draft.mediaType;
+
+  final AttachmentDraftService _owner;
+  final ({String id, String path, int bytes}) _metadata;
+  final String _name;
+  final bool _isVideo;
+  final String _mediaType;
+
+  VideoThumbnail? peekThumbnail() =>
+      VideoThumbnailCache.shared.peek(_owner, _metadata.path);
+
+  Future<VideoThumbnail?> readThumbnail({
+    MediaPreviewService? mediaPreview,
+  }) => _owner._readVideoThumbnail(this, mediaPreview: mediaPreview);
+
+  Future<bool> openPlayback({
+    required Map<String, int> appearance,
+    MediaPreviewService? mediaPreview,
+  }) => _owner._openVideoPreview(
+    this,
+    appearance: appearance,
+    mediaPreview: mediaPreview,
+  );
+
+  @override
+  bool operator ==(Object other) =>
+      other is AttachmentVideoPreviewSource &&
+      identical(_owner, other._owner) &&
+      _metadata == other._metadata &&
+      _name == other._name &&
+      _isVideo == other._isVideo &&
+      _mediaType == other._mediaType;
+
+  @override
+  int get hashCode => Object.hash(
+    identityHashCode(_owner),
+    _metadata,
+    _name,
+    _isVideo,
     _mediaType,
   );
 }
@@ -387,6 +444,65 @@ class AttachmentDraftService {
 
   AttachmentPreviewSource previewSource(AttachmentDraft draft) =>
       AttachmentPreviewSource._(this, draft);
+
+  AttachmentVideoPreviewSource videoPreviewSource(AttachmentDraft draft) =>
+      AttachmentVideoPreviewSource._(this, draft);
+
+  Future<VideoThumbnail?> _readVideoThumbnail(
+    AttachmentVideoPreviewSource source, {
+    MediaPreviewService? mediaPreview,
+  }) async {
+    final metadata = source._metadata;
+    if (!source._isVideo ||
+        metadata.bytes <= 0 ||
+        metadata.bytes > maxRemoteAttachmentDraftBytes) {
+      return null;
+    }
+    try {
+      final managed = await _validateManagedFiles([metadata]);
+      final root = managed._root!;
+      final item = managed._files.single;
+      if (!await _checkCleanupFile(root, item)) return null;
+      final path = '$root${Platform.pathSeparator}${item.name}';
+      return await VideoThumbnailCache.shared.loadLocalFile(
+        scope: this,
+        cacheKey: metadata.path,
+        filePath: path,
+        service: mediaPreview,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> _openVideoPreview(
+    AttachmentVideoPreviewSource source, {
+    required Map<String, int> appearance,
+    MediaPreviewService? mediaPreview,
+  }) async {
+    final metadata = source._metadata;
+    if (!source._isVideo ||
+        metadata.bytes <= 0 ||
+        metadata.bytes > MediaPreviewService.maxBytes) {
+      throw StateError('This media could not be played on this device.');
+    }
+    final managed = await _validateManagedFiles([metadata]);
+    final root = managed._root!;
+    final item = managed._files.single;
+    if (!await _checkCleanupFile(root, item)) {
+      throw const AttachmentDraftException(
+        'This staged video is no longer available.',
+      );
+    }
+    final path = '$root${Platform.pathSeparator}${item.name}';
+    return (mediaPreview ?? const MediaPreviewService()).openFile(
+      path,
+      title: source._name,
+      filename: source._name,
+      mimeType: source._mediaType,
+      appearance: appearance,
+    );
+  }
 
   Future<Uint8List> _readPreview(AttachmentPreviewSource source) async {
     final metadata = source._metadata;

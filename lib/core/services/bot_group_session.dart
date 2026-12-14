@@ -3,6 +3,7 @@ import '../models/operational_error.dart';
 import '../models/attachment_draft.dart';
 import '../models/composer_work.dart';
 import 'attachment_draft_service.dart';
+import 'media_preview_service.dart';
 import 'android_share_intent_service.dart';
 import 'remote_files_client.dart';
 import '../models/transcript_position.dart';
@@ -361,6 +362,18 @@ class BotGroupSession extends ChangeNotifier {
         : _attachmentService.previewSource(draft);
   }
 
+  AttachmentVideoPreviewSource? videoAttachmentPreview(
+    BotGroupAttachment attachment,
+  ) {
+    final draft = _attachmentPreviews[attachment.id];
+    return draft == null || !draft.isVideo
+        ? null
+        : _attachmentService.videoPreviewSource(draft);
+  }
+
+  String get videoThumbnailScope =>
+      'group:${group.scope.connectionIdentity}:${group.id}';
+
   Future<bool> addAttachments(
     List<AndroidSharedFile> files, {
     bool atomic = false,
@@ -431,6 +444,19 @@ class BotGroupSession extends ChangeNotifier {
             canDispatch: () => !_closed,
           );
           if (_closed) return false;
+          if (draft.isVideo) {
+            final source = _attachmentService.videoPreviewSource(draft);
+            final cached = source.peekThumbnail() ?? await source.readThumbnail();
+            if (cached != null && !_closed) {
+              unawaited(
+                VideoThumbnailCache.shared.seed(
+                  videoThumbnailScope,
+                  attachment.id,
+                  cached,
+                ),
+              );
+            }
+          }
           _attachments.add(attachment);
           _attachmentPreviews[attachment.id] = draft;
           retained = true;

@@ -168,9 +168,11 @@ class BotGroupMessage extends StatelessWidget {
     this.onSenderTap,
     this.onReply,
     this.loadAttachmentImage,
+    this.videoThumbnailScope,
     this.onDownloadAttachment,
   });
   final UserAttachmentImageLoader? loadAttachmentImage;
+  final Object? videoThumbnailScope;
   final Future<bool> Function(ChatOutput)? onDownloadAttachment;
   final BotGroup group;
   final TranscriptMessage message;
@@ -197,6 +199,7 @@ class BotGroupMessage extends StatelessWidget {
           onReply: onReply,
           loadImages: loadImages,
           loadAttachmentImage: loadAttachmentImage,
+          videoThumbnailScope: videoThumbnailScope,
           onDownloadRemoteFile: onDownloadAttachment,
         ),
         if (message.groupTools.isNotEmpty)

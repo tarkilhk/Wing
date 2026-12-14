@@ -28,7 +28,7 @@ final class TranscriptResourceSession {
   }
 
   Future<Uint8List> loadImage(String path) async =>
-      (await files.download(path)).bytes;
+      (await files.downloadPreview(path)).bytes;
 
   ChatOutputsSession createOutputsSession() => _outputs(null);
 

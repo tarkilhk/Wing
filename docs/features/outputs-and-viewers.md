@@ -90,8 +90,10 @@ prevent late publication into another route.
 The isolated Mermaid renderer handles line-break and nonbreaking-space labels;
 `scripts/test-diagram-preview.mjs` covers those cases alongside blocked links,
 configuration overrides, script execution, external assets and HTML isolation.
-Inline images retain their phone-width envelope; video content opens through
-explicit viewer navigation rather than eager transcript loading.
+Inline images retain their phone-width envelope; sent and deliverable videos
+display bounded, scope-cached frame thumbnails (with a play badge and duration)
+and open full playback in the native media viewer on tap, falling back cleanly
+to a video card when passive, oversized (> 32 MiB), or unavailable.
 `test/chat_inline_image_test.dart` opens an SVG from the same reply as a PNG,
 checks the viewer's loading state and verifies that preview and download target
 the original SVG path. The PNG renders inline while the SVG waits for a tap.

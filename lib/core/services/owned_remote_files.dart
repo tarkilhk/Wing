@@ -79,6 +79,28 @@ final class OwnedRemoteFiles {
     return file;
   }
 
+  /// Downloads up to [maxFilePreviewBytes] for in-memory image or video
+  /// thumbnail preview, aborting oversized streams early on HTTP clients.
+  Future<RemoteFileDownload> downloadPreview(String path) async {
+    _requireActive();
+    final sessionId = _effectiveSessionId;
+    final RemoteFileDownload file;
+    if (_source case final RemoteFilesClient client) {
+      file = await client.downloadPreview(
+        path,
+        profileName: profileName,
+        storedSessionId: sessionId,
+      );
+    } else {
+      file = await download(path);
+    }
+    _requireActive();
+    if (file.bytes.length > maxFilePreviewBytes) {
+      throw const FormatException('Attachment too large to preview');
+    }
+    return file;
+  }
+
   Future<bool> downloadAndSave(
     String path, {
     required bool Function() admitPresentation,

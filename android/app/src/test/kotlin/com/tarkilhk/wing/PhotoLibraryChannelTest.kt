@@ -177,4 +177,41 @@ class PhotoLibraryChannelTest {
             resolvePhotoLibraryMimeType("video/quicktime; codecs=avc1", "clip.mov"),
         )
     }
+
+    @Test
+    fun mediaPreviewConfinementAcceptsManagedFilesAndRejectsOutsideOrOversized() {
+        val root = Files.createTempDirectory("wing-media-preview-test").toFile()
+        val filesDir = File(root, "files").apply { mkdirs() }
+        val cacheDir = File(root, "cache").apply { mkdirs() }
+        val outsideDir = File(root, "outside").apply { mkdirs() }
+        try {
+            val staged = File(filesDir, "attachment_drafts/clip.bin").apply {
+                parentFile?.mkdirs()
+                writeBytes(byteArrayOf(1, 2, 3, 4))
+            }
+            val empty = File(cacheDir, "empty.bin").apply { createNewFile() }
+            val outside = File(outsideDir, "secret.mp4").apply {
+                writeBytes(byteArrayOf(5, 6, 7))
+            }
+            val roots = listOf(filesDir, cacheDir)
+
+            assertEquals(staged.canonicalFile, resolveManagedLocalFile(staged.path, roots, 1024))
+            assertNull(resolveManagedLocalFile(staged.path, roots, 2))
+            assertNull(resolveManagedLocalFile(empty.path, roots, 1024))
+            assertNull(resolveManagedLocalFile(outside.path, roots, 1024))
+            assertNull(
+                resolveManagedLocalFile(
+                    "${filesDir.path}/../outside/secret.mp4",
+                    roots,
+                    1024,
+                ),
+            )
+            assertTrue("video/mp4" in supportedVideoPreviewTypes)
+            assertTrue("video/3gpp" in supportedVideoPreviewTypes)
+            assertFalse("audio/mpeg" in supportedVideoPreviewTypes)
+            assertEquals("3gp", extensionForMediaPreview("video/3gpp"))
+        } finally {
+            root.deleteRecursively()
+        }
+    }
 }

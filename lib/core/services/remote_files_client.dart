@@ -116,11 +116,41 @@ class RemoteFilesClient implements ProfileRemoteFilesDataSource {
     String path, {
     required String profileName,
     String? storedSessionId,
+  }) => _download(
+    path,
+    profileName: profileName,
+    storedSessionId: storedSessionId,
+  );
+
+  /// Bounded download for in-memory previews and thumbnail extraction.
+  Future<RemoteFileDownload> downloadPreview(
+    String path, {
+    required String profileName,
+    String? storedSessionId,
+  }) async {
+    try {
+      return await _download(
+        path,
+        profileName: profileName,
+        storedSessionId: storedSessionId,
+        maxBytes: maxFilePreviewBytes,
+      );
+    } on DashboardResponseTooLargeException {
+      throw const FormatException('Attachment too large to preview');
+    }
+  }
+
+  Future<RemoteFileDownload> _download(
+    String path, {
+    required String profileName,
+    String? storedSessionId,
+    int? maxBytes,
   }) async {
     final owner = _owner(profileName, storedSessionId);
     final response = await dashboard.apiGetBytes(
       'fs/download',
       queryParameters: {'path': path, ...owner},
+      maxBytes: maxBytes,
     );
     final disposition = response.headers['content-disposition'] ?? '';
     final encoded = RegExp(

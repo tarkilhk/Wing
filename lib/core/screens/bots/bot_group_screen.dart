@@ -17,6 +17,7 @@ import '../../services/attachment_draft_service.dart';
 import '../../services/android_share_intent_service.dart';
 import '../../services/remote_file_saver.dart';
 import '../../models/attachment_draft.dart';
+import '../../models/media_reference.dart';
 import '../../presentation/attachment_preview_image.dart';
 import '../../widgets/composer_attachment_tile.dart';
 import 'package:flutter/material.dart';
@@ -282,6 +283,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
             }
           : null,
       loadAttachmentImage: _loadMessageImage,
+      videoThumbnailScope: _session.videoThumbnailScope,
       onDownloadAttachment: _downloadMessageAttachment,
       appearance: user || member == null
           ? null
@@ -1166,24 +1168,45 @@ class _BotGroupScreenState extends State<BotGroupScreen>
                       in _session.attachments.indexed)
                     ComposerAttachmentSlot(
                       key: ValueKey(('group-attachment-slot', index)),
-                      child: ComposerAttachmentTile(
+                      child: Builder(
                         key: ValueKey(attachment.id),
-                        name: attachment.name,
-                        kind: _session.attachmentPreview(attachment) == null
-                            ? AttachmentDraftKind.genericFile
-                            : AttachmentDraftKind.image,
-                        previewImage:
-                            _session.attachmentPreview(attachment) == null
-                            ? null
-                            : AttachmentPreviewImage(
-                                _session.attachmentPreview(attachment)!,
-                              ),
-                        readPreview: _session
-                            .attachmentPreview(attachment)
-                            ?.readBytes,
-                        onRemove: !_session.canRemoveAttachments
-                            ? null
-                            : () => _session.removeAttachment(attachment),
+                        builder: (_) {
+                          final imagePreview = _session.attachmentPreview(
+                            attachment,
+                          );
+                          final videoPreview = _session.videoAttachmentPreview(
+                            attachment,
+                          );
+                          final isVideo =
+                              videoPreview != null ||
+                              isSupportedVideoMedia(
+                                attachment.name,
+                                mimeType: attachment.mime,
+                              );
+                          return ComposerAttachmentTile(
+                            name: attachment.name,
+                            kind: imagePreview == null
+                                ? AttachmentDraftKind.genericFile
+                                : AttachmentDraftKind.image,
+                            isVideo: isVideo,
+                            videoThumbnailKey: videoPreview,
+                            previewImage: imagePreview == null
+                                ? null
+                                : AttachmentPreviewImage(imagePreview),
+                            readPreview: imagePreview?.readBytes,
+                            initialVideoThumbnail: videoPreview
+                                ?.peekThumbnail(),
+                            readVideoThumbnail: videoPreview?.readThumbnail,
+                            onPlayVideo: videoPreview == null
+                                ? null
+                                : (appearance) => videoPreview.openPlayback(
+                                    appearance: appearance,
+                                  ),
+                            onRemove: !_session.canRemoveAttachments
+                                ? null
+                                : () => _session.removeAttachment(attachment),
+                          );
+                        },
                       ),
                     ),
                   if (_session.attachmentPreparation case final preparation?)

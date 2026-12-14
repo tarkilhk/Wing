@@ -1,3 +1,5 @@
+import 'media_reference.dart';
+
 enum AttachmentDraftKind { image, genericFile }
 
 enum AttachmentDraftStatus { ready, uploading, attached, failed }
@@ -41,6 +43,9 @@ class AttachmentDraft {
   });
 
   bool get isImage => kind == AttachmentDraftKind.image;
+
+  bool get isVideo =>
+      !isImage && isSupportedVideoMedia(name, mimeType: mediaType);
 
   bool get hasGatewayAttachment =>
       status == AttachmentDraftStatus.attached &&

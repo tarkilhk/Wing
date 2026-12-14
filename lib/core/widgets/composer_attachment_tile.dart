@@ -3,11 +3,13 @@ import 'dart:typed_data';
 import 'chat_image_preview.dart';
 import 'resource_filename.dart';
 import 'studio_error.dart';
+import 'user_message_attachment.dart';
 import 'package:flutter/material.dart';
 import '../theme/wing_theme.dart';
 
 import '../models/attachment_draft.dart';
 import '../models/composer_work.dart';
+import '../models/media_reference.dart';
 
 /// Reveals new preparation feedback even when older attachments fill the strip.
 class ComposerAttachmentStrip extends StatefulWidget {
@@ -177,13 +179,18 @@ class ComposerPendingAttachmentTile extends StatelessWidget {
   }
 }
 
-/// One presentation for image drafts from the clipboard, picker, camera or share.
+/// One presentation for image and video drafts from the clipboard, picker, camera or share.
 class ComposerAttachmentTile extends StatelessWidget {
   final String name;
   final String? error;
   final AttachmentDraftKind kind;
+  final bool isVideo;
+  final Object? videoThumbnailKey;
   final ImageProvider? previewImage;
   final Future<Uint8List> Function()? readPreview;
+  final VideoThumbnail? initialVideoThumbnail;
+  final Future<VideoThumbnail?> Function()? readVideoThumbnail;
+  final Future<bool> Function(Map<String, int> appearance)? onPlayVideo;
   final VoidCallback? onRemove;
 
   const ComposerAttachmentTile({
@@ -191,8 +198,13 @@ class ComposerAttachmentTile extends StatelessWidget {
     required this.name,
     required this.kind,
     required this.previewImage,
+    this.isVideo = false,
+    this.videoThumbnailKey,
     this.error,
     this.readPreview,
+    this.initialVideoThumbnail,
+    this.readVideoThumbnail,
+    this.onPlayVideo,
     this.onRemove,
   }) : assert(kind != AttachmentDraftKind.image || previewImage != null);
 
@@ -259,6 +271,16 @@ class ComposerAttachmentTile extends StatelessWidget {
   Widget build(BuildContext context) {
     if (error case final message?) return _failure(context, message);
     if (kind != AttachmentDraftKind.image) {
+      if (isVideo) {
+        return _ComposerVideoTile(
+          name: name,
+          thumbnailKey: videoThumbnailKey,
+          initialThumbnail: initialVideoThumbnail,
+          readThumbnail: readVideoThumbnail,
+          onPlay: onPlayVideo,
+          onRemove: onRemove,
+        );
+      }
       return StudioButtonPress(
         child: InputChip(
           showCheckmark: false,
@@ -313,6 +335,150 @@ class ComposerAttachmentTile extends StatelessWidget {
                 child: IconButton(
                   tooltip: 'Remove $name',
                   onPressed: onRemove,
+                  icon: Container(
+                    padding: const EdgeInsets.all(3),
+                    decoration: BoxDecoration(
+                      color: colors.surfaceContainerHigh,
+                      borderRadius: WingRadius.control,
+                    ),
+                    child: Icon(Icons.close, color: colors.onSurface, size: 16),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _ComposerVideoTile extends StatefulWidget {
+  const _ComposerVideoTile({
+    required this.name,
+    this.thumbnailKey,
+    this.initialThumbnail,
+    this.readThumbnail,
+    this.onPlay,
+    this.onRemove,
+  });
+
+  final String name;
+  final Object? thumbnailKey;
+  final VideoThumbnail? initialThumbnail;
+  final Future<VideoThumbnail?> Function()? readThumbnail;
+  final Future<bool> Function(Map<String, int> appearance)? onPlay;
+  final VoidCallback? onRemove;
+
+  @override
+  State<_ComposerVideoTile> createState() => _ComposerVideoTileState();
+}
+
+class _ComposerVideoTileState extends State<_ComposerVideoTile> {
+  late VideoThumbnail? _thumbnail = widget.initialThumbnail;
+  late Future<VideoThumbnail?>? _loading = _startLoad();
+  bool _opening = false;
+  int _generation = 0;
+
+  Object get _effectiveKey => widget.thumbnailKey ?? widget.name;
+
+  Future<VideoThumbnail?>? _startLoad() {
+    if (_thumbnail != null || widget.readThumbnail == null) return null;
+    final generation = ++_generation;
+    return Future<VideoThumbnail?>.sync(widget.readThumbnail!).then((value) {
+      if (mounted && generation == _generation) {
+        _thumbnail = value;
+      }
+      return value;
+    });
+  }
+
+  @override
+  void didUpdateWidget(_ComposerVideoTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final oldKey = oldWidget.thumbnailKey ?? oldWidget.name;
+    final readChanged =
+        widget.thumbnailKey == null &&
+        oldWidget.thumbnailKey == null &&
+        oldWidget.readThumbnail != widget.readThumbnail;
+    if (oldKey != _effectiveKey ||
+        oldWidget.name != widget.name ||
+        readChanged) {
+      _opening = false;
+      _thumbnail = widget.initialThumbnail;
+      _loading = _startLoad();
+    } else if (_thumbnail == null && widget.initialThumbnail != null) {
+      _thumbnail = widget.initialThumbnail;
+    }
+  }
+
+  String _extensionBadge() {
+    final dot = widget.name.lastIndexOf('.');
+    return dot > 0 && dot < widget.name.length - 1
+        ? widget.name.substring(dot + 1).toUpperCase()
+        : 'VIDEO';
+  }
+
+  Future<void> _play() async {
+    final play = widget.onPlay;
+    if (_opening || play == null) return;
+    final generation = _generation;
+    final appearance = studioMediaAppearance(Theme.of(context));
+    setState(() => _opening = true);
+    try {
+      await play(appearance);
+    } catch (_) {
+      // Staged playback errors keep the draft tile intact for removal or send.
+    } finally {
+      if (mounted && generation == _generation) {
+        setState(() => _opening = false);
+      }
+    }
+  }
+
+  Widget _surface(VideoThumbnail? thumbnail, {bool loading = false}) {
+    final duration = thumbnail?.formattedDuration;
+    final label = duration == null
+        ? 'Preview video ${widget.name}'
+        : 'Preview video ${widget.name}, $duration';
+    return VideoThumbnailSurface(
+      thumbnailBytes: thumbnail?.bytes,
+      badgeLabel: duration ?? _extensionBadge(),
+      compact: true,
+      loading: loading,
+      opening: _opening,
+      semanticLabel: label,
+      tooltip: 'Preview ${widget.name}',
+      onTap: widget.onPlay == null ? null : _play,
+      width: 96,
+      height: 96,
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final content = _thumbnail != null || _loading == null
+        ? _surface(_thumbnail)
+        : FutureBuilder<VideoThumbnail?>(
+            future: _loading,
+            builder: (context, snapshot) => _surface(snapshot.data),
+          );
+    return SizedBox(
+      key: const ValueKey('composer-video-thumbnail'),
+      width: 96,
+      height: 96,
+      child: Stack(
+        fit: StackFit.expand,
+        children: [
+          content,
+          if (widget.onRemove != null)
+            Positioned(
+              top: 0,
+              right: 0,
+              child: StudioButtonPress(
+                child: IconButton(
+                  tooltip: 'Remove ${widget.name}',
+                  onPressed: widget.onRemove,
                   icon: Container(
                     padding: const EdgeInsets.all(3),
                     decoration: BoxDecoration(

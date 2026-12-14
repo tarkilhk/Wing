@@ -18,7 +18,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/chat_output.dart';
+import 'package:wing/core/models/media_reference.dart';
 import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/media_preview_service.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/deliverable_attachment.dart';
 import 'package:wing/core/widgets/chat_inline_image.dart';
@@ -884,6 +886,86 @@ void main() {
       expect(find.text('File saved'), findsOneWidget);
       expect(find.textContaining('could not be saved'), findsNothing);
       expect(calls, 3);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'video deliverable shows cached thumbnail with actions and falls back cleanly when unavailable',
+    (tester) async {
+      VideoThumbnailCache.shared.clear();
+      addTearDown(VideoThumbnailCache.shared.clear);
+      const scope = 'deliverable-video-test';
+      final bytes = base64Decode(
+        'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+      );
+      await VideoThumbnailCache.shared.seed(
+        scope,
+        '/srv/demo.mp4',
+        VideoThumbnail(bytes: bytes, durationMs: 42000, width: 320, height: 180),
+      );
+      var opened = 0;
+      var downloaded = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: DeliverableAttachment(
+              output: const ChatOutput(
+                kind: ChatOutputKind.file,
+                path: '/srv/demo.mp4',
+                url: null,
+                label: 'demo.mp4',
+              ),
+              videoThumbnailScope: scope,
+              loadImage: (_) async => Uint8List(0),
+              onOpen: (_) async => opened++,
+              onDownload: (_) async {
+                downloaded++;
+                return true;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('deliverable-video-thumbnail')),
+        findsOneWidget,
+      );
+      expect(find.text('0:42'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('deliverable-video-thumbnail')));
+      await tester.pumpAndSettle();
+      expect(opened, 1);
+      await tester.tap(find.byTooltip('Download'));
+      await tester.pumpAndSettle();
+      expect(downloaded, 1);
+
+      // Without loadImage (or passive mode), renders video card with movie icon.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: DeliverableAttachment(
+              output: const ChatOutput(
+                kind: ChatOutputKind.file,
+                path: '/srv/demo.mp4',
+                url: null,
+                label: 'demo.mp4',
+              ),
+              loadImages: false,
+              onOpen: (_) async {},
+              onDownload: (_) async => true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('deliverable-video-thumbnail')),
+        findsNothing,
+      );
+      expect(find.byIcon(Icons.movie_outlined), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

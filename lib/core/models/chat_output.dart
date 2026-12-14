@@ -22,6 +22,11 @@ class ChatOutput {
   String get target => path ?? url!;
 
   bool get isSvg => isSvgFilename(path ?? Uri.tryParse(url ?? '')?.path ?? '');
+
+  bool get isVideo =>
+      kind == ChatOutputKind.file &&
+      (isSupportedVideoMedia(label) ||
+          (path != null && isSupportedVideoMedia(path!)));
 }
 
 bool isSvgFilename(String filename) => filename.toLowerCase().endsWith('.svg');
