@@ -3009,9 +3009,17 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       await tester.pumpAndSettle();
 
-      // App settings card shows active profile version + channel, then redirects straight to wing detail.
+      // App settings card shows active profile version + channel, then lands on Custom filter in Agent plugins.
+      expect(find.text('Wing Companion'), findsOneWidget);
       expect(find.text('work · v0.6.0 · Pinned'), findsOneWidget);
       await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminPluginsPage), findsOneWidget);
+      final customChip = tester.widget<ChoiceChip>(
+        find.byKey(const ValueKey('plugins-filter-custom')),
+      );
+      expect(customChip.selected, isTrue);
+      await tester.tap(find.byKey(const ValueKey('plugin-row-wing')));
       await tester.pumpAndSettle();
 
       // Legacy pinned warning + Update channel (both catalog v0.5.0 and GitHub v0.6.1) + Chat cards.
@@ -3134,12 +3142,12 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       await tester.pumpAndSettle();
 
-      await tester.tap(find.text('Wing'));
+      await tester.tap(find.text('Wing Companion'));
       await tester.pump();
       await tester.pump();
 
       // Dialog renders immediately before GitHub release settles, with catalog v0.5.0 visible.
-      expect(find.text('Install Wing?'), findsOneWidget);
+      expect(find.text('Install Wing Companion?'), findsOneWidget);
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('wing-install-channel-catalog')),
@@ -3174,6 +3182,114 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
 
       await tester.pumpWidget(const SizedBox.shrink());
       fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'WingPluginSettingsCard lands in Market prefilled with Wing companion when uninstalled (narrowing out Wings) and waits cleanly when tapped mid-load',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = _FullPluginsFixture();
+      fixture.installed.clear();
+      fixture.catalogEntries = [
+        {
+          'name': 'wing',
+          'title': 'Wing',
+          'description': 'Extra features for Wing.',
+          'tier': 'community',
+          'version': '0.5.0',
+          'sha': '02c889d23afc33f7c24f5dad2ac42fe61c96ccb0',
+          'repo': WingPluginRelease.repository,
+          'installed': false,
+        },
+        {
+          'name': 'wings',
+          'title': 'Wings',
+          'description': 'A private WireGuard network.',
+          'tier': 'community',
+          'version': '0.3.1',
+          'sha': 'ddeabd4e581b9f97eb5f77de430f7a43649a8025',
+          'repo': 'https://github.com/e-shizz/wings',
+          'installed': false,
+        },
+      ];
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: WingPluginSettingsCard(
+              createPluginsSession: () =>
+                  ProfilePluginsSession(fixture.http.server.profile('work')),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('work · Not installed'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
+      await tester.pumpAndSettle();
+
+      // Lands on Market tab with search prefilled to "Wing companion", showing only Wing Companion (not Wings).
+      final searchField = tester.widget<TextField>(
+        find.byKey(const ValueKey('plugin-market-search')),
+      );
+      expect(searchField.controller?.text, 'Wing companion');
+      expect(find.text('Wing Companion'), findsOneWidget);
+      expect(find.text('Wings'), findsNothing);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // Case 2: Tapped while still loading when wing IS installed -> stays on Installed (Custom), never jumps to Market.
+      final holdFirst = Completer<void>();
+      final fixture2 = _FullPluginsFixture()..holdList = holdFirst;
+      fixture2.installed
+        ..clear()
+        ..add({
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing Companion.',
+          'status': 'enabled',
+          'version': '0.6.2',
+        });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: WingPluginSettingsCard(
+              createPluginsSession: () =>
+                  ProfilePluginsSession(fixture2.http.server.profile('work')),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      holdFirst.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('plugin-market-search')), findsNothing);
+      expect(find.byKey(const ValueKey('plugin-row-wing')), findsOneWidget);
+      expect(
+        tester
+            .widget<ChoiceChip>(
+              find.byKey(const ValueKey('plugins-filter-custom')),
+            )
+            .selected,
+        isTrue,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
+      fixture2.http.server.close();
     },
   );
 }

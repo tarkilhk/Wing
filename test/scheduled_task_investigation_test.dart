@@ -387,6 +387,13 @@ void main() {
       await tester.tap(tile);
       await tester.pump(const Duration(milliseconds: 500));
       await tester.pump(const Duration(milliseconds: 500));
+      await waitFor(
+        tester,
+        () => find.byKey(const ValueKey('plugin-row-wing')).evaluate().isNotEmpty,
+      );
+      await tester.tap(find.byKey(const ValueKey('plugin-row-wing')));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
       expect(find.byType(AdminPluginDetailPage), findsOneWidget);
       final detailScrollable = find
           .descendant(

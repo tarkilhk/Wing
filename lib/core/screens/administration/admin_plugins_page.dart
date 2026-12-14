@@ -42,12 +42,18 @@ class AdminPluginsPage extends StatefulWidget {
     super.key,
     required this.createSession,
     this.initialMarketTab = false,
+    this.initialCustomFilter = false,
+    this.initialMarketQuery = '',
+    this.autoOpenMarketIfWingMissing = false,
     this.openCardsChat,
     this.onRunTerminalAction,
   });
 
   final ProfilePluginsSession Function() createSession;
   final bool initialMarketTab;
+  final bool initialCustomFilter;
+  final String initialMarketQuery;
+  final bool autoOpenMarketIfWingMissing;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
@@ -58,21 +64,44 @@ class AdminPluginsPage extends StatefulWidget {
 class _AdminPluginsPageState extends State<AdminPluginsPage> {
   late final _session = widget.createSession();
   final _installedSearchController = TextEditingController();
-  final _marketSearchController = TextEditingController();
+  late final _marketSearchController = TextEditingController(
+    text: widget.initialMarketQuery,
+  );
   late _PluginsTab _tab =
       widget.initialMarketTab ? _PluginsTab.market : _PluginsTab.installed;
-  _InstalledFilter _installedFilter = _InstalledFilter.all;
+  late _InstalledFilter _installedFilter = widget.initialCustomFilter
+      ? _InstalledFilter.custom
+      : _InstalledFilter.all;
   String _installedQuery = '';
-  String _marketQuery = '';
+  late String _marketQuery = widget.initialMarketQuery;
+  bool _userChangedTab = false;
+  bool _resolvedAutoLanding = false;
   bool? _bundledExpanded;
   int _bundledVisibleLimit = 20;
 
   @override
   void initState() {
     super.initState();
+    if (widget.autoOpenMarketIfWingMissing) {
+      _session.addListener(_handleAutoLanding);
+    }
     _session.refresh();
     _session.loadAutoUpdate();
     if (widget.initialMarketTab) {
+      _session.loadCatalog();
+    }
+  }
+
+  void _handleAutoLanding() {
+    if (!mounted || _resolvedAutoLanding || _userChangedTab) return;
+    final state = _session.state;
+    if (!state.hasObservation || state.busy) return;
+    _resolvedAutoLanding = true;
+    _session.removeListener(_handleAutoLanding);
+    if (state.error != null || _tab != _PluginsTab.installed) return;
+    final hasWing = state.rows.any((row) => row.isWingCompanion);
+    if (!hasWing) {
+      setState(() => _tab = _PluginsTab.market);
       _session.loadCatalog();
     }
   }
@@ -90,6 +119,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
 
   @override
   void dispose() {
+    _session.removeListener(_handleAutoLanding);
     _installedSearchController.dispose();
     _marketSearchController.dispose();
     _session.dispose();
@@ -97,6 +127,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   }
 
   void _selectTab(_PluginsTab next) {
+    _userChangedTab = true;
     if (_tab == next) return;
     setState(() => _tab = next);
     if (next == _PluginsTab.market) {
@@ -593,7 +624,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     final displayedFilters = state.hasObservation
         ? availableFilters
         : _InstalledFilter.values;
-    final activeFilter = availableFilters.contains(_installedFilter)
+    final activeFilter = displayedFilters.contains(_installedFilter)
         ? _installedFilter
         : _InstalledFilter.all;
 
@@ -2057,13 +2088,13 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     return StudioDialog(
-      title: const Text('Install Wing?'),
+      title: const Text('Install Wing Companion?'),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            'Choose which update channel Hermes should track for Wing in ${widget.profileName}:',
+            'Choose which update channel Hermes should track for Wing Companion in ${widget.profileName}:',
           ),
           const SizedBox(height: WingSpacing.md),
           AdminGroup(
@@ -2162,7 +2193,7 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
           onCancel: () => Navigator.of(context).pop(),
           onConfirm: () => Navigator.of(context).pop(_selected),
           cancelLabel: 'Cancel',
-          confirmLabel: 'Install Wing',
+          confirmLabel: 'Install Wing Companion',
           confirmIcon: Icons.system_update_alt,
         ),
       ],

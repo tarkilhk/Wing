@@ -2,15 +2,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/profile_plugins.dart';
 import '../models/wing_plugin.dart';
-import '../screens/administration/admin_plugin_detail_page.dart';
 import '../screens/administration/admin_plugins_page.dart';
 import '../services/profile_plugins_session.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'studio_loading.dart';
 
-/// Displays the active profile's Wing plugin version and routes straight into
-/// Hermes's unified Agent plugins screen for Wing.
+/// Displays the active profile's Wing Companion version and routes into
+/// Hermes's unified Agent plugins screen (Custom filter if installed, or
+/// Market prefiltered to Wing companion if not yet installed).
 class WingPluginSettingsCard extends StatefulWidget {
   const WingPluginSettingsCard({
     super.key,
@@ -54,32 +54,25 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
     if (!mounted || session == null || createSession == null || _route != null) {
       return;
     }
-    final wing = session.state.rows
-        .where((row) => row.isWingCompanion)
-        .firstOrNull;
+    final state = session.state;
+    final wing = state.rows.where((row) => row.isWingCompanion).firstOrNull;
+    final knownInstalled = state.hasObservation && wing != null;
+    final knownMissing = state.hasObservation && wing == null;
     final route = MaterialPageRoute<void>(
-      builder: (_) => wing != null
-          ? AdminPluginDetailPage(
-              session: session,
-              pluginKey: wing.key,
-              openCardsChat: widget.openCardsChat == null
-                  ? null
-                  : _openCardsChat,
-              onRunTerminalAction: widget.onRunTerminalAction,
-            )
-          : AdminPluginsPage(
-              createSession: createSession,
-              initialMarketTab: true,
-              openCardsChat: widget.openCardsChat == null
-                  ? null
-                  : _openCardsChat,
-              onRunTerminalAction: widget.onRunTerminalAction,
-            ),
+      builder: (_) => AdminPluginsPage(
+        createSession: createSession,
+        initialMarketTab: knownMissing,
+        initialCustomFilter: !knownMissing,
+        initialMarketQuery: knownInstalled ? '' : 'Wing companion',
+        autoOpenMarketIfWingMissing: !state.hasObservation,
+        openCardsChat: widget.openCardsChat == null ? null : _openCardsChat,
+        onRunTerminalAction: widget.onRunTerminalAction,
+      ),
     );
     _route = route;
     try {
       await Navigator.of(context).push(route);
-      if (mounted && wing == null) {
+      if (mounted) {
         unawaited(session.refresh());
       }
     } finally {
@@ -105,7 +98,7 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
   String _summary(ProfilePluginsSession session) {
     final state = session.state;
     if (!state.hasObservation && state.busy) {
-      return 'Checking Wing plugin…';
+      return 'Checking Wing Companion…';
     }
     final wing = state.rows.where((row) => row.isWingCompanion).firstOrNull;
     if (wing == null) {
@@ -121,7 +114,10 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
     final state = session?.state;
     final colors = Theme.of(context).colorScheme;
     final failedInitial =
-        state != null && !state.hasObservation && !state.busy && state.error != null;
+        state != null &&
+        !state.hasObservation &&
+        !state.busy &&
+        state.error != null;
 
     return Card(
       child: StudioButtonPress(
@@ -140,7 +136,7 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: Text(
-                        'Wing plugin',
+                        'Wing Companion',
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
                     ),

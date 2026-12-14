@@ -728,6 +728,7 @@ final class PluginCatalogEntry {
        _searchIndex = [
          name,
          title,
+         if (name == 'wing' || name == 'wing-companion') 'Wing Companion',
          description,
          tier,
          category,
@@ -752,7 +753,14 @@ final class PluginCatalogEntry {
   final List<String> requiresEnv;
   final String _searchIndex;
 
-  String get displayTitle => title.isNotEmpty ? title : name;
+  bool get isWingCompanion => name == 'wing' || name == 'wing-companion';
+  String get displayTitle {
+    if (isWingCompanion &&
+        (title.isEmpty || title.trim().toLowerCase() == 'wing')) {
+      return 'Wing Companion';
+    }
+    return title.isNotEmpty ? title : name;
+  }
   String get shortSha => sha.length > 7 ? sha.substring(0, 7) : sha;
 
   bool matches(String normalizedQuery) =>
