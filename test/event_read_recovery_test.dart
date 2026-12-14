@@ -190,7 +190,11 @@ void main() {
         'mcp.servers.oauth.poll',
         'mcp.servers.oauth.poll',
       ]);
-      expect(find.textContaining('Signed in.'), findsOneWidget);
+      expect(find.text('Signed in'), findsOneWidget);
+      expect(
+        find.textContaining('Close to reconnect MCP tools'),
+        findsOneWidget,
+      );
       await tester.pump(const Duration(seconds: 10));
       expect(fixture.rpcRequests.length, 4);
     },

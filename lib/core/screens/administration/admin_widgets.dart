@@ -217,6 +217,7 @@ class AdminStatusCard extends StatelessWidget {
         child: Center(
           child: busyIcon
               ? Semantics(
+                  container: true,
                   liveRegion: liveRegion,
                   child: SizedBox.square(
                     dimension: 16,

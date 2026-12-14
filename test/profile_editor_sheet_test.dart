@@ -149,9 +149,13 @@ void main() {
     (tester) async {
       await openEditor(tester, size: const Size(393, 698), keyboard: 320);
       final description = field('profile-description-field');
+      final soul = field('profile-soul-field');
       expect(description, findsOneWidget);
+      expect(soul, findsOneWidget);
       expect(tester.widget<TextField>(description).enabled, isTrue);
-      expect(description.hitTestable(), findsNothing);
+      expect(soul.hitTestable(), findsNothing);
+      await revealJourneyControl(tester, soul);
+      expect(soul.hitTestable(), findsOneWidget);
       await revealJourneyControl(tester, description);
       expect(description.hitTestable(), findsOneWidget);
       await tester.enterText(description, 'Recovered keyboard draft');
@@ -166,7 +170,7 @@ void main() {
     await openEditor(tester);
     expect(find.text('Central server / work'), findsOneWidget);
     expect(
-      find.text('Stored for this profile on Central server.'),
+      find.textContaining('Stored for this profile on Central server.'),
       findsOneWidget,
     );
     expect(

@@ -1124,7 +1124,11 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.text('Check status'));
         await tester.pumpAndSettle();
-        expect(find.textContaining('Signed in.'), findsOneWidget);
+        expect(find.text('Signed in'), findsOneWidget);
+        expect(
+          find.textContaining('Close to reconnect MCP tools'),
+          findsOneWidget,
+        );
         await tester.tap(find.byTooltip('Close'));
         await tester.pump();
         await tester.pump(const Duration(milliseconds: 300));
