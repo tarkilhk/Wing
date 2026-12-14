@@ -262,7 +262,7 @@ void main() {
   }
 
   test(
-    'confirmed model retires cache and account visit before a held failing Fast write',
+    'confirmed model retires cache and rebinds account visit before a held failing Fast write',
     () async {
       final (owner, fixture) = await intelligence();
       final chat = owner.current!.chat!;
@@ -290,7 +290,9 @@ void main() {
       await Future<void>.delayed(Duration.zero);
       expect(chat.model, 'gpt-5.6-sol');
       expect(chat.promptCache, isNull);
-      expect(visit.retired, isTrue);
+      expect(visit.retired, isFalse);
+      expect(visit.activeModel, 'gpt-5.6-sol');
+      expect(visit.report, isNull);
       fastGate.complete();
       await failure;
       old.complete({...snapshot, 'prompt_cache': cacheReport});

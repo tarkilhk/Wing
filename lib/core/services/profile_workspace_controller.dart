@@ -5503,36 +5503,43 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return false;
   }
 
-  /// Captures the effective route, independently of a deferred Next turn choice.
+  /// Opens a live account-report visit for [chat]. Follows route, runtime and
+  /// reconnect updates for the same chat while retiring only if the chat or
+  /// profile itself departs.
   ChatAccountUsageSession openAccountUsage(ProfileChat chat) {
     final resource = _owned(chat);
     final key = chat.key;
-    final runtime = chat.runtime.runtimeId;
-    final model = chat.model, provider = chat.provider;
-    final authority = resource.gateway.canonical.session(runtime);
-    bool current() {
+    ChatAccountUsageRoute? observe() {
+      if (_closed ||
+          !identical(_current, resource) ||
+          !identical(resource.chat, chat) ||
+          !identical(_resources[key.workspace], resource) ||
+          !identical(resource._chats[key.sessionId], chat) ||
+          resource.blocksSession(key.sessionId) ||
+          chat.key != key) {
+        return null;
+      }
+      final runtime = chat.runtime.runtimeId;
       final now = resource.gateway.canonical.session(runtime);
-      return !_closed &&
-          identical(_current, resource) &&
-          identical(resource.chat, chat) &&
-          identical(_resources[key.workspace], resource) &&
-          identical(resource._chats[key.sessionId], chat) &&
-          !resource.blocksSession(key.sessionId) &&
-          chat.key == key &&
-          chat.runtime.runtimeId == runtime &&
-          chat.model == model &&
-          chat.provider == provider &&
-          !resource.gateway.canonical.needsSnapshot(runtime) &&
-          now?.replayEpoch == authority?.replayEpoch &&
-          now?.generation == authority?.generation &&
-          now?.authorityEpoch == authority?.authorityEpoch;
+      return (
+        runtimeId: runtime,
+        model: chat.model,
+        provider: chat.provider,
+        title: chat.title,
+        ready: !resource.gateway.canonical.needsSnapshot(runtime),
+        replayEpoch: now?.replayEpoch,
+        authorityEpoch: now?.authorityEpoch,
+      );
     }
 
-    return ChatAccountUsageSession(this, current, () async {
-      if (!current()) throw StateError('Account report visit retired');
+    return ChatAccountUsageSession(this, observe, (runtimeId) async {
+      final current = observe();
+      if (current == null || !current.ready || current.runtimeId != runtimeId) {
+        throw StateError('Account report route updated');
+      }
       return ChatAccountUsage.fromJson(
         await resource.gateway.call('session.account_usage', {
-          'session_id': runtime,
+          'session_id': runtimeId,
         }),
       );
     });

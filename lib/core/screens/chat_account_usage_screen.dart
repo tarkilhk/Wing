@@ -79,8 +79,8 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
       children: [
         if (session.retired)
           const StudioError(
-            'This account report is no longer current.',
-            detail: 'Go back and reopen Account usage.',
+            'This chat is no longer open.',
+            detail: 'Go back to return to your workspace.',
           )
         else ...[
           if (session.error case final error?) ...[
@@ -124,8 +124,8 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
   List<ProviderQuotaSnapshot> _orderedEnrichedSnapshots(
     ProfileQuotaState raw,
     ChatAccountUsage? report,
+    String? activeSlug,
   ) {
-    final activeSlug = widget.activeProviderSlug;
     final parsed = report == null || report.lines.isEmpty
         ? (balanceUsd: null, todaySpendUsd: null)
         : ProviderQuotaSnapshot.parseCreditLines(report.lines);
@@ -180,10 +180,12 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
         final quotaState = quota?.state;
         final tokens = WingTokens.of(context);
         final busy = session.loading || (quotaState?.loading == true);
+        final activeSlug =
+            session.activeProviderSlug ?? widget.activeProviderSlug;
+        final chatTitle = session.chatTitle ?? widget.chatTitle;
         final snapshots = quotaState == null
             ? const <ProviderQuotaSnapshot>[]
-            : _orderedEnrichedSnapshots(quotaState, session.report);
-        final activeSlug = widget.activeProviderSlug;
+            : _orderedEnrichedSnapshots(quotaState, session.report, activeSlug);
         final hasActiveCard =
             activeSlug != null &&
             snapshots.isNotEmpty &&
@@ -221,7 +223,7 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
-                        widget.chatTitle,
+                        chatTitle,
                         style: tokens.typography.label.copyWith(
                           color: tokens.muted,
                           letterSpacing: 0,

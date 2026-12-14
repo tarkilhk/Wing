@@ -198,6 +198,11 @@ void main() {
       );
       expect(find.text('Account usage could not be loaded.'), findsNothing);
       expect(find.textContaining('signed out'), findsNothing);
+      harness.fixture.accountReport = {
+        'lines': <String>[],
+        'nous_lines': ['Nous credits', 'Daily: 55% used'],
+        'nous_route': true,
+      };
       emitChatEvent(
         harness.controller,
         harness.controller.current!.chat!,
@@ -205,15 +210,27 @@ void main() {
         {'provider': 'nous'},
       );
       await tester.pump();
+      await tester.pump();
+      expect(find.text('This chat is no longer open.'), findsNothing);
+      expect(find.text('Nous account'), findsOneWidget);
+      expect(find.text('Nous credits\nDaily: 55% used'), findsOneWidget);
       expect(
-        find.text('This account report is no longer current.'),
-        findsOneWidget,
+        tester
+            .widget<IconButton>(
+              find.byWidgetPredicate(
+                (widget) =>
+                    widget is IconButton &&
+                    widget.tooltip == 'Refresh account usage',
+              ),
+            )
+            .onPressed,
+        isNotNull,
       );
-      expect(find.text('Go back and reopen Account usage.'), findsOneWidget);
-      expect(
-        find.text('No account limits were reported for this chat.'),
-        findsNothing,
-      );
+      await harness.controller.switchProfile('work');
+      await tester.pump();
+      expect(find.text('This chat is no longer open.'), findsOneWidget);
+      expect(find.text('Go back to return to your workspace.'), findsOneWidget);
+      expect(find.text('Nous credits\nDaily: 55% used'), findsNothing);
       expect(
         tester
             .widget<IconButton>(

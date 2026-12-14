@@ -29,10 +29,10 @@ For a current chat's account report, open **Chat actions → Account usage**.
 The page opens immediately with a header Wing while the read is pending. Refresh
 retains the report; a failed read offers one contained Retry and qualifies any
 retained report. Retry keeps the failure visible until a successful read.
-Back remains available while a read is held. Changing the captured chat,
-effective route, runtime or session authority retires the report; go back and
-reopen it to read the replacement. A deferred Next turn model alone does not
-change the currently effective route.
+Back remains available while a read is held. Route, runtime or reconnect updates
+on the same chat follow the live chat and refresh automatically without forcing
+a reopen; a deferred Next turn model alone does not change the currently
+effective route. Only leaving the chat or profile retires the visit.
 
 The model chooser's **About** icon still shows supplied usage for pooled accounts
 and other providers you are considering. That profile-wide information is

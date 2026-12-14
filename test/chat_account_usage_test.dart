@@ -128,7 +128,7 @@ void main() {
     }
 
     test(
-      'deferred Next turn survives until its route becomes effective',
+      'deferred Next turn survives until its route becomes effective, then refreshes',
       () async {
         final controller = harness.controller;
         final chat = controller.current!.chat!;
@@ -153,65 +153,138 @@ void main() {
         gate.complete(accountUsageReport);
         await pending;
         expect(session.report, isNotNull);
-        final second = harness.fixture.accountGate = Completer();
+
+        final oldRouteRead = harness.fixture.accountGate = Completer();
         final refresh = session.refresh();
+        final replacementRead = harness.fixture.accountGate = Completer();
         emitChatEvent(controller, chat, 'session.updated', {
           'model': 'gpt-5.6-sol',
           'provider': 'openai-codex',
           'status': 'applied',
         });
-        expect(session.retired, isTrue);
+        expect(session.retired, isFalse);
         expect(session.report, isNull);
-        second.complete(accountUsageReport);
+        expect(session.loading, isTrue);
+        expect(session.activeModel, 'gpt-5.6-sol');
+
+        // Late response from the pre-switch route is discarded.
+        oldRouteRead.complete(accountUsageReport);
         await refresh;
         expect(session.report, isNull);
+        expect(session.loading, isTrue);
+
+        // Replacement route read populates the new report cleanly.
+        replacementRead.complete({
+          ...accountUsageReport,
+          'lines': ['Updated route limits'],
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(session.retired, isFalse);
+        expect(session.loading, isFalse);
+        expect(session.report!.lines, ['Updated route limits']);
       },
     );
 
     test(
-      'same runtime effective provider change clears a retained report',
+      'same runtime effective provider change clears old report and auto-refreshes',
       () async {
         final controller = harness.controller;
         final chat = controller.current!.chat!;
         final session = controller.openAccountUsage(chat);
         addTearDown(session.dispose);
         await session.refresh();
+        expect(session.report!.lines, accountUsageReport['lines']);
+
+        final nextGate = harness.fixture.accountGate = Completer();
+        final beforeCount = harness.fixture.accountRequests.length;
         emitChatEvent(controller, chat, 'session.info', {'provider': 'nous'});
-        expect(session.retired, isTrue);
+        expect(session.retired, isFalse);
         expect(session.report, isNull);
-        final count = harness.fixture.accountRequests.length;
-        await session.refresh();
-        expect(harness.fixture.accountRequests, hasLength(count));
+        expect(session.loading, isTrue);
+        expect(session.activeProviderSlug, 'nous');
+        expect(harness.fixture.accountRequests, hasLength(beforeCount + 1));
+
+        nextGate.complete({
+          'lines': <String>[],
+          'nous_lines': ['Nous credits', 'Daily: 55% used'],
+          'nous_route': true,
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(session.retired, isFalse);
+        expect(session.loading, isFalse);
+        expect(session.report!.nousRoute, isTrue);
+        expect(session.report!.nousLines, ['Nous credits', 'Daily: 55% used']);
       },
     );
 
-    for (final change in ['runtime', 'generation', 'authority', 'replay']) {
-      test('$change replacement retires a held report', () async {
+    test(
+      'execution generation bump keeps the visit alive and accepts the read',
+      () async {
         final controller = harness.controller;
         final chat = controller.current!.chat!;
         final session = controller.openAccountUsage(chat);
         addTearDown(session.dispose);
         final gate = harness.fixture.accountGate = Completer();
         final pending = session.refresh();
-        if (change == 'runtime') {
-          harness.fixture.resumedRuntimeId = 'replacement';
-        }
-        if (change == 'generation') harness.fixture.executionGeneration++;
-        if (change == 'authority') harness.fixture.authorityEpoch++;
-        if (change == 'replay') {
-          harness.fixture.replayEpoch = 'replacement-epoch';
-        }
+        harness.fixture.executionGeneration++;
         await controller.reconnect(chat.key.workspace);
-        expect(session.retired, isTrue);
-        expect(session.loading, isFalse);
+        expect(session.retired, isFalse);
         gate.complete(accountUsageReport);
         await pending;
-        expect(session.report, isNull);
-      });
+        expect(session.retired, isFalse);
+        expect(session.report!.lines, accountUsageReport['lines']);
+      },
+    );
+
+    for (final change in ['runtime', 'authority', 'replay']) {
+      test(
+        '$change replacement fences held read and auto-refreshes without retiring',
+        () async {
+          final controller = harness.controller;
+          final chat = controller.current!.chat!;
+          final session = controller.openAccountUsage(chat);
+          addTearDown(session.dispose);
+          final oldGate = harness.fixture.accountGate = Completer();
+          final pending = session.refresh();
+          final nextGate = harness.fixture.accountGate = Completer();
+          if (change == 'runtime') {
+            harness.fixture.resumedRuntimeId = 'replacement';
+          }
+          if (change == 'authority') harness.fixture.authorityEpoch++;
+          if (change == 'replay') {
+            harness.fixture.replayEpoch = 'replacement-epoch';
+          }
+          await controller.reconnect(chat.key.workspace);
+          expect(session.retired, isFalse);
+          expect(session.loading, isTrue);
+          if (change == 'runtime') {
+            expect(
+              harness.fixture.accountRequests.last['session_id'],
+              'replacement',
+            );
+          }
+
+          // Pre-reconnect response is discarded.
+          oldGate.complete(accountUsageReport);
+          await pending;
+          expect(session.report, isNull);
+          expect(session.loading, isTrue);
+
+          // Post-reconnect read populates the fresh report.
+          nextGate.complete({
+            ...accountUsageReport,
+            'lines': ['Recovered $change report'],
+          });
+          await Future<void>.delayed(Duration.zero);
+          expect(session.retired, isFalse);
+          expect(session.loading, isFalse);
+          expect(session.report!.lines, ['Recovered $change report']);
+        },
+      );
     }
 
     test(
-      'a replay gap retires existing data before held recovery and old account completion',
+      'a replay gap retains existing data, fences pre-gap read, and refreshes on recovery',
       () async {
         final controller = harness.controller;
         final chat = controller.current!.chat!;
@@ -219,7 +292,9 @@ void main() {
         final session = controller.openAccountUsage(chat);
         addTearDown(session.dispose);
         await session.refresh();
-        final account = harness.fixture.accountGate = Completer();
+        final initialReport = session.report!;
+
+        final staleRead = harness.fixture.accountGate = Completer();
         final pending = session.refresh();
         final recovery = harness.fixture.resumeGate = Completer();
         gateway.onEvent!(
@@ -231,16 +306,103 @@ void main() {
           ),
         );
         expect(gateway.canonical.needsSnapshot(chat.runtime.runtimeId), isTrue);
-        expect(session.retired, isTrue);
-        expect(session.report, isNull);
+        expect(session.retired, isFalse);
+        expect(session.report, same(initialReport));
         expect(session.loading, isFalse);
-        account.complete(accountUsageReport);
+
+        // Late pre-gap completion is ignored.
+        staleRead.complete({
+          ...accountUsageReport,
+          'lines': ['Stale pre-gap report'],
+        });
         await pending;
-        expect(session.report, isNull);
+        expect(session.report, same(initialReport));
+
+        // Once the snapshot recovers, the visit automatically refreshes.
+        final recoveredRead = harness.fixture.accountGate = Completer();
         harness.fixture.replayEpoch = 'new-epoch';
         recovery.complete();
         await Future<void>.delayed(Duration.zero);
-        expect(session.retired, isTrue);
+        expect(session.retired, isFalse);
+        expect(session.loading, isTrue);
+
+        recoveredRead.complete({
+          ...accountUsageReport,
+          'lines': ['Post-recovery report'],
+        });
+        await Future<void>.delayed(Duration.zero);
+        expect(session.retired, isFalse);
+        expect(session.loading, isFalse);
+        expect(session.report!.lines, ['Post-recovery report']);
+      },
+    );
+
+    test(
+      'opening during an active replay gap waits for snapshot instead of retiring',
+      () async {
+        final controller = harness.controller;
+        final chat = controller.current!.chat!;
+        final gateway = controller.current!.gateway;
+        final recovery = harness.fixture.resumeGate = Completer();
+        gateway.onEvent!(
+          StreamEvent(
+            type: 'session.info',
+            sessionId: chat.runtime.runtimeId,
+            data: const {},
+            envelope: const {'replay_epoch': 'gap-epoch', 'seq': 1},
+          ),
+        );
+        expect(gateway.canonical.needsSnapshot(chat.runtime.runtimeId), isTrue);
+
+        final session = controller.openAccountUsage(chat);
+        addTearDown(session.dispose);
+        await session.refresh();
+        expect(session.retired, isFalse);
+        expect(session.loading, isTrue);
+        expect(harness.fixture.accountRequests, isEmpty);
+
+        harness.fixture.replayEpoch = 'gap-epoch';
+        recovery.complete();
+        await Future<void>.delayed(Duration.zero);
+        await Future<void>.delayed(Duration.zero);
+        expect(session.retired, isFalse);
+        expect(session.loading, isFalse);
+        expect(session.report!.lines, accountUsageReport['lines']);
+      },
+    );
+
+    test(
+      'quiet background refresh after reconnect preserves report and promotes on explicit refresh',
+      () async {
+        final controller = harness.controller;
+        final chat = controller.current!.chat!;
+        final session = controller.openAccountUsage(chat);
+        addTearDown(session.dispose);
+        await session.refresh();
+        final initial = session.report!;
+
+        final bgGate = harness.fixture.accountGate = Completer();
+        final countBefore = harness.fixture.accountRequests.length;
+        harness.fixture.replayEpoch = 'quiet-epoch';
+        await controller.reconnect(chat.key.workspace);
+        expect(session.retired, isFalse);
+        expect(session.report, same(initial));
+        expect(session.loading, isFalse);
+        expect(harness.fixture.accountRequests, hasLength(countBefore + 1));
+
+        // Explicit refresh joins the in-flight background reload and shows
+        // immediate progress without firing a duplicate RPC.
+        final explicit = session.refresh();
+        expect(session.loading, isTrue);
+        expect(harness.fixture.accountRequests, hasLength(countBefore + 1));
+        bgGate.complete({
+          ...accountUsageReport,
+          'lines': ['Fresh post-reconnect report'],
+        });
+        await explicit;
+        expect(session.loading, isFalse);
+        expect(session.error, isNull);
+        expect(session.report!.lines, ['Fresh post-reconnect report']);
       },
     );
 
