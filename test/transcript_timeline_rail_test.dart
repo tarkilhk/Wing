@@ -17,6 +17,8 @@ import 'package:wing/core/models/transcript_timeline_rail.dart';
 import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/connection_manager.dart'
+    show DashboardHttpException;
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
@@ -26,6 +28,7 @@ import 'package:wing/core/widgets/recent_conversations/conversation_route_scope.
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/models/hermes_question.dart';
 
+import 'helpers/pump_markdown_widget.dart';
 import 'profile_connection_identity_test.dart' show identityTestConnection;
 import 'support/composer_fixture.dart';
 import 'support/profile_history_fixture.dart';
@@ -85,8 +88,23 @@ final class _TimelineGatewayFixture extends ProfileHistoryFixture {
   Completer<void>? aroundDelay;
   bool failAround = false;
   bool failTimeline = false;
+  Object? timelineError;
+  List<Map<String, dynamic>>? customTimelineEntries;
+  final _customHistory = <(String, String), List<Map<String, dynamic>>>{};
   int timelineRequests = 0;
   int aroundRequests = 0;
+
+  void setHistory(
+    String profile,
+    String sessionId,
+    List<Map<String, dynamic>> rows,
+  ) {
+    _customHistory[(profile, sessionId)] = rows;
+  }
+
+  @override
+  List<Map<String, dynamic>> historyRows(String profile, String id) =>
+      _customHistory[(profile, id)] ?? super.historyRows(profile, id);
 
   @override
   ProfileGateway gateway(WorkspaceScope scope) {
@@ -99,10 +117,30 @@ final class _TimelineGatewayFixture extends ProfileHistoryFixture {
         ).firstMatch(path);
         if (timelineMatch != null) {
           timelineRequests++;
+          if (timelineError != null) throw timelineError!;
           if (failTimeline) throw StateError('Timeline unavailable');
           final sessionId = Uri.decodeComponent(timelineMatch.group(1)!);
-          final rows = historyRows(scope.profileName, sessionId);
           final after = int.tryParse(query['after_row_id'] ?? '') ?? 0;
+          final custom = customTimelineEntries;
+          if (custom != null) {
+            final filtered = custom
+                .where((entry) => (entry['row_id'] as int) > after)
+                .toList();
+            return {
+              'session_id': sessionId,
+              'profile': scope.profileName,
+              'entries': filtered,
+              'pagination': {
+                'limit': int.tryParse(query['limit'] ?? '500') ?? 500,
+                'after_row_id': after,
+                'returned': filtered.length,
+                'total': custom.length,
+                'has_more': false,
+                'next_cursor': null,
+              },
+            };
+          }
+          final rows = historyRows(scope.profileName, sessionId);
           final prompts = rows
               .where((row) => row['role'] == 'user' && (row['id'] as int) > after)
               .toList();
@@ -573,6 +611,142 @@ void main() {
       expect(controller.readingFocus(second), isNull);
       expect(controller.readingFocus(chat), isNull);
     });
+
+    test('fetches timeline for compacted chats and avoids looping on synthetic user rows', () async {
+      final compactHost = _TimelineGatewayFixture()..messageCount = 0;
+      compactHost.customTimelineEntries = [
+        {'row_id': 41000, 'preview': 'Pre-compaction prompt', 'timestamp': 1700000000.0},
+        {'row_id': 42993, 'preview': 'Original prompt', 'timestamp': 1700001000.0},
+      ];
+      final preferences = await SharedPreferences.getInstance();
+      final compactController = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'timeline-compact-test',
+        preferences: preferences,
+        appPreferences: AppPreferences(preferences),
+        gatewayFactory: compactHost.gateway,
+        runtimeFactory: WorkspaceRuntimeFixture().create,
+      );
+      addTearDown(compactController.dispose);
+      await compactController.initialize();
+      final compactChat = await openFixtureChat(
+        controller: compactController,
+        key: ProfileSessionKey(compactController.current!.scope, 'compact-chat'),
+        title: 'Compacted',
+      );
+      compactHost.setHistory(
+        compactController.current!.scope.profileName,
+        'compact-chat',
+        [
+          {'id': 42993, 'role': 'user', 'content': 'Original prompt'},
+          {'id': 43114, 'role': 'assistant', 'content': 'Reply'},
+          {
+            'id': 43193,
+            'role': 'user',
+            'display_kind': 'async_delegation_complete',
+            'content': '[ASYNC DELEGATION COMPLETE]',
+          },
+          {'id': 43194, 'role': 'assistant', 'content': 'Follow-up'},
+        ],
+      );
+      await compactController.refreshHistory(compactChat);
+      expect(compactChat.reading.hasOlderHistory, isFalse);
+
+      compactController.timelineEntriesFor(compactChat);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+
+      final entries = compactController.timelineEntriesFor(compactChat);
+      expect(compactHost.timelineRequests, 1);
+      expect(entries.map((e) => e.rowId).toList(), [41000, 42993]);
+
+      // Calling again with higher synthetic user row (43193 > 42993) must not loop.
+      compactController.timelineEntriesFor(compactChat);
+      await Future<void>.delayed(Duration.zero);
+      expect(compactHost.timelineRequests, 1);
+    });
+
+    test('fetches timeline when heavy-tool tail has no user row and retries transient errors only', () async {
+      var now = DateTime.utc(2026, 12, 14, 12, 0);
+      final toolHost = _TimelineGatewayFixture()..messageCount = 0;
+      toolHost.customTimelineEntries = [
+        {'row_id': 10, 'preview': 'First prompt', 'timestamp': 1700000000.0},
+        {'row_id': 200, 'preview': 'Second prompt', 'timestamp': 1700001000.0},
+      ];
+      toolHost.failTimeline = true;
+      final preferences = await SharedPreferences.getInstance();
+      final retryController = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'timeline-retry-test',
+        preferences: preferences,
+        appPreferences: AppPreferences(preferences),
+        gatewayFactory: toolHost.gateway,
+        runtimeFactory: WorkspaceRuntimeFixture().create,
+        now: () => now,
+      );
+      addTearDown(retryController.dispose);
+      await retryController.initialize();
+      final profileName = retryController.current!.scope.profileName;
+      toolHost.setHistory(profileName, 'tool-heavy', [
+        {'id': 501, 'role': 'assistant', 'content': 'Working...'},
+        {'id': 502, 'role': 'tool', 'tool_name': 'terminal', 'content': 'ok'},
+        {'id': 503, 'role': 'assistant', 'content': 'Done.'},
+      ]);
+      final toolChat = await openFixtureChat(
+        controller: retryController,
+        key: ProfileSessionKey(retryController.current!.scope, 'tool-heavy'),
+        title: 'Tool heavy',
+      );
+      await retryController.refreshHistory(toolChat);
+
+      // First attempt fails transiently.
+      retryController.timelineEntriesFor(toolChat);
+      await Future<void>.delayed(Duration.zero);
+      expect(toolHost.timelineRequests, 1);
+
+      // Immediately calling again respects cooldown.
+      toolHost.failTimeline = false;
+      retryController.timelineEntriesFor(toolChat);
+      await Future<void>.delayed(Duration.zero);
+      expect(toolHost.timelineRequests, 1);
+
+      // After cooldown, retry succeeds even with zero user rows in the tail.
+      now = now.add(const Duration(seconds: 31));
+      retryController.timelineEntriesFor(toolChat);
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(toolHost.timelineRequests, 2);
+      expect(
+        retryController.timelineEntriesFor(toolChat).map((e) => e.rowId).toList(),
+        [10, 200],
+      );
+
+      // HTTP 404 marks unsupported and does not retry even after cooldown.
+      toolHost.setHistory(profileName, 'unsupported-chat', [
+        {'id': 1, 'role': 'user', 'content': 'Hi'},
+      ]);
+      final unsupportedChat = await openFixtureChat(
+        controller: retryController,
+        key: ProfileSessionKey(retryController.current!.scope, 'unsupported-chat'),
+        title: 'Old backend',
+      );
+      await retryController.refreshHistory(unsupportedChat);
+      toolHost.timelineError = const DashboardHttpException(404, 'sessions/unsupported-chat/timeline');
+      final before = toolHost.timelineRequests;
+      retryController.timelineEntriesFor(unsupportedChat);
+      await Future<void>.delayed(Duration.zero);
+      expect(toolHost.timelineRequests, before + 1);
+      now = now.add(const Duration(minutes: 5));
+      retryController.timelineEntriesFor(unsupportedChat);
+      await Future<void>.delayed(Duration.zero);
+      expect(toolHost.timelineRequests, before + 1);
+    });
   });
 
   group('TranscriptTimelineRail & ProfileTranscript UI', () {
@@ -651,8 +825,9 @@ void main() {
       );
     }
 
-    testWidgets('hides rail for single-turn chat and passive previews', (tester) async {
+    testWidgets('hides rail for short single-turn chat and passive previews', (tester) async {
       await tester.pumpWidget(buildHarness(rows: sampleRows(1)));
+      await tester.pump();
       await tester.pump();
       expect(find.byKey(const ValueKey('transcript-timeline-rail')), findsNothing);
 
@@ -661,6 +836,64 @@ void main() {
       );
       await tester.pump();
       expect(find.byKey(const ValueKey('transcript-timeline-rail')), findsNothing);
+    });
+
+    testWidgets('shows uniform scroll-position tick rail on long single-turn chat without preview card', (tester) async {
+      final longBody = List.generate(
+        60,
+        (i) => 'Paragraph ${i + 1}: Detailed measurement and findings for section ${i + 1}.',
+      ).join('\n\n');
+      final rows = <Map<String, dynamic>>[
+        {'id': 1, 'role': 'user', 'content': 'Single long-reply prompt'},
+        {'id': 2, 'role': 'assistant', 'content': longBody},
+      ];
+      await tester.pumpWidget(buildHarness(rows: rows));
+      await tester.settleTranscript();
+      await tester.pumpAndSettle();
+
+      final railFinder = find.byKey(const ValueKey('transcript-timeline-rail'));
+      expect(railFinder, findsOneWidget);
+
+      AnimatedOpacity opacityWidget() => tester.widget<AnimatedOpacity>(
+        find.descendant(of: railFinder, matching: find.byType(AnimatedOpacity)),
+      );
+      expect(opacityWidget().opacity, closeTo(0.16, 0.01));
+
+      final scroll = tester
+          .widget<ScrollView>(find.byKey(const ValueKey('profile-transcript')))
+          .controller!;
+      expect(scroll.position.maxScrollExtent, greaterThan(100));
+      expect(scroll.position.pixels, closeTo(0.0, 1.0));
+
+      // Drag toward the top of the rail -> wakes to 1.0, scrolls toward oldest
+      // content, and does NOT show a user-message preview card.
+      final rect = tester.getRect(railFinder);
+      final gesture = await tester.startGesture(
+        Offset(rect.center.dx, rect.bottom - 10),
+      );
+      await gesture.moveTo(Offset(rect.center.dx, rect.top + 8));
+      await tester.pump();
+
+      expect(opacityWidget().opacity, 1.0);
+      expect(find.byKey(const ValueKey('timeline-scrub-preview')), findsNothing);
+      expect(
+        scroll.position.pixels,
+        greaterThan(scroll.position.maxScrollExtent * 0.75),
+      );
+
+      await gesture.up();
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 1200));
+      await tester.pumpAndSettle();
+      expect(opacityWidget().opacity, closeTo(0.16, 0.01));
+
+      // Tapping the bottom of the rail returns toward latest content.
+      final updatedRect = tester.getRect(railFinder);
+      expect(updatedRect.height, closeTo(rect.height, 0.5));
+      await tester.tapAt(Offset(updatedRect.center.dx, updatedRect.bottom - 8));
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(milliseconds: 1200));
+      expect(scroll.position.pixels, lessThan(40.0));
     });
 
     testWidgets('fades when idle, wakes on drag with preview, and jumps directly', (tester) async {

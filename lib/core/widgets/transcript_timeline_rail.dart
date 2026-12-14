@@ -15,41 +15,68 @@ final class TimelineRailViewportState {
     this.activeIndex = 0,
     this.visibleIndices = const <int>{},
     this.scrollSerial = 0,
+    this.scrollable = false,
+    this.scrollFraction = 1.0,
+    this.viewportStartFraction = 0.0,
+    this.viewportEndFraction = 1.0,
+    this.scrollTickCount = 0,
   });
 
   final int activeIndex;
   final Set<int> visibleIndices;
   final int scrollSerial;
+  final bool scrollable;
+  final double scrollFraction;
+  final double viewportStartFraction;
+  final double viewportEndFraction;
+  final int scrollTickCount;
 
   @override
   bool operator ==(Object other) =>
       other is TimelineRailViewportState &&
       other.activeIndex == activeIndex &&
       other.scrollSerial == scrollSerial &&
+      other.scrollable == scrollable &&
+      other.scrollFraction == scrollFraction &&
+      other.viewportStartFraction == viewportStartFraction &&
+      other.viewportEndFraction == viewportEndFraction &&
+      other.scrollTickCount == scrollTickCount &&
       setEquals(other.visibleIndices, visibleIndices);
 
   @override
-  int get hashCode =>
-      Object.hash(activeIndex, scrollSerial, Object.hashAllUnordered(visibleIndices));
+  int get hashCode => Object.hash(
+    activeIndex,
+    scrollSerial,
+    scrollable,
+    scrollFraction,
+    viewportStartFraction,
+    viewportEndFraction,
+    scrollTickCount,
+    Object.hashAllUnordered(visibleIndices),
+  );
 }
 
 /// Right-edge horizontal-tick conversation timeline rail shared by all
 /// `ProfileTranscript` surfaces (normal chats, Bot Chats, group discussions,
 /// and child runs). Fades quietly when idle, wakes on scroll or touch, scrubs
-/// with Gaussian fish-eye magnification and a floating preview card, and jumps
-/// directly on tap or release.
+/// with Gaussian fish-eye magnification and a floating preview card when
+/// anchored to turns, or falls back to uniform scroll-position ticks on
+/// scrollable single-turn transcripts without attaching to user messages.
 class TranscriptTimelineRail extends StatefulWidget {
   const TranscriptTimelineRail({
     super.key,
     required this.entries,
     required this.viewportState,
     required this.onJump,
+    this.onScrollToFraction,
     this.busyRowId,
   });
 
   final List<TimelineRailEntry> entries;
   final ValueListenable<TimelineRailViewportState> viewportState;
   final ValueChanged<TimelineRailEntry> onJump;
+  final void Function(double fraction, {required bool animate})?
+  onScrollToFraction;
   final int? busyRowId;
 
   static const int _maxPaintedTicks = 48;
@@ -101,10 +128,11 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
     if (oldWidget.busyRowId != widget.busyRowId) {
       _syncBusyPulse();
     }
-    if (_candidateIndex != null && _candidateIndex! >= widget.entries.length) {
-      _candidateIndex = widget.entries.isEmpty
-          ? null
-          : widget.entries.length - 1;
+    final activeCount = widget.entries.length >= 2
+        ? widget.entries.length
+        : widget.viewportState.value.scrollTickCount;
+    if (_candidateIndex != null && _candidateIndex! >= activeCount) {
+      _candidateIndex = activeCount <= 0 ? null : activeCount - 1;
     }
   }
 
@@ -130,7 +158,7 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
     final serial = widget.viewportState.value.scrollSerial;
     if (serial != _lastScrollSerial) {
       _lastScrollSerial = serial;
-      _wakeBriefly();
+      if (!_scrubbing) _wakeBriefly();
     }
   }
 
@@ -154,8 +182,7 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
     super.dispose();
   }
 
-  int _indexForLocalY(double localY, double railHeight) {
-    final count = widget.entries.length;
+  int _indexForLocalY(double localY, double railHeight, int count) {
     if (count <= 1) return 0;
     const pad = 8.0;
     final inner = math.max(1.0, railHeight - pad * 2);
@@ -173,9 +200,11 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
     double localY,
     double railTop,
     double railHeight,
-  ) {
+    int count, {
+    required bool turnMode,
+  }) {
     _idleTimer?.cancel();
-    final idx = _indexForLocalY(localY, railHeight);
+    final idx = _indexForLocalY(localY, railHeight, count);
     final frac = _fractionForLocalY(localY, railHeight);
     setState(() {
       _awake = true;
@@ -184,15 +213,20 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
       _pointerFraction = frac;
       _fingerViewportY = railTop + localY;
     });
+    if (!turnMode) {
+      widget.onScrollToFraction?.call(frac, animate: false);
+    }
   }
 
   void _updateScrub(
     double localY,
     double railTop,
     double railHeight,
-  ) {
+    int count, {
+    required bool turnMode,
+  }) {
     if (!_scrubbing) return;
-    final idx = _indexForLocalY(localY, railHeight);
+    final idx = _indexForLocalY(localY, railHeight, count);
     final frac = _fractionForLocalY(localY, railHeight);
     if (idx != _candidateIndex) {
       unawaited(HapticFeedback.selectionClick());
@@ -202,9 +236,12 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
       _pointerFraction = frac;
       _fingerViewportY = railTop + localY;
     });
+    if (!turnMode) {
+      widget.onScrollToFraction?.call(frac, animate: false);
+    }
   }
 
-  void _endScrub({required bool commit}) {
+  void _endScrub({required bool commit, required bool turnMode}) {
     final target = _candidateIndex;
     setState(() {
       _scrubbing = false;
@@ -212,45 +249,77 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
       _pointerFraction = null;
     });
     _wakeBriefly();
-    if (commit && target != null && target >= 0 && target < widget.entries.length) {
+    if (turnMode &&
+        commit &&
+        target != null &&
+        target >= 0 &&
+        target < widget.entries.length) {
       widget.onJump(widget.entries[target]);
     }
   }
 
-  void _tapAt(double localY, double railHeight) {
-    if (widget.entries.isEmpty) return;
+  void _tapAt(
+    double localY,
+    double railHeight,
+    int count, {
+    required bool turnMode,
+    required bool reducedMotion,
+  }) {
+    if (count < 2) return;
     _wakeBriefly();
-    final idx = _indexForLocalY(localY, railHeight);
+    final idx = _indexForLocalY(localY, railHeight, count);
+    final frac = _fractionForLocalY(localY, railHeight);
     unawaited(HapticFeedback.selectionClick());
-    widget.onJump(widget.entries[idx]);
+    if (turnMode) {
+      widget.onJump(widget.entries[idx]);
+    } else {
+      widget.onScrollToFraction?.call(frac, animate: !reducedMotion);
+    }
   }
 
   KeyEventResult _handleKey(FocusNode node, KeyEvent event) {
-    if (event is! KeyDownEvent || widget.entries.isEmpty) {
+    if (event is! KeyDownEvent) {
       return KeyEventResult.ignored;
     }
-    final active = widget.viewportState.value.activeIndex.clamp(
-      0,
-      widget.entries.length - 1,
-    );
-    final next = switch (event.logicalKey) {
-      LogicalKeyboardKey.arrowUp => math.max(0, active - 1),
-      LogicalKeyboardKey.arrowDown => math.min(
-        widget.entries.length - 1,
-        active + 1,
-      ),
-      LogicalKeyboardKey.home => 0,
-      LogicalKeyboardKey.end => widget.entries.length - 1,
+    final vp = widget.viewportState.value;
+    final turnMode = widget.entries.length >= 2;
+    if (turnMode) {
+      final active = vp.activeIndex.clamp(0, widget.entries.length - 1);
+      final next = switch (event.logicalKey) {
+        LogicalKeyboardKey.arrowUp => math.max(0, active - 1),
+        LogicalKeyboardKey.arrowDown => math.min(
+          widget.entries.length - 1,
+          active + 1,
+        ),
+        LogicalKeyboardKey.home => 0,
+        LogicalKeyboardKey.end => widget.entries.length - 1,
+        _ => null,
+      };
+      if (next == null) return KeyEventResult.ignored;
+      _wakeBriefly();
+      widget.onJump(widget.entries[next]);
+      return KeyEventResult.handled;
+    }
+    if (!vp.scrollable ||
+        vp.scrollTickCount < 2 ||
+        widget.onScrollToFraction == null) {
+      return KeyEventResult.ignored;
+    }
+    final step = 1.0 / (vp.scrollTickCount - 1);
+    final nextFraction = switch (event.logicalKey) {
+      LogicalKeyboardKey.arrowUp => (vp.scrollFraction - step).clamp(0.0, 1.0),
+      LogicalKeyboardKey.arrowDown => (vp.scrollFraction + step).clamp(0.0, 1.0),
+      LogicalKeyboardKey.home => 0.0,
+      LogicalKeyboardKey.end => 1.0,
       _ => null,
     };
-    if (next == null) return KeyEventResult.ignored;
+    if (nextFraction == null) return KeyEventResult.ignored;
     _wakeBriefly();
-    widget.onJump(widget.entries[next]);
+    widget.onScrollToFraction!.call(nextFraction, animate: false);
     return KeyEventResult.handled;
   }
 
-  ({int start, int end}) _visibleSlice(int focusIndex) {
-    final total = widget.entries.length;
+  ({int start, int end}) _visibleSlice(int focusIndex, int total) {
     if (total <= TranscriptTimelineRail._maxPaintedTicks) {
       return (start: 0, end: total);
     }
@@ -270,38 +339,70 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
 
   @override
   Widget build(BuildContext context) {
-    final count = widget.entries.length;
-    if (count < 2) return const SizedBox.shrink();
-
     final tokens = WingTokens.of(context);
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
 
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        final viewportHeight = constraints.maxHeight;
-        final viewportWidth = constraints.maxWidth;
-        if (viewportHeight < 96 || viewportWidth < 120) {
-          return const SizedBox.shrink();
-        }
+    return ValueListenableBuilder<TimelineRailViewportState>(
+      valueListenable: widget.viewportState,
+      builder: (context, vp, _) {
+        final turnMode = widget.entries.length >= 2;
+        final scrollMode =
+            !turnMode &&
+            widget.onScrollToFraction != null &&
+            vp.scrollable &&
+            vp.scrollTickCount >= 2;
+        if (!turnMode && !scrollMode) return const SizedBox.shrink();
 
-        final paintedCount = math.min(
-          count,
-          TranscriptTimelineRail._maxPaintedTicks,
-        );
-        final maxRailHeight = math.max(72.0, viewportHeight * 0.54);
-        final pitch = ((maxRailHeight - 16.0) / paintedCount).clamp(6.5, 12.0);
-        final railHeight = math.max(
-          48.0,
-          math.min(maxRailHeight, paintedCount * pitch + 16.0),
-        );
-        final railTop = (viewportHeight - railHeight) / 2;
+        final count = turnMode ? widget.entries.length : vp.scrollTickCount;
 
-        return ValueListenableBuilder<TimelineRailViewportState>(
-          valueListenable: widget.viewportState,
-          builder: (context, vp, _) {
-            final activeIndex = vp.activeIndex.clamp(0, count - 1);
-            final focusIndex = _candidateIndex ?? activeIndex;
-            final slice = _visibleSlice(focusIndex);
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final viewportHeight = constraints.maxHeight;
+            final viewportWidth = constraints.maxWidth;
+            if (viewportHeight < 96 || viewportWidth < 120) {
+              return const SizedBox.shrink();
+            }
+
+            final paintedCount = math.min(
+              count,
+              TranscriptTimelineRail._maxPaintedTicks,
+            );
+            final maxRailHeight = math.max(72.0, viewportHeight * 0.54);
+            final pitch = ((maxRailHeight - 16.0) / paintedCount).clamp(
+              6.5,
+              12.0,
+            );
+            final railHeight = math.max(
+              48.0,
+              math.min(maxRailHeight, paintedCount * pitch + 16.0),
+            );
+            final railTop = (viewportHeight - railHeight) / 2;
+
+            final int activeIndex;
+            final Set<int> visibleIndices;
+            if (turnMode) {
+              activeIndex = vp.activeIndex.clamp(0, count - 1);
+              visibleIndices = vp.visibleIndices;
+            } else {
+              activeIndex = (vp.scrollFraction * (count - 1)).round().clamp(
+                0,
+                count - 1,
+              );
+              final startIdx = (vp.viewportStartFraction * (count - 1))
+                  .floor()
+                  .clamp(0, count - 1);
+              final endIdx = (vp.viewportEndFraction * (count - 1))
+                  .ceil()
+                  .clamp(0, count - 1);
+              visibleIndices = <int>{
+                for (var i = startIdx; i <= endIdx; i++) i,
+                activeIndex,
+              };
+            }
+
+            final candidateIndex = _candidateIndex?.clamp(0, count - 1);
+            final focusIndex = candidateIndex ?? activeIndex;
+            final slice = _visibleSlice(focusIndex, count);
             final sliceCount = slice.end - slice.start;
             final pointerInSlice = _scrubbing && _pointerFraction != null
                 ? _pointerFraction! * (sliceCount - 1)
@@ -310,13 +411,12 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
                 _awake || _scrubbing || _focused || widget.busyRowId != null
                 ? 1.0
                 : TranscriptTimelineRail._idleOpacity;
-            final activeEntry = widget.entries[activeIndex];
+            final activeEntry = turnMode ? widget.entries[activeIndex] : null;
             final candidateEntry =
-                _scrubbing &&
-                    _candidateIndex != null &&
-                    _candidateIndex! < count
-                ? widget.entries[_candidateIndex!]
+                turnMode && _scrubbing && candidateIndex != null
+                ? widget.entries[candidateIndex]
                 : null;
+            final step = count > 1 ? 1.0 / (count - 1) : 1.0;
 
             return Stack(
               fit: StackFit.expand,
@@ -334,38 +434,78 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
                     onKeyEvent: _handleKey,
                     child: Semantics(
                       container: true,
-                      label: 'Conversation timeline',
-                      value:
-                          'Turn ${activeIndex + 1} of $count. ${activeEntry.preview}',
-                      increasedValue: activeIndex + 1 < count
-                          ? 'Turn ${activeIndex + 2} of $count. ${widget.entries[activeIndex + 1].preview}'
-                          : null,
-                      decreasedValue: activeIndex > 0
-                          ? 'Turn $activeIndex of $count. ${widget.entries[activeIndex - 1].preview}'
-                          : null,
-                      onIncrease: activeIndex + 1 < count
-                          ? () => widget.onJump(widget.entries[activeIndex + 1])
-                          : null,
-                      onDecrease: activeIndex > 0
-                          ? () => widget.onJump(widget.entries[activeIndex - 1])
-                          : null,
+                      label: turnMode
+                          ? 'Conversation timeline'
+                          : 'Conversation scroll rail',
+                      value: turnMode
+                          ? 'Turn ${activeIndex + 1} of $count. ${activeEntry!.preview}'
+                          : '${(vp.scrollFraction * 100).round()}%',
+                      increasedValue: turnMode
+                          ? (activeIndex + 1 < count
+                                ? 'Turn ${activeIndex + 2} of $count. ${widget.entries[activeIndex + 1].preview}'
+                                : null)
+                          : (vp.scrollFraction < 1.0
+                                ? '${((vp.scrollFraction + step).clamp(0.0, 1.0) * 100).round()}%'
+                                : null),
+                      decreasedValue: turnMode
+                          ? (activeIndex > 0
+                                ? 'Turn $activeIndex of $count. ${widget.entries[activeIndex - 1].preview}'
+                                : null)
+                          : (vp.scrollFraction > 0.0
+                                ? '${((vp.scrollFraction - step).clamp(0.0, 1.0) * 100).round()}%'
+                                : null),
+                      onIncrease: turnMode
+                          ? (activeIndex + 1 < count
+                                ? () => widget.onJump(
+                                    widget.entries[activeIndex + 1],
+                                  )
+                                : null)
+                          : (vp.scrollFraction < 1.0
+                                ? () => widget.onScrollToFraction!(
+                                    (vp.scrollFraction + step).clamp(0.0, 1.0),
+                                    animate: false,
+                                  )
+                                : null),
+                      onDecrease: turnMode
+                          ? (activeIndex > 0
+                                ? () => widget.onJump(
+                                    widget.entries[activeIndex - 1],
+                                  )
+                                : null)
+                          : (vp.scrollFraction > 0.0
+                                ? () => widget.onScrollToFraction!(
+                                    (vp.scrollFraction - step).clamp(0.0, 1.0),
+                                    animate: false,
+                                  )
+                                : null),
                       child: GestureDetector(
                         key: const ValueKey('transcript-timeline-rail'),
                         behavior: HitTestBehavior.opaque,
-                        onTapUp: (details) =>
-                            _tapAt(details.localPosition.dy, railHeight),
+                        onTapUp: (details) => _tapAt(
+                          details.localPosition.dy,
+                          railHeight,
+                          count,
+                          turnMode: turnMode,
+                          reducedMotion: reducedMotion,
+                        ),
                         onVerticalDragStart: (details) => _beginScrub(
                           details.localPosition.dy,
                           railTop,
                           railHeight,
+                          count,
+                          turnMode: turnMode,
                         ),
                         onVerticalDragUpdate: (details) => _updateScrub(
                           details.localPosition.dy,
                           railTop,
                           railHeight,
+                          count,
+                          turnMode: turnMode,
                         ),
-                        onVerticalDragEnd: (_) => _endScrub(commit: true),
-                        onVerticalDragCancel: () => _endScrub(commit: false),
+                        onVerticalDragEnd: (_) =>
+                            _endScrub(commit: true, turnMode: turnMode),
+                        onVerticalDragCancel: () =>
+                            _endScrub(commit: false, turnMode: turnMode),
                         child: AnimatedOpacity(
                           opacity: visibleOpacity,
                           duration: reducedMotion
@@ -376,15 +516,15 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
                             animation: _busyPulse,
                             builder: (context, _) => CustomPaint(
                               painter: _TimelineRailPainter(
-                                entries: widget.entries,
+                                entries: turnMode ? widget.entries : const [],
                                 sliceStart: slice.start,
                                 sliceEnd: slice.end,
                                 activeIndex: activeIndex,
-                                visibleIndices: vp.visibleIndices,
-                                candidateIndex: _candidateIndex,
+                                visibleIndices: visibleIndices,
+                                candidateIndex: candidateIndex,
                                 pointerInSlice: pointerInSlice,
                                 scrubbing: _scrubbing,
-                                busyRowId: widget.busyRowId,
+                                busyRowId: turnMode ? widget.busyRowId : null,
                                 busyPulseValue: _busyPulse.value,
                                 idleColor: tokens.muted.withValues(alpha: 0.38),
                                 archivedColor: tokens.muted.withValues(
@@ -408,7 +548,7 @@ class _TranscriptTimelineRailState extends State<TranscriptTimelineRail>
                     context: context,
                     tokens: tokens,
                     entry: candidateEntry,
-                    index: _candidateIndex!,
+                    index: candidateIndex!,
                     total: count,
                     viewportHeight: viewportHeight,
                     viewportWidth: viewportWidth,
@@ -588,10 +728,11 @@ class _TimelineRailPainter extends CustomPainter {
 
     for (var local = 0; local < count; local++) {
       final index = sliceStart + local;
-      final entry = entries[index];
+      final entry = index < entries.length ? entries[index] : null;
       final y = count == 1 ? size.height / 2 : pad + local * step;
       final isCandidate = scrubbing && index == candidateIndex;
-      final isBusy = busyRowId != null && entry.rowId == busyRowId;
+      final isBusy =
+          entry != null && busyRowId != null && entry.rowId == busyRowId;
       final isVisible = index == activeIndex || visibleIndices.contains(index);
 
       final barWidth = timelineRailBarWidth(
@@ -609,7 +750,7 @@ class _TimelineRailPainter extends CustomPainter {
         color = accentColor;
       } else if (isVisible) {
         color = visibleColor;
-      } else if (entry.archived) {
+      } else if (entry != null && entry.archived) {
         color = archivedColor;
       } else {
         color = idleColor;

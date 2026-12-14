@@ -214,7 +214,44 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   }
 
   void _updateRailViewportObservation(Rect bounds) {
-    if (_railEntries.length < 2) return;
+    final pos = _scroll.hasClients && _scroll.position.hasContentDimensions
+        ? _scroll.position
+        : null;
+    final scrollRange = pos == null
+        ? 0.0
+        : math.max(0.0, pos.maxScrollExtent - pos.minScrollExtent);
+    final scrollable = scrollRange > 16.0;
+    final scrollFraction = pos == null || scrollRange <= 0
+        ? 1.0
+        : ((pos.maxScrollExtent - pos.pixels) / scrollRange).clamp(0.0, 1.0);
+    final viewportExtent = pos?.viewportDimension ?? 0.0;
+    final totalExtent = scrollRange + viewportExtent;
+    final viewportStartFraction = pos == null || totalExtent <= 0
+        ? 0.0
+        : ((pos.maxScrollExtent - pos.pixels) / totalExtent).clamp(0.0, 1.0);
+    final viewportEndFraction = pos == null || totalExtent <= 0
+        ? 1.0
+        : ((pos.maxScrollExtent - pos.pixels + viewportExtent) / totalExtent)
+              .clamp(0.0, 1.0);
+    const fallbackTickCount = 16;
+    final scrollTickCount = scrollable && viewportExtent > 0
+        ? fallbackTickCount
+        : 0;
+
+    if (_railEntries.length < 2) {
+      final next = TimelineRailViewportState(
+        scrollSerial: _railScrollSerial,
+        scrollable: scrollable,
+        scrollFraction: scrollFraction,
+        viewportStartFraction: viewportStartFraction,
+        viewportEndFraction: viewportEndFraction,
+        scrollTickCount: scrollTickCount,
+      );
+      if (_railViewport.value != next) {
+        _railViewport.value = next;
+      }
+      return;
+    }
     final top = bounds.top;
     final bottom = bounds.bottom;
     final visible = <int>{};
@@ -260,9 +297,43 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       activeIndex: active,
       visibleIndices: Set<int>.unmodifiable(visible),
       scrollSerial: _railScrollSerial,
+      scrollable: scrollable,
+      scrollFraction: scrollFraction,
+      viewportStartFraction: viewportStartFraction,
+      viewportEndFraction: viewportEndFraction,
+      scrollTickCount: scrollTickCount,
     );
     if (_railViewport.value != next) {
       _railViewport.value = next;
+    }
+  }
+
+  void _scrollToTimelineFraction(double fraction, {required bool animate}) {
+    if (!_scroll.hasClients || !_scroll.position.hasContentDimensions) return;
+    final pos = _scroll.position;
+    final range = pos.maxScrollExtent - pos.minScrollExtent;
+    if (range <= 0) return;
+    final clamped = fraction.clamp(0.0, 1.0);
+    final target = (pos.maxScrollExtent - clamped * range).clamp(
+      pos.minScrollExtent,
+      pos.maxScrollExtent,
+    );
+    _gestureGeneration++;
+    _cancelMarkdownRestoration();
+    _revealedNotificationGeneration =
+        widget.notificationReading?.notificationFocusGeneration ?? -1;
+    _jumping = false;
+    _scroll.releaseExpansionAnchor();
+    if (animate && !MediaQuery.disableAnimationsOf(context)) {
+      unawaited(
+        _scroll.animateTo(
+          target,
+          duration: WingMotion.standard,
+          curve: WingMotion.curve,
+        ),
+      );
+    } else {
+      _scroll.jumpTo(target);
     }
   }
 
@@ -1668,7 +1739,6 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
               needsInput &&
               constraints.maxHeight < ConversationLayout.inputMinimumHeight;
           final showRail =
-              _railEntries.length >= 2 &&
               !_capturing &&
               !sideNavigation &&
               !showOpening &&
@@ -1696,6 +1766,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                                   TranscriptAnchorBox
                                 >(),
                           );
+                          _scheduleReadingObservation();
                           if (_restoringMarkdown) {
                             WidgetsBinding.instance.addPostFrameCallback((_) {
                               _finishMarkdownRestoration();
@@ -1739,6 +1810,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                           viewportState: _railViewport,
                           busyRowId: widget.timelineBusyRowId,
                           onJump: _jumpToTimelineEntry,
+                          onScrollToFraction: _scrollToTimelineFraction,
                         ),
                       ),
                   ],

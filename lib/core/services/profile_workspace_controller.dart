@@ -808,9 +808,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
   int _readingRequestGeneration = 0;
   _ChatReadingWindow? _activeReadingWindow;
   static const _maxTimelineCaches = 12;
+  static const _timelineRetryDelay = Duration(seconds: 30);
   final _timelineIndices = <Object, _CachedTimelineIndex>{};
   final _timelineInflight = <Object>{};
-  final _timelineFailed = <Object>{};
+  final _timelineUnsupported = <Object>{};
+  final _timelineRetryAfter = <Object, DateTime>{};
   static const _maxInteractiveAnswerSessionCache = 64;
   final _interactiveAnswerSessionIds = <(ProfileSessionKey, String), String>{};
   int _timelineJumpGeneration = 0;
@@ -4972,18 +4974,34 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final key = (chat._key, sessionId, chat.reading.historyGeneration);
     final cached = _timelineIndices[key];
     final newestSavedUserRowId = _newestSavedUserRowId(chat.reading.messages);
+    final retryAfter = _timelineRetryAfter[key];
+    final retryAllowed = retryAfter == null || !_now().isBefore(retryAfter);
+    final hasSavedHistory =
+        chat.reading.hasOlderHistory ||
+        chat.reading.messages.isNotEmpty ||
+        cached != null;
+    final needsRefresh =
+        cached == null ||
+        (!cached.hasMore &&
+            newestSavedUserRowId != null &&
+            newestSavedUserRowId > cached.observedUserRowId);
     final shouldFetch =
         chat.reading.historyAvailable &&
-        (chat.reading.hasOlderHistory || cached != null) &&
-        newestSavedUserRowId != null &&
+        hasSavedHistory &&
         !_timelineInflight.contains(key) &&
-        !_timelineFailed.contains(key) &&
-        (cached == null ||
-            (!cached.hasMore &&
-                (cached.lastRowId == null ||
-                    newestSavedUserRowId > cached.lastRowId!)));
+        !_timelineUnsupported.contains(key) &&
+        retryAllowed &&
+        needsRefresh;
     if (shouldFetch) {
-      unawaited(_loadTimelineIndex(chat, sessionId, key, cached));
+      unawaited(
+        _loadTimelineIndex(
+          chat,
+          sessionId,
+          key,
+          cached,
+          requestedUserRowId: newestSavedUserRowId,
+        ),
+      );
     }
     return cached?.entries ?? const [];
   }
@@ -5096,8 +5114,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     String sessionId,
     Object cacheKey,
-    _CachedTimelineIndex? previous,
-  ) async {
+    _CachedTimelineIndex? previous, {
+    required int? requestedUserRowId,
+  }) async {
     _timelineInflight.add(cacheKey);
     try {
       if (_closed || !_isOwnedChat(chat)) return;
@@ -5123,20 +5142,39 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       }
       final entries = List<TimelineRailEntry>.unmodifiable(byId.values);
+      var maxRowId = previous?.lastRowId;
+      for (final entry in entries) {
+        final rowId = entry.rowId;
+        if (rowId != null && (maxRowId == null || rowId > maxRowId)) {
+          maxRowId = rowId;
+        }
+      }
+      final observedUserRowId = math.max(
+        previous?.observedUserRowId ?? 0,
+        math.max(requestedUserRowId ?? 0, maxRowId ?? 0),
+      );
+      _timelineRetryAfter.remove(cacheKey);
       _timelineIndices.remove(cacheKey);
       _timelineIndices[cacheKey] = _CachedTimelineIndex(
         entries: entries,
         hasMore: page.hasMore,
         nextCursor: page.nextCursor,
-        lastRowId: entries.isEmpty ? previous?.lastRowId : entries.last.rowId,
+        lastRowId: maxRowId,
+        observedUserRowId: observedUserRowId,
       );
       while (_timelineIndices.length > _maxTimelineCaches) {
         _timelineIndices.remove(_timelineIndices.keys.first);
       }
       _changed();
+    } on DashboardHttpException catch (error) {
+      if (const {404, 405, 501}.contains(error.statusCode)) {
+        _timelineUnsupported.add(cacheKey);
+      } else {
+        _timelineRetryAfter[cacheKey] = _now().add(_timelineRetryDelay);
+      }
     } catch (_) {
-      // Older or unreachable servers quietly fall back to loaded prompts.
-      _timelineFailed.add(cacheKey);
+      // Transient failures retry after cooldown; unsupported servers fall back quietly.
+      _timelineRetryAfter[cacheKey] = _now().add(_timelineRetryDelay);
     } finally {
       _timelineInflight.remove(cacheKey);
     }
@@ -14393,12 +14431,14 @@ final class _CachedTimelineIndex {
     required this.hasMore,
     required this.nextCursor,
     required this.lastRowId,
+    required this.observedUserRowId,
   });
 
   final List<TimelineRailEntry> entries;
   final bool hasMore;
   final int? nextCursor;
   final int? lastRowId;
+  final int observedUserRowId;
 }
 
 // Stock workspace indexes contain JSON rows; observers receive detached values.
