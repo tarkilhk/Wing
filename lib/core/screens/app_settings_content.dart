@@ -492,7 +492,7 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
     return _SettingsSection(
       title: 'Hermes',
       child: WingPluginSettingsCard(
-        key: ObjectKey((server, profileName)),
+        key: ValueKey((server, profileName)),
         openCardsChat: widget.openCardsChat,
         onRunTerminalAction: server == null || widget.onRunPluginCommand == null
             ? null

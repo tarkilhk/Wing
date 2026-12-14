@@ -325,14 +325,21 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Future<void> _openCardsPermissionChat(WingCardsChatRequest request) =>
-      _openDraftChat(
-        request.owner,
-        request.prompt,
-        title: 'Cards permission',
-        label: 'Opening cards permission chat',
-        recovery: 'Reopen Wing plugin settings.',
-      );
+  Future<void> _openCardsPermissionChat(WingCardsChatRequest request) {
+    if (mounted) {
+      final root = ModalRoute.of(context);
+      if (root != null && root.isActive) {
+        Navigator.of(context).popUntil((route) => route == root);
+      }
+    }
+    return _openDraftChat(
+      request.owner,
+      request.prompt,
+      title: 'Cards permission',
+      label: 'Opening cards permission chat',
+      recovery: 'Reopen Wing plugin settings.',
+    );
+  }
 
   void _openConnectionDraft(WorkspaceScope owner, String prompt) {
     if (!mounted) return;
@@ -5432,7 +5439,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   profileName: _analyticsProfileName,
                 ),
                 AppDestination.settings => AppSettingsContent(
-                  pluginServer: controller.administration(),
+                  pluginServer: controller.hasAdministrationTransport
+                      ? controller.administration()
+                      : null,
                   activeProfileName: controller.current?.scope.profileName,
                   openCardsChat: (scope) =>
                       unawaited(_openCardsPermissionChat(scope)),

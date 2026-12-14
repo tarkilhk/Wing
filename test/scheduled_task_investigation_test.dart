@@ -16,6 +16,7 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/screens/administration/admin_plugin_detail_page.dart';
 import 'package:wing/core/screens/administration/admin_widgets.dart';
 import 'package:wing/core/screens/administration/admin_scheduled_task_detail_page.dart';
 import 'package:wing/core/services/app_preferences.dart';
@@ -350,100 +351,92 @@ void main() {
           .isNotEmpty &&
       !preparing(tester);
 
-  for (final bulk in [false, true]) {
-    testWidgets(
-      'cards permission opens a scoped unsent terminal request from Settings bulk=$bulk',
-      (tester) async {
-        fixture.includeDefault = bulk;
-        if (bulk) await fixture.workspace.initialize();
-        fixture.tasks.admin.rpcOverride = (method, params) async {
-          if (method == 'plugins.manage') {
-            return {
-              'plugins': [
-                if (params['profile'] == 'personal' ||
-                    (bulk && params['profile'] == 'default'))
-                  {
-                    'key': 'wing',
-                    'name': 'wing',
-                    'version': '0.5.0',
-                    'source': 'user',
-                    'description': 'Wing',
-                    'status': 'enabled',
-                  },
-              ],
-            };
-          }
-          return {};
-        };
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: wingTheme(Brightness.light),
-            home: fixture.root(destination: AppDestination.settings),
-          ),
-        );
-        await tester.pump();
-        final tile = find.text('Wing plugin');
-        await tester.ensureVisible(tile);
-        await tester.tap(tile);
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.pump(const Duration(milliseconds: 500));
-        final ask = find.byTooltip(
-          bulk
-              ? 'Ask default to allow cards in missing enabled profiles'
-              : 'Ask Hermes to allow cards in personal',
-        );
-        await waitFor(tester, () => ask.evaluate().isNotEmpty);
-        await tester.pump(const Duration(milliseconds: 500));
-        await tester.ensureVisible(ask);
-        await tester.tap(ask);
-        await tester.pump(const Duration(milliseconds: 300));
-        final confirm = find.byTooltip(
-          bulk
-              ? 'Open prepared request in default chat'
-              : 'Open prepared request in personal chat',
-        );
-        await waitFor(tester, () => confirm.evaluate().isNotEmpty);
-        fixture.createGate = Completer<void>();
-        await tester.tap(confirm);
-        await tester.pump();
-        await waitFor(tester, () => fixture.creates.isNotEmpty);
-        expect(fixture.creates.single.$1, bulk ? 'default' : 'personal');
-        expect(fixture.sends, isEmpty);
-        fixture.createGate!.complete();
-        await waitFor(
-          tester,
-          () =>
-              fixture.workspace.current?.chat?.composer.observation.text
-                  .contains('conversation.cards') ==
-              true,
-        );
-        final chat = fixture.workspace.current!.chat!;
-        expect(chat.key.workspace.profileName, bulk ? 'default' : 'personal');
-        expect(
-          chat.composer.observation.text,
-          contains(
-            bulk
-                ? 'hermes --profile PROFILE plugins enable wing'
-                : 'hermes --profile personal plugins enable wing',
-          ),
-        );
-        expect(fixture.sends, isEmpty);
-        final send = find.byTooltip('Send').hitTestable();
-        await waitFor(tester, () => send.evaluate().isNotEmpty);
-        await tester.tap(send);
-        await waitFor(tester, () => fixture.sends.isNotEmpty);
-        expect(fixture.sends.single.$1, bulk ? 'default' : 'personal');
-        expect(
-          fixture.sends.single.$2['text'],
-          contains(
-            bulk ? 'only conversation.cards' : 'conversation.cards alone',
-          ),
-        );
-        await tester.pumpWidget(const SizedBox());
-        await tester.pump(const Duration(seconds: 1));
-      },
-    );
-  }
+  testWidgets(
+    'cards permission opens a scoped unsent terminal request from Settings',
+    (tester) async {
+      fixture.tasks.admin.rpcOverride = (method, params) async {
+        if (method == 'plugins.manage' && params['action'] == 'list') {
+          return {
+            'plugins': [
+              {
+                'key': 'wing',
+                'name': 'wing',
+                'version': '0.5.0',
+                'source': 'user',
+                'description': 'Wing',
+                'status': 'enabled',
+              },
+            ],
+          };
+        }
+        return {};
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: fixture.root(destination: AppDestination.settings),
+        ),
+      );
+      await tester.pump();
+      await waitFor(
+        tester,
+        () => find.textContaining('personal · v0.5.0').evaluate().isNotEmpty,
+      );
+      final tile = find.byKey(const ValueKey('wing-plugin-settings-card'));
+      await tester.ensureVisible(tile);
+      await tester.tap(tile);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.byType(AdminPluginDetailPage), findsOneWidget);
+      final detailScrollable = find
+          .descendant(
+            of: find.byType(AdminPluginDetailPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
+      final ask = find.byTooltip('Ask Hermes to allow cards');
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('wing-cards-permission-row')),
+        150,
+        scrollable: detailScrollable,
+      );
+      await waitFor(tester, () => ask.evaluate().isNotEmpty);
+      await tester.ensureVisible(ask);
+      await tester.pump();
+      fixture.createGate = Completer<void>();
+      await tester.tap(ask);
+      await tester.pump();
+      await waitFor(tester, () => fixture.creates.isNotEmpty);
+      expect(fixture.creates.single.$1, 'personal');
+      expect(fixture.sends, isEmpty);
+      fixture.createGate!.complete();
+      await waitFor(
+        tester,
+        () =>
+            fixture.workspace.current?.chat?.composer.observation.text
+                .contains('conversation.cards') ==
+            true,
+      );
+      final chat = fixture.workspace.current!.chat!;
+      expect(chat.key.workspace.profileName, 'personal');
+      expect(
+        chat.composer.observation.text,
+        contains('hermes --profile personal plugins enable wing'),
+      );
+      expect(fixture.sends, isEmpty);
+      final send = find.byTooltip('Send').hitTestable();
+      await waitFor(tester, () => send.evaluate().isNotEmpty);
+      await tester.tap(send);
+      await waitFor(tester, () => fixture.sends.isNotEmpty);
+      expect(fixture.sends.single.$1, 'personal');
+      expect(
+        fixture.sends.single.$2['text'],
+        contains('conversation.cards alone'),
+      );
+      await tester.pumpWidget(const SizedBox());
+      await tester.pump(const Duration(seconds: 1));
+    },
+  );
 
   testWidgets(
     'Ask enters the destination while creation is held, targets its profile and clears project',

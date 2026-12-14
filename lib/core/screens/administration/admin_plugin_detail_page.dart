@@ -1248,15 +1248,12 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             widget.session.loadWingCards(forceRefresh: true),
                         onAskCardsPermission: widget.openCardsChat == null
                             ? null
-                            : () {
-                                widget.openCardsChat!((
-                                  owner: widget.session.profileScope,
-                                  prompt: WingCardsSetup.permissionRequest(
-                                    widget.session.profileName,
-                                  ),
-                                ));
-                                Navigator.of(context).pop();
-                              },
+                            : () => widget.openCardsChat!((
+                                owner: widget.session.profileScope,
+                                prompt: WingCardsSetup.permissionRequest(
+                                  widget.session.profileName,
+                                ),
+                              )),
                         onToggleToolset: (toolset, enabled) =>
                             widget.session.toggleWingToolset(toolset, enabled),
                       ),

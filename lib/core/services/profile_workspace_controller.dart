@@ -631,6 +631,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
   AdministrationHealthSession? _healthSession;
   HostResourcesSession? _hostResources;
 
+  /// Whether administration reads have a matching transport. A custom gateway
+  /// must supply its own administration repository rather than falling back to
+  /// speculative reads against an implicit dashboard.
+  bool get hasAdministrationTransport =>
+      _usesRealGateway || !(_healthSession?.ownsServer ?? true);
+
   /// Routes borrow the captured connection's server adapter. Its authentication
   /// and pool survive screen re-entry; only the workspace retires the adapter.
   /// Constructing the health owner does not dispatch diagnostics.
@@ -644,7 +650,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }) async {
     bool active() => !_closed && _current?.scope == scope && visible();
     if (!active() || !_initialized || initialBrowserLoading) return;
-    if (!_usesRealGateway && (_healthSession?.ownsServer ?? true)) return;
+    if (!hasAdministrationTransport) return;
     await administration()
         .profile(scope.profileName)
         .inventory
