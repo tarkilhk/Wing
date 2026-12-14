@@ -13,10 +13,8 @@ import '../../services/profile_identity_edit_session.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../services/profile_skills_session.dart';
 import '../../services/profile_tool_setup_session.dart';
-import '../../services/wing_plugin_session.dart';
 import '../../widgets/server_connection_label.dart';
 import '../../widgets/wing_app_bar.dart';
-import '../../widgets/wing_plugin_page.dart';
 import '../profile_capabilities_screen.dart';
 import '../administration/admin_profiles_page.dart';
 import 'bot_profile_editor.dart';
@@ -147,12 +145,6 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
   );
   Widget _pluginsPage(BuildContext context) => AdminPluginsPage(
     createSession: () => ProfilePluginsSession(profile),
-    onOpenWingCompanion: () => _push(
-      context,
-      WingPluginManagerPage(
-        createSession: () => WingPluginSession(profile.server),
-      ),
-    ),
     onRunTerminalAction: widget.onRunPluginCommand == null
         ? null
         : (action) => widget.onRunPluginCommand!(

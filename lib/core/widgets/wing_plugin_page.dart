@@ -1180,7 +1180,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
                       const SizedBox(height: 2),
                       Text(
                         tool == null
-                            ? 'Hermes has not listed wing_answers yet. Restart Hermes if needed, then refresh.'
+                            ? 'Hermes has not listed wing_a2ui yet. Restart Hermes if needed, then refresh.'
                             : WingCardsSetup.toolset,
                         style: tool == null
                             ? Theme.of(context).textTheme.bodySmall

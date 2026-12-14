@@ -17,10 +17,129 @@ import 'package:wing/core/services/wing_plugin_releases.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
+import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/web_link_scope.dart';
-import 'package:wing/core/widgets/wing_plugin_settings_card.dart';
+import 'package:wing/core/widgets/wing_plugin_page.dart';
 import 'support/form_family_capture.dart';
+
+class _LegacyWingCardHost extends StatefulWidget {
+  const _LegacyWingCardHost({
+    super.key,
+    required this.createSession,
+    this.openCardsChat,
+  });
+  final WingPluginSession Function()? createSession;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
+
+  @override
+  State<_LegacyWingCardHost> createState() => _LegacyWingCardHostState();
+}
+
+class _LegacyWingCardHostState extends State<_LegacyWingCardHost> {
+  late final WingPluginSession? _session = widget.createSession?.call();
+  MaterialPageRoute<void>? _route;
+
+  @override
+  void initState() {
+    super.initState();
+    unawaited(_session?.refresh(explicit: false));
+  }
+
+  void _openCardsChat(WingCardsChatRequest request) {
+    final open = widget.openCardsChat;
+    if (open == null) return;
+    final route = _route;
+    if (route != null && route.isActive) {
+      route.navigator?.removeRoute(route);
+    }
+    open(request);
+  }
+
+  Future<void> _open() async {
+    if (!mounted || _session == null || _route != null) return;
+    final route = MaterialPageRoute<void>(
+      builder: (_) => WingPluginPage(
+        session: _session,
+        askForCards: widget.openCardsChat == null
+            ? null
+            : (profile) => _openCardsChat((
+                owner: _session.server.profile(profile.name).scope,
+                prompt: WingCardsSetup.permissionRequest(profile.name),
+              )),
+        askForAllCards: widget.openCardsChat == null
+            ? null
+            : () {
+                final request = _session.allCardsRequest;
+                if (request != null) _openCardsChat(request);
+              },
+      ),
+    );
+    _route = route;
+    try {
+      await Navigator.of(context).push(route);
+    } finally {
+      if (identical(_route, route)) _route = null;
+    }
+  }
+
+  @override
+  void dispose() {
+    _session?.dispose();
+    final route = _route;
+    if (route != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        final navigator = route.navigator;
+        if (route.isActive && navigator != null && navigator.mounted) {
+          navigator.removeRoute(route);
+        }
+      });
+    }
+    super.dispose();
+  }
+
+  Widget _card(BuildContext context) {
+    final overview = _session?.overview;
+    return StudioPageLoading(
+      active: _session?.explicitBusy ?? false,
+      label: _session?.progressLabel ?? 'Checking Wing plugin versions',
+      child: Card(
+        child: InkWell(
+          onTap: _session == null ? null : () => unawaited(_open()),
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                const Text('Wing plugin'),
+                const Text('Extra features for Wing.'),
+                if (overview != null && overview.needsAttention)
+                  StudioError(
+                    overview.summary,
+                    detail: overview.detail,
+                    icon: Icons.extension_outlined,
+                  )
+                else
+                  Text(
+                    overview?.summary ??
+                        'Connect to Hermes to manage the plugin.',
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => _session == null
+      ? _card(context)
+      : ListenableBuilder(
+          listenable: _session,
+          builder: (context, _) => _card(context),
+        );
+}
 
 const releaseSha = 'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a';
 const oldSha = '5b985c598248d6d4ad22c1d61817e777d3ea3d09';
@@ -100,7 +219,7 @@ class Fixture {
           'data': [
             if (answerTools.containsKey(name))
               {
-                'name': 'wing_answers',
+                'name': 'wing_a2ui',
                 'enabled': answerTools[name],
                 'configured': true,
                 'platform': 'cli',
@@ -162,7 +281,7 @@ class Fixture {
         scope: WorkspaceScope(connectionId: 'fixture', profileName: name),
         get: (_, _) async => throw StateError('Unexpected get'),
         ownedPut: (endpoint, body, active, dispatched) async {
-          expect(endpoint, 'tools/toolsets/wing_answers?profile=$name');
+          expect(endpoint, 'tools/toolsets/wing_a2ui?profile=$name');
           final enabled = body['enabled'] as bool;
           expect(active(), isTrue);
           dispatched();
@@ -173,7 +292,7 @@ class Fixture {
           return {
             'ok': true,
             'enabled': enabled,
-            'name': 'wing_answers',
+            'name': 'wing_a2ui',
             'platform': 'cli',
           };
         },
@@ -358,7 +477,7 @@ Future<void> frame(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   const Text('Hermes'),
-                  WingPluginSettingsCard(
+                  _LegacyWingCardHost(
                     key: ValueKey(key),
                     openCardsChat: openCardsChat,
                     createSession: () => session,
@@ -593,7 +712,7 @@ void main() {
     (Brightness.dark, 1.6),
   ]) {
     testWidgets(
-      'expanded profile row toggles wing_answers and shows card permission ${appearance.$1} ${appearance.$2}',
+      'expanded profile row toggles wing_a2ui and shows card permission ${appearance.$1} ${appearance.$2}',
       (tester) async {
         tester.view.physicalSize = const Size(390, 844);
         tester.view.devicePixelRatio = 1;
@@ -618,7 +737,7 @@ void main() {
 
         // Missing card permission is visible directly on the profile row.
         expect(find.text('0.5.0 · Needs card permission'), findsNWidgets(2));
-        // Expand personal row to reveal card permission + wing_answers switch.
+        // Expand personal row to reveal card permission + wing_a2ui switch.
         final row = find.byKey(const ValueKey('wing-plugin-profile-row-personal'));
         await tester.ensureVisible(row);
         await tester.tap(row);
@@ -751,7 +870,7 @@ void main() {
       expect(request!.owner.profileName, 'default');
       expect(request!.prompt, contains('["default","personal"]'));
       expect(request!.prompt, isNot(contains('"work"')));
-      expect(request!.prompt, contains('enabling wing_answers'));
+      expect(request!.prompt, contains('enabling wing_a2ui'));
       expect(fixture.writes, isEmpty);
       expect(fixture.cardWrites, isEmpty);
       expect(find.text('App settings'), findsOneWidget);
@@ -881,7 +1000,7 @@ void main() {
       final fixture = Fixture()
         ..activation = {
           'deferred': {
-            'tools': ['wing_answers'],
+            'tools': ['wing_a2ui'],
             'prompt': ['wing'],
           },
         };

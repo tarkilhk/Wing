@@ -5,6 +5,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import '../../models/profile_plugins.dart';
+import '../../models/wing_plugin.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
@@ -40,12 +41,14 @@ class AdminPluginsPage extends StatefulWidget {
   const AdminPluginsPage({
     super.key,
     required this.createSession,
-    this.onOpenWingCompanion,
+    this.initialMarketTab = false,
+    this.openCardsChat,
     this.onRunTerminalAction,
   });
 
   final ProfilePluginsSession Function() createSession;
-  final VoidCallback? onOpenWingCompanion;
+  final bool initialMarketTab;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
@@ -56,7 +59,8 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   late final _session = widget.createSession();
   final _installedSearchController = TextEditingController();
   final _marketSearchController = TextEditingController();
-  _PluginsTab _tab = _PluginsTab.installed;
+  late _PluginsTab _tab =
+      widget.initialMarketTab ? _PluginsTab.market : _PluginsTab.installed;
   _InstalledFilter _installedFilter = _InstalledFilter.all;
   String _installedQuery = '';
   String _marketQuery = '';
@@ -68,6 +72,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     super.initState();
     _session.refresh();
     _session.loadAutoUpdate();
+    if (widget.initialMarketTab) {
+      _session.loadCatalog();
+    }
   }
 
   Future<void> _refreshAll() async {
@@ -117,7 +124,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       (_) => AdminPluginDetailPage(
         session: _session,
         pluginKey: row.key,
-        onOpenWingCompanion: widget.onOpenWingCompanion,
+        openCardsChat: widget.openCardsChat,
         onRunTerminalAction: widget.onRunTerminalAction,
       ),
     );
@@ -139,13 +146,48 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         catalogName: catalogName,
         repo: repo,
         inspectedSha: inspectedSha,
-        onOpenWingCompanion: widget.onOpenWingCompanion,
+        openCardsChat: widget.openCardsChat,
         onRunTerminalAction: widget.onRunTerminalAction,
       ),
     );
   }
 
   Future<void> _inspectAndInstallCatalogEntry(PluginCatalogEntry entry) async {
+    if (entry.name == 'wing') {
+      final existing = _session.state.pluginByKeyOrName('wing');
+      if (existing != null) {
+        await _openDetail(existing);
+        return;
+      }
+      final channel = await showDialog<WingPluginChannel>(
+        context: context,
+        builder: (context) => _WingInstallChannelDialog(
+          profileName: _session.profileName,
+          catalogVersion: entry.version,
+        ),
+      );
+      if (!mounted || channel == null) return;
+      if (channel == WingPluginChannel.githubMain) {
+        const repo = WingPluginRelease.repository;
+        final inspected = await _session.inspectSource(repo: repo);
+        if (!mounted || inspected == null) return;
+        final confirmed = await _showInspectDialog(
+          title: inspected.agentName ?? entry.displayTitle,
+          repo: repo,
+          inspected: inspected,
+          knownIssues: entry.knownIssues,
+          requiresEnv: entry.requiresEnv,
+        );
+        if (!mounted || !confirmed) return;
+        await _runInteractiveInstall(
+          repo: repo,
+          inspectedSha: inspected.sha,
+          displayName: inspected.agentName ?? entry.displayTitle,
+          sourceLabel: repo,
+        );
+        return;
+      }
+    }
     final inspected = await _session.inspectSource(catalogName: entry.name);
     if (!mounted || inspected == null) return;
     final confirmed = await _showInspectDialog(
@@ -607,7 +649,6 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
             state: state,
             onDismiss: state.busy ? null : _session.clearMaintenance,
             onOpenPlugin: _openDetail,
-            onOpenWingCompanion: widget.onOpenWingCompanion,
             onReviewUpdate: (plugin) => runInteractivePluginUpdate(
               context: context,
               session: _session,
@@ -624,18 +665,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           ),
         AdminGroup(
           key: const ValueKey('plugins-utility-group'),
-          children: [
-            if (widget.onOpenWingCompanion case final openCompanion?)
-              AdminRow(
-                key: const ValueKey('plugins-wing-companion-row'),
-                title: 'Wing companion plugin',
-                subtitle:
-                    'Manage Wing releases and interactive cards across profiles',
-                icon: Icons.auto_awesome_outlined,
-                onTap: openCompanion,
-              ),
-            _buildAutoUpdateRow(context, state),
-          ],
+          children: [_buildAutoUpdateRow(context, state)],
         ),
         const SizedBox(height: WingSpacing.md),
         viewportSelection(
@@ -843,7 +873,16 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                     : 'Update $updateTarget',
                 color: tokens.warning,
               ),
-            if (row.pinnedSha case final pin? when pin.isNotEmpty)
+            if (row.isWingCompanion && row.isUserInstall)
+              _CatalogChip(
+                label: row.wingChannel.label,
+                color: switch (row.wingChannel) {
+                  WingPluginChannel.pinned => tokens.warning,
+                  WingPluginChannel.githubMain => tokens.accent,
+                  WingPluginChannel.catalog => tokens.muted,
+                },
+              )
+            else if (row.pinnedSha case final pin? when pin.isNotEmpty)
               _CatalogChip(label: 'Pinned', color: tokens.muted),
           ],
         ),
@@ -1096,7 +1135,6 @@ class _MaintenanceResults extends StatelessWidget {
     required this.onDismiss,
     required this.onOpenPlugin,
     required this.onReviewUpdate,
-    this.onOpenWingCompanion,
     this.onRunTerminalAction,
   });
 
@@ -1105,7 +1143,6 @@ class _MaintenanceResults extends StatelessWidget {
   final VoidCallback? onDismiss;
   final ValueChanged<ProfilePlugin> onOpenPlugin;
   final ValueChanged<ProfilePlugin> onReviewUpdate;
-  final VoidCallback? onOpenWingCompanion;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
@@ -1123,9 +1160,6 @@ class _MaintenanceResults extends StatelessWidget {
 
     VoidCallback? tapHandlerFor(ProfilePlugin? matched, {bool skipped = false}) {
       if (matched == null) return null;
-      if (skipped && matched.isWingCompanion && onOpenWingCompanion != null) {
-        return onOpenWingCompanion;
-      }
       return () => onOpenPlugin(matched);
     }
 
@@ -1592,7 +1626,7 @@ class AdminPluginInstallPage extends StatefulWidget {
     this.catalogName,
     this.repo,
     this.inspectedSha,
-    this.onOpenWingCompanion,
+    this.openCardsChat,
     this.onRunTerminalAction,
   });
 
@@ -1602,7 +1636,7 @@ class AdminPluginInstallPage extends StatefulWidget {
   final String? catalogName;
   final String? repo;
   final String? inspectedSha;
-  final VoidCallback? onOpenWingCompanion;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
@@ -1802,7 +1836,7 @@ class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
           builder: (_) => AdminPluginDetailPage(
             session: widget.session,
             pluginKey: installed.key,
-            onOpenWingCompanion: widget.onOpenWingCompanion,
+            openCardsChat: widget.openCardsChat,
             onRunTerminalAction: widget.onRunTerminalAction,
           ),
         ),
@@ -1991,6 +2025,121 @@ class _InstallStepRow extends StatelessWidget {
               fontWeight: done ? FontWeight.w400 : FontWeight.w500,
             ),
           ),
+        ),
+      ],
+    );
+  }
+}
+
+class _WingInstallChannelDialog extends StatefulWidget {
+  const _WingInstallChannelDialog({
+    required this.profileName,
+    required this.catalogVersion,
+  });
+
+  final String profileName;
+  final String catalogVersion;
+
+  @override
+  State<_WingInstallChannelDialog> createState() =>
+      _WingInstallChannelDialogState();
+}
+
+class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
+  WingPluginChannel _selected = WingPluginChannel.catalog;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return StudioDialog(
+      title: const Text('Install Wing?'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Text(
+            'Choose which update channel Hermes should track for Wing in ${widget.profileName}:',
+          ),
+          const SizedBox(height: WingSpacing.md),
+          AdminGroup(
+            children: [
+              StudioButtonPress(
+                child: ListTile(
+                  key: const ValueKey('wing-install-channel-catalog'),
+                  tileColor: _selected == WingPluginChannel.catalog
+                      ? theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.45,
+                        )
+                      : null,
+                  title: Wrap(
+                    spacing: WingSpacing.sm,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    children: [
+                      Text(
+                        'Official Hermes catalog',
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w600,
+                          color: _selected == WingPluginChannel.catalog
+                              ? tokens.accent
+                              : null,
+                        ),
+                      ),
+                      if (widget.catalogVersion.isNotEmpty)
+                        _CatalogChip(
+                          label: 'v${widget.catalogVersion}',
+                          color: _selected == WingPluginChannel.catalog
+                              ? tokens.accent
+                              : tokens.muted,
+                        ),
+                    ],
+                  ),
+                  subtitle: const Padding(
+                    padding: EdgeInsets.only(top: 3),
+                    child: Text('Reviewed pin in plugin-catalog/wing.yaml.'),
+                  ),
+                  onTap: () =>
+                      setState(() => _selected = WingPluginChannel.catalog),
+                ),
+              ),
+              StudioButtonPress(
+                child: ListTile(
+                  key: const ValueKey('wing-install-channel-github'),
+                  tileColor: _selected == WingPluginChannel.githubMain
+                      ? theme.colorScheme.primaryContainer.withValues(
+                          alpha: 0.45,
+                        )
+                      : null,
+                  title: Text(
+                    'GitHub main (tarkilhk)',
+                    style: theme.textTheme.titleSmall?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: _selected == WingPluginChannel.githubMain
+                          ? tokens.accent
+                          : null,
+                    ),
+                  ),
+                  subtitle: const Padding(
+                    padding: EdgeInsets.only(top: 3),
+                    child: Text(
+                      'Unpinned tarkilhk/wing-hermes-plugin tracked natively by Hermes.',
+                    ),
+                  ),
+                  onTap: () =>
+                      setState(() => _selected = WingPluginChannel.githubMain),
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      actions: [
+        StudioFormActions(
+          onCancel: () => Navigator.of(context).pop(),
+          onConfirm: () => Navigator.of(context).pop(_selected),
+          cancelLabel: 'Cancel',
+          confirmLabel: 'Install Wing',
+          confirmIcon: Icons.system_update_alt,
         ),
       ],
     );

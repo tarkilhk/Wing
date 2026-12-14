@@ -1,3 +1,28 @@
+import 'profile_capabilities.dart';
+
+/// Update tracking channel for an installed Wing plugin.
+enum WingPluginChannel {
+  catalog('Official catalog'),
+  githubMain('GitHub main'),
+  pinned('Pinned');
+
+  const WingPluginChannel(this.label);
+  final String label;
+}
+
+/// Profile-scoped Chat cards permission & toolset state for the Wing plugin.
+final class WingPluginCardsState {
+  const WingPluginCardsState({
+    required this.granted,
+    this.a2uiTool,
+    this.emailTool,
+  });
+
+  final bool granted;
+  final ProfileCapability? a2uiTool;
+  final ProfileCapability? emailTool;
+}
+
 /// Only the current stock configuration statuses, not runtime handler liveness.
 enum ProfilePluginStatus {
   enabled('enabled'),
@@ -366,6 +391,20 @@ final class ProfilePlugin {
   bool get hasSettings => settingsSchema.isNotEmpty;
   bool get isWingCompanion =>
       key == 'wing' || name == 'wing' || catalogName == 'wing-companion';
+
+  /// Effective Hermes tracking channel for a Wing installation.
+  /// Catalog installs carry [catalogName]; unpinned GitHub installs have
+  /// neither [catalogName] nor [pinnedSha]; legacy `--ref` installs carry
+  /// [pinnedSha] without [catalogName].
+  WingPluginChannel get wingChannel {
+    if (catalogName != null && catalogName!.isNotEmpty) {
+      return WingPluginChannel.catalog;
+    }
+    if (pinnedSha != null && pinnedSha!.isNotEmpty) {
+      return WingPluginChannel.pinned;
+    }
+    return WingPluginChannel.githubMain;
+  }
 
   bool sameIdentity(ProfilePlugin other) =>
       key == other.key && name == other.name && source == other.source;
@@ -1274,6 +1313,10 @@ final class ProfilePluginsState {
     this.activeInstall,
     Set<String> disabledSkills = const {},
     Map<String, String> pluginOrigins = const {},
+    this.wingCards,
+    this.wingCardsLoading = false,
+    this.wingCardsError,
+    this.busyWingToolset,
   }) : rows = List.unmodifiable(rows),
        catalog = List.unmodifiable(catalog),
        activations = Map.unmodifiable(activations),
@@ -1298,6 +1341,10 @@ final class ProfilePluginsState {
   final ActivePluginInstall? activeInstall;
   final Set<String> disabledSkills;
   final Map<String, String> pluginOrigins;
+  final WingPluginCardsState? wingCards;
+  final bool wingCardsLoading;
+  final String? wingCardsError;
+  final String? busyWingToolset;
 
   bool get busy => phase != ProfilePluginsPhase.idle;
   bool get canToggle => verified && !busy;

@@ -3,9 +3,11 @@ import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import '../models/hermes_profile.dart';
 import '../models/profile_plugins.dart';
 import '../models/profile_skills.dart';
 import '../models/skill_reader.dart';
+import '../models/wing_plugin.dart';
 import 'administration_repository.dart';
 import 'mcp_error.dart';
 import 'skill_reader_session.dart';
@@ -21,6 +23,7 @@ class ProfilePluginsSession extends ChangeNotifier {
   final ProfileAdministration _profile;
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
+  WorkspaceScope get profileScope => _profile.scope;
 
   ProfilePluginsState _state = ProfilePluginsState(
     hasObservation: false,
@@ -38,6 +41,7 @@ class ProfilePluginsSession extends ChangeNotifier {
   int _generation = 0, _notificationDepth = 0;
   int _catalogGeneration = 0;
   int _autoUpdateGeneration = 0;
+  int _wingCardsGeneration = 0;
 
   bool get canRecover => !_disposed && !_state.busy && _state.retryable;
   bool _active(int generation) => !_disposed && generation == _generation;
@@ -82,6 +86,13 @@ class ProfilePluginsSession extends ChangeNotifier {
     bool clearActiveInstall = false,
     Set<String>? disabledSkills,
     Map<String, String>? pluginOrigins,
+    WingPluginCardsState? wingCards,
+    bool clearWingCards = false,
+    bool? wingCardsLoading,
+    String? wingCardsError,
+    bool clearWingCardsError = false,
+    String? busyWingToolset,
+    bool clearBusyWingToolset = false,
   }) => ProfilePluginsState(
     hasObservation: hasObservation ?? _state.hasObservation,
     rows: rows ?? _state.rows,
@@ -106,6 +117,14 @@ class ProfilePluginsSession extends ChangeNotifier {
         : (activeInstall ?? _state.activeInstall),
     disabledSkills: disabledSkills ?? _state.disabledSkills,
     pluginOrigins: pluginOrigins ?? _state.pluginOrigins,
+    wingCards: clearWingCards ? null : (wingCards ?? _state.wingCards),
+    wingCardsLoading: wingCardsLoading ?? _state.wingCardsLoading,
+    wingCardsError: clearWingCardsError
+        ? null
+        : (wingCardsError ?? _state.wingCardsError),
+    busyWingToolset: clearBusyWingToolset
+        ? null
+        : (busyWingToolset ?? _state.busyWingToolset),
   );
 
   String _readError(Object error) {
@@ -883,32 +902,33 @@ class ProfilePluginsSession extends ChangeNotifier {
           )
           .firstOrNull;
       final activationKey = installedRow?.key ?? outcome.pluginName;
-      final updatedCatalog = trimmedCatalog == null
-          ? _state.catalog
-          : _state.catalog
-                .map(
-                  (entry) => entry.name == trimmedCatalog
-                      ? PluginCatalogEntry(
-                          name: entry.name,
-                          repo: entry.repo,
-                          sha: entry.sha,
-                          description: entry.description,
-                          tier: entry.tier,
-                          subdir: entry.subdir,
-                          platforms: entry.platforms,
-                          title: entry.title,
-                          version: entry.version,
-                          category: entry.category,
-                          maintainer: entry.maintainer,
-                          installed: true,
-                          installedSha: inspectedSha ?? entry.sha,
-                          updateAvailable: false,
-                          knownIssues: entry.knownIssues,
-                          requiresEnv: entry.requiresEnv,
-                        )
-                      : entry,
-                )
-                .toList();
+      final matchedCatalogName =
+          trimmedCatalog ?? installedRow?.name ?? outcome.pluginName;
+      final updatedCatalog = _state.catalog
+          .map(
+            (entry) => entry.name == matchedCatalogName
+                ? PluginCatalogEntry(
+                    name: entry.name,
+                    repo: entry.repo,
+                    sha: entry.sha,
+                    description: entry.description,
+                    tier: entry.tier,
+                    subdir: entry.subdir,
+                    platforms: entry.platforms,
+                    title: entry.title,
+                    version: entry.version,
+                    category: entry.category,
+                    maintainer: entry.maintainer,
+                    installed: true,
+                    installedSha:
+                        installedRow?.installedSha ?? inspectedSha ?? entry.sha,
+                    updateAvailable: false,
+                    knownIssues: entry.knownIssues,
+                    requiresEnv: entry.requiresEnv,
+                  )
+                : entry,
+          )
+          .toList();
       final nextOrigins =
           trimmedRepo != null && trimmedRepo.isNotEmpty
           ? {
@@ -1468,6 +1488,173 @@ class ProfilePluginsSession extends ChangeNotifier {
     return cleaned.isEmpty ? 'plugin' : cleaned;
   }
 
+  /// Reads Wing's `conversation.cards` permission plus `wing_a2ui` and
+  /// `wing_email` toolset states for this profile.
+  Future<void> loadWingCards({bool forceRefresh = false}) async {
+    if (_disposed) return;
+    if (_state.wingCardsLoading) return;
+    if (_state.wingCards != null && !forceRefresh) return;
+    final generation = ++_wingCardsGeneration;
+    _profile.server.retain();
+    _publish(
+      _copyState(wingCardsLoading: true, clearWingCardsError: true),
+    );
+    try {
+      final values = await Future.wait<Map<String, dynamic>>([
+        _profile.config(),
+        _profile.read('tools/toolsets'),
+      ]);
+      if (_disposed || generation != _wingCardsGeneration) return;
+      final setup = WingCardsSetup.decode(values[1], values[0]);
+      _publish(
+        _copyState(
+          wingCards: WingPluginCardsState(
+            granted: setup.granted,
+            a2uiTool: setup.tool,
+            emailTool: setup.emailTool,
+          ),
+          wingCardsLoading: false,
+          clearWingCardsError: true,
+        ),
+      );
+    } catch (_) {
+      if (_disposed || generation != _wingCardsGeneration) return;
+      _publish(
+        _copyState(
+          wingCardsLoading: false,
+          wingCardsError:
+              'Could not check chat card permissions. Refresh to try again.',
+        ),
+      );
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Toggles one Wing toolset (`wing_a2ui` or `wing_email`) on this profile
+  /// and verifies the readback against Hermes.
+  Future<bool> toggleWingToolset(String toolsetName, bool enabled) async {
+    if (_disposed || _state.busy || _state.busyWingToolset != null) {
+      return false;
+    }
+    final generation = ++_wingCardsGeneration;
+    var dispatched = false;
+    _profile.server.retain();
+    _publish(
+      _copyState(
+        busyWingToolset: toolsetName,
+        clearWingCardsError: true,
+      ),
+    );
+    try {
+      await _profile.requireProfile();
+      if (_disposed || generation != _wingCardsGeneration) return false;
+      final initialValues = await Future.wait<Map<String, dynamic>>([
+        _profile.config(),
+        _profile.read('tools/toolsets'),
+      ]);
+      if (_disposed || generation != _wingCardsGeneration) return false;
+      final fresh = WingCardsSetup.decode(initialValues[1], initialValues[0]);
+      final current = toolsetName == WingCardsSetup.toolset
+          ? fresh.tool
+          : toolsetName == WingCardsSetup.emailToolset
+          ? fresh.emailTool
+          : null;
+      if (current == null) {
+        _publish(
+          _copyState(
+            wingCards: WingPluginCardsState(
+              granted: fresh.granted,
+              a2uiTool: fresh.tool,
+              emailTool: fresh.emailTool,
+            ),
+            clearBusyWingToolset: true,
+            wingCardsError:
+                'Hermes has not listed $toolsetName yet. Restart Hermes if needed, then refresh.',
+          ),
+        );
+        return false;
+      }
+      if (current.enabled != enabled) {
+        await _profile.gateway.toggleToolset(
+          current.name,
+          enabled,
+          platform: current.platform,
+          canDispatch: () => !_disposed && generation == _wingCardsGeneration,
+          onDispatched: () => dispatched = true,
+        );
+        if (_disposed || generation != _wingCardsGeneration) return false;
+      }
+      final checkedValues = await Future.wait<Map<String, dynamic>>([
+        _profile.config(),
+        _profile.read('tools/toolsets'),
+      ]);
+      if (_disposed || generation != _wingCardsGeneration) return false;
+      final checked = WingCardsSetup.decode(checkedValues[1], checkedValues[0]);
+      final after = toolsetName == WingCardsSetup.toolset
+          ? checked.tool
+          : checked.emailTool;
+      if (after?.enabled != enabled) {
+        throw const FormatException('Toolset change was not verified');
+      }
+      _publish(
+        _copyState(
+          wingCards: WingPluginCardsState(
+            granted: checked.granted,
+            a2uiTool: checked.tool,
+            emailTool: checked.emailTool,
+          ),
+          clearBusyWingToolset: true,
+          clearWingCardsError: true,
+        ),
+      );
+      return true;
+    } catch (_) {
+      if (_disposed || generation != _wingCardsGeneration) return false;
+      _publish(
+        _copyState(
+          clearBusyWingToolset: true,
+          wingCardsError: dispatched
+              ? 'Could not confirm the $toolsetName change. Refresh to check.'
+              : 'Could not update $toolsetName. Refresh to try again.',
+        ),
+      );
+      return false;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  /// Switches the installed Wing plugin in place between Official Hermes
+  /// catalog (`catalog_name: "wing"`) and unpinned GitHub `main`
+  /// (`repo: tarkilhk/wing-hermes-plugin`, no `ref`). Both keep manifest name
+  /// `wing`, preserving `conversation.cards`, `wing_a2ui`, and `wing_email`.
+  Future<PluginInstallOutcome?> switchWingChannel(
+    WingPluginChannel target, {
+    required bool enable,
+  }) async {
+    assert(target != WingPluginChannel.pinned);
+    final outcome = switch (target) {
+      WingPluginChannel.catalog => await installPlugin(
+        catalogName: 'wing',
+        displayName: 'wing',
+        force: true,
+        enable: enable,
+      ),
+      WingPluginChannel.githubMain => await installPlugin(
+        repo: WingPluginRelease.repository,
+        displayName: 'wing',
+        force: true,
+        enable: enable,
+      ),
+      WingPluginChannel.pinned => null,
+    };
+    if (!_disposed && outcome != null && !outcome.isScanBlocked) {
+      await loadWingCards(forceRefresh: true);
+    }
+    return outcome;
+  }
+
   @override
   void dispose() {
     if (_disposed) {
@@ -1477,6 +1664,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     _generation++;
     _catalogGeneration++;
     _autoUpdateGeneration++;
+    _wingCardsGeneration++;
     _profile.server.release();
     if (_notificationDepth == 0) {
       super.dispose();

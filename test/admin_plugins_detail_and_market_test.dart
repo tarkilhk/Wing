@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/profile_plugins.dart';
+import 'package:wing/core/models/wing_plugin.dart';
 import 'package:wing/core/screens/administration/admin_plugin_detail_page.dart';
 import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
@@ -11,6 +12,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/wing_plugin_settings_card.dart';
 
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
@@ -574,7 +576,6 @@ void main() {
       final fixture = _FullPluginsFixture()
         ..updateNeedsConsent = true
         ..clearedMemoryOnRemove = true;
-      var wingCompanionOpened = false;
 
       await tester.pumpWidget(
         MaterialApp(
@@ -582,7 +583,6 @@ void main() {
           home: AdminPluginsPage(
             createSession: () =>
                 ProfilePluginsSession(fixture.http.server.profile('work')),
-            onOpenWingCompanion: () => wingCompanionOpened = true,
           ),
         ),
       );
@@ -603,7 +603,7 @@ void main() {
       await tester.pumpAndSettle();
       expect(fixture.autoApply, isTrue);
 
-      // Open Wing plugin detail -> link to Wing Companion works, no remove button (bundled).
+      // Open Wing plugin detail -> no remove button when bundled, no redundant Wing Companion redirect.
       await tester.scrollUntilVisible(
         find.byKey(const ValueKey('plugin-row-wing')),
         200,
@@ -614,11 +614,10 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('plugin-row-wing')));
       await tester.pumpAndSettle();
       expect(find.byTooltip('Remove plugin'), findsNothing);
-      await tester.tap(
+      expect(
         find.text('Manage Wing plugin releases and interactive cards across all profiles'),
+        findsNothing,
       );
-      await tester.pumpAndSettle();
-      expect(wingCompanionOpened, isTrue);
       await tester.pageBack();
       await tester.pumpAndSettle();
 
@@ -850,7 +849,7 @@ void main() {
   );
 
   testWidgets(
-    'Installed tab exposes Git URL install, actionable empty state, and Wing companion entry across themes and enlarged text',
+    'Installed tab exposes Git URL install and actionable empty state across themes and enlarged text',
     (tester) async {
       for (final dark in [false, true]) {
         tester.view.physicalSize = const Size(320, 740);
@@ -861,7 +860,6 @@ void main() {
 
         final fixture = _FullPluginsFixture();
         fixture.installed.clear();
-        var wingCompanionOpened = false;
 
         await tester.pumpWidget(
           MaterialApp(
@@ -869,24 +867,13 @@ void main() {
             home: AdminPluginsPage(
               createSession: () =>
                   ProfilePluginsSession(fixture.http.server.profile('work')),
-              onOpenWingCompanion: () => wingCompanionOpened = true,
             ),
           ),
         );
         await tester.pumpAndSettle();
 
         expect(find.byTooltip('Install plugin from Git URL'), findsOneWidget);
-        await tester.scrollUntilVisible(
-          find.text('Wing companion plugin'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
-        await tester.ensureVisible(find.text('Wing companion plugin'));
-        await tester.pumpAndSettle();
-        expect(find.text('Wing companion plugin'), findsOneWidget);
-        await tester.tap(find.text('Wing companion plugin'));
-        await tester.pumpAndSettle();
-        expect(wingCompanionOpened, isTrue);
+        expect(find.text('Wing companion plugin'), findsNothing);
 
         await tester.scrollUntilVisible(
           find.text('Browse plugin Market'),
@@ -962,7 +949,6 @@ void main() {
             home: AdminPluginsPage(
               createSession: () =>
                   ProfilePluginsSession(fixture.http.server.profile('work')),
-              onOpenWingCompanion: () {},
             ),
           ),
         );
@@ -1306,7 +1292,6 @@ void main() {
           return baseRpc(method, params);
         };
 
-        var wingCompanionOpened = false;
         final approvedTerminalActions = <PluginTerminalAction>[];
         await tester.pumpWidget(
           MaterialApp(
@@ -1314,7 +1299,6 @@ void main() {
             home: AdminPluginsPage(
               createSession: () =>
                   ProfilePluginsSession(fixture.http.server.profile('work')),
-              onOpenWingCompanion: () => wingCompanionOpened = true,
               onRunTerminalAction: approvedTerminalActions.add,
             ),
           ),
@@ -1363,7 +1347,7 @@ void main() {
         // Maintenance receipt updated from 0 updated to 1 updated!
         expect(find.text('1 updated · 4 already current'), findsOneWidget);
 
-        // Tap skipped 'wing' row -> opens Wing companion directly.
+        // Tap skipped 'wing' row -> opens wing detail page directly.
         await tester.scrollUntilVisible(
           find.byKey(const ValueKey('maintenance-skipped-wing')),
           150,
@@ -1375,7 +1359,9 @@ void main() {
         await tester.pumpAndSettle();
         await tester.tap(find.byKey(const ValueKey('maintenance-skipped-wing')));
         await tester.pumpAndSettle();
-        expect(wingCompanionOpened, isTrue);
+        expect(find.byType(AdminPluginDetailPage), findsOneWidget);
+        await tester.pageBack();
+        await tester.pumpAndSettle();
 
         // Wait for snackbar to clear so it does not cover the bottom rows on narrow 2.0x viewports.
         await tester.pump(const Duration(seconds: 5));
@@ -1516,7 +1502,6 @@ void main() {
         'plugins-tab-installed',
         'plugins-tab-market',
         'plugins-utility-group',
-        'plugins-wing-companion-row',
         'plugins-auto-update-switch',
         'plugin-installed-search',
         'plugins-filter-bar',
@@ -1547,7 +1532,6 @@ void main() {
           final fixture = _FullPluginsFixture()
             ..holdList = Completer<void>()
             ..holdAutoUpdate = Completer<void>();
-          var wingCompanionOpened = false;
 
           await tester.pumpWidget(
             MaterialApp(
@@ -1561,7 +1545,6 @@ void main() {
               home: AdminPluginsPage(
                 createSession: () =>
                     ProfilePluginsSession(fixture.http.server.profile('work')),
-                onOpenWingCompanion: () => wingCompanionOpened = true,
               ),
             ),
           );
@@ -1585,13 +1568,6 @@ void main() {
               'plugins-stable-loading-${dark ? 'dark' : 'light'}-$scale',
             );
           }
-
-          // Wing companion remains immediately interactive while reads are held.
-          await tester.tap(
-            find.byKey(const ValueKey('plugins-wing-companion-row')),
-          );
-          await tester.pump();
-          expect(wingCompanionOpened, isTrue);
 
           // Complete first read while second remains held -> zero layout jump, header Wing stays active.
           if (autoUpdateFirst) {
@@ -1695,7 +1671,6 @@ void main() {
           home: AdminPluginsPage(
             createSession: () =>
                 ProfilePluginsSession(fixture.http.server.profile('work')),
-            onOpenWingCompanion: () {},
           ),
         ),
       );
@@ -2889,6 +2864,192 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
           fixture.http.server.close();
         }
       }
+    },
+  );
+
+  testWidgets(
+    'Wing detail switches seamlessly between Pinned, GitHub main, and Official catalog while managing wing_a2ui and wing_email',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      var wingRow = <String, dynamic>{
+        'key': 'wing',
+        'name': 'wing',
+        'source': 'user',
+        'description': 'Extra features for Wing.',
+        'status': 'enabled',
+        'version': '0.6.0',
+        'installed_sha': 'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a',
+        'pinned_sha': 'a39afe7ae4acc2f2da50d73b6a117a5ce2f61e1a',
+        'tools': ['wing_email_draft', 'wing_email_draft_read', 'wing_present_ui'],
+      };
+      var a2uiEnabled = false;
+      var emailEnabled = true;
+      final installCalls = <Map<String, dynamic>>[];
+      final toolsetCalls = <(String, bool)>[];
+      WingCardsChatRequest? askedChat;
+
+      final fixture = _FullPluginsFixture();
+      fixture.installed
+        ..clear()
+        ..add(wingRow);
+      fixture.catalogEntries = [
+        {
+          'name': 'wing',
+          'title': 'Wing',
+          'description': 'Extra features for Wing.',
+          'tier': 'community',
+          'version': '0.5.0',
+          'sha': '02c889d23afc33f7c24f5dad2ac42fe61c96ccb0',
+          'repo': WingPluginRelease.repository,
+          'installed': true,
+        },
+      ];
+      final baseHttp = fixture.http.override;
+      fixture.http.override = (method, path, query, body) async {
+        if (method == 'GET' && path == 'config') {
+          return {
+            'plugins': {
+              'entries': {
+                'wing': {
+                  'granted_capabilities': const <String>[],
+                },
+              },
+            },
+          };
+        }
+        if (method == 'GET' && path == 'tools/toolsets') {
+          return {
+            'data': [
+              {
+                'name': 'wing_a2ui',
+                'enabled': a2uiEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+              {
+                'name': 'wing_email',
+                'enabled': emailEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+            ],
+          };
+        }
+        if (method == 'PUT' && path.startsWith('tools/toolsets/')) {
+          final name = path.substring('tools/toolsets/'.length);
+          final enabled = body?['enabled'] == true;
+          toolsetCalls.add((name, enabled));
+          if (name == 'wing_a2ui') a2uiEnabled = enabled;
+          if (name == 'wing_email') emailEnabled = enabled;
+          return {'ok': true};
+        }
+        return baseHttp!(method, path, query, body);
+      };
+      final baseRpc = fixture.http.rpcOverride!;
+      fixture.http.rpcOverride = (method, params) async {
+        if (method == 'plugins.manage' && params['action'] == 'install') {
+          installCalls.add(Map<String, dynamic>.from(params));
+          if (params['catalog_name'] == 'wing') {
+            wingRow = {
+              ...wingRow,
+              'version': '0.5.0',
+              'catalog_name': 'wing',
+              'catalog_tier': 'community',
+              'installed_sha': '02c889d23afc33f7c24f5dad2ac42fe61c96ccb0',
+              'pinned_sha': '02c889d23afc33f7c24f5dad2ac42fe61c96ccb0',
+            };
+          } else {
+            wingRow = {
+              ...wingRow,
+              'version': '0.6.1',
+              'catalog_name': null,
+              'catalog_tier': null,
+              'installed_sha': '650dc114a8e910f293c41e27b8d552f71b2a10c4',
+              'pinned_sha': null,
+            };
+          }
+          fixture.installed
+            ..clear()
+            ..add(wingRow);
+          return {
+            'ok': true,
+            'name': 'wing',
+            'restart_required': false,
+            'gateway_reloaded': true,
+          };
+        }
+        return baseRpc(method, params);
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: WingPluginSettingsCard(
+              createPluginsSession: () =>
+                  ProfilePluginsSession(fixture.http.server.profile('work')),
+              openCardsChat: (req) => askedChat = req,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // App settings card shows active profile version + channel, then redirects straight to wing detail.
+      expect(find.text('work · v0.6.0 · Pinned'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
+      await tester.pumpAndSettle();
+
+      // Legacy pinned warning + Update channel + Chat cards (wing_a2ui + wing_email).
+      expect(find.byKey(const ValueKey('wing-pinned-channel-notice')), findsOneWidget);
+      expect(find.text('wing_a2ui'), findsOneWidget);
+      expect(find.text('wing_email'), findsOneWidget);
+
+      // Switch seamlessly from Pinned -> GitHub main (unpinned, force: true, no ref).
+      await tester.tap(find.byKey(const ValueKey('wing-channel-github')));
+      await tester.pumpAndSettle();
+      expect(find.text('Switch Wing update channel?'), findsOneWidget);
+      await tester.tap(find.byTooltip('Switch to GitHub main'));
+      await tester.pumpAndSettle();
+      expect(installCalls.single['repo'], WingPluginRelease.repository);
+      expect(installCalls.single['force'], isTrue);
+      expect(installCalls.single.containsKey('ref'), isFalse);
+      expect(find.byKey(const ValueKey('wing-pinned-channel-notice')), findsNothing);
+      expect(find.byKey(const ValueKey('wing-channel-status-banner')), findsOneWidget);
+
+      // Switch seamlessly from GitHub main -> Official Hermes catalog (catalog_name: wing, force: true).
+      await tester.tap(find.byKey(const ValueKey('wing-channel-catalog')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Switch to Official catalog'));
+      await tester.pumpAndSettle();
+      expect(installCalls.last['catalog_name'], 'wing');
+      expect(installCalls.last['force'], isTrue);
+
+      // Toggle wing_a2ui on and wing_email off cleanly.
+      final listScrollable = find.byType(Scrollable).first;
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('wing-toolset-email')),
+        150,
+        scrollable: listScrollable,
+      );
+      await tester.tap(find.byKey(const ValueKey('wing-toolset-a2ui')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('wing-toolset-email')));
+      await tester.pumpAndSettle();
+      expect(toolsetCalls, [('wing_a2ui', true), ('wing_email', false)]);
+
+      // Ask Hermes for conversation.cards in chat.
+      await tester.tap(find.byKey(const ValueKey('wing-cards-ask-chat')));
+      await tester.pumpAndSettle();
+      expect(askedChat, isNotNull);
+      expect(askedChat!.owner.profileName, 'work');
+      expect(askedChat!.prompt, contains('conversation.cards'));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
     },
   );
 }

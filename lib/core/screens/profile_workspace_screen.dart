@@ -5433,8 +5433,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 ),
                 AppDestination.settings => AppSettingsContent(
                   pluginServer: controller.administration(),
+                  activeProfileName: controller.current?.scope.profileName,
                   openCardsChat: (scope) =>
                       unawaited(_openCardsPermissionChat(scope)),
+                  onRunPluginCommand: (owner, prompt) =>
+                      unawaited(_openApprovedPluginCommandChat(owner, prompt)),
                   key: ValueKey(_settingsRevision),
                   preferences: controller.appPreferences,
                   createVoiceSession: () => VoicePreferencesSession(

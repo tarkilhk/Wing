@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../../models/profile_plugins.dart';
+import '../../models/wing_plugin.dart';
 import '../../services/profile_plugins_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
@@ -515,13 +516,13 @@ class AdminPluginDetailPage extends StatefulWidget {
     super.key,
     required this.session,
     required this.pluginKey,
-    this.onOpenWingCompanion,
+    this.openCardsChat,
     this.onRunTerminalAction,
   });
 
   final ProfilePluginsSession session;
   final String pluginKey;
-  final VoidCallback? onOpenWingCompanion;
+  final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
@@ -536,6 +537,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   bool _dirty = false;
   (int enabled, int total)? _bundledSkillCounts;
   _PluginUpdateStatus? _updateStatus;
+  String? _channelBanner;
   Timer? _updateDismissTimer;
   Timer? _updateElapsedTimer;
   Timer? _liveReceiptTimer;
@@ -551,14 +553,20 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     _syncDraftFromPlugin(_plugin, force: true);
     widget.session.addListener(_onSessionChanged);
     _syncLiveReceiptAutoDismiss();
-    _loadDetailMetadata();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _loadDetailMetadata();
+    });
   }
 
-  void _loadDetailMetadata() {
+  void _loadDetailMetadata({bool forceWingCards = false}) {
     final plugin = _plugin;
     if (plugin == null) return;
     if (plugin.isUserInstall) {
       unawaited(widget.session.loadPluginOrigin(plugin));
+    }
+    if (plugin.isWingCompanion) {
+      unawaited(widget.session.loadWingCards(forceRefresh: forceWingCards));
+      unawaited(widget.session.loadCatalog());
     }
     final activation = widget.session.state.activationFor(widget.pluginKey);
     if (plugin.portable || (activation?.liveSkills.isNotEmpty ?? false)) {
@@ -818,10 +826,100 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
 
   Future<void> _refreshPlugin() async {
     _clearUpdateBanner(clearTransientActivation: true);
+    if (_channelBanner != null) {
+      setState(() => _channelBanner = null);
+    }
     await widget.session.refresh();
+    if (!mounted) return;
+    if (_plugin?.isWingCompanion == true) {
+      await widget.session.loadWingCards(forceRefresh: true);
+    }
+  }
+
+  Future<void> _switchWingChannel(
+    ProfilePlugin plugin,
+    WingPluginChannel target,
+  ) async {
+    if (!widget.session.state.canToggle ||
+        plugin.wingChannel == target ||
+        target == WingPluginChannel.pinned) {
+      return;
+    }
+    final catalogVersion = widget.session.state.catalog
+        .where((entry) => entry.name == 'wing')
+        .map((entry) => entry.version)
+        .where((v) => v.isNotEmpty)
+        .firstOrNull;
+    final fromLabel = plugin.version.isNotEmpty
+        ? '${plugin.wingChannel.label} (${plugin.version})'
+        : plugin.wingChannel.label;
+    final toLabel = switch (target) {
+      WingPluginChannel.catalog =>
+        catalogVersion != null
+            ? 'Official Hermes catalog (v$catalogVersion)'
+            : 'Official Hermes catalog',
+      WingPluginChannel.githubMain => 'GitHub main (tarkilhk)',
+      WingPluginChannel.pinned => 'Pinned',
+    };
+    final detail = switch (target) {
+      WingPluginChannel.catalog =>
+        'Hermes reinstalls wing from plugin-catalog/wing.yaml '
+            '(catalog_name: "wing", force: true). Your conversation.cards '
+            'permission, wing_a2ui, and wing_email settings stay intact.',
+      WingPluginChannel.githubMain =>
+        'Hermes reinstalls wing unpinned from tarkilhk/wing-hermes-plugin '
+            '(force: true). Your conversation.cards permission, wing_a2ui, and '
+            'wing_email settings stay intact, and Hermes native Update & '
+            'Auto-update will track GitHub main going forward.',
+      WingPluginChannel.pinned => '',
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => StudioDialog(
+        title: const Text('Switch Wing update channel?'),
+        content: Text(
+          'Switch wing in ${widget.session.profileName} from $fromLabel to $toLabel.\n\n$detail',
+        ),
+        actions: [
+          StudioFormActions(
+            onCancel: () => Navigator.of(context).pop(false),
+            onConfirm: () => Navigator.of(context).pop(true),
+            cancelLabel: 'Cancel',
+            confirmLabel: 'Switch to ${target.label}',
+            confirmIcon: Icons.check,
+          ),
+        ],
+      ),
+    );
+    if (!mounted || confirmed != true) return;
+    _clearUpdateBanner(clearTransientActivation: true);
+    setState(() => _channelBanner = null);
+    final outcome = await widget.session.switchWingChannel(
+      target,
+      enable: plugin.enabled,
+    );
+    if (!mounted || outcome == null || outcome.isScanBlocked) return;
+    final updated = _plugin;
+    final ver = (updated?.version.isNotEmpty ?? false)
+        ? ' (v${updated!.version})'
+        : '';
+    setState(() {
+      _channelBanner = switch (target) {
+        WingPluginChannel.catalog =>
+          'Now tracking Official Hermes catalog$ver. Auto-updates when Hermes bumps plugin-catalog/wing.yaml.',
+        WingPluginChannel.githubMain =>
+          'Now tracking GitHub main$ver. Hermes native Update & Auto-update track tarkilhk/wing-hermes-plugin.',
+        WingPluginChannel.pinned => null,
+      };
+    });
   }
 
   Future<void> _updatePlugin(ProfilePlugin plugin) async {
+    if (plugin.isWingCompanion &&
+        plugin.wingChannel == WingPluginChannel.pinned) {
+      await _switchWingChannel(plugin, WingPluginChannel.githubMain);
+      return;
+    }
     if (!widget.session.state.canToggle || _hasInlineUpdateProgress) return;
     _updateDismissTimer?.cancel();
     _updateDismissTimer = null;
@@ -957,12 +1055,16 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
           ),
         ],
         child: StudioPageLoading(
-          active: state.busy,
+          active: state.busy || state.busyWingToolset != null,
           label: switch (state.phase) {
             ProfilePluginsPhase.updating => 'Updating plugin',
+            ProfilePluginsPhase.installing => 'Switching plugin channel',
             ProfilePluginsPhase.saving => 'Saving plugin changes',
             ProfilePluginsPhase.removing => 'Removing plugin',
-            _ => 'Refreshing plugin',
+            _ =>
+              state.busyWingToolset != null
+                  ? 'Updating ${state.busyWingToolset}'
+                  : 'Refreshing plugin',
           },
           child: plugin == null
               ? ListView(
@@ -988,6 +1090,14 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                         padding: const EdgeInsets.all(WingSpacing.lg),
                         children: [
                           if (state.error != null) AdminNotice.error(state.error!),
+                          if (_channelBanner != null) ...[
+                            _WingChannelStatusBanner(
+                              message: _channelBanner!,
+                              onDismiss: () =>
+                                  setState(() => _channelBanner = null),
+                            ),
+                            const SizedBox(height: WingSpacing.md),
+                          ],
                           _AnimatedActivationReceipt(
                             receipt:
                                 activation != null &&
@@ -1001,23 +1111,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                               widget.pluginKey,
                             ),
                           ),
-                    if (plugin.isWingCompanion &&
-                        widget.onOpenWingCompanion != null) ...[
-                      AdminGroup(
-                        children: [
-                          AdminRow(
-                            title: 'Wing Companion',
-                            subtitle:
-                                'Manage Wing plugin releases and interactive cards across all profiles',
-                            icon: Icons.auto_awesome_outlined,
-                            onTap: widget.onOpenWingCompanion,
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: WingSpacing.md),
-                    ],
                     if (plugin.isUserInstall &&
-                        !plugin.isWingCompanion &&
                         (plugin.updateAvailable == true ||
                             state.maintenanceResultFor(plugin)?.status ==
                                 PluginUpdateStatus.needsReview ||
@@ -1130,6 +1224,43 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                         ),
                       ],
                     ),
+                    if (plugin.isWingCompanion && plugin.isUserInstall) ...[
+                      const SizedBox(height: WingSpacing.lg),
+                      _WingUpdateChannelSection(
+                        plugin: plugin,
+                        catalogVersion: state.catalog
+                            .where((entry) => entry.name == 'wing')
+                            .map((entry) => entry.version)
+                            .where((v) => v.isNotEmpty)
+                            .firstOrNull,
+                        enabled: state.canToggle,
+                        onSelectChannel: (target) =>
+                            _switchWingChannel(plugin, target),
+                      ),
+                      const SizedBox(height: WingSpacing.lg),
+                      _WingChatCardsSection(
+                        cards: state.wingCards,
+                        loading: state.wingCardsLoading,
+                        error: state.wingCardsError,
+                        busyToolset: state.busyWingToolset,
+                        canMutate: !state.busy && state.busyWingToolset == null,
+                        onRetry: () =>
+                            widget.session.loadWingCards(forceRefresh: true),
+                        onAskCardsPermission: widget.openCardsChat == null
+                            ? null
+                            : () {
+                                widget.openCardsChat!((
+                                  owner: widget.session.profileScope,
+                                  prompt: WingCardsSetup.permissionRequest(
+                                    widget.session.profileName,
+                                  ),
+                                ));
+                                Navigator.of(context).pop();
+                              },
+                        onToggleToolset: (toolset, enabled) =>
+                            widget.session.toggleWingToolset(toolset, enabled),
+                      ),
+                    ],
                     if (plugin.portable ||
                         (activation?.liveSkills.isNotEmpty ?? false)) ...[
                       const SizedBox(height: WingSpacing.md),
@@ -2280,6 +2411,354 @@ class _ActivationReceiptBanner extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _WingChannelStatusBanner extends StatelessWidget {
+  const _WingChannelStatusBanner({
+    required this.message,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      key: const ValueKey('wing-channel-status-banner'),
+      margin: EdgeInsets.zero,
+      color: tokens.success.withValues(alpha: 0.12),
+      shape: RoundedRectangleBorder(
+        borderRadius: WingRadius.card,
+        side: BorderSide(color: tokens.success.withValues(alpha: 0.38)),
+      ),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          WingSpacing.md,
+          WingSpacing.sm,
+          WingSpacing.xs,
+          WingSpacing.sm,
+        ),
+        child: Row(
+          children: [
+            Icon(Icons.check_circle_outline, size: 20, color: tokens.success),
+            const SizedBox(width: WingSpacing.sm),
+            Expanded(
+              child: Text(
+                message,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: tokens.onSurface,
+                ),
+              ),
+            ),
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Dismiss notice',
+                onPressed: onDismiss,
+                icon: Icon(Icons.close, size: 18, color: tokens.muted),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class _WingUpdateChannelSection extends StatelessWidget {
+  const _WingUpdateChannelSection({
+    required this.plugin,
+    required this.catalogVersion,
+    required this.enabled,
+    required this.onSelectChannel,
+  });
+
+  final ProfilePlugin plugin;
+  final String? catalogVersion;
+  final bool enabled;
+  final ValueChanged<WingPluginChannel> onSelectChannel;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final current = plugin.wingChannel;
+    final shortPin = plugin.pinnedSha != null && plugin.pinnedSha!.length > 7
+        ? plugin.pinnedSha!.substring(0, 7)
+        : (plugin.pinnedSha ?? '');
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Update channel', style: theme.textTheme.titleMedium),
+        const SizedBox(height: WingSpacing.sm),
+        if (current == WingPluginChannel.pinned) ...[
+          Card(
+            key: const ValueKey('wing-pinned-channel-notice'),
+            margin: EdgeInsets.zero,
+            color: tokens.warning.withValues(alpha: 0.14),
+            shape: RoundedRectangleBorder(
+              borderRadius: WingRadius.card,
+              side: BorderSide(color: tokens.warning.withValues(alpha: 0.4)),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(WingSpacing.md),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(Icons.info_outline, size: 18, color: tokens.warning),
+                  const SizedBox(width: WingSpacing.sm),
+                  Expanded(
+                    child: Text(
+                      shortPin.isNotEmpty
+                          ? 'Pinned to commit $shortPin. Hermes skips auto-updates for pinned copies — choose a tracked channel below.'
+                          : 'Pinned to a specific commit. Hermes skips auto-updates for pinned copies — choose a tracked channel below.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: tokens.onSurface,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: WingSpacing.sm),
+        ],
+        AdminGroup(
+          children: [
+            _WingChannelTile(
+              key: const ValueKey('wing-channel-catalog'),
+              title: 'Official Hermes catalog',
+              badge: catalogVersion != null ? 'v$catalogVersion' : null,
+              subtitle:
+                  'Reviewed catalog pin (plugin-catalog/wing.yaml). Auto-updates when Hermes bumps the catalog.',
+              selected: current == WingPluginChannel.catalog,
+              onTap: enabled && current != WingPluginChannel.catalog
+                  ? () => onSelectChannel(WingPluginChannel.catalog)
+                  : null,
+            ),
+            _WingChannelTile(
+              key: const ValueKey('wing-channel-github'),
+              title: 'GitHub main (tarkilhk)',
+              badge: current == WingPluginChannel.githubMain &&
+                      plugin.version.isNotEmpty
+                  ? 'v${plugin.version}'
+                  : null,
+              subtitle:
+                  'Unpinned tarkilhk/wing-hermes-plugin tracked natively by Hermes Update & Auto-update.',
+              selected: current == WingPluginChannel.githubMain,
+              onTap: enabled && current != WingPluginChannel.githubMain
+                  ? () => onSelectChannel(WingPluginChannel.githubMain)
+                  : null,
+            ),
+          ],
+        ),
+      ],
+    );
+  }
+}
+
+class _WingChannelTile extends StatelessWidget {
+  const _WingChannelTile({
+    super.key,
+    required this.title,
+    required this.subtitle,
+    required this.selected,
+    this.badge,
+    this.onTap,
+  });
+
+  final String title;
+  final String subtitle;
+  final String? badge;
+  final bool selected;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return StudioButtonPress(
+      child: ListTile(
+        tileColor: selected
+            ? theme.colorScheme.primaryContainer.withValues(alpha: 0.45)
+            : null,
+        contentPadding: const EdgeInsets.symmetric(
+          horizontal: WingSpacing.md,
+          vertical: WingSpacing.xs,
+        ),
+        title: Wrap(
+          spacing: WingSpacing.sm,
+          runSpacing: WingSpacing.xs,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          children: [
+            Text(
+              title,
+              style: theme.textTheme.titleSmall?.copyWith(
+                fontWeight: FontWeight.w600,
+                color: selected ? tokens.accent : null,
+              ),
+            ),
+            if (badge != null)
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                decoration: BoxDecoration(
+                  color: selected
+                      ? tokens.accent.withValues(alpha: 0.16)
+                      : tokens.raised,
+                  borderRadius: WingRadius.control,
+                  border: Border.all(
+                    color: selected
+                        ? tokens.accent.withValues(alpha: 0.4)
+                        : tokens.border,
+                  ),
+                ),
+                child: Text(
+                  badge!,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: selected ? tokens.accent : tokens.muted,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: Text(subtitle, style: theme.textTheme.bodySmall),
+        ),
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+class _WingChatCardsSection extends StatelessWidget {
+  const _WingChatCardsSection({
+    required this.cards,
+    required this.loading,
+    required this.error,
+    required this.busyToolset,
+    required this.canMutate,
+    required this.onRetry,
+    required this.onAskCardsPermission,
+    required this.onToggleToolset,
+  });
+
+  final WingPluginCardsState? cards;
+  final bool loading;
+  final String? error;
+  final String? busyToolset;
+  final bool canMutate;
+  final VoidCallback onRetry;
+  final VoidCallback? onAskCardsPermission;
+  final Future<bool> Function(String toolset, bool enabled) onToggleToolset;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    final granted = cards?.granted;
+    final a2ui = cards?.a2uiTool;
+    final email = cards?.emailTool;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Text('Chat cards', style: theme.textTheme.titleMedium),
+        const SizedBox(height: WingSpacing.sm),
+        if (error != null) ...[
+          AdminNotice.error(error!, retry: loading ? null : onRetry),
+          const SizedBox(height: WingSpacing.sm),
+        ],
+        AdminGroup(
+          children: [
+            ListTile(
+              key: const ValueKey('wing-cards-permission-row'),
+              title: const Text('Allow posting cards'),
+              subtitle: Text(
+                granted == true
+                    ? 'Hermes granted conversation.cards'
+                    : granted == false
+                    ? 'Hermes requires terminal approval in chat'
+                    : loading
+                    ? 'Checking conversation.cards permission…'
+                    : 'Permission status unavailable',
+              ),
+              trailing: granted == true
+                  ? Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Icon(Icons.check, size: 16, color: tokens.success),
+                        const SizedBox(width: 4),
+                        Text(
+                          'Allowed',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: tokens.success,
+                          ),
+                        ),
+                      ],
+                    )
+                  : granted == false && onAskCardsPermission != null
+                  ? StudioButtonPress(
+                      child: IconButton(
+                        key: const ValueKey('wing-cards-ask-chat'),
+                        tooltip: 'Ask Hermes to allow cards',
+                        onPressed: canMutate ? onAskCardsPermission : null,
+                        style: IconButton.styleFrom(
+                          backgroundColor: tokens.warning.withValues(
+                            alpha: 0.18,
+                          ),
+                          foregroundColor: tokens.warning,
+                        ),
+                        icon: const Icon(Icons.chat_bubble_outline),
+                      ),
+                    )
+                  : null,
+            ),
+            CompactSwitchListTile(
+              key: const ValueKey('wing-toolset-a2ui'),
+              title: const Text('Interactive UI toolset'),
+              subtitle: Text(
+                a2ui != null
+                    ? WingCardsSetup.toolset
+                    : loading
+                    ? '${WingCardsSetup.toolset} · Checking…'
+                    : '${WingCardsSetup.toolset} · Not listed by Hermes yet',
+                style: tokens.typography.mono.copyWith(color: tokens.muted),
+              ),
+              value: a2ui?.enabled ?? false,
+              onChanged: canMutate && a2ui != null
+                  ? (value) => unawaited(
+                      onToggleToolset(WingCardsSetup.toolset, value),
+                    )
+                  : null,
+            ),
+            CompactSwitchListTile(
+              key: const ValueKey('wing-toolset-email'),
+              title: const Text('Email drafts toolset'),
+              subtitle: Text(
+                email != null
+                    ? WingCardsSetup.emailToolset
+                    : loading
+                    ? '${WingCardsSetup.emailToolset} · Checking…'
+                    : '${WingCardsSetup.emailToolset} · Not listed by Hermes yet',
+                style: tokens.typography.mono.copyWith(color: tokens.muted),
+              ),
+              value: email?.enabled ?? false,
+              onChanged: canMutate && email != null
+                  ? (value) => unawaited(
+                      onToggleToolset(WingCardsSetup.emailToolset, value),
+                    )
+                  : null,
+            ),
+          ],
+        ),
+      ],
     );
   }
 }

@@ -74,7 +74,8 @@ final class WingPluginRelease {
 }
 
 final class WingCardsSetup {
-  static const toolset = 'wing_answers';
+  static const toolset = 'wing_a2ui';
+  static const emailToolset = 'wing_email';
 
   static String permissionRequest(String profile) {
     if (!HermesProfile.isCanonicalName(profile) || profile == 'current') {
@@ -99,25 +100,26 @@ final class WingCardsSetup {
     }
     return 'Enable Wing interactive cards for these Hermes profiles: ${jsonEncode(profiles)}. '
         'I authorize installing or updating the official Wing plugin from '
-        '${WingPluginRelease.repository}, enabling wing_answers, and granting '
+        '${WingPluginRelease.repository}, enabling wing_a2ui, and granting '
         'conversation.cards in those profiles. '
         'Use the local terminal on this Hermes host. Recheck each named profile first, '
         'skip deleted profiles and profiles already set up, and preserve their other settings. '
         'For each profile, install or update Wing to the current official release if needed, '
         'run hermes --profile PROFILE plugins enable wing in an interactive terminal, '
         'and approve only conversation.cards. If another capability is requested, stop and report it. '
-        'Run hermes --profile PROFILE tools enable wing_answers --platform cli for each target. '
+        'Run hermes --profile PROFILE tools enable wing_a2ui --platform cli for each target. '
         'Verify each grant with hermes --profile PROFILE plugins capabilities wing '
-        'and verify that wing_answers is enabled. '
+        'and verify that wing_a2ui is enabled. '
         'Report success or failure for each profile and any restart requirement. '
         'Use only the named profiles. If the local terminal points to another Hermes installation, stop.';
   }
 
   static final minimum = WingPluginVersion.parse('0.5.0')!;
   final ProfileCapability? tool;
+  final ProfileCapability? emailTool;
   final bool granted;
 
-  const WingCardsSetup(this.tool, this.granted);
+  const WingCardsSetup(this.tool, this.granted, {this.emailTool});
 
   static bool supported(ProfilePlugin? plugin) {
     final version = WingPluginVersion.parse(plugin?.version ?? '');
@@ -137,6 +139,7 @@ final class WingCardsSetup {
     return WingCardsSetup(
       tools.where((row) => row.name == toolset).firstOrNull,
       grantedIn(config),
+      emailTool: tools.where((row) => row.name == emailToolset).firstOrNull,
     );
   }
 

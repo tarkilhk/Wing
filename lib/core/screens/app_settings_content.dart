@@ -1,6 +1,7 @@
+import '../models/hermes_profile.dart';
 import '../services/administration_repository.dart';
 import '../models/wing_plugin.dart';
-import '../services/wing_plugin_session.dart';
+import '../services/profile_plugins_session.dart';
 import '../widgets/adaptive_inspector_pane.dart';
 import '../widgets/wing_plugin_settings_card.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -71,7 +72,9 @@ class AppSettingsContent extends StatefulWidget {
     required this.pluginServer,
     required this.createVoiceSession,
     required this.onChanged,
+    this.activeProfileName,
     this.openCardsChat,
+    this.onRunPluginCommand,
     this.enableNotifications,
     this.backgroundMonitoringState,
     this.retryBackgroundMonitoring,
@@ -80,7 +83,9 @@ class AppSettingsContent extends StatefulWidget {
 
   final AppPreferences preferences;
   final AdministrationRepository? pluginServer;
+  final String? activeProfileName;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final VoicePreferencesSession Function() createVoiceSession;
   final VoidCallback onChanged;
   final Future<void> Function()? enableNotifications;
@@ -481,16 +486,26 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
     ),
   );
 
-  Widget _buildHermesSection(BuildContext context) => _SettingsSection(
-    title: 'Hermes',
-    child: WingPluginSettingsCard(
-      key: ObjectKey(widget.pluginServer),
-      openCardsChat: widget.openCardsChat,
-      createSession: widget.pluginServer == null
-          ? null
-          : () => WingPluginSession(widget.pluginServer!),
-    ),
-  );
+  Widget _buildHermesSection(BuildContext context) {
+    final server = widget.pluginServer;
+    final profileName = widget.activeProfileName ?? 'default';
+    return _SettingsSection(
+      title: 'Hermes',
+      child: WingPluginSettingsCard(
+        key: ObjectKey((server, profileName)),
+        openCardsChat: widget.openCardsChat,
+        onRunTerminalAction: server == null || widget.onRunPluginCommand == null
+            ? null
+            : (action) => widget.onRunPluginCommand!(
+                server.profile(profileName).scope,
+                action.promptForProfile(profileName),
+              ),
+        createPluginsSession: server == null
+            ? null
+            : () => ProfilePluginsSession(server.profile(profileName)),
+      ),
+    );
+  }
 
   Widget _buildAboutSection(BuildContext context) => _SettingsSection(
     title: 'About',

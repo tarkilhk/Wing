@@ -52,8 +52,6 @@ import '../../services/android_voice.dart';
 import 'admin_skills_page.dart';
 import 'admin_logs_page.dart';
 import '../../models/wing_plugin.dart';
-import '../../services/wing_plugin_session.dart';
-import '../../widgets/wing_plugin_page.dart';
 import 'admin_scheduled_tasks_page.dart';
 
 class HermesAdministrationContent extends StatefulWidget {
@@ -846,15 +844,7 @@ class _HermesAdministrationContentState
                 'plugins',
                 (context, profile) => AdminPluginsPage(
                   createSession: () => ProfilePluginsSession(profile),
-                  onOpenWingCompanion: () => unawaited(
-                    adminPush(
-                      context,
-                      (_) => WingPluginManagerPage(
-                        createSession: () => WingPluginSession(profile.server),
-                        openCardsChat: widget.openCardsChat,
-                      ),
-                    ),
-                  ),
+                  openCardsChat: widget.openCardsChat,
                   onRunTerminalAction: widget.onRunPluginCommand == null
                       ? null
                       : (action) {
@@ -1591,15 +1581,7 @@ Widget profileCapabilitiesPage(
     profile,
     (context, profile) => AdminPluginsPage(
       createSession: () => ProfilePluginsSession(profile),
-      onOpenWingCompanion: () => unawaited(
-        adminPush(
-          context,
-          (_) => WingPluginManagerPage(
-            createSession: () => WingPluginSession(profile.server),
-            openCardsChat: openCardsChat,
-          ),
-        ),
-      ),
+      openCardsChat: openCardsChat,
       onRunTerminalAction: onRunPluginCommand == null
           ? null
           : (action) => onRunPluginCommand(
