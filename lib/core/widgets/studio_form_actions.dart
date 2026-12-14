@@ -163,7 +163,9 @@ class StudioFormActions extends StatelessWidget {
     super.key,
     required this.onCancel,
     required this.onConfirm,
+    this.onConfirmLongPress,
     required this.confirmLabel,
+    this.confirmSemanticsHint,
     this.cancelLabel = 'Cancel',
     this.busy = false,
     this.progressLabel = 'Saving changes',
@@ -178,8 +180,10 @@ class StudioFormActions extends StatelessWidget {
 
   final VoidCallback? onCancel;
   final VoidCallback? onConfirm;
+  final VoidCallback? onConfirmLongPress;
   final String cancelLabel;
   final String confirmLabel;
+  final String? confirmSemanticsHint;
   final bool busy;
   final String progressLabel;
   final Key? cancelKey;
@@ -217,71 +221,90 @@ class StudioFormActions extends StatelessWidget {
           ),
         ),
         const SizedBox(width: WingSpacing.sm),
-        StudioButtonPress(
-          child: IconButton.filled(
-            key: confirmKey,
-            tooltip: confirmLabel,
-            onPressed: busy ? null : onConfirm,
-            style: _style(context, filled: true).copyWith(
-              backgroundColor: destructive
-                  ? WidgetStateProperty.resolveWith(
-                      (states) => states.contains(WidgetState.disabled)
-                          ? busy
-                                ? Theme.of(
-                                    context,
-                                  ).colorScheme.error.withValues(alpha: 0.16)
-                                : null
-                          : Theme.of(context).colorScheme.error,
-                    )
-                  : caution
-                  ? WidgetStateProperty.resolveWith(
-                      (states) => states.contains(WidgetState.disabled)
-                          ? busy
-                                ? WingTokens.of(
-                                    context,
-                                  ).warning.withValues(alpha: 0.18)
-                                : null
-                          : WingTokens.of(context).warning,
-                    )
-                  : busy
-                  ? WidgetStatePropertyAll(
-                      Theme.of(
-                        context,
-                      ).colorScheme.primary.withValues(alpha: 0.14),
-                    )
-                  : null,
-              foregroundColor: WidgetStateProperty.resolveWith(
-                (states) => states.contains(WidgetState.disabled)
-                    ? null
-                    : destructive
-                    ? Theme.of(context).colorScheme.onError
-                    : caution
-                    ? cautionForeground(context)
-                    : Theme.of(context).colorScheme.onPrimary,
+        if (onConfirmLongPress != null)
+          Tooltip(
+            message: confirmLabel,
+            triggerMode: TooltipTriggerMode.manual,
+            child: Semantics(
+              hint: confirmSemanticsHint,
+              child: StudioButtonPress(
+                child: FilledButton(
+                  key: confirmKey,
+                  onPressed: busy ? null : onConfirm,
+                  onLongPress: busy ? null : onConfirmLongPress,
+                  style: _confirmStyle(context),
+                  child: _confirmIconChild(context),
+                ),
               ),
             ),
-            icon: busy
-                ? SizedBox.square(
-                    dimension: 20,
-                    child: CircularProgressIndicator(
-                      value: MediaQuery.disableAnimationsOf(context)
-                          ? 0.75
-                          : null,
-                      strokeWidth: 2,
-                      color: destructive
-                          ? Theme.of(context).colorScheme.error
-                          : caution
-                          ? WingTokens.of(context).warning
-                          : Theme.of(context).colorScheme.primary,
-                      semanticsLabel: progressLabel,
-                    ),
-                  )
-                : confirmIconWidget ?? Icon(confirmIcon),
+          )
+        else
+          StudioButtonPress(
+            child: IconButton.filled(
+              key: confirmKey,
+              tooltip: confirmLabel,
+              onPressed: busy ? null : onConfirm,
+              style: _confirmStyle(context),
+              icon: _confirmIconChild(context),
+            ),
           ),
-        ),
       ],
     ),
   );
+
+  ButtonStyle _confirmStyle(BuildContext context) =>
+      _style(context, filled: true).copyWith(
+        backgroundColor: destructive
+            ? WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? busy
+                          ? Theme.of(
+                              context,
+                            ).colorScheme.error.withValues(alpha: 0.16)
+                          : null
+                    : Theme.of(context).colorScheme.error,
+              )
+            : caution
+            ? WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? busy
+                          ? WingTokens.of(
+                              context,
+                            ).warning.withValues(alpha: 0.18)
+                          : null
+                    : WingTokens.of(context).warning,
+              )
+            : busy
+            ? WidgetStatePropertyAll(
+                Theme.of(context).colorScheme.primary.withValues(alpha: 0.14),
+              )
+            : null,
+        foregroundColor: WidgetStateProperty.resolveWith(
+          (states) => states.contains(WidgetState.disabled)
+              ? null
+              : destructive
+              ? Theme.of(context).colorScheme.onError
+              : caution
+              ? cautionForeground(context)
+              : Theme.of(context).colorScheme.onPrimary,
+        ),
+      );
+
+  Widget _confirmIconChild(BuildContext context) => busy
+      ? SizedBox.square(
+          dimension: 20,
+          child: CircularProgressIndicator(
+            value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
+            strokeWidth: 2,
+            color: destructive
+                ? Theme.of(context).colorScheme.error
+                : caution
+                ? WingTokens.of(context).warning
+                : Theme.of(context).colorScheme.primary,
+            semanticsLabel: progressLabel,
+          ),
+        )
+      : confirmIconWidget ?? Icon(confirmIcon);
 
   ButtonStyle _style(BuildContext context, {required bool filled}) =>
       ButtonStyle(

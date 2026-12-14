@@ -577,13 +577,22 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
   }
 
-  Future<void> _openDeployToProfiles(PluginDeployTarget target) async {
+  Future<void> _openDeployToProfiles(
+    PluginDeployTarget target, {
+    PluginMultiProfileMode initialMode = PluginMultiProfileMode.deploy,
+    PluginMultiProfileInitialSelection initialSelection =
+        PluginMultiProfileInitialSelection.currentProfile,
+    bool allowRemoveMode = false,
+  }) async {
     _clearUpdateBanner(clearTransientActivation: true);
     await adminPush<void>(
       context,
       (_) => AdminPluginDeployPage(
         createSession: () =>
             PluginMultiProfileDeploySession.fromProfileSession(_session, target),
+        initialMode: initialMode,
+        initialSelection: initialSelection,
+        allowRemoveMode: allowRemoveMode,
         openCardsChat: widget.openCardsChat,
       ),
     );
@@ -835,37 +844,6 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
   }
 
-  Future<void> _removePlugin(ProfilePlugin plugin) async {
-    _clearUpdateBanner(clearTransientActivation: true);
-    final outcome = await adminConfirmAction<PluginRemoveOutcome>(
-      context,
-      'Remove ${plugin.name}?',
-      'Uninstall this user plugin from ${_session.profileName}. Bundled plugins cannot be removed.',
-      action: 'Remove plugin',
-      actionIcon: Icons.delete_outline,
-      destructive: true,
-      progressLabel: 'Removing ${plugin.name}',
-      onConfirm: () async {
-        final result = await _session.removePlugin(plugin);
-        if (result == null) {
-          return AdminActionResult.failed(
-            _session.state.error ?? 'Could not remove ${plugin.name}.',
-          );
-        }
-        return AdminActionResult.completed(result);
-      },
-    );
-    if (!mounted || outcome == null) return;
-    ScaffoldMessenger.of(context).clearSnackBars();
-    adminMessage(
-      context,
-      outcome.clearedMemoryProvider
-          ? 'Removed ${outcome.name}. Active memory provider was cleared because this plugin provided it.'
-          : 'Removed ${outcome.name}.',
-    );
-    Navigator.pop(context);
-  }
-
   String _installedVersionSummary(ProfilePlugin plugin) {
     final parts = <String>[];
     if (plugin.version.isNotEmpty) {
@@ -916,31 +894,75 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         title: plugin?.name ?? widget.pluginKey,
         scope: _session.scopeLabel,
         actions: [
-          if (deployTarget != null)
-            StudioButtonPress(
-              child: IconButton(
-                key: const ValueKey('plugin-detail-deploy-profiles-action'),
-                tooltip: 'Deploy to profiles',
-                onPressed: state.canToggle && !_operation.isPending
-                    ? () => _openDeployToProfiles(deployTarget)
-                    : null,
-                icon: const Icon(Icons.layers_outlined),
-              ),
-            ),
           if (plugin != null && plugin.isUserInstall) ...[
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Update plugin',
-                onPressed: state.canToggle ? () => _updatePlugin(plugin) : null,
-                icon: const Icon(Icons.system_update_alt),
-              ),
+            _AppBarDualActionButton(
+              key: const ValueKey('plugin-detail-deploy-action'),
+              icon: Icons.system_update_alt,
+              tooltip: 'Update plugin',
+              semanticsHint: deployTarget != null
+                  ? 'Tap for current profile. Hold for all profiles.'
+                  : 'Update on current profile.',
+              onTap: state.canToggle && !_operation.isPending
+                  ? () {
+                      if (deployTarget != null) {
+                        unawaited(
+                          _openDeployToProfiles(
+                            deployTarget,
+                            initialMode: PluginMultiProfileMode.deploy,
+                            initialSelection:
+                                PluginMultiProfileInitialSelection
+                                    .currentProfile,
+                            allowRemoveMode: true,
+                          ),
+                        );
+                      } else {
+                        unawaited(_updatePlugin(plugin));
+                      }
+                    }
+                  : null,
+              onLongPress:
+                  state.canToggle &&
+                      !_operation.isPending &&
+                      deployTarget != null
+                  ? () => unawaited(
+                      _openDeployToProfiles(
+                        deployTarget,
+                        initialMode: PluginMultiProfileMode.deploy,
+                        initialSelection:
+                            PluginMultiProfileInitialSelection.all,
+                        allowRemoveMode: true,
+                      ),
+                    )
+                  : null,
             ),
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Remove plugin',
-                onPressed: state.canToggle ? () => _removePlugin(plugin) : null,
-                icon: const Icon(Icons.delete_outline),
-              ),
+            _AppBarDualActionButton(
+              key: const ValueKey('plugin-detail-remove-action'),
+              icon: Icons.delete_outline,
+              tooltip: 'Remove plugin',
+              semanticsHint:
+                  'Tap for current profile. Hold for all installed profiles.',
+              onTap: state.canToggle && !_operation.isPending
+                  ? () => unawaited(
+                      _openDeployToProfiles(
+                        deployTarget ?? PluginDeployTarget.forRemoval(plugin),
+                        initialMode: PluginMultiProfileMode.remove,
+                        initialSelection:
+                            PluginMultiProfileInitialSelection.currentProfile,
+                        allowRemoveMode: true,
+                      ),
+                    )
+                  : null,
+              onLongPress: state.canToggle && !_operation.isPending
+                  ? () => unawaited(
+                      _openDeployToProfiles(
+                        deployTarget ?? PluginDeployTarget.forRemoval(plugin),
+                        initialMode: PluginMultiProfileMode.remove,
+                        initialSelection:
+                            PluginMultiProfileInitialSelection.all,
+                        allowRemoveMode: true,
+                      ),
+                    )
+                  : null,
             ),
           ],
           StudioButtonPress(
@@ -997,22 +1019,6 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                             widget.onInstallWing!(
                                               context,
                                               _session,
-                                            ),
-                                          ),
-                                  ),
-                                  AdminRow(
-                                    key: const ValueKey(
-                                      'plugin-detail-deploy-profiles',
-                                    ),
-                                    title: 'Deploy to profiles',
-                                    subtitle:
-                                        'Install or sync Wing Companion across selected profiles on this server',
-                                    icon: Icons.layers_outlined,
-                                    onTap: state.busy
-                                        ? null
-                                        : () => unawaited(
-                                            _openDeployToProfiles(
-                                              PluginDeployTarget.wing(),
                                             ),
                                           ),
                                   ),
@@ -1233,24 +1239,6 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                 setState(() => _bundledSkillCounts = counts);
                               }
                             },
-                          ),
-                        ],
-                      ),
-                    ],
-                    if (deployTarget != null) ...[
-                      const SizedBox(height: WingSpacing.md),
-                      AdminGroup(
-                        children: [
-                          AdminRow(
-                            key: const ValueKey('plugin-detail-deploy-profiles'),
-                            title: 'Deploy to profiles',
-                            subtitle: deployTarget.isWingCompanion
-                                ? 'Install or sync Wing Companion across selected profiles on this server'
-                                : 'Install or sync ${deployTarget.displayName} across selected profiles on this server',
-                            icon: Icons.layers_outlined,
-                            onTap: state.canToggle && !_operation.isPending
-                                ? () => _openDeployToProfiles(deployTarget)
-                                : null,
                           ),
                         ],
                       ),
@@ -2278,6 +2266,56 @@ class _WingChatCardsSection extends StatelessWidget {
           ],
         ),
       ],
+    );
+  }
+}
+
+class _AppBarDualActionButton extends StatelessWidget {
+  const _AppBarDualActionButton({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.semanticsHint,
+    required this.onTap,
+    required this.onLongPress,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final String semanticsHint;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = onTap != null || onLongPress != null;
+    final theme = Theme.of(context);
+    final iconColor = enabled
+        ? (theme.appBarTheme.actionsIconTheme?.color ??
+              theme.appBarTheme.foregroundColor ??
+              theme.colorScheme.onSurface)
+        : theme.disabledColor;
+    return Tooltip(
+      message: tooltip,
+      triggerMode: TooltipTriggerMode.manual,
+      child: Semantics(
+        button: true,
+        enabled: enabled,
+        label: tooltip,
+        hint: semanticsHint,
+        child: StudioButtonPress(
+          child: InkWell(
+            customBorder: const CircleBorder(),
+            onTap: onTap,
+            onLongPress: onLongPress,
+            child: SizedBox(
+              width: 48,
+              height: 48,
+              child: Icon(icon, color: iconColor),
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

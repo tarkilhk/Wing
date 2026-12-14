@@ -11,10 +11,12 @@ import 'package:wing/core/models/wing_plugin.dart';
 import 'package:wing/core/screens/administration/admin_plugin_deploy_page.dart';
 import 'package:wing/core/screens/administration/admin_plugin_detail_page.dart';
 import 'package:wing/core/screens/administration/admin_plugins_page.dart';
+import 'package:wing/core/services/plugin_deploy_coordinator.dart';
 import 'package:wing/core/services/plugin_multi_profile_deploy_session.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/plugin_deploy_overlay.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
 
@@ -79,12 +81,15 @@ class _MultiProfilePluginsFixture {
       }
       if (path == 'config') {
         final profile = query['profile'] ?? 'default';
+        final granted = cardsGrantedByProfile[profile] ?? true;
         return {
           'profile': profile,
           'config': {
-            'capabilities': {
-              'wing': {
-                'conversation.cards': cardsGrantedByProfile[profile] ?? true,
+            'plugins': {
+              'entries': {
+                'wing': {
+                  'granted_capabilities': [if (granted) 'conversation.cards'],
+                },
               },
             },
           },
@@ -102,7 +107,11 @@ class _MultiProfilePluginsFixture {
 
   Completer<void>? discoverGate;
   Completer<void>? installGate;
+  final Map<String, Completer<void>> installGatesByProfile = {};
+  Completer<void>? removeGate;
   final Set<String> failProfiles = {};
+  final Set<String> failRemoveProfiles = {};
+  final Set<String> clearedMemoryProviderProfiles = {};
   final Set<String> cautionProfiles = {};
   int cautionResponsesSent = 0;
 
@@ -180,15 +189,35 @@ class _MultiProfilePluginsFixture {
     }
 
     if (action == 'remove') {
+      if (removeGate != null) {
+        final gate = removeGate!;
+        removeGate = null;
+        await gate.future;
+      }
+      if (failRemoveProfiles.contains(profile)) {
+        throw JsonRpcError(
+          'plugins.manage',
+          'Remove failed on $profile',
+          code: -32000,
+        );
+      }
       final key = (params['key'] ?? params['name']) as String?;
       pluginsByProfile[profile]?.removeWhere(
         (r) => r['key'] == key || r['name'] == key,
       );
       cardsGrantedByProfile[profile] = false;
-      return {'ok': true, 'name': key ?? 'wing'};
+      return {
+        'ok': true,
+        'name': key ?? 'wing',
+        if (clearedMemoryProviderProfiles.contains(profile))
+          'cleared_memory_provider': true,
+      };
     }
 
     if (action == 'install') {
+      if (installGatesByProfile.remove(profile) case final profileGate?) {
+        await profileGate.future;
+      }
       if (installGate != null) {
         final gate = installGate!;
         installGate = null;
@@ -341,10 +370,22 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Open Deploy to profiles from the detail AppBar action while discovery is held.
+      // No redundant layers icon or Deploy to profiles card on detail page.
+      expect(find.text('Deploy to profiles'), findsNothing);
+      expect(find.byIcon(Icons.layers_outlined), findsNothing);
+
+      // Single tap on Update/Install icon -> opens Deploy Wing with ONLY current profile selected.
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-deploy-action')));
+      await tester.pumpAndSettle();
+      expect(find.text('Deploy Wing'), findsOneWidget);
+      expect(find.text('1 of 4 selected'), findsOneWidget);
+
+      // Return and long-press Update/Install icon while discovery is held -> opens with ALL 4 selected.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
       fixture.discoverGate = Completer<void>();
-      await tester.tap(
-        find.byKey(const ValueKey('plugin-detail-deploy-profiles-action')),
+      await tester.longPress(
+        find.byKey(const ValueKey('plugin-detail-deploy-action')),
       );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 250));
@@ -356,21 +397,16 @@ void main() {
       );
       expect(find.byType(StudioLoading), findsOneWidget);
 
-      // Release discovery & inventory reads.
+      // Release discovery & inventory reads -> long press pre-selected all 4 profiles.
       fixture.discoverGate!.complete();
       fixture.discoverGate = null;
       await tester.pumpAndSettle();
 
-      // Smart default: butler (Pinned), work (Official catalog), and research (Not installed)
-      // are pre-selected (3 of 4 selected), while default (already GitHub main) is not.
-      expect(find.text('3 of 4 selected'), findsOneWidget);
+      expect(find.text('4 of 4 selected'), findsOneWidget);
       expect(find.text('Needs sync (3)'), findsOneWidget);
       expect(find.text('Missing (1)'), findsOneWidget);
 
-      // Quick-select chips work: All (4) -> 4 of 4 -> Needs sync (3) -> 3 of 4.
-      await tester.tap(find.byKey(const ValueKey('plugin-deploy-select-all')));
-      await tester.pumpAndSettle();
-      expect(find.text('4 of 4 selected'), findsOneWidget);
+      // Quick-select Needs sync (3) narrows to the 3 out-of-sync profiles.
       await tester.tap(
         find.byKey(const ValueKey('plugin-deploy-select-needs-sync')),
       );
@@ -467,19 +503,26 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      // Tap "Deploy to multiple profiles" inside the inspect confirmation dialog.
-      await tester.tap(
-        find.byKey(const ValueKey('plugin-inspect-deploy-profiles')),
-      );
+      // Inspect dialog has clean Cancel + Install (no extra layers icon).
+      expect(find.byIcon(Icons.layers_outlined), findsNothing);
+
+      // Single tap on Install plugin -> opens multi-profile deploy with ONLY current profile selected.
+      await tester.tap(find.byTooltip('Install plugin'));
       await tester.pumpAndSettle();
 
       expect(find.text('Deploy obsidian-notes'), findsOneWidget);
-      // Fresh Market install pre-selects current profile (default).
       expect(find.text('1 of 3 selected'), findsOneWidget);
 
-      // Select all 3 profiles and deploy.
-      await tester.tap(find.byKey(const ValueKey('plugin-deploy-select-all')));
+      // Return, re-open inspect dialog, and long-press Install plugin -> ALL 3 profiles selected.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
       await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('catalog-entry-obsidian-notes')),
+      );
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byTooltip('Install plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Deploy obsidian-notes'), findsOneWidget);
       expect(find.text('3 of 3 selected'), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
@@ -569,6 +612,345 @@ void main() {
         ),
         isEmpty,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Remove plugin dialog opens Remove mode, pre-selects only current profile, disables bundled/missing rows, confirms explicitly, retries failure, and auto-dismisses green confirmation',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['butler', 'work', 'research', 'lab', 'archived'],
+      );
+      addTearDown(fixture.http.server.close);
+
+      // butler (current): enabled user install
+      fixture.pluginsByProfile['butler'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'user',
+          'description': 'WeChat connector',
+          'status': 'enabled',
+          'version': '2.0.2',
+          'catalog_name': 'weixin',
+        },
+      ];
+      // work: disabled user install
+      fixture.pluginsByProfile['work'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'user',
+          'description': 'WeChat connector',
+          'status': 'disabled',
+          'version': '2.0.2',
+          'catalog_name': 'weixin',
+        },
+      ];
+      // research: enabled user install (will fail first, succeed on retry with cleared_memory_provider)
+      fixture.pluginsByProfile['research'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'user',
+          'description': 'WeChat connector',
+          'status': 'enabled',
+          'version': '2.0.1',
+          'catalog_name': 'weixin',
+        },
+      ];
+      // lab: bundled copy (cannot be removed)
+      fixture.pluginsByProfile['lab'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'bundled',
+          'description': 'WeChat connector',
+          'status': 'enabled',
+          'version': '2.0.2',
+        },
+      ];
+      // archived: not installed
+      fixture.pluginsByProfile['archived'] = [];
+
+      fixture.failRemoveProfiles.add('research');
+      fixture.clearedMemoryProviderProfiles.add('research');
+
+      final detailSession = fixture.sessionFor('butler');
+      addTearDown(detailSession.dispose);
+      await detailSession.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDetailPage(
+            session: detailSession,
+            pluginKey: 'weixin',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Single tap on Trash opens Remove mode directly with ONLY current profile selected.
+      await tester.tap(find.byTooltip('Remove plugin'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove weixin'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-mode-toggle')),
+        findsOneWidget,
+      );
+      // Safe destructive default: ONLY current profile (butler) is selected out of 3 removable.
+      expect(find.text('1 of 3 selected'), findsOneWidget);
+      expect(find.text('All installed (3)'), findsOneWidget);
+      expect(find.text('Disabled (1)'), findsOneWidget);
+      expect(find.text('Bundled · cannot be removed'), findsOneWidget);
+      expect(find.text('Not installed'), findsOneWidget);
+
+      // Tapping bundled or missing rows does not change selection.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-lab')));
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-deploy-profile-archived')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 3 selected'), findsOneWidget);
+
+      // Disabled (1) chip selects only work.
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-select-disabled')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 3 selected'), findsOneWidget);
+
+      // Return to detail page and long-press Trash -> opens Remove mode with ALL 3 removable selected.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byTooltip('Remove plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove weixin'), findsOneWidget);
+      expect(find.text('3 of 3 selected'), findsOneWidget);
+
+      // Tapping red confirm button opens explicit confirmation dialog listing exact profiles.
+      await tester.tap(find.byKey(const ValueKey('plugin-remove-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove weixin from 3 profiles?'), findsOneWidget);
+      expect(find.textContaining('butler, research, work'), findsOneWidget);
+
+      // Confirm removal while holding first RPC so we verify frame-0 pulsating banner.
+      final firstGate = Completer<void>();
+      fixture.removeGate = firstGate;
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-operation-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Removing weixin (1 of 3)…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      firstGate.complete();
+      await tester.pumpAndSettle();
+
+      // butler & work removed, research failed -> notes banner + Retry failed button.
+      expect(find.text('Removal finished with notes'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-success-icon')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-retry-failed')),
+        findsOneWidget,
+      );
+      expect(
+        fixture.rpcCalls.where(
+          (c) =>
+              (c['profile'] == 'lab' || c['profile'] == 'archived') &&
+              c['action'] == 'remove',
+        ),
+        isEmpty,
+      );
+
+      // Clear failure on research and retry -> confirms explicitly, then succeeds with memory-provider notice.
+      fixture.failRemoveProfiles.remove('research');
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-deploy-retry-failed')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Remove weixin from 1 profile?'), findsOneWidget);
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Removed from 1 profile'), findsOneWidget);
+      expect(
+        find.text('Active memory provider cleared on 1 profile.'),
+        findsOneWidget,
+      );
+
+      // Green confirmation auto-dismisses cleanly after 5 seconds.
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-operation-banner')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Mode toggle switches safely between Install/sync and Remove, and Stop remaining skips unstarted removals',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'work', 'lab'],
+      );
+      addTearDown(fixture.http.server.close);
+      for (final name in const ['default', 'work', 'lab']) {
+        fixture.pluginsByProfile[name] = [
+          {
+            'key': 'wing',
+            'name': 'wing',
+            'source': 'user',
+            'description': 'Wing companion plugin',
+            'status': 'enabled',
+            'version': '0.4.3',
+            'installed_sha': 'a1b2c3d4e5f6',
+          },
+        ];
+      }
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: AdminPluginDeployPage(
+            allowRemoveMode: true,
+            createSession: () => PluginMultiProfileDeploySession(
+              server: fixture.http.server,
+              target: PluginDeployTarget.wing(
+                channel: WingPluginChannel.githubMain,
+              ),
+              currentProfileName: 'default',
+              readWingRelease: fixture.readWingRelease,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Starts in Deploy mode: Target channel card visible.
+      expect(find.text('Deploy Wing'), findsOneWidget);
+      expect(find.text('Target channel'), findsOneWidget);
+
+      // Switch to Remove mode: hides Target channel card, selects ONLY current profile (default).
+      await tester.tap(find.text('Remove'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove Wing'), findsOneWidget);
+      expect(find.text('Target channel'), findsNothing);
+      expect(find.text('1 of 3 selected'), findsOneWidget);
+
+      // Select all 3, start removal, tap Stop remaining while default is in flight.
+      await tester.tap(find.byKey(const ValueKey('plugin-remove-select-all')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-remove-confirm')));
+      await tester.pumpAndSettle();
+
+      final stopGate = Completer<void>();
+      fixture.removeGate = stopGate;
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-stop')));
+      await tester.pump();
+      expect(find.text('Stopping after current profile…'), findsOneWidget);
+
+      stopGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Removal finished with notes'), findsOneWidget);
+      expect(find.text('Cancelled before dispatch'), findsNWidgets(2));
+      expect(
+        fixture.rpcCalls.where(
+          (c) =>
+              (c['profile'] == 'work' || c['profile'] == 'lab') &&
+              c['action'] == 'remove',
+        ),
+        isEmpty,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Local-only user plugin without catalog or Git origin opens Remove mode without mode toggle',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'work'],
+      );
+      addTearDown(fixture.http.server.close);
+      for (final name in const ['default', 'work']) {
+        fixture.pluginsByProfile[name] = [
+          {
+            'key': 'local-tool',
+            'name': 'local-tool',
+            'source': 'user',
+            'description': 'Hand-copied local plugin',
+            'status': 'enabled',
+            'version': '0.1.0',
+          },
+        ];
+      }
+
+      final detailSession = fixture.sessionFor('default');
+      addTearDown(detailSession.dispose);
+      await detailSession.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDetailPage(
+            session: detailSession,
+            pluginKey: 'local-tool',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove from profiles'), findsNothing);
+      await tester.tap(find.byTooltip('Remove plugin'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove local-tool'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-mode-toggle')),
+        findsNothing,
+      );
+      expect(find.text('1 of 2 selected'), findsOneWidget);
+
+      // Long-press Trash selects all 2 removable profiles.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      await tester.longPress(find.byTooltip('Remove plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove local-tool'), findsOneWidget);
+      expect(find.text('2 of 2 selected'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );
@@ -704,6 +1086,910 @@ void main() {
           findsOneWidget,
         );
         expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  for (final (dark, width, scale) in [
+    (true, 390.0, 1.0),
+    (false, 390.0, 1.0),
+    (true, 320.0, 2.0),
+    (false, 320.0, 2.0),
+  ]) {
+    testWidgets(
+      'AdminPluginDeployPage Remove mode renders cleanly across themes and enlarged text ($dark, $width, $scale)',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const ['butler', 'work', 'research', 'lab', 'archived'],
+        );
+        addTearDown(fixture.http.server.close);
+        fixture.pluginsByProfile['butler'] = [
+          {
+            'key': 'weixin',
+            'name': 'weixin',
+            'source': 'user',
+            'description': 'WeChat connector',
+            'status': 'enabled',
+            'version': '2.0.2',
+            'catalog_name': 'weixin',
+          },
+        ];
+        fixture.pluginsByProfile['work'] = [
+          {
+            'key': 'weixin',
+            'name': 'weixin',
+            'source': 'user',
+            'description': 'WeChat connector',
+            'status': 'disabled',
+            'version': '2.0.2',
+            'catalog_name': 'weixin',
+          },
+        ];
+        fixture.pluginsByProfile['research'] = [
+          {
+            'key': 'weixin',
+            'name': 'weixin',
+            'source': 'user',
+            'description': 'WeChat connector',
+            'status': 'enabled',
+            'version': '2.0.1',
+            'catalog_name': 'weixin',
+          },
+        ];
+        fixture.pluginsByProfile['lab'] = [
+          {
+            'key': 'weixin',
+            'name': 'weixin',
+            'source': 'bundled',
+            'description': 'WeChat connector',
+            'status': 'enabled',
+            'version': '2.0.2',
+          },
+        ];
+        fixture.pluginsByProfile['archived'] = [];
+
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: RepaintBoundary(key: boundaryKey, child: child!),
+            ),
+            home: AdminPluginDeployPage(
+              initialMode: PluginMultiProfileMode.remove,
+              allowRemoveMode: true,
+              createSession: () => PluginMultiProfileDeploySession(
+                server: fixture.http.server,
+                target: const PluginDeployTarget(
+                  displayName: 'weixin',
+                  pluginKey: 'weixin',
+                  catalogName: 'weixin',
+                ),
+                currentProfileName: 'butler',
+                readWingRelease: fixture.readWingRelease,
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Remove weixin'), findsOneWidget);
+        expect(find.text('1 of 3 selected'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true') {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            dir.createSync(recursive: true);
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            final scaleLabel = scale == 2.0 ? '200' : '100';
+            File(
+              '${dir.path}/remove-idle-$mode-$scaleLabel.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
+
+        // Open confirmation dialog and verify active pulsing state renders cleanly without overflow.
+        await tester.tap(find.byKey(const ValueKey('plugin-remove-confirm')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove weixin from 1 profile?'), findsOneWidget);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true' &&
+            scale == 1.0 &&
+            dark) {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            File(
+              '${dir.path}/remove-confirm-dark-100.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
+
+        final renderGate = Completer<void>();
+        fixture.removeGate = renderGate;
+        await tester.tap(
+          find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
+        expect(
+          find.byKey(const ValueKey('plugin-deploy-pulse-box')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true' &&
+            scale == 1.0) {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            File(
+              '${dir.path}/remove-running-$mode-100.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
+
+        renderGate.complete();
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('plugin-deploy-success-icon')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      },
+    );
+  }
+
+  testWidgets(
+    'Chat-cards approval buttons stay hidden while deploying, appear clickable after settlement, and show a global default action when 2+ profiles need approval',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'butler', 'work', 'research'],
+      );
+      addTearDown(fixture.http.server.close);
+
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.3',
+          'installed_sha': 'a1b2c3d4e5f6',
+        },
+      ];
+      for (final name in const ['butler', 'work', 'research']) {
+        fixture.pluginsByProfile[name] = [
+          {
+            'key': 'wing',
+            'name': 'wing',
+            'source': 'user',
+            'description': 'Wing companion plugin',
+            'status': 'enabled',
+            'version': '0.4.0',
+            'pinned_sha': '02c889d23afc',
+          },
+        ];
+        fixture.cardsGrantedByProfile[name] = false;
+      }
+
+      WingCardsChatRequest? askedChat;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDeployPage(
+            createSession: () => PluginMultiProfileDeploySession(
+              server: fixture.http.server,
+              target: PluginDeployTarget.wing(
+                channel: WingPluginChannel.githubMain,
+              ),
+              currentProfileName: 'default',
+              readWingRelease: fixture.readWingRelease,
+            ),
+            openCardsChat: (request) => askedChat = request,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hold research so butler & work finish first while deployment is still active.
+      final researchGate = Completer<void>();
+      fixture.installGatesByProfile['research'] = researchGate;
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // butler and work already finished with Re-approve text, yet NO chat-approval buttons may be displayed while deploying!
+      expect(find.textContaining('Re-approve conversation.cards'), findsWidgets);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-butler')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-work')),
+        findsNothing,
+      );
+      expect(find.byKey(const ValueKey('plugin-deploy-cards-all')), findsNothing);
+
+      // Finish research -> batch settles -> per-profile and global buttons appear clickable.
+      researchGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-butler')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-work')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-research')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-all')),
+        findsOneWidget,
+      );
+
+      // Tapping global button opens one message to default covering all profiles needing approval.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-cards-all')));
+      await tester.pump();
+
+      expect(askedChat, isNotNull);
+      expect(askedChat!.owner.profileName, 'default');
+      expect(askedChat!.prompt, contains('"butler"'));
+      expect(askedChat!.prompt, contains('"research"'));
+      expect(askedChat!.prompt, contains('"work"'));
+      expect(askedChat!.prompt, contains('conversation.cards'));
+      expect(askedChat!.prompt, contains('hermes --profile PROFILE plugins enable wing'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Single profile needing conversation.cards approval shows only its row button and hides the global batch button',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'butler'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.3',
+          'installed_sha': 'a1b2c3d4e5f6',
+        },
+      ];
+      fixture.pluginsByProfile['butler'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.0',
+          'pinned_sha': '02c889d23afc',
+        },
+      ];
+      fixture.cardsGrantedByProfile['butler'] = false;
+
+      WingCardsChatRequest? askedChat;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDeployPage(
+            createSession: () => PluginMultiProfileDeploySession(
+              server: fixture.http.server,
+              target: PluginDeployTarget.wing(
+                channel: WingPluginChannel.githubMain,
+              ),
+              currentProfileName: 'default',
+              readWingRelease: fixture.readWingRelease,
+            ),
+            openCardsChat: (request) => askedChat = request,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-butler')),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('plugin-deploy-cards-all')), findsNothing);
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-cards-butler')));
+      await tester.pump();
+      expect(askedChat?.owner.profileName, 'butler');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Pressing Back during deploy keeps batch running with hovering top card, preserves results on completion, and taps back into the live deploy page',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'butler', 'work'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'wing',
+          'name': 'wing',
+          'source': 'user',
+          'description': 'Wing companion plugin',
+          'status': 'enabled',
+          'version': '0.4.3',
+          'installed_sha': 'a1b2c3d4e5f6',
+        },
+      ];
+      for (final name in const ['butler', 'work']) {
+        fixture.pluginsByProfile[name] = [
+          {
+            'key': 'wing',
+            'name': 'wing',
+            'source': 'user',
+            'description': 'Wing companion plugin',
+            'status': 'enabled',
+            'version': '0.4.0',
+            'pinned_sha': '02c889d23afc',
+          },
+        ];
+        fixture.cardsGrantedByProfile[name] = false;
+      }
+
+      final coordinator = PluginDeployCoordinator();
+      addTearDown(coordinator.dispose);
+      final navigatorKey = GlobalKey<NavigatorState>();
+      WingCardsChatRequest? askedChat;
+
+      await tester.pumpWidget(
+        PluginDeployScope(
+          coordinator: coordinator,
+          openDeployPage: (active) {
+            final session = active.activeSession;
+            final nav = navigatorKey.currentState;
+            if (session == null || session.isDisposed || nav == null) return;
+            unawaited(
+              nav.push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => AdminPluginDeployPage(
+                    createSession: () => session,
+                    existingSession: session,
+                    initialMode: active.activeMode,
+                    allowRemoveMode: active.allowRemoveMode,
+                    openCardsChat: active.openCardsChat,
+                  ),
+                ),
+              ),
+            );
+          },
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            theme: wingTheme(Brightness.dark),
+            builder: (context, child) => PluginDeployLayout(child: child!),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text('Agent plugins')),
+                body: Center(
+                  child: ElevatedButton(
+                    key: const ValueKey('open-deploy-wing'),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AdminPluginDeployPage(
+                          createSession: () => PluginMultiProfileDeploySession(
+                            server: fixture.http.server,
+                            target: PluginDeployTarget.wing(
+                              channel: WingPluginChannel.githubMain,
+                            ),
+                            currentProfileName: 'default',
+                            readWingRelease: fixture.readWingRelease,
+                          ),
+                          openCardsChat: (req) => askedChat = req,
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open Deploy'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('open-deploy-wing')));
+      await tester.pumpAndSettle();
+      expect(find.text('Deploy Wing'), findsOneWidget);
+
+      // Hold work so deploy stays in-flight when user presses Back.
+      final workGate = Completer<void>();
+      fixture.installGatesByProfile['work'] = workGate;
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // No hovering overlay while already viewing Deploy Wing.
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-overlay-card')),
+        findsNothing,
+      );
+
+      // User presses Back while work is still deploying.
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      // Returned to Agent plugins, and hovering live card is visible above the UI.
+      expect(find.text('Agent plugins'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-overlay-card')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-overlay-pulse-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-deploy-overlay-card')),
+          matching: find.textContaining('Deploying Wing Companion (2 of 2)'),
+        ),
+        findsOneWidget,
+      );
+      // Dismiss button is absent while running.
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-overlay-dismiss')),
+        findsNothing,
+      );
+
+      // Let work complete while user is on Agent plugins.
+      workGate.complete();
+      await tester.pumpAndSettle();
+
+      // Settled card stays visible (because 2 profiles need conversation.cards) and shows dismiss.
+      expect(find.text('Deployed to 2 profiles'), findsOneWidget);
+      expect(
+        find.text('2 profiles need conversation.cards approval in chat.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-overlay-dismiss')),
+        findsOneWidget,
+      );
+
+      // Tap hovering card to re-open Deploy Wing with full preserved statuses.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-overlay-card')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Deploy Wing'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-overlay-card')),
+        findsNothing,
+      );
+      expect(find.text('Done'), findsNWidgets(2));
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-cards-all')),
+        findsOneWidget,
+      );
+
+      // Global default chat button still works after returning from hovering card!
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-cards-all')));
+      await tester.pump();
+      expect(askedChat?.owner.profileName, 'default');
+      expect(askedChat?.prompt, contains('"butler"'));
+      expect(askedChat?.prompt, contains('"work"'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Background deploy pauses cleanly on caution review while away and presents review dialog when user taps hovering card',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'work'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.cautionProfiles.add('work');
+
+      final coordinator = PluginDeployCoordinator();
+      addTearDown(coordinator.dispose);
+      final navigatorKey = GlobalKey<NavigatorState>();
+
+      await tester.pumpWidget(
+        PluginDeployScope(
+          coordinator: coordinator,
+          openDeployPage: (active) {
+            final session = active.activeSession;
+            final nav = navigatorKey.currentState;
+            if (session == null || session.isDisposed || nav == null) return;
+            unawaited(
+              nav.push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => AdminPluginDeployPage(
+                    createSession: () => session,
+                    existingSession: session,
+                    initialMode: active.activeMode,
+                    allowRemoveMode: active.allowRemoveMode,
+                    openCardsChat: active.openCardsChat,
+                  ),
+                ),
+              ),
+            );
+          },
+          child: MaterialApp(
+            navigatorKey: navigatorKey,
+            theme: wingTheme(Brightness.light),
+            builder: (context, child) => PluginDeployLayout(child: child!),
+            home: Builder(
+              builder: (context) => Scaffold(
+                appBar: AppBar(title: const Text('Plugins Home')),
+                body: Center(
+                  child: ElevatedButton(
+                    key: const ValueKey('open-deploy-custom'),
+                    onPressed: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => AdminPluginDeployPage(
+                          createSession: () => PluginMultiProfileDeploySession(
+                            server: fixture.http.server,
+                            target: const PluginDeployTarget(
+                              displayName: 'obsidian-notes',
+                              pluginKey: 'obsidian-notes',
+                              catalogName: 'obsidian-notes',
+                            ),
+                            currentProfileName: 'default',
+                            readWingRelease: fixture.readWingRelease,
+                          ),
+                        ),
+                      ),
+                    ),
+                    child: const Text('Open'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('open-deploy-custom')));
+      await tester.pumpAndSettle();
+
+      // Hold default install, start deploy, then press Back before work's caution arrives.
+      final defaultGate = Completer<void>();
+      fixture.installGatesByProfile['default'] = defaultGate;
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Plugins Home'), findsOneWidget);
+
+      // Release default -> work triggers caution review while user is away!
+      defaultGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Review required'), findsOneWidget);
+      expect(
+        find.text('Tap to review obsidian-notes for work'),
+        findsOneWidget,
+      );
+
+      // Tap hovering card -> reopens deploy page and immediately shows caution review dialog.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-overlay-card')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Security scan caution'), findsOneWidget);
+      await tester.tap(find.byTooltip('Install anyway'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Deployed to 2 profiles'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Standalone Deploy page without PluginDeployScope warns instead of silently dropping Back while deploying',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'work'],
+      );
+      addTearDown(fixture.http.server.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Builder(
+            builder: (context) => Scaffold(
+              body: ElevatedButton(
+                key: const ValueKey('push-standalone-deploy'),
+                onPressed: () => Navigator.of(context).push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AdminPluginDeployPage(
+                      createSession: () => PluginMultiProfileDeploySession(
+                        server: fixture.http.server,
+                        target: PluginDeployTarget.wing(
+                          channel: WingPluginChannel.githubMain,
+                        ),
+                        currentProfileName: 'default',
+                        readWingRelease: fixture.readWingRelease,
+                      ),
+                    ),
+                  ),
+                ),
+                child: const Text('Open'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('push-standalone-deploy')));
+      await tester.pumpAndSettle();
+
+      final gate = Completer<void>();
+      fixture.installGatesByProfile['default'] = gate;
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // Attempt Back -> warning dialog appears instead of silently ignoring or losing status.
+      await tester.tap(find.byType(BackButton));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      expect(find.text('Deployment in progress'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-back-stay')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-back-stop')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-back-stay')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.text('Deploy Wing'), findsOneWidget);
+
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final (dark, width, scale) in [
+    (true, 390.0, 1.0),
+    (false, 390.0, 1.0),
+    (true, 320.0, 2.0),
+    (false, 320.0, 2.0),
+  ]) {
+    testWidgets(
+      'Global cards approval button and hovering deploy overlay render cleanly ($dark, $width, $scale)',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const ['default', 'butler', 'client-work', 'pace'],
+        );
+        addTearDown(fixture.http.server.close);
+        for (final name in const ['default', 'butler']) {
+          fixture.pluginsByProfile[name] = [
+            {
+              'key': 'wing',
+              'name': 'wing',
+              'source': 'user',
+              'description': 'Wing companion plugin',
+              'status': 'enabled',
+              'version': '0.4.3',
+              'installed_sha': 'a1b2c3d4e5f6',
+            },
+          ];
+        }
+        for (final name in const ['client-work', 'pace']) {
+          fixture.pluginsByProfile[name] = [
+            {
+              'key': 'wing',
+              'name': 'wing',
+              'source': 'user',
+              'description': 'Wing companion plugin',
+              'status': 'enabled',
+              'version': '0.4.0',
+              'pinned_sha': '02c889d23afc',
+            },
+          ];
+          fixture.cardsGrantedByProfile[name] = false;
+        }
+
+        final coordinator = PluginDeployCoordinator();
+        addTearDown(coordinator.dispose);
+        final navigatorKey = GlobalKey<NavigatorState>();
+        final boundaryKey = GlobalKey();
+
+        await tester.pumpWidget(
+          PluginDeployScope(
+            coordinator: coordinator,
+            openDeployPage: (active) {
+              final session = active.activeSession;
+              final nav = navigatorKey.currentState;
+              if (session == null || session.isDisposed || nav == null) return;
+              unawaited(
+                nav.push<void>(
+                  MaterialPageRoute<void>(
+                    builder: (_) => AdminPluginDeployPage(
+                      createSession: () => session,
+                      existingSession: session,
+                      initialMode: active.activeMode,
+                      allowRemoveMode: active.allowRemoveMode,
+                      openCardsChat: active.openCardsChat,
+                    ),
+                  ),
+                ),
+              );
+            },
+            child: MaterialApp(
+              navigatorKey: navigatorKey,
+              theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: RepaintBoundary(
+                  key: boundaryKey,
+                  child: PluginDeployLayout(child: child!),
+                ),
+              ),
+              home: Builder(
+                builder: (context) => Scaffold(
+                  appBar: AppBar(title: const Text('Agent plugins')),
+                  body: Center(
+                    child: ElevatedButton(
+                      key: const ValueKey('open-deploy-render'),
+                      onPressed: () => Navigator.of(context).push<void>(
+                        MaterialPageRoute<void>(
+                          builder: (_) => AdminPluginDeployPage(
+                            createSession: () =>
+                                PluginMultiProfileDeploySession(
+                                  server: fixture.http.server,
+                                  target: PluginDeployTarget.wing(
+                                    channel: WingPluginChannel.githubMain,
+                                  ),
+                                  currentProfileName: 'butler',
+                                  readWingRelease: fixture.readWingRelease,
+                                ),
+                            openCardsChat: (_) {},
+                          ),
+                        ),
+                      ),
+                      child: const Text('Open'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byKey(const ValueKey('open-deploy-render')));
+        await tester.pumpAndSettle();
+
+        final paceGate = Completer<void>();
+        fixture.installGatesByProfile['pace'] = paceGate;
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Navigate back to inspect hovering overlay card render.
+        await tester.tap(find.byType(BackButton));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 350));
+        expect(
+          find.byKey(const ValueKey('plugin-deploy-overlay-card')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true') {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            dir.createSync(recursive: true);
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            final scaleLabel = scale == 2.0 ? '200' : '100';
+            File(
+              '${dir.path}/overlay-running-$mode-$scaleLabel.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
+
+        // Complete deploy, tap overlay to return, and inspect global cards button render.
+        paceGate.complete();
+        await tester.pumpAndSettle();
+        await tester.tap(
+          find.byKey(const ValueKey('plugin-deploy-overlay-card')),
+        );
+        await tester.pumpAndSettle();
+
+        if (find.byKey(const ValueKey('plugin-deploy-cards-all')).evaluate().isEmpty) {
+          await tester.scrollUntilVisible(
+            find.byKey(const ValueKey('plugin-deploy-cards-all')),
+            200,
+            scrollable: find.byType(Scrollable).first,
+          );
+          await tester.pumpAndSettle();
+        }
+        expect(
+          find.byKey(const ValueKey('plugin-deploy-cards-all')),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true') {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            dir.createSync(recursive: true);
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            final scaleLabel = scale == 2.0 ? '200' : '100';
+            File(
+              '${dir.path}/cards-global-$mode-$scaleLabel.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
       },
     );
   }

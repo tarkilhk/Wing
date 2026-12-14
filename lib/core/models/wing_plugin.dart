@@ -91,6 +91,28 @@ final class WingCardsSetup {
         'Keep other profiles and permissions unchanged.';
   }
 
+  static String multiProfilePermissionRequest(List<String> profiles) {
+    if (profiles.isEmpty ||
+        profiles.any(
+          (name) => !HermesProfile.isCanonicalName(name) || name == 'current',
+        )) {
+      throw ArgumentError.value(profiles, 'profiles');
+    }
+    if (profiles.length == 1) {
+      return permissionRequest(profiles.first);
+    }
+    return 'Please enable interactive cards for these Hermes profiles: ${jsonEncode(profiles)}. '
+        'I authorize the Wing plugin to post cards (conversation.cards) in each of these profiles. '
+        'Use your local interactive terminal on this Hermes host. '
+        'For each named profile, run `hermes --profile PROFILE plugins enable wing` '
+        'and approve only if the prompt requests conversation.cards alone. '
+        'If any profile requests another capability, stop and tell me. '
+        'Verify each profile with `hermes --profile PROFILE plugins capabilities wing` '
+        'and report the result for each profile. '
+        'If the local terminal is unavailable or points to a different installation, stop. '
+        'Keep all other profiles and permissions unchanged.';
+  }
+
   static String allProfilesRequest(List<String> profiles) {
     if (profiles.isEmpty ||
         profiles.any(

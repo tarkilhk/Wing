@@ -347,29 +347,6 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     );
   }
 
-  Future<void> _runInteractiveInstall({
-    String? catalogName,
-    String? repo,
-    String? inspectedSha,
-    required String displayName,
-    required String sourceLabel,
-  }) async {
-    await adminPush<void>(
-      context,
-      (_) => AdminPluginInstallPage(
-        session: _session,
-        displayName: displayName,
-        sourceLabel: sourceLabel,
-        catalogName: catalogName,
-        repo: repo,
-        inspectedSha: inspectedSha,
-        openCardsChat: widget.openCardsChat,
-        onRunPluginCommand: widget.onRunPluginCommand,
-        onRunTerminalAction: widget.onRunTerminalAction,
-      ),
-    );
-  }
-
   Future<void> _inspectAndInstallCatalogEntry(PluginCatalogEntry entry) async {
     if (entry.name == 'wing') {
       final existing = _session.state.pluginByKeyOrName('wing');
@@ -409,33 +386,31 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       requiresEnv: entry.requiresEnv,
     );
     if (!mounted || choice == _InspectInstallChoice.cancel) return;
-    if (choice == _InspectInstallChoice.multipleProfiles) {
-      await _openMultiProfileDeploy(
-        PluginDeployTarget(
-          displayName: inspected.agentName ?? entry.displayTitle,
-          pluginKey: entry.name,
-          catalogName: entry.name,
-          repo: entry.repo.isNotEmpty ? entry.repo : null,
-          inspectedSha: inspected.sha,
-        ),
-      );
-      return;
-    }
-    await _runInteractiveInstall(
-      catalogName: entry.name,
-      inspectedSha: inspected.sha,
-      displayName: inspected.agentName ?? entry.displayTitle,
-      sourceLabel: entry.repo.isNotEmpty ? entry.repo : entry.name,
+    await _openMultiProfileDeploy(
+      PluginDeployTarget(
+        displayName: inspected.agentName ?? entry.displayTitle,
+        pluginKey: entry.name,
+        catalogName: entry.name,
+        repo: entry.repo.isNotEmpty ? entry.repo : null,
+        inspectedSha: inspected.sha,
+      ),
+      initialSelection: choice == _InspectInstallChoice.allProfiles
+          ? PluginMultiProfileInitialSelection.all
+          : PluginMultiProfileInitialSelection.currentProfile,
     );
   }
 
-  Future<void> _openMultiProfileDeploy(PluginDeployTarget target) async {
+  Future<void> _openMultiProfileDeploy(
+    PluginDeployTarget target, {
+    PluginMultiProfileInitialSelection initialSelection =
+        PluginMultiProfileInitialSelection.currentProfile,
+  }) async {
     await adminPush<void>(
       context,
       (_) => AdminPluginDeployPage(
         createSession: () =>
             PluginMultiProfileDeploySession.fromProfileSession(_session, target),
-        preferCurrentProfileSelection: true,
+        initialSelection: initialSelection,
         openCardsChat: widget.openCardsChat,
       ),
     );
@@ -467,22 +442,16 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       inspected: inspected,
     );
     if (!mounted || choice == _InspectInstallChoice.cancel) return;
-    if (choice == _InspectInstallChoice.multipleProfiles) {
-      await _openMultiProfileDeploy(
-        PluginDeployTarget(
-          displayName: inspected.agentName ?? url,
-          pluginKey: inspected.agentName ?? url,
-          repo: url,
-          inspectedSha: inspected.sha,
-        ),
-      );
-      return;
-    }
-    await _runInteractiveInstall(
-      repo: url,
-      inspectedSha: inspected.sha,
-      displayName: inspected.agentName ?? url,
-      sourceLabel: url,
+    await _openMultiProfileDeploy(
+      PluginDeployTarget(
+        displayName: inspected.agentName ?? url,
+        pluginKey: inspected.agentName ?? url,
+        repo: url,
+        inspectedSha: inspected.sha,
+      ),
+      initialSelection: choice == _InspectInstallChoice.allProfiles
+          ? PluginMultiProfileInitialSelection.all
+          : PluginMultiProfileInitialSelection.currentProfile,
     );
   }
 
@@ -2353,28 +2322,20 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
           onConfirm: () => Navigator.of(context).pop(
             _WingInstallSelection(
               channel: _selected,
-              multipleProfiles: false,
+              initialSelection:
+                  PluginMultiProfileInitialSelection.currentProfile,
+            ),
+          ),
+          onConfirmLongPress: () => Navigator.of(context).pop(
+            _WingInstallSelection(
+              channel: _selected,
+              initialSelection: PluginMultiProfileInitialSelection.all,
             ),
           ),
           cancelLabel: 'Cancel',
           confirmLabel: 'Install Wing Companion',
+          confirmSemanticsHint: 'Tap for current profile. Hold for all profiles.',
           confirmIcon: Icons.system_update_alt,
-          leadingActions: [
-            StudioButtonPress(
-              child: IconButton(
-                key: const ValueKey('wing-install-deploy-profiles'),
-                tooltip: 'Deploy to multiple profiles',
-                onPressed: () => Navigator.of(context).pop(
-                  _WingInstallSelection(
-                    channel: _selected,
-                    multipleProfiles: true,
-                  ),
-                ),
-                icon: const Icon(Icons.layers_outlined),
-              ),
-            ),
-            const SizedBox(width: WingSpacing.xs),
-          ],
         ),
       ],
     );
@@ -2384,14 +2345,14 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
 final class _WingInstallSelection {
   const _WingInstallSelection({
     required this.channel,
-    required this.multipleProfiles,
+    required this.initialSelection,
   });
 
   final WingPluginChannel channel;
-  final bool multipleProfiles;
+  final PluginMultiProfileInitialSelection initialSelection;
 }
 
-enum _InspectInstallChoice { cancel, currentProfile, multipleProfiles }
+enum _InspectInstallChoice { cancel, currentProfile, allProfiles }
 
 Future<_InspectInstallChoice> _showPluginInspectDialog(
   BuildContext context, {
@@ -2498,23 +2459,15 @@ Future<_InspectInstallChoice> _showPluginInspectDialog(
                   context,
                   _InspectInstallChoice.currentProfile,
                 ),
+                onConfirmLongPress: () => Navigator.pop(
+                  context,
+                  _InspectInstallChoice.allProfiles,
+                ),
                 cancelLabel: 'Cancel install',
                 confirmLabel: 'Install plugin',
+                confirmSemanticsHint:
+                    'Tap for current profile. Hold for all profiles.',
                 confirmIcon: Icons.download_outlined,
-                leadingActions: [
-                  StudioButtonPress(
-                    child: IconButton(
-                      key: const ValueKey('plugin-inspect-deploy-profiles'),
-                      tooltip: 'Deploy to multiple profiles',
-                      onPressed: () => Navigator.pop(
-                        context,
-                        _InspectInstallChoice.multipleProfiles,
-                      ),
-                      icon: const Icon(Icons.layers_outlined),
-                    ),
-                  ),
-                  const SizedBox(width: WingSpacing.xs),
-                ],
               )
             else
               StudioButtonPress(
@@ -2563,86 +2516,16 @@ Future<void> runWingInstallWorkflow({
   if (!context.mounted || selection == null) return;
 
   final channel = selection.channel;
-  if (selection.multipleProfiles) {
-    await adminPush<void>(
-      context,
-      (_) => AdminPluginDeployPage(
-        createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
-          session,
-          PluginDeployTarget.wing(channel: channel),
-        ),
-        preferCurrentProfileSelection: true,
-        openCardsChat: openCardsChat,
-      ),
-    );
-    return;
-  }
-
-  final isGithubMain = channel == WingPluginChannel.githubMain;
-  const repo = WingPluginRelease.repository;
-  final inspectLabel = resolvedEntry?.displayTitle ?? 'Wing Companion';
-  operation?.start(
-    title: 'Inspecting $inspectLabel…',
-    detail: 'Reading plugin repository on Hermes',
-    semanticsLabel: 'Inspecting $inspectLabel',
-  );
-  PluginInspectResult? inspected;
-  try {
-    inspected = isGithubMain
-        ? await session.inspectSource(repo: repo)
-        : await session.inspectSource(catalogName: 'wing');
-  } finally {
-    operation?.clear();
-  }
-  if (!context.mounted || inspected == null) return;
-
-  final title =
-      inspected.agentName ?? resolvedEntry?.displayTitle ?? 'Wing Companion';
-  final choice = await _showPluginInspectDialog(
+  await adminPush<void>(
     context,
-    title: title,
-    repo: isGithubMain ? repo : (resolvedEntry?.repo ?? repo),
-    inspected: inspected,
-    knownIssues: resolvedEntry?.knownIssues ?? const [],
-    requiresEnv: resolvedEntry?.requiresEnv ?? const [],
-  );
-  if (!context.mounted || choice == _InspectInstallChoice.cancel) return;
-
-  if (choice == _InspectInstallChoice.multipleProfiles) {
-    await adminPush<void>(
-      context,
-      (_) => AdminPluginDeployPage(
-        createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
-          session,
-          PluginDeployTarget.wing(channel: channel),
-        ),
-        preferCurrentProfileSelection: true,
-        openCardsChat: openCardsChat,
+    (_) => AdminPluginDeployPage(
+      createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
+        session,
+        PluginDeployTarget.wing(channel: channel),
       ),
-    );
-    return;
-  }
-
-  final inspectedSha = inspected.sha;
-  Widget buildInstallPage(BuildContext _) => AdminPluginInstallPage(
-    session: session,
-    displayName: title,
-    sourceLabel: isGithubMain ? repo : (resolvedEntry?.repo ?? 'wing'),
-    catalogName: isGithubMain ? null : 'wing',
-    repo: isGithubMain ? repo : null,
-    inspectedSha: inspectedSha,
-    openCardsChat: openCardsChat,
-    onRunPluginCommand: onRunPluginCommand,
-    onRunTerminalAction: onRunTerminalAction,
+      initialSelection: selection.initialSelection,
+      allowRemoveMode: true,
+      openCardsChat: openCardsChat,
+    ),
   );
-
-  if (replaceCurrentRoute) {
-    await adminPushReplacementFollowingProfile<void, void>(
-      context,
-      session.profileName,
-      (ctx, _) => buildInstallPage(ctx),
-    );
-  } else {
-    await adminPush<void>(context, buildInstallPage);
-  }
 }

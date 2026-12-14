@@ -238,7 +238,26 @@ class _FullPluginsFixture {
         return {'ok': true, 'name': name, 'enabled': enabled};
       }
       if (path == 'fs/list') {
-        return {'entries': const []};
+        final dirPath = (query['path'] ?? '').replaceAll(RegExp(r'/+$'), '');
+        final prefix = '$dirPath/';
+        final seen = <String, bool>{};
+        for (final key in skillFiles.keys) {
+          if (!key.startsWith(prefix)) continue;
+          final rest = key.substring(prefix.length);
+          final slash = rest.indexOf('/');
+          final name = slash == -1 ? rest : rest.substring(0, slash);
+          seen[name] = slash != -1;
+        }
+        return {
+          'entries': [
+            for (final entry in seen.entries)
+              {
+                'name': entry.key,
+                'path': '$prefix${entry.key}',
+                'is_dir': entry.value,
+              },
+          ],
+        };
       }
       if (path == 'fs/read-text') {
         final filePath = query['path'] ?? '';
@@ -724,8 +743,13 @@ void main() {
       expect(values.containsKey('api_key'), isFalse);
       expect(values.containsKey('webhook_secret'), isFalse);
 
-      // Trigger individual update -> capability consent dialog appears.
-      await tester.tap(find.byTooltip('Update plugin'));
+      // Trigger individual update via in-page Update available row -> capability consent dialog appears.
+      await tester.scrollUntilVisible(
+        find.byKey(const ValueKey('plugin-detail-update-row')),
+        -300,
+        scrollable: detailScrollable,
+      );
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pumpAndSettle();
       expect(find.text('Review new capabilities'), findsOneWidget);
       expect(find.text('• Adds tool: meshy_rig'), findsOneWidget);
@@ -749,11 +773,16 @@ void main() {
       expect(find.text('Needs restart'), findsOneWidget);
       expect(find.textContaining('trimesh'), findsOneWidget);
 
-      // Trigger scan_blocked (caution) on a subsequent update.
+      // Trigger scan_blocked (caution) on a subsequent update via in-page update row.
+      fixture.installed.firstWhere(
+        (r) => r['key'] == 'meshy',
+      )['update_available'] = true;
       fixture
         ..updateNeedsConsent = false
         ..scanBlockedVerdict = 'caution';
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byTooltip('Refresh plugin'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pumpAndSettle();
       expect(find.text('Security scan caution'), findsOneWidget);
       expect(find.textContaining('plugin.py:42'), findsOneWidget);
@@ -766,15 +795,26 @@ void main() {
         hasLength(1),
       );
 
-      // Remove plugin -> confirms and surfaces cleared_memory_provider notice.
+      // Remove plugin -> single tap opens Remove mode with current profile selected,
+      // confirms explicitly, and surfaces cleared_memory_provider notice.
       await tester.tap(find.byTooltip('Remove plugin'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Remove plugin').last);
+      expect(find.text('Remove meshy'), findsOneWidget);
+      expect(find.text('1 of 1 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-remove-confirm')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
       await tester.pumpAndSettle();
       expect(
-        find.textContaining('Active memory provider was cleared'),
+        find.text('Active memory provider cleared on 1 profile.'),
         findsOneWidget,
       );
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(find.byKey(const ValueKey('plugin-row-meshy')), findsNothing);
 
       expect(tester.takeException(), isNull);
@@ -826,8 +866,14 @@ void main() {
         findsOneWidget,
       );
 
-      // Confirm install -> calls install with inspected_sha (never install_desktop!).
+      // Single tap on Install -> opens multi-profile deploy with current profile selected.
       await tester.tap(find.byTooltip('Install plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Deploy obsidian-notes'), findsOneWidget);
+      expect(find.text('1 of 1 selected'), findsOneWidget);
+
+      // Confirm deploy -> calls install with inspected_sha (never install_desktop!).
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
       await tester.pumpAndSettle();
 
       final installCall = fixture.rpcCalls.singleWhere(
@@ -843,11 +889,7 @@ void main() {
         fixture.rpcCalls.where((c) => c['action'] == 'install_desktop'),
         isEmpty,
       );
-
-      // Post-install opens detail page showing activation receipt.
-      expect(find.byKey(const ValueKey('plugin-activation-receipt')), findsOneWidget);
-      expect(find.text('Live now'), findsOneWidget);
-      expect(find.text('Next session'), findsOneWidget);
+      expect(find.text('Deployed to 1 profile'), findsOneWidget);
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
@@ -1915,9 +1957,11 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Install plugin'));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+        await tester.pumpAndSettle();
       }
 
-      // First attempt: caution dialog appears with Option A icon + severity filter chips; Cancel pops cleanly without error banner.
+      // First attempt: caution dialog appears with Option A icon + severity filter chips; Cancel skips cleanly.
       await startGitInstall();
       expect(find.text('Security scan caution'), findsOneWidget);
       expect(find.text('All (2)'), findsOneWidget);
@@ -1951,23 +1995,19 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       expect(installsAfterCancel, hasLength(1));
       expect(installsAfterCancel.single['force'], isNull);
 
-      // Second attempt: confirm Install anyway -> immediate dedicated Installing screen with ongoing cue.
+      // Close back to Agent plugins and retry: confirm Install anyway -> pulsating StudioOperationBanner.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
       await startGitInstall();
       expect(find.text('Security scan caution'), findsOneWidget);
       await tester.tap(find.byTooltip('Install anyway'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(find.text('Installing custom-plugin'), findsOneWidget);
       expect(
-        find.text('Security scan caution override accepted'),
+        find.byKey(const ValueKey('plugin-deploy-pulse-box')),
         findsOneWidget,
       );
-      expect(
-        find.byKey(const ValueKey('plugin-install-elapsed')),
-        findsOneWidget,
-      );
-      expect(find.byType(StudioWorkingIndicator), findsOneWidget);
       expect(find.byType(StudioLoading), findsWidgets);
       expect(find.byType(CircularProgressIndicator), findsNothing);
 
@@ -1984,8 +2024,12 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         'abcdef1234567890abcdef1234567890abcdef12',
       );
       expect(allInstalls.last['repo'], 'http://gitea:13684/Tarkil-Org/agent-skills.git');
-      expect(find.text('custom-plugin'), findsWidgets);
-      // Git-installed plugin must be classified as user-installed so Detail exposes Update/Remove.
+      expect(find.text('Deployed to 1 profile'), findsOneWidget);
+      // Close back to Agent plugins and open detail -> Git-installed plugin exposes Update/Remove.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('custom-plugin'));
+      await tester.pumpAndSettle();
       expect(find.byTooltip('Update plugin'), findsOneWidget);
       expect(find.byTooltip('Remove plugin'), findsOneWidget);
       expect(tester.takeException(), isNull);
@@ -2019,8 +2063,14 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
             'description': 'Request short-lived OpenSSH certificates for homelab hosts.',
           },
         ];
+      fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/gitea-delegation/SKILL.md'] =
+          '---\nname: gitea-delegation\ndescription: Request temporary tarkil Gitea approval via broker.\n---\n# Gitea Delegation';
       fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/interface-craft/SKILL.md'] =
           '---\nname: interface-craft\ndescription: Coordinate UI design craft companions.\n---\n# Interface Craft\n\nRead the design charter first.';
+      fixture.skillFiles['/home/hermes/.hermes/plugins/custom-plugin/skills/ssh-delegation/SKILL.md'] =
+          '---\nname: ssh-delegation\ndescription: Request short-lived OpenSSH certificates for homelab hosts.\n---\n# SSH Delegation';
+      fixture.skillFiles['/home/hermes/.hermes/plugins/.install-metadata.json'] =
+          '{"custom-plugin":{"source":"http://gitea:13684/Tarkil-Org/agent-skills.git"}}';
 
       await tester.pumpWidget(
         MaterialApp(
@@ -2036,7 +2086,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       // Initially 1 user plugin (meshy).
       expect(find.text('Custom (1)'), findsOneWidget);
 
-      // Install portable Git skill bundle.
+      // Install portable Git skill bundle via multi-profile deploy screen.
       await tester.tap(find.byTooltip('Install plugin from Git URL'));
       await tester.pumpAndSettle();
       await tester.enterText(
@@ -2048,9 +2098,31 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Install plugin'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('Deployed to 1 profile'), findsOneWidget);
 
-      // Lands directly on the Skill Bundle Picker with all 3 skills and readable descriptions.
-      expect(find.text('Choose skills'), findsOneWidget);
+      // Close back to Agent plugins -> git-installed plugin counts in Custom (2)!
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      expect(find.text('Custom (2)'), findsOneWidget);
+
+      // Open custom-plugin detail and tap Included skills -> opens Skill Bundle Picker.
+      await tester.tap(find.text('custom-plugin'));
+      await tester.pumpAndSettle();
+      expect(find.text('Installed from'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-detail-origin-url')),
+          matching: find.text('http://gitea:13684/Tarkil-Org/agent-skills.git'),
+        ),
+        findsOneWidget,
+      );
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-skills-row')));
+      await tester.pumpAndSettle();
+
+      // Skill Bundle Picker opens with all 3 skills and readable descriptions.
+      expect(find.text('Included skills'), findsOneWidget);
       expect(find.text('3 of 3 skills selected'), findsOneWidget);
       expect(
         find.text('Request temporary tarkil Gitea approval via broker.'),
@@ -2086,31 +2158,9 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
         {'name': 'custom-plugin:ssh-delegation', 'enabled': false},
       ]);
 
-      // Lands on Plugin Detail: Live now distinguishes active vs disabled skills,
-      // Installed from shows original repo URL, and Included skills row reopens picker.
-      expect(find.text('Skills (1 of 3 active)'), findsOneWidget);
-      expect(
-        find.byKey(const ValueKey('plugin-live-skill-active-gitea-delegation')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('plugin-live-skill-disabled-interface-craft')),
-        findsOneWidget,
-      );
-      expect(
-        find.byKey(const ValueKey('plugin-live-skill-disabled-ssh-delegation')),
-        findsOneWidget,
-      );
-      expect(find.text('Disabled'), findsNWidgets(2));
-      expect(find.text('Installed from'), findsOneWidget);
-      expect(
-        find.descendant(
-          of: find.byKey(const ValueKey('plugin-detail-origin-url')),
-          matching: find.text('http://gitea:13684/Tarkil-Org/agent-skills.git'),
-        ),
-        findsOneWidget,
-      );
+      // Returned to Plugin Detail: Included skills reflects 1 of 3 enabled and reopens cleanly at 320dp 2.0x.
       expect(find.byKey(const ValueKey('plugin-detail-skills-row')), findsOneWidget);
+      expect(find.textContaining('1 of 3 enabled'), findsOneWidget);
       tester.view.physicalSize = const Size(320, 844);
       tester.platformDispatcher.textScaleFactorTestValue = 2.0;
       addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
@@ -2127,7 +2177,7 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 2 findings). 
       tester.platformDispatcher.clearTextScaleFactorTestValue();
       tester.view.physicalSize = const Size(390, 844);
 
-      // Pop back to Agent plugins -> git-installed plugin now counts in Custom (2)!
+      // Pop back to Agent plugins -> git-installed plugin still counts in Custom (2)!
       await tester.pageBack();
       await tester.pumpAndSettle();
       expect(find.text('Custom (2)'), findsOneWidget);
@@ -2179,33 +2229,23 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). 
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Install plugin'));
       await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pumpAndSettle();
 
       await tester.tap(find.byTooltip('Install anyway'));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
-      expect(find.text('Installing custom-plugin'), findsOneWidget);
-
-      // Navigate back to Agent plugins while Hermes is still installing.
-      await tester.pageBack();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 50));
       expect(
-        find.byKey(const ValueKey('plugins-active-install-banner')),
-        findsOneWidget,
-      );
-      expect(find.text('Installing custom-plugin…'), findsOneWidget);
-      expect(
-        find.text('Caution override accepted · running on Hermes'),
+        find.byKey(const ValueKey('plugin-deploy-pulse-box')),
         findsOneWidget,
       );
 
-      // Complete installation in the background -> banner clears and Custom increments.
+      // Complete installation -> banner settles, close returns to Agent plugins with Custom (2).
       holdInstall.complete();
       await tester.pumpAndSettle();
-      expect(
-        find.byKey(const ValueKey('plugins-active-install-banner')),
-        findsNothing,
-      );
+      expect(find.text('Deployed to 1 profile'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
       expect(find.text('Custom (2)'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
@@ -2264,6 +2304,8 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). 
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Install plugin'));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+        await tester.pumpAndSettle();
 
         expect(find.text('Security scan caution'), findsOneWidget);
         expect(find.text('15 findings'), findsOneWidget);
@@ -2275,6 +2317,8 @@ Decision: BLOCKED — Blocked (community source + caution verdict, 1 findings). 
         expect(tester.getRect(cancelButton).bottom, lessThanOrEqualTo(844));
 
         await tester.tap(cancelButton);
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
         await tester.pumpAndSettle();
 
         // Dangerous verdict shows Close only, never Install anyway.
@@ -2296,11 +2340,20 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         await tester.pumpAndSettle();
         await tester.tap(find.byTooltip('Install plugin'));
         await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+        await tester.pumpAndSettle();
 
         expect(find.text('Security scan blocked install'), findsOneWidget);
         expect(find.byTooltip('Install anyway'), findsNothing);
-        expect(find.byTooltip('Close'), findsOneWidget);
-        await tester.tap(find.byTooltip('Close'));
+        expect(find.byTooltip('Close'), findsWidgets);
+        await tester.tap(
+          find.descendant(
+            of: find.byType(StudioDialog),
+            matching: find.byTooltip('Close'),
+          ),
+        );
+        await tester.pumpAndSettle();
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
         await tester.pumpAndSettle();
 
         expect(tester.takeException(), isNull);
@@ -2333,67 +2386,53 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       await tester.pumpAndSettle();
 
-      // Open meshy detail and tap Remove plugin.
+      // Open meshy detail and tap Remove plugin -> lands directly on Remove meshy with 1 profile selected.
       await tester.tap(find.text('meshy'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Remove plugin'));
       await tester.pumpAndSettle();
-      expect(find.text('Remove meshy?'), findsOneWidget);
+      expect(find.text('Remove meshy'), findsOneWidget);
+      expect(find.text('1 of 1 selected'), findsOneWidget);
 
-      // Confirm while Hermes removal is held -> dialog MUST stay open with visible progress.
-      final dialogConfirm = find.byTooltip('Remove plugin').last;
-      final dialogCancel = find.byTooltip('Cancel');
-      await tester.tap(dialogConfirm);
+      // Tap red delete button -> explicit confirmation dialog -> confirm while Hermes removal is held.
+      await tester.tap(find.byKey(const ValueKey('plugin-remove-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove meshy from 1 profile?'), findsOneWidget);
+
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(find.text('Remove meshy?'), findsOneWidget);
-      final spinnerFinder = find.byWidgetPredicate(
-        (w) =>
-            w is CircularProgressIndicator &&
-            w.semanticsLabel == 'Removing meshy',
-      );
-      expect(spinnerFinder, findsOneWidget);
-      expect(tester.widget<CircularProgressIndicator>(spinnerFinder).value, isNull);
-
-      // Cancel and confirm buttons are disabled, and barrier/Back dismissal is blocked while pending.
       expect(
-        tester.widget<IconButton>(
-          find.ancestor(of: dialogCancel, matching: find.byType(IconButton)),
-        ).onPressed,
-        isNull,
+        find.byKey(const ValueKey('plugin-deploy-pulse-box')),
+        findsOneWidget,
       );
-      expect(
-        tester.widget<IconButton>(
-          find.ancestor(of: dialogConfirm, matching: find.byType(IconButton)),
-        ).onPressed,
-        isNull,
-      );
-      await tester.tap(dialogConfirm, warnIfMissed: false);
-      await tester.tapAt(const Offset(5, 5)); // Barrier tap
-      await tester.pump();
-      expect(find.text('Remove meshy?'), findsOneWidget);
-      expect(
-        fixture.rpcCalls.where((c) => c['action'] == 'remove'),
-        hasLength(1),
-      );
-
-      // Failure settles progress, keeps the dialog open with inline error, and allows retry.
-      firstHold.complete();
-      await tester.pumpAndSettle();
-      expect(find.text('Remove meshy?'), findsOneWidget);
-      expect(spinnerFinder, findsNothing);
       expect(
         find.descendant(
-          of: find.byType(StudioDialog),
-          matching: find.textContaining(
-            'Plugin directory is locked by another process',
-          ),
+          of: find.byKey(const ValueKey('plugin-deploy-operation-banner')),
+          matching: find.text('Removing meshy…'),
         ),
         findsOneWidget,
       );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
 
-      // Retry under reduced motion -> static progress ring (value: 0.75) while held, then settles cleanly.
+      // Failure settles progress, keeps inline error on row, and offers Retry failed.
+      firstHold.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Remove failed on 1 profile'), findsOneWidget);
+      expect(
+        find.textContaining('Plugin directory is locked by another process'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-retry-failed')),
+        findsOneWidget,
+      );
+
+      // Retry under reduced motion -> static pulse box while held, then settles cleanly.
       final retryHold = Completer<void>();
       fixture
         ..holdRemove = retryHold
@@ -2405,23 +2444,31 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       await tester.pump();
 
-      await tester.tap(dialogConfirm);
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-deploy-retry-failed')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
       await tester.pump();
-      expect(find.text('Remove meshy?'), findsOneWidget);
-      expect(spinnerFinder, findsOneWidget);
+      await tester.pump(const Duration(milliseconds: 50));
       expect(
-        tester.widget<CircularProgressIndicator>(spinnerFinder).value,
-        0.75,
+        find.byKey(const ValueKey('plugin-deploy-pulse-box')),
+        findsOneWidget,
       );
 
       retryHold.complete();
       await tester.pumpAndSettle();
 
-      // Dialog closed, popped back to Agent plugins, meshy removed, toast shown.
-      expect(find.text('Remove meshy?'), findsNothing);
+      // Settled cleanly -> close back to detail & Agent plugins -> meshy is gone.
+      expect(find.text('Removed from 1 profile'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
+      await tester.pumpAndSettle();
+      await tester.pageBack();
+      await tester.pumpAndSettle();
       expect(find.text('Agent plugins'), findsOneWidget);
       expect(find.text('meshy'), findsNothing);
-      expect(find.text('Removed meshy.'), findsOneWidget);
       expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
@@ -2489,7 +2536,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         'catalog_tier': 'official',
         'installed_sha': 'b39209a8450d8c67adcc25a6f988574574681da1',
         'pinned_sha': 'b39209a8450d8c67adcc25a6f988574574681da1',
-        'update_available': false,
+        'update_available': true,
       });
 
       final session = ProfilePluginsSession(fixture.http.server.profile('work'));
@@ -2529,7 +2576,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
           },
         };
 
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pump();
 
       expect(
@@ -2563,13 +2610,13 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       // Repeat tap blocked while held.
       expect(
         tester
-            .widget<IconButton>(
-              find.ancestor(
-                of: find.byIcon(Icons.system_update_alt),
-                matching: find.byType(IconButton),
+            .widget<InkWell>(
+              find.descendant(
+                of: find.byKey(const ValueKey('plugin-detail-deploy-action')),
+                matching: find.byType(InkWell),
               ),
             )
-            .onPressed,
+            .onTap,
         isNull,
       );
 
@@ -2615,6 +2662,15 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       expect(session.state.activationFor('google'), isNull);
 
       // 2. Unchanged ("Already up to date") + manual dismiss.
+      Future<void> markGoogleUpdateAvailable() async {
+        fixture.installed.firstWhere(
+          (r) => r['key'] == 'google',
+        )['update_available'] = true;
+        await session.refresh();
+        await tester.pumpAndSettle();
+      }
+
+      await markGoogleUpdateAvailable();
       fixture
         ..holdUpdate = null
         ..updateResponseOverride = {
@@ -2623,7 +2679,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
           'name': 'google',
           'sha': '2222222bbbbbbb',
         };
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pumpAndSettle();
 
       expect(find.text('Already up to date'), findsOneWidget);
@@ -2639,12 +2695,13 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
 
       // 3. Failure clears pending banner (never shows green check) and shows error.
+      await markGoogleUpdateAvailable();
       final failHold = Completer<void>();
       fixture
         ..holdUpdate = failHold
         ..updateResponseOverride = null
         ..updateError = 'Remote repository unreachable.';
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pump();
       expect(
         find.byKey(const ValueKey('plugin-update-pulse-box')),
@@ -2664,12 +2721,13 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       expect(find.textContaining('Remote repository unreachable.'), findsOneWidget);
 
       // 3b. Consent dialog cancel settles the banner cleanly without success.
+      await markGoogleUpdateAvailable();
       fixture
         ..holdUpdate = null
         ..updateError = null
         ..updateResponseOverride = null
         ..updateNeedsConsent = true;
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pumpAndSettle();
       expect(find.text('Review new capabilities'), findsOneWidget);
       expect(find.text('Review required'), findsOneWidget);
@@ -2686,6 +2744,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
 
       // 3c. Persistent activation receipt (needsRestart) stays visible after
       // the 5s update status auto-dismisses, and can be manually dismissed.
+      await markGoogleUpdateAvailable();
       fixture
         ..updateNeedsConsent = false
         ..updateResponseOverride = {
@@ -2704,7 +2763,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
             'missing_dependencies': ['google-genai'],
           },
         };
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pumpAndSettle();
       expect(
         find.byKey(const ValueKey('plugin-update-indicator-success')),
@@ -2735,6 +2794,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       expect(session.state.activationFor('google'), isNull);
 
       // 4. Reduced motion holds the status card static (no pulsing animation) and snaps cleanly on settlement.
+      await markGoogleUpdateAvailable();
       tester.platformDispatcher.accessibilityFeaturesTestValue =
           const FakeAccessibilityFeatures(disableAnimations: true);
       addTearDown(
@@ -2751,7 +2811,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         };
       await tester.pump();
 
-      await tester.tap(find.byTooltip('Update plugin'));
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pump();
       final rmContainerFinder = find.byKey(const ValueKey('plugin-update-pulse-box'));
       expect(rmContainerFinder, findsOneWidget);
@@ -2837,7 +2897,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
           );
           await tester.pumpAndSettle();
 
-          await tester.tap(find.byTooltip('Update plugin'));
+          await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
           await tester.pump();
           await tester.pump(const Duration(milliseconds: 800));
           expect(find.text('Updating meshy…'), findsOneWidget);
@@ -3621,14 +3681,19 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         findsOneWidget,
       );
 
-      // Install Wing Companion directly into personal via GitHub main -> lands on personal detail with ServerConnectionLabel & v0.6.2.
+      // Install Wing Companion directly into personal via GitHub main -> Deploy Wing pre-selects personal -> returns to personal detail with ServerConnectionLabel & v0.6.2.
       await tester.tap(find.byKey(const ValueKey('plugin-detail-install-wing')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('wing-install-channel-github')));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Install Wing Companion'));
       await tester.pumpAndSettle();
-      await tester.tap(find.byTooltip('Install plugin'));
+      expect(find.text('Deploy Wing'), findsOneWidget);
+      expect(find.text('1 of 2 selected'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pumpAndSettle();
+      expect(find.text('Deployed to 1 profile'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-close')));
       await tester.pumpAndSettle();
 
       expect(find.byType(AdminPluginDetailPage), findsOneWidget);

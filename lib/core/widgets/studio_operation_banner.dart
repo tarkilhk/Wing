@@ -64,12 +64,15 @@ final class StudioOperationStatus {
     String? detail,
     List<String> details = const [],
     String? semanticsLabel,
+    bool dismissible = false,
+    bool singleLineTitle = false,
   }) => StudioOperationStatus(
     tone: StudioOperationTone.attention,
     title: title,
     details: detail != null && detail.isNotEmpty ? [detail, ...details] : details,
     semanticsLabel: semanticsLabel,
-    dismissible: false,
+    dismissible: dismissible,
+    singleLineTitle: singleLineTitle,
   );
 
   factory StudioOperationStatus.succeeded({
@@ -78,12 +81,14 @@ final class StudioOperationStatus {
     List<String> details = const [],
     String? semanticsLabel,
     bool dismissible = true,
+    bool singleLineTitle = false,
   }) => StudioOperationStatus(
     tone: StudioOperationTone.succeeded,
     title: title,
     details: detail != null && detail.isNotEmpty ? [detail, ...details] : details,
     semanticsLabel: semanticsLabel,
     dismissible: dismissible,
+    singleLineTitle: singleLineTitle,
   );
 
   factory StudioOperationStatus.failed({
@@ -92,12 +97,14 @@ final class StudioOperationStatus {
     List<String> details = const [],
     String? semanticsLabel,
     bool dismissible = true,
+    bool singleLineTitle = false,
   }) => StudioOperationStatus(
     tone: StudioOperationTone.failed,
     title: title,
     details: detail != null && detail.isNotEmpty ? [detail, ...details] : details,
     semanticsLabel: semanticsLabel,
     dismissible: dismissible,
+    singleLineTitle: singleLineTitle,
   );
 
   final StudioOperationTone tone;
@@ -203,6 +210,7 @@ class StudioOperationController extends ChangeNotifier {
     String? detail,
     List<String> details = const [],
     String? semanticsLabel,
+    bool dismissible = false,
   }) {
     if (_disposed) return;
     _cancelTimers();
@@ -211,6 +219,7 @@ class StudioOperationController extends ChangeNotifier {
       detail: detail,
       details: details,
       semanticsLabel: semanticsLabel,
+      dismissible: dismissible,
     );
     notifyListeners();
   }
@@ -415,6 +424,8 @@ class StudioOperationBanner extends StatelessWidget {
     super.key,
     required this.status,
     this.onDismiss,
+    this.onTap,
+    this.floating = false,
     this.padding = const EdgeInsets.fromLTRB(
       WingSpacing.lg,
       WingSpacing.md,
@@ -433,6 +444,8 @@ class StudioOperationBanner extends StatelessWidget {
   const StudioOperationBanner.controlled({
     super.key,
     required this.controller,
+    this.onTap,
+    this.floating = false,
     this.padding = const EdgeInsets.fromLTRB(
       WingSpacing.lg,
       WingSpacing.md,
@@ -451,6 +464,8 @@ class StudioOperationBanner extends StatelessWidget {
   final StudioOperationController? controller;
   final StudioOperationStatus? status;
   final VoidCallback? onDismiss;
+  final VoidCallback? onTap;
+  final bool floating;
   final EdgeInsetsGeometry padding;
   final Key? bannerKey;
   final Key? pulseBoxKey;
@@ -481,6 +496,8 @@ class StudioOperationBanner extends StatelessWidget {
             ? formatElapsed(current.elapsedSeconds)
             : null,
         onDismiss: dismissCallback,
+        onTap: onTap,
+        floating: floating,
         pulseBoxKey: pulseBoxKey,
         settledBoxKey: settledBoxKey,
         successIndicatorKey: successIndicatorKey,
@@ -513,6 +530,8 @@ class _StudioOperationCard extends StatefulWidget {
     required this.reducedMotion,
     required this.elapsedText,
     required this.onDismiss,
+    required this.onTap,
+    required this.floating,
     this.pulseBoxKey,
     this.settledBoxKey,
     this.successIndicatorKey,
@@ -524,6 +543,8 @@ class _StudioOperationCard extends StatefulWidget {
   final bool reducedMotion;
   final String? elapsedText;
   final VoidCallback? onDismiss;
+  final VoidCallback? onTap;
+  final bool floating;
   final Key? pulseBoxKey;
   final Key? settledBoxKey;
   final Key? successIndicatorKey;
@@ -620,7 +641,7 @@ class _StudioOperationCardState extends State<_StudioOperationCard>
 
     final baseCardColor = theme.cardTheme.color ?? tokens.raised;
 
-    final body = Padding(
+    final rawBody = Padding(
       padding: EdgeInsets.fromLTRB(
         WingSpacing.md,
         WingSpacing.md,
@@ -628,7 +649,7 @@ class _StudioOperationCardState extends State<_StudioOperationCard>
         WingSpacing.md,
       ),
       child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.center,
         children: [
           Expanded(
             child: Column(
@@ -682,6 +703,10 @@ class _StudioOperationCardState extends State<_StudioOperationCard>
                   for (final line in details)
                     Text(
                       details.length > 1 ? '• $line' : line,
+                      maxLines: status.singleLineTitle ? 2 : null,
+                      overflow: status.singleLineTitle
+                          ? TextOverflow.ellipsis
+                          : null,
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: tokens.muted,
                         fontFeatures: const [FontFeature.tabularFigures()],
@@ -701,10 +726,32 @@ class _StudioOperationCardState extends State<_StudioOperationCard>
                 onPressed: widget.onDismiss,
                 icon: Icon(Icons.close, size: 18, color: tokens.muted),
               ),
+            )
+          else if (widget.onTap != null)
+            Padding(
+              padding: const EdgeInsets.only(left: WingSpacing.xs),
+              child: Icon(
+                Icons.chevron_right,
+                size: 20,
+                color: isAttention ? tokens.warning : tokens.muted,
+              ),
             ),
         ],
       ),
     );
+
+    final body = widget.onTap == null
+        ? rawBody
+        : Material(
+            type: MaterialType.transparency,
+            child: StudioButtonPress(
+              child: InkWell(
+                borderRadius: WingRadius.card,
+                onTap: widget.onTap,
+                child: rawBody,
+              ),
+            ),
+          );
 
     final pulseKey =
         widget.pulseBoxKey ?? const ValueKey('studio-operation-pulse-box');
@@ -719,50 +766,62 @@ class _StudioOperationCardState extends State<_StudioOperationCard>
             baseCardColor,
           );
 
+    final card = isRunning && _canAnimate
+        ? RepaintBoundary(
+            child: AnimatedBuilder(
+              animation: _pulse,
+              builder: (context, child) {
+                final wave =
+                    0.5 - 0.5 * math.cos(2 * math.pi * _pulse.value);
+                final borderAlpha = 0.28 + 0.52 * wave;
+                final fillAlpha = 0.03 + 0.11 * wave;
+                return DecoratedBox(
+                  key: pulseKey,
+                  decoration: BoxDecoration(
+                    color: Color.alphaBlend(
+                      toneColor.withValues(alpha: fillAlpha),
+                      baseCardColor,
+                    ),
+                    borderRadius: WingRadius.card,
+                    border: Border.all(
+                      color: toneColor.withValues(alpha: borderAlpha),
+                    ),
+                  ),
+                  child: child,
+                );
+              },
+              child: body,
+            ),
+          )
+        : AnimatedContainer(
+            key: isRunning ? pulseKey : settledKey,
+            duration: duration,
+            curve: WingMotion.curve,
+            decoration: BoxDecoration(
+              color: staticFillColor,
+              borderRadius: WingRadius.card,
+              border: Border.all(
+                color: toneColor.withValues(alpha: 0.55),
+              ),
+            ),
+            child: body,
+          );
+
     return Semantics(
       container: true,
       liveRegion: true,
+      button: widget.onTap != null,
       label: status.semanticsLabel ?? status.title,
-      child: isRunning && _canAnimate
-          ? RepaintBoundary(
-              child: AnimatedBuilder(
-                animation: _pulse,
-                builder: (context, child) {
-                  final wave =
-                      0.5 - 0.5 * math.cos(2 * math.pi * _pulse.value);
-                  final borderAlpha = 0.28 + 0.52 * wave;
-                  final fillAlpha = 0.03 + 0.11 * wave;
-                  return DecoratedBox(
-                    key: pulseKey,
-                    decoration: BoxDecoration(
-                      color: Color.alphaBlend(
-                        toneColor.withValues(alpha: fillAlpha),
-                        baseCardColor,
-                      ),
-                      borderRadius: WingRadius.card,
-                      border: Border.all(
-                        color: toneColor.withValues(alpha: borderAlpha),
-                      ),
-                    ),
-                    child: child,
-                  );
-                },
-                child: body,
-              ),
+      child: widget.floating
+          ? Material(
+              color: Colors.transparent,
+              elevation: 5,
+              shadowColor: theme.colorScheme.shadow.withValues(alpha: 0.25),
+              borderRadius: WingRadius.card,
+              clipBehavior: Clip.antiAlias,
+              child: card,
             )
-          : AnimatedContainer(
-              key: isRunning ? pulseKey : settledKey,
-              duration: duration,
-              curve: WingMotion.curve,
-              decoration: BoxDecoration(
-                color: staticFillColor,
-                borderRadius: WingRadius.card,
-                border: Border.all(
-                  color: toneColor.withValues(alpha: 0.55),
-                ),
-              ),
-              child: body,
-            ),
+          : card,
     );
   }
 }

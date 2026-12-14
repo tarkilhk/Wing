@@ -79,6 +79,9 @@ import 'core/widgets/config_backup_card.dart';
 import 'core/widgets/config_backup_actions.dart';
 import 'core/widgets/studio_operation_banner.dart';
 import 'core/services/diagnostic_export.dart';
+import 'core/screens/administration/admin_plugin_deploy_page.dart';
+import 'core/services/plugin_deploy_coordinator.dart';
+import 'core/widgets/plugin_deploy_overlay.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -203,6 +206,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     createTransport: WebRtcLiveVoiceTransport.new,
     background: AndroidLiveVoiceBackground(),
   );
+  final _pluginDeploy = PluginDeployCoordinator();
   late final NativeNotificationSink _profileNotifications;
   late final ChatNotificationCoordinator _chatNotices;
   late final ChatNotificationApplication _notificationApplication;
@@ -654,6 +658,25 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     );
   }
 
+  void _openActivePluginDeploy(PluginDeployCoordinator coordinator) {
+    final session = coordinator.activeSession;
+    final navigator = _navigatorKey.currentState;
+    if (session == null || session.isDisposed || navigator == null) return;
+    unawaited(
+      navigator.push<void>(
+        MaterialPageRoute<void>(
+          builder: (_) => AdminPluginDeployPage(
+            createSession: () => session,
+            existingSession: session,
+            initialMode: coordinator.activeMode,
+            allowRemoveMode: coordinator.allowRemoveMode,
+            openCardsChat: coordinator.openCardsChat,
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final preferences = _appPreferences.current;
@@ -675,61 +698,67 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
         return LiveVoiceScope(
           session: _liveVoice,
           openChat: (key) => openProfileNotification(jsonEncode(key.toJson())),
-          child: ChatNoticeActivityScope(
-            activity: _chatNotices.activity,
-            child: HealthAlertsScope(
-              alerts: _healthAlerts,
-              openAlert: _openAlertHealth,
-              child: MediaQuery(
-                data: systemMediaQuery.copyWith(
-                  textScaler: preference == null
-                      ? systemMediaQuery.textScaler
-                      : preference.applyTo(systemMediaQuery.textScaler),
-                ),
-                child: HealthAlertNotice(
-                  navigatorKey: _navigatorKey,
-                  child: Column(
-                    children: [
-                      if (preferences.needsAppearanceRepair)
-                        Material(
-                          child: SafeArea(
-                            bottom: false,
-                            child: Padding(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 16,
-                                vertical: 8,
-                              ),
-                              child: Row(
-                                children: [
-                                  const Expanded(
-                                    child: Text(
-                                      'Saved appearance settings need repair. Temporary appearance is shown.',
-                                    ),
-                                  ),
-                                  StudioButtonPress(
-                                    child: TextButton(
-                                      key: const ValueKey(
-                                        'app-preference-repair',
+          child: PluginDeployScope(
+            coordinator: _pluginDeploy,
+            openDeployPage: _openActivePluginDeploy,
+            child: ChatNoticeActivityScope(
+              activity: _chatNotices.activity,
+              child: HealthAlertsScope(
+                alerts: _healthAlerts,
+                openAlert: _openAlertHealth,
+                child: MediaQuery(
+                  data: systemMediaQuery.copyWith(
+                    textScaler: preference == null
+                        ? systemMediaQuery.textScaler
+                        : preference.applyTo(systemMediaQuery.textScaler),
+                  ),
+                  child: HealthAlertNotice(
+                    navigatorKey: _navigatorKey,
+                    child: Column(
+                      children: [
+                        if (preferences.needsAppearanceRepair)
+                          Material(
+                            child: SafeArea(
+                              bottom: false,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 16,
+                                  vertical: 8,
+                                ),
+                                child: Row(
+                                  children: [
+                                    const Expanded(
+                                      child: Text(
+                                        'Saved appearance settings need repair. Temporary appearance is shown.',
                                       ),
-                                      onPressed: _openPreferenceRepair,
-                                      child: const Text('Repair'),
                                     ),
-                                  ),
-                                ],
+                                    StudioButtonPress(
+                                      child: TextButton(
+                                        key: const ValueKey(
+                                          'app-preference-repair',
+                                        ),
+                                        onPressed: _openPreferenceRepair,
+                                        child: const Text('Repair'),
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        Expanded(
+                          child: ActivityDisplayScope(
+                            options: preferences.activityDisplayOptions,
+                            child: WebLinkScope(
+                              preferences: _appPreferences,
+                              child: PluginDeployLayout(
+                                child: LiveVoiceLayout(child: child!),
                               ),
                             ),
                           ),
                         ),
-                      Expanded(
-                        child: ActivityDisplayScope(
-                          options: preferences.activityDisplayOptions,
-                          child: WebLinkScope(
-                            preferences: _appPreferences,
-                            child: LiveVoiceLayout(child: child!),
-                          ),
-                        ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -802,6 +831,7 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
     _healthAlertSettings.dispose();
     _backgroundMonitoring.dispose();
     _liveVoice.dispose();
+    _pluginDeploy.dispose();
     _profileControllers.dispose();
     _appPreferences.state.removeListener(_preferencesChanged);
     _appPreferences.dispose();

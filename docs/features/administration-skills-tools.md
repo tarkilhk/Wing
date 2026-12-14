@@ -47,13 +47,25 @@ an independent availability recheck. A dispatch receipt alone is not proof that
 all updates completed. Availability checking may take up to two minutes per
 request because Hermes contacts recorded sources.
 
-For installing or updating the Wing companion across every profile, use either
-the **Wing companion plugin** row in **Agent plugins**, the **Deploy to profiles**
-action on a plugin's detail page or install confirmation dialog (which lets you
-select individual profiles or **All** / **Needs sync** on the server and install,
-update, or switch Wing Companion's channel sequentially in one batch with live
-`StudioOperationBanner` progress and per-profile results), or the
-[Wing plugin section in App settings](app-preferences-backup.md).
+For installing, updating, or removing a plugin across one or multiple profiles,
+tap the **Install / update** or **Remove** (trash) icon in a plugin's detail
+toolbar or install confirmation dialog to open the unified multi-profile screen
+with **only the current profile pre-selected**, or **long-press** that same icon
+to open it with **all eligible profiles pre-selected** (no separate layers
+shortcut or duplicate **Deploy to profiles** card is needed). The screen offers
+an **Install / sync | Remove** mode toggle, per-profile selection and
+quick-select chips like **All** / **Needs sync** or **All installed** /
+**Disabled**, explicit profile-list confirmation for removals, and sequential
+execution with live `StudioOperationBanner` progress and per-profile results
+(navigating back while a batch runs keeps the deployment alive and docks a
+hovering status card at the top of the app that re-opens the live deploy screen
+on tap and preserves mid-batch security/capability review prompts and settled
+outcomes; chat-card re-approval icons appear only after deployment settles and
+is clickable, with a single global icon action beside the profile filters that
+opens one `default` chat prompt to approve `conversation.cards` across all
+profiles that need it when two or more require approval). Wing Companion can
+also be managed from the **Wing companion plugin** row in **Agent plugins** or
+the [Wing plugin section in App settings](app-preferences-backup.md).
 
 **Agent plugins** switches between **Installed** and **Market** tabs, with
 icon-only **Install plugin from Git URL** (`+`), **Update installed plugins**
@@ -101,12 +113,13 @@ manually dismissed via their icon-only close action, and the **Live now**
 receipt separates active skills (green check) from disabled skills (muted
 strikethrough with a `Disabled` pill), while provenance displays **Installed
 from** using stock Hermes's `plugins/.install-metadata.json` (with
-`.git/config` origin and catalog fallbacks). Removing a user-installed plugin from its detail page uses
-`adminConfirmAction` so the destructive confirmation dialog stays open with
-immediate pending progress (`StudioFormActions(busy: true)`) and locked
-dismissal through Hermes removal, keeping an inline error and retry inside the
-dialog on failure and returning to **Agent plugins** with a confirmation notice
-once removed.
+`.git/config` origin and catalog fallbacks). Tapping the trash icon on a
+user-installed plugin's detail page opens the multi-profile screen directly in
+**Remove** mode with only the current profile selected; long-pressing the trash
+icon opens it with all removable user installations selected. Bundled and
+not-installed rows stay muted and disabled, and confirming opens an explicit
+destructive confirmation naming the selected profiles before uninstalling
+sequentially.
 Update runs the server's bounded unattended update operation for the captured
 profile. Held/pinned installs stay unchanged; failed, skipped and review-required
 items remain individually visible beside successful updates in a compact,

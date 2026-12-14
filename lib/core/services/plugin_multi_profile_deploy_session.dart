@@ -57,20 +57,97 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   PluginMultiProfileDeployState _state;
   PluginMultiProfileDeployState get state => _state;
 
+  String get connectionId => _server.connectionId;
   String get connectionLabel => _server.connectionLabel;
   String get currentProfileName => _currentProfileName;
+  bool get isDisposed => _disposed;
 
   WorkspaceScope scopeForProfile(String profileName) =>
       _server.profile(profileName).scope;
 
+  /// Prepared chat request to approve `conversation.cards` for one profile.
+  WingCardsChatRequest singleCardsRequest(String profileName) => (
+    owner: scopeForProfile(profileName),
+    prompt: WingCardsSetup.permissionRequest(profileName),
+  );
+
+  /// Prepared chat request in `default` covering all profiles that need
+  /// `conversation.cards` approval after a batch finishes. Available only when
+  /// two or more profiles need approval, the batch is settled, and a reachable
+  /// `default` profile exists on the server.
+  WingCardsChatRequest? get batchCardsRequest {
+    if (_disposed ||
+        _state.deploying ||
+        !_state.target.isWingCompanion ||
+        _state.activeMode != PluginMultiProfileMode.deploy) {
+      return null;
+    }
+    final missing = _state.needsCardsProfiles;
+    if (missing.length < 2) return null;
+    final defaultRow = _state.profiles
+        .where(
+          (row) =>
+              (row.profile.isDefault || row.profile.name == 'default') &&
+              row.inventoryError == null,
+        )
+        .firstOrNull;
+    if (defaultRow == null) return null;
+    return (
+      owner: scopeForProfile(defaultRow.profile.name),
+      prompt: WingCardsSetup.multiProfilePermissionRequest([
+        for (final row in missing) row.profile.name,
+      ]),
+    );
+  }
+
   int _generation = 0;
   bool _disposed = false;
   bool _cancelRequested = false;
+  Completer<bool>? _pendingReviewCompleter;
+
+  /// Resolves the currently paused security-scan or capability-consent review.
+  void resolvePendingReview(bool approved) {
+    final completer = _pendingReviewCompleter;
+    if (completer == null || completer.isCompleted) return;
+    _pendingReviewCompleter = null;
+    completer.complete(approved);
+  }
 
   void _publish(PluginMultiProfileDeployState next) {
     if (_disposed) return;
     _state = next;
     notifyListeners();
+  }
+
+  /// Clears per-profile run badges without reloading inventory (for example
+  /// when switching between Install/sync and Remove modes).
+  void resetRunResults() {
+    if (_disposed || _state.deploying) return;
+    _publish(
+      PluginMultiProfileDeployState(
+        target: _state.target,
+        loadingInventory: _state.loadingInventory,
+        inventoryError: _state.inventoryError,
+        profiles: [
+          for (final row in _state.profiles)
+            row.copyWith(
+              phase: ProfileDeployPhase.idle,
+              clearOutcomeSummary: true,
+              needsRestart: false,
+              needsCardsReapproval: false,
+              clearedMemoryProvider: false,
+            ),
+        ],
+        deploying: false,
+        cancelling: false,
+        activeProfileName: null,
+        completedCount: 0,
+        totalSelectedCount: 0,
+        hasFinishedRun: false,
+        wingCatalogVersion: _state.wingCatalogVersion,
+        wingGithubVersion: _state.wingGithubVersion,
+      ),
+    );
   }
 
   /// Switches the target Wing update channel before a batch runs.
@@ -389,6 +466,8 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
         completedCount: _state.completedCount,
         totalSelectedCount: _state.totalSelectedCount,
         hasFinishedRun: false,
+        activeMode: _state.activeMode,
+        pendingReview: _state.pendingReview,
         wingCatalogVersion: _state.wingCatalogVersion,
         wingGithubVersion: _state.wingGithubVersion,
       ),
@@ -398,12 +477,15 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   /// Sequentially deploys or syncs [target] across [selectedProfileNames].
   ///
   /// When Hermes blocks an install or update on a caution security scan or
-  /// widened-capability review, invokes [onReview] once. Approving a caution
-  /// scan applies to remaining profiles in this same batch; declining skips
-  /// remaining unstarted profiles for the same source.
+  /// widened-capability review, either invokes [onReview] or publishes
+  /// [PluginMultiProfileDeployState.pendingReview] and awaits
+  /// [resolvePendingReview] so background runs can pause cleanly while the
+  /// user is on another screen. Approving a caution scan applies to remaining
+  /// profiles in this same batch; declining skips remaining unstarted profiles
+  /// for the same source.
   Future<void> deploy(
     Set<String> selectedProfileNames, {
-    required Future<bool> Function(ProfilePluginDeployReview review) onReview,
+    Future<bool> Function(ProfilePluginDeployReview review)? onReview,
   }) async {
     if (_disposed || _state.deploying || _state.loadingInventory) return;
     final target = _state.target;
@@ -442,6 +524,7 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
       required bool deploying,
       String? activeProfileName,
       bool hasFinishedRun = false,
+      ProfilePluginDeployReview? pendingReview,
     }) {
       _publish(
         PluginMultiProfileDeployState(
@@ -455,6 +538,8 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
           completedCount: completed,
           totalSelectedCount: queue.length,
           hasFinishedRun: hasFinishedRun,
+          activeMode: PluginMultiProfileMode.deploy,
+          pendingReview: pendingReview,
           wingCatalogVersion: _state.wingCatalogVersion,
           wingGithubVersion: _state.wingGithubVersion,
         ),
@@ -547,8 +632,22 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
                   outcomeSummary: 'Waiting for your confirmation',
                 ),
               );
-              publishProgress(deploying: true, activeProfileName: profileName);
-              final approved = await onReview(review);
+              publishProgress(
+                deploying: true,
+                activeProfileName: profileName,
+                pendingReview: onReview == null ? review : null,
+              );
+              final bool approved;
+              if (onReview != null) {
+                approved = await onReview(review);
+              } else {
+                final completer = Completer<bool>();
+                _pendingReviewCompleter = completer;
+                approved = await completer.future;
+                if (identical(_pendingReviewCompleter, completer)) {
+                  _pendingReviewCompleter = null;
+                }
+              }
               if (!_disposed && generation == _generation) {
                 updateRow(
                   profileName,
@@ -597,6 +696,204 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
             final callerSession = _currentProfileSession;
             if (callerSession != null) {
               unawaited(_syncCallerSession(callerSession, target));
+            }
+          }
+        } finally {
+          session.dispose();
+        }
+
+        completed++;
+        publishProgress(deploying: true, activeProfileName: profileName);
+      }
+
+      if (_disposed || generation != _generation) return;
+      publishProgress(
+        deploying: false,
+        activeProfileName: null,
+        hasFinishedRun: true,
+      );
+    } finally {
+      _server.release();
+    }
+  }
+
+  /// Sequentially uninstalls [target] from each user-installed profile in
+  /// [selectedProfileNames]. Bundled plugins and profiles without the plugin
+  /// are skipped truthfully; errors on one profile never abort remaining ones.
+  Future<void> remove(Set<String> selectedProfileNames) async {
+    if (_disposed || _state.deploying || _state.loadingInventory) return;
+    final target = _state.target;
+    final queue = [
+      for (final row in _state.profiles)
+        if (selectedProfileNames.contains(row.profile.name) && row.isRemovable)
+          row.profile.name,
+    ];
+    if (queue.isEmpty) return;
+
+    final generation = ++_generation;
+    _cancelRequested = false;
+    var completed = 0;
+
+    var rows = [
+      for (final row in _state.profiles)
+        queue.contains(row.profile.name)
+            ? row.copyWith(
+                phase: ProfileDeployPhase.queued,
+                clearOutcomeSummary: true,
+                needsRestart: false,
+                needsCardsReapproval: false,
+                clearedMemoryProvider: false,
+              )
+            : row.copyWith(
+                phase: ProfileDeployPhase.idle,
+                clearOutcomeSummary: true,
+                needsRestart: false,
+                needsCardsReapproval: false,
+                clearedMemoryProvider: false,
+              ),
+    ];
+
+    void publishProgress({
+      required bool deploying,
+      String? activeProfileName,
+      bool hasFinishedRun = false,
+    }) {
+      _publish(
+        PluginMultiProfileDeployState(
+          target: target,
+          loadingInventory: false,
+          inventoryError: null,
+          profiles: rows,
+          deploying: deploying,
+          cancelling: deploying && _cancelRequested,
+          activeProfileName: activeProfileName,
+          completedCount: completed,
+          totalSelectedCount: queue.length,
+          hasFinishedRun: hasFinishedRun,
+          activeMode: PluginMultiProfileMode.remove,
+          wingCatalogVersion: _state.wingCatalogVersion,
+          wingGithubVersion: _state.wingGithubVersion,
+        ),
+      );
+    }
+
+    void updateRow(
+      String profileName,
+      ProfilePluginDeployStatus Function(ProfilePluginDeployStatus) transform,
+    ) {
+      rows = [
+        for (final row in rows)
+          row.profile.name == profileName ? transform(row) : row,
+      ];
+    }
+
+    _server.retain();
+    try {
+      publishProgress(deploying: true, activeProfileName: queue.first);
+
+      for (final profileName in queue) {
+        if (_disposed || generation != _generation) return;
+        if (_cancelRequested) {
+          updateRow(
+            profileName,
+            (row) => row.copyWith(
+              phase: ProfileDeployPhase.skipped,
+              outcomeSummary: 'Cancelled before dispatch',
+            ),
+          );
+          completed++;
+          publishProgress(deploying: true, activeProfileName: null);
+          continue;
+        }
+
+        updateRow(
+          profileName,
+          (row) => row.copyWith(
+            phase: ProfileDeployPhase.running,
+            outcomeSummary: 'Removing ${target.displayName}…',
+          ),
+        );
+        publishProgress(deploying: true, activeProfileName: profileName);
+
+        final session = ProfilePluginsSession(
+          _server.profile(profileName),
+          readWingRelease: _readWingRelease,
+        );
+        try {
+          await session.refresh();
+          if (_disposed || generation != _generation) return;
+          if (session.state.error != null && !session.state.hasObservation) {
+            updateRow(
+              profileName,
+              (row) => row.copyWith(
+                phase: ProfileDeployPhase.failed,
+                outcomeSummary:
+                    session.state.error ?? 'Could not reach this profile.',
+              ),
+            );
+            completed++;
+            publishProgress(deploying: true, activeProfileName: profileName);
+            continue;
+          }
+
+          final existing = target.matchIn(session.state.rows);
+          if (existing == null) {
+            updateRow(
+              profileName,
+              (row) => row.copyWith(
+                clearInstalled: true,
+                phase: ProfileDeployPhase.skipped,
+                outcomeSummary: 'Already not installed',
+              ),
+            );
+            completed++;
+            publishProgress(deploying: true, activeProfileName: profileName);
+            continue;
+          }
+          if (!existing.isUserInstall) {
+            updateRow(
+              profileName,
+              (row) => row.copyWith(
+                installed: existing,
+                phase: ProfileDeployPhase.skipped,
+                outcomeSummary: 'Bundled · cannot be removed',
+              ),
+            );
+            completed++;
+            publishProgress(deploying: true, activeProfileName: profileName);
+            continue;
+          }
+
+          final outcome = await session.removePlugin(existing);
+          if (_disposed || generation != _generation) return;
+          if (outcome == null || session.state.error != null) {
+            updateRow(
+              profileName,
+              (row) => row.copyWith(
+                installed: target.matchIn(session.state.rows) ?? row.installed,
+                phase: ProfileDeployPhase.failed,
+                outcomeSummary:
+                    session.state.error ??
+                    'Could not remove ${target.displayName}.',
+              ),
+            );
+          } else {
+            updateRow(
+              profileName,
+              (row) => row.copyWith(
+                clearInstalled: true,
+                phase: ProfileDeployPhase.succeeded,
+                clearedMemoryProvider: outcome.clearedMemoryProvider,
+                outcomeSummary: outcome.clearedMemoryProvider
+                    ? 'Removed · Active memory provider cleared'
+                    : 'Removed',
+              ),
+            );
+            if (profileName == _currentProfileName) {
+              final callerSession = _currentProfileSession;
+              if (callerSession != null) {
+                unawaited(_syncCallerSession(callerSession, target));
+              }
             }
           }
         } finally {
@@ -837,11 +1134,26 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
       }
       if (outcome.isScanBlocked) {
         if (!outcome.canForceScan || force) {
+          if (!outcome.canForceScan && !force) {
+            await onRequestReview(
+              ProfilePluginDeployReview.scanBlocked(
+                profileName: profile.name,
+                profileLabel: profile.label,
+                pluginName: outcome.pluginName,
+                scanVerdict: outcome.scanVerdict,
+                scanFindings: outcome.scanFindings,
+                canForceScan: false,
+                isInstall: true,
+                fallbackDetail: outcome.error,
+              ),
+            );
+          }
           return _SingleProfileDeployResult(
             phase: ProfileDeployPhase.blocked,
             summary:
                 outcome.error ??
                 'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'})',
+            declinedScanReview: !outcome.canForceScan,
           );
         }
         final approved = await onRequestReview(
@@ -1025,8 +1337,14 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
 
   @override
   void dispose() {
+    if (_disposed) return;
     _disposed = true;
     _generation++;
+    final pending = _pendingReviewCompleter;
+    _pendingReviewCompleter = null;
+    if (pending != null && !pending.isCompleted) {
+      pending.complete(false);
+    }
     super.dispose();
   }
 }

@@ -1891,6 +1891,11 @@
       "feature": "attachments-and-sharing",
       "library": "lib/core/services/platform_share.dart"
     },
+    "lib/core/services/plugin_deploy_coordinator.dart": {
+      "role": "application",
+      "feature": "administration-connectors",
+      "library": "lib/core/services/plugin_deploy_coordinator.dart"
+    },
     "lib/core/services/plugin_multi_profile_deploy_session.dart": {
       "role": "application",
       "feature": "administration-connectors",
@@ -2765,6 +2770,11 @@
       "role": "view",
       "feature": "app-shell",
       "library": "lib/core/widgets/playful_portrait.dart"
+    },
+    "lib/core/widgets/plugin_deploy_overlay.dart": {
+      "role": "view",
+      "feature": "administration-connectors",
+      "library": "lib/core/widgets/plugin_deploy_overlay.dart"
     },
     "lib/core/widgets/profile_activity_status.dart": {
       "role": "view",

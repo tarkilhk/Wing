@@ -2,6 +2,23 @@ import 'hermes_profile.dart';
 import 'profile_plugins.dart';
 import 'wing_plugin.dart';
 
+/// Operation mode for the multi-profile plugin management screen.
+enum PluginMultiProfileMode { deploy, remove }
+
+/// Initial profile pre-selection rule when opening the multi-profile screen.
+enum PluginMultiProfileInitialSelection {
+  /// Deploy mode selects profiles needing install/sync; Remove mode selects
+  /// only the current profile (if removable).
+  smart,
+
+  /// Pre-selects only the current profile (when eligible for the active mode).
+  currentProfile,
+
+  /// Pre-selects every eligible profile on the server (all reachable profiles
+  /// in Deploy mode, or all user-installed profiles in Remove mode).
+  all,
+}
+
 /// Immutable description of a plugin source being deployed across profiles.
 final class PluginDeployTarget {
   const PluginDeployTarget({
@@ -111,6 +128,21 @@ final class PluginDeployTarget {
     );
   }
 
+  /// Builds a removal-only target for any user-installed plugin, even when no
+  /// repeatable catalog or Git install source is recorded.
+  factory PluginDeployTarget.forRemoval(ProfilePlugin plugin) =>
+      PluginDeployTarget(
+        displayName: plugin.isWingCompanion ? 'Wing Companion' : plugin.name,
+        pluginKey: plugin.key,
+        catalogName: plugin.catalogName,
+        isWingCompanion: plugin.isWingCompanion,
+        wingChannel: plugin.isWingCompanion
+            ? (plugin.wingChannel == WingPluginChannel.pinned
+                  ? WingPluginChannel.githubMain
+                  : plugin.wingChannel)
+            : null,
+      );
+
   /// Finds the matching installed plugin row in [rows] for this target.
   ProfilePlugin? matchIn(Iterable<ProfilePlugin> rows) {
     for (final row in rows) {
@@ -151,6 +183,7 @@ final class ProfilePluginDeployStatus {
     this.outcomeSummary,
     this.needsRestart = false,
     this.needsCardsReapproval = false,
+    this.clearedMemoryProvider = false,
   });
 
   final HermesProfile profile;
@@ -162,8 +195,12 @@ final class ProfilePluginDeployStatus {
   final String? outcomeSummary;
   final bool needsRestart;
   final bool needsCardsReapproval;
+  final bool clearedMemoryProvider;
 
   bool get isInstalled => installed != null;
+  bool get isRemovable =>
+      inventoryError == null && installed != null && installed!.isUserInstall;
+  bool get isBundled => installed != null && !installed!.isUserInstall;
 
   bool get isTerminalFailure =>
       phase == ProfileDeployPhase.failed || phase == ProfileDeployPhase.blocked;
@@ -211,6 +248,30 @@ final class ProfilePluginDeployStatus {
     return parts.join(' · ');
   }
 
+  /// Concise human-readable current installation status for Remove mode.
+  String removalStatusLabel(PluginDeployTarget target) {
+    if (loading) return 'Checking installed plugins…';
+    if (inventoryError != null) return inventoryError!;
+    final row = installed;
+    if (row == null) return 'Not installed';
+    if (!row.isUserInstall) return 'Bundled · cannot be removed';
+    final parts = <String>[];
+    if (row.version.isNotEmpty) {
+      parts.add('v${row.version}');
+    } else {
+      parts.add('Installed');
+    }
+    if (target.isWingCompanion) {
+      parts.add(row.wingChannel.label);
+    } else if (row.pinnedSha case final pin? when pin.isNotEmpty) {
+      parts.add('Pinned');
+    }
+    if (!row.enabled) {
+      parts.add('Disabled');
+    }
+    return parts.join(' · ');
+  }
+
   ProfilePluginDeployStatus copyWith({
     bool? loading,
     ProfilePlugin? installed,
@@ -222,6 +283,7 @@ final class ProfilePluginDeployStatus {
     bool clearOutcomeSummary = false,
     bool? needsRestart,
     bool? needsCardsReapproval,
+    bool? clearedMemoryProvider,
   }) => ProfilePluginDeployStatus(
     profile: profile,
     isCurrent: isCurrent,
@@ -236,6 +298,8 @@ final class ProfilePluginDeployStatus {
         : (outcomeSummary ?? this.outcomeSummary),
     needsRestart: needsRestart ?? this.needsRestart,
     needsCardsReapproval: needsCardsReapproval ?? this.needsCardsReapproval,
+    clearedMemoryProvider:
+        clearedMemoryProvider ?? this.clearedMemoryProvider,
   );
 }
 
@@ -291,6 +355,8 @@ final class PluginMultiProfileDeployState {
     required this.completedCount,
     required this.totalSelectedCount,
     required this.hasFinishedRun,
+    this.activeMode = PluginMultiProfileMode.deploy,
+    this.pendingReview,
     this.wingCatalogVersion,
     this.wingGithubVersion,
   }) : profiles = List.unmodifiable(profiles);
@@ -305,6 +371,8 @@ final class PluginMultiProfileDeployState {
   final int completedCount;
   final int totalSelectedCount;
   final bool hasFinishedRun;
+  final PluginMultiProfileMode activeMode;
+  final ProfilePluginDeployReview? pendingReview;
   final String? wingCatalogVersion;
   final String? wingGithubVersion;
 
@@ -320,11 +388,22 @@ final class PluginMultiProfileDeployState {
   int get needsRestartCount => profiles
       .where((p) => p.phase == ProfileDeployPhase.succeeded && p.needsRestart)
       .length;
-  int get needsCardsCount => profiles
+  List<ProfilePluginDeployStatus> get needsCardsProfiles => [
+    for (final p in profiles)
+      if (p.phase == ProfileDeployPhase.succeeded && p.needsCardsReapproval) p,
+  ];
+  int get needsCardsCount => needsCardsProfiles.length;
+  int get clearedMemoryProviderCount => profiles
       .where(
-        (p) => p.phase == ProfileDeployPhase.succeeded && p.needsCardsReapproval,
+        (p) =>
+            p.phase == ProfileDeployPhase.succeeded && p.clearedMemoryProvider,
       )
       .length;
+  bool get hasFollowUpNotes =>
+      failedCount > 0 ||
+      skippedCount > 0 ||
+      needsCardsCount > 0 ||
+      needsRestartCount > 0;
 
   List<ProfilePluginDeployStatus> get failedProfiles => [
     for (final p in profiles)
@@ -344,6 +423,16 @@ final class PluginMultiProfileDeployState {
   Set<String> get allSelectableNames => {
     for (final p in profiles)
       if (p.inventoryError == null) p.profile.name,
+  };
+
+  Set<String> get removableNames => {
+    for (final p in profiles)
+      if (p.isRemovable) p.profile.name,
+  };
+
+  Set<String> get disabledRemovableNames => {
+    for (final p in profiles)
+      if (p.isRemovable && !p.installed!.enabled) p.profile.name,
   };
 
   ProfilePluginDeployStatus? profileNamed(String name) {

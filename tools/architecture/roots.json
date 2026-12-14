@@ -7022,6 +7022,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/services/plugin_deploy_coordinator.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/services/plugin_multi_profile_deploy_session.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -7893,6 +7898,11 @@
     },
     {
       "path": "lib/core/widgets/playful_portrait.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
+      "path": "lib/core/widgets/plugin_deploy_overlay.dart",
       "area": "lib",
       "provenance": "tracked"
     },
