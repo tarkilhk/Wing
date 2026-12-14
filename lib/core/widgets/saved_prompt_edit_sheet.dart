@@ -8,12 +8,21 @@ import 'studio_form_actions.dart';
 typedef SavedPromptEditSubmit =
     Future<bool> Function(String text, {required int expectedLaterTurns});
 
-/// Shared revision-impact description for replacing a saved prompt.
-String savedPromptRevisionImpact(int laterTurns) => laterTurns == 0
-    ? 'This answer is replaced and the prompt runs again.'
-    : 'This removes $laterTurns later user '
-          '${laterTurns == 1 ? 'turn' : 'turns'} and their answers, then runs '
-          'this prompt again.';
+/// Shared revision-impact description for replacing a saved or active prompt.
+String savedPromptRevisionImpact(int laterTurns, {bool turnOngoing = false}) {
+  if (turnOngoing) {
+    return laterTurns == 0
+        ? 'Stops the current reply, replaces this message, and runs it again.'
+        : 'Stops the current reply, replaces this message, and removes '
+              '$laterTurns later user ${laterTurns == 1 ? 'turn' : 'turns'} '
+              'and their answers before running it again.';
+  }
+  return laterTurns == 0
+      ? 'This answer is replaced and the prompt runs again.'
+      : 'This removes $laterTurns later user '
+            '${laterTurns == 1 ? 'turn' : 'turns'} and their answers, then runs '
+            'this prompt again.';
+}
 
 /// Opens a compact, context-preserving bottom sheet for editing a saved prompt.
 ///
@@ -25,6 +34,7 @@ Future<void> showSavedPromptEditSheet(
   required int Function() laterTurns,
   required bool Function() canEdit,
   required SavedPromptEditSubmit onSubmit,
+  bool Function()? turnOngoing,
   String? Function()? errorMessage,
   Listenable? listenable,
   String confirmLabel = 'Replace message and resend',
@@ -40,6 +50,7 @@ Future<void> showSavedPromptEditSheet(
     laterTurns: laterTurns,
     canEdit: canEdit,
     onSubmit: onSubmit,
+    turnOngoing: turnOngoing,
     errorMessage: errorMessage,
     listenable: listenable,
     confirmLabel: confirmLabel,
@@ -56,6 +67,7 @@ class SavedPromptEditSheet extends StatefulWidget {
     required this.laterTurns,
     required this.canEdit,
     required this.onSubmit,
+    this.turnOngoing,
     this.errorMessage,
     this.listenable,
     this.confirmLabel = 'Replace message and resend',
@@ -67,6 +79,7 @@ class SavedPromptEditSheet extends StatefulWidget {
   final int Function() laterTurns;
   final bool Function() canEdit;
   final SavedPromptEditSubmit onSubmit;
+  final bool Function()? turnOngoing;
   final String? Function()? errorMessage;
   final Listenable? listenable;
   final String confirmLabel;
@@ -122,12 +135,17 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final laterTurns = widget.laterTurns();
+    final ongoing = widget.turnOngoing?.call() ?? false;
     final trimmed = _controller.text.trim();
     final canSubmit =
         !_submitting &&
         widget.canEdit() &&
         trimmed.isNotEmpty &&
         trimmed != _originalText;
+    final impactText = ongoing
+        ? savedPromptRevisionImpact(laterTurns, turnOngoing: true)
+        : 'Resending replaces this message. '
+              '${savedPromptRevisionImpact(laterTurns)}';
     return PopScope(
       canPop: !_submitting,
       child: StudioFormSheet(
@@ -146,8 +164,7 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
         ),
         children: [
           Text(
-            'Resending replaces this message. '
-            '${savedPromptRevisionImpact(laterTurns)}',
+            impactText,
             style: theme.textTheme.bodySmall?.copyWith(color: tokens.muted),
           ),
           const SizedBox(height: WingSpacing.md),

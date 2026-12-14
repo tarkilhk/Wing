@@ -13,6 +13,7 @@ void main() {
     required int Function() laterTurns,
     required bool Function() canEdit,
     required SavedPromptEditSubmit onSubmit,
+    bool Function()? turnOngoing,
     String? Function()? errorMessage,
     Listenable? listenable,
     Brightness brightness = Brightness.light,
@@ -52,6 +53,7 @@ void main() {
                     initialText: initialText,
                     laterTurns: laterTurns,
                     canEdit: canEdit,
+                    turnOngoing: turnOngoing,
                     onSubmit: onSubmit,
                     errorMessage: errorMessage,
                     listenable: listenable,
@@ -67,6 +69,51 @@ void main() {
     await tester.tap(find.text('Open edit sheet'));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('updates copy reactively for ongoing vs finished turns', (
+    tester,
+  ) async {
+    final notifier = ValueNotifier<int>(0);
+    addTearDown(notifier.dispose);
+    var ongoing = true;
+
+    await openSheet(
+      tester,
+      initialText: 'Original prompt',
+      laterTurns: () => notifier.value,
+      canEdit: () => true,
+      turnOngoing: () => ongoing,
+      listenable: notifier,
+      onSubmit: (_, {required expectedLaterTurns}) async => true,
+    );
+
+    expect(
+      find.text(
+        'Stops the current reply, replaces this message, and runs it again.',
+      ),
+      findsOneWidget,
+    );
+
+    notifier.value = 2;
+    await tester.pump();
+    expect(
+      find.text(
+        'Stops the current reply, replaces this message, and removes 2 later user turns and their answers before running it again.',
+      ),
+      findsOneWidget,
+    );
+
+    ongoing = false;
+    notifier.value = 0;
+    await tester.pump();
+    expect(
+      find.text(
+        'Resending replaces this message. '
+        'This answer is replaced and the prompt runs again.',
+      ),
+      findsOneWidget,
+    );
+  });
 
   testWidgets(
     'leaves upper conversation visible, validates draft, and updates revision impact reactively',

@@ -1370,4 +1370,458 @@ void main() {
     );
     await tester.pumpWidget(const SizedBox());
   });
+
+  test(
+    'edit interrupts a live turn and waits for idle before rewinding an older saved prompt',
+    () async {
+      host.running = true;
+      host.interruptRequested = Completer<void>();
+      final firstRead = host.resumeDelay = Completer<void>();
+      emitChatEvent(controller, original, 'message.start');
+      final prompt = original.reading.messages.first;
+      expect(controller.canEditSavedPrompt(original, prompt), isTrue);
+
+      final editing = controller.editSavedPrompt(
+        original,
+        prompt,
+        'Edited while running',
+        expectedLaterTurns: 1,
+      );
+      await host.interruptRequested!.future.timeout(const Duration(seconds: 3));
+      expect(original.runtime.changingAnswer, isTrue);
+      expect(host.calls.where((call) => call.$1 == 'session.mutate'), isEmpty);
+      firstRead.complete();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      expect(host.calls.where((call) => call.$1 == 'session.mutate'), isEmpty);
+      expect(host.calls.where((call) => call.$1 == 'prompt.submit'), isEmpty);
+
+      host.running = false;
+      host.resumeDelay = null;
+      expect(await editing, isTrue);
+      final interrupt = host.calls.indexWhere(
+        (call) => call.$1 == 'session.interrupt',
+      );
+      final rewind = host.calls.indexWhere(
+        (call) =>
+            call.$1 == 'session.mutate' && call.$2['operation'] == 'rewind',
+      );
+      final submit = host.calls.indexWhere(
+        (call) => call.$1 == 'prompt.submit',
+      );
+      expect(interrupt, greaterThanOrEqualTo(0));
+      expect(rewind, greaterThan(interrupt));
+      expect(submit, greaterThan(rewind));
+      expect(host.calls[rewind].$2['payload'], {'target_message_id': 1});
+      expect(host.calls[submit].$2['text'], 'Edited while running');
+      expect(original.reading.messages.map(answerMessageText), [
+        'Edited while running',
+      ]);
+    },
+  );
+
+  for (final changed in ['generation', 'runtime', 'depth']) {
+    test(
+      'edit refuses $changed changes while waiting for interrupt settlement',
+      () async {
+        host.running = true;
+        host.interruptRequested = Completer<void>();
+        final held = host.resumeDelay = Completer<void>();
+        emitChatEvent(controller, original, 'message.start');
+        final editing = controller.editSavedPrompt(
+          original,
+          original.reading.messages.first,
+          'Edited after change',
+          expectedLaterTurns: 1,
+        );
+        await host.interruptRequested!.future.timeout(
+          const Duration(seconds: 3),
+        );
+        host.running = false;
+        if (changed == 'generation') host.executionGeneration++;
+        if (changed == 'runtime') {
+          host.resumedRuntimeOverride = 'runtime-replacement';
+        }
+        if (changed == 'depth') {
+          host.history('a', 'original').addAll([
+            {'role': 'user', 'text': 'New later work', 'row_id': 100},
+            {'role': 'assistant', 'text': 'New answer', 'row_id': 101},
+          ]);
+        }
+        held.complete();
+        expect(await editing, isFalse);
+        expect(
+          host.calls.where((call) => call.$1 == 'session.mutate'),
+          isEmpty,
+        );
+        expect(host.calls.where((call) => call.$1 == 'prompt.submit'), isEmpty);
+        expect(
+          host.calls.where((call) => call.$1 == 'session.interrupt'),
+          hasLength(1),
+        );
+        if (changed != 'depth') {
+          expect(original.runtime.error, contains('editing this prompt'));
+        } else {
+          expect(original.runtime.error, contains('Later work changed'));
+        }
+      },
+    );
+  }
+
+  test(
+    'in-flight user prompt stays disabled while sending, then edits cleanly while turn runs',
+    () async {
+      final submitGate = host.submitDelay = Completer<void>();
+      await controller.updateDraft(original, 'ok, no review the UI');
+      final sending = controller.send(original);
+      await Future<void>.delayed(Duration.zero);
+      final inFlight = original.reading.messages.last;
+      expect(answerMessageId(inFlight), isNull);
+      expect(controller.isEditablePromptRow(original, inFlight), isTrue);
+      // Blocked until prompt.submit is acknowledged so generation is known.
+      expect(controller.canEditSavedPrompt(original, inFlight), isFalse);
+      expect(controller.canRestoreSavedPrompt(original, inFlight), isFalse);
+
+      submitGate.complete();
+      await sending;
+      host.submitDelay = null;
+      host.running = true;
+      emitChatEvent(controller, original, 'message.start');
+
+      expect(controller.canEditSavedPrompt(original, inFlight), isTrue);
+      final persistedRowId = host
+          .history('a', 'original')
+          .lastWhere((row) => row['role'] == 'user')['row_id'];
+      host.running = false;
+
+      final accepted = await controller.editSavedPrompt(
+        original,
+        inFlight,
+        'ok, now review the UI',
+        expectedLaterTurns: 0,
+      );
+      expect(accepted, isTrue);
+      final interrupt = host.calls.indexWhere(
+        (call) => call.$1 == 'session.interrupt',
+      );
+      final rewind = host.calls.indexWhere(
+        (call) =>
+            call.$1 == 'session.mutate' && call.$2['operation'] == 'rewind',
+      );
+      final submit = host.calls.lastIndexWhere(
+        (call) => call.$1 == 'prompt.submit',
+      );
+      expect(interrupt, greaterThanOrEqualTo(0));
+      expect(rewind, greaterThan(interrupt));
+      expect(submit, greaterThan(rewind));
+      expect(host.calls[rewind].$2['payload'], {
+        'target_message_id': persistedRowId,
+      });
+      expect(host.calls[submit].$2['text'], 'ok, now review the UI');
+      expect(
+        answerMessageText(original.reading.messages.last),
+        'ok, now review the UI',
+      );
+      // Earlier turns remain intact.
+      expect(
+        original.reading.messages.where((r) => r['row_id'] == 1),
+        hasLength(1),
+      );
+      expect(
+        original.reading.messages.where((r) => r['row_id'] == 4),
+        hasLength(1),
+      );
+    },
+  );
+
+  test(
+    'early-interrupted in-flight edit never rewinds an earlier identical-text prompt',
+    () async {
+      await controller.updateDraft(original, 'Original prompt');
+      await controller.send(original);
+      // Simulate Hermes stopping before flushing the in-flight user row to DB:
+      // remove the unpersisted tail so history ends cleanly at row_id 5.
+      final rows = host.history('a', 'original');
+      rows.removeWhere((row) => (row['row_id'] as int) > 5);
+      final inFlight = original.reading.messages.last;
+      expect(answerMessageId(inFlight), isNull);
+      emitChatEvent(controller, original, 'message.start');
+
+      final accepted = await controller.editSavedPrompt(
+        original,
+        inFlight,
+        'Edited distinct prompt',
+        expectedLaterTurns: 0,
+      );
+      expect(accepted, isTrue);
+      expect(
+        host.calls.where((call) => call.$1 == 'session.interrupt'),
+        hasLength(1),
+      );
+      // Must NOT rewind row_id 1 despite identical text!
+      expect(host.calls.where((call) => call.$1 == 'session.mutate'), isEmpty);
+      expect(
+        host.calls.lastWhere((call) => call.$1 == 'prompt.submit').$2['text'],
+        'Edited distinct prompt',
+      );
+      // Original turns 1..5 are preserved before the edited prompt.
+      expect(
+        original.reading.messages.where((r) => r['row_id'] == 1),
+        hasLength(1),
+      );
+      expect(
+        original.reading.messages.where((r) => r['row_id'] == 4),
+        hasLength(1),
+      );
+      expect(
+        answerMessageText(original.reading.messages.last),
+        'Edited distinct prompt',
+      );
+    },
+  );
+
+  test(
+    'captured in-flight edit target stays valid if turn finishes before submit',
+    () async {
+      await controller.updateDraft(original, 'ok, no review');
+      await controller.send(original);
+      emitChatEvent(controller, original, 'message.start');
+      final inFlight = original.reading.messages.last;
+      final target = controller.capturePromptEditTarget(original, inFlight);
+      expect(controller.canEditPromptTarget(original, target), isTrue);
+      expect(controller.laterUserTurnsForPrompt(original, target), 0);
+
+      // Turn finishes and saved history replaces the local row while editing.
+      await host.complete(original);
+      await controller.refreshHistory(original);
+      expect(original.runtime.blocksTurnAdmission, isFalse);
+      expect(controller.canEditPromptTarget(original, target), isTrue);
+      expect(controller.laterUserTurnsForPrompt(original, target), 0);
+
+      final persistedRowId = host
+          .history('a', 'original')
+          .lastWhere((row) => row['role'] == 'user')['row_id'];
+      final accepted = await controller.editPromptTarget(
+        original,
+        target,
+        'ok, now review',
+        expectedLaterTurns: 0,
+      );
+      expect(accepted, isTrue);
+      // Turn was already finished, so no interrupt is sent.
+      expect(
+        host.calls.where((call) => call.$1 == 'session.interrupt'),
+        isEmpty,
+      );
+      expect(
+        host.calls
+            .lastWhere((call) => call.$1 == 'session.mutate')
+            .$2['payload'],
+        {'target_message_id': persistedRowId},
+      );
+      expect(
+        host.calls.lastWhere((call) => call.$1 == 'prompt.submit').$2['text'],
+        'ok, now review',
+      );
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'editing in-flight prompt through production screen (${brightness.name} $scale)',
+        (tester) async {
+          await tester.binding.setSurfaceSize(
+            Size(scale == 1 ? 390 : 320, 844),
+          );
+          addTearDown(() => tester.binding.setSurfaceSize(null));
+          await tester.runAsync(() async {
+            await controller.updateDraft(original, 'ok, no review the UI');
+            await controller.send(original);
+          });
+          host.running = true;
+          emitChatEvent(controller, original, 'message.start');
+
+          await tester.pumpWidget(
+            RepaintBoundary(
+              key: _reviewFrame,
+              child: MaterialApp(
+                debugShowCheckedModeBanner: false,
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(context).copyWith(
+                    textScaler: TextScaler.linear(scale),
+                    disableAnimations: scale == 2.0,
+                  ),
+                  child: child!,
+                ),
+                home: ProfileWorkspaceScreen(
+                  controller: controller,
+                  createBotsSession: () => BotsSession((_) async => const []),
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+
+          // In-flight user bubble exposes Edit (enabled, >=48dp) and omits Restore.
+          final inFlightBubble = find.ancestor(
+            of: find.text('ok, no review the UI'),
+            matching: find.byType(ProfileMessage),
+          );
+          expect(inFlightBubble, findsOneWidget);
+          final editButton = find.descendant(
+            of: inFlightBubble,
+            matching: find.byTooltip('Edit message'),
+          );
+          expect(editButton, findsOneWidget);
+          expect(
+            find.descendant(
+              of: inFlightBubble,
+              matching: find.byTooltip('Restore checkpoint'),
+            ),
+            findsNothing,
+          );
+          final editIconButton = find.ancestor(
+            of: editButton,
+            matching: find.byType(IconButton),
+          );
+          final editRect = tester.getRect(editIconButton);
+          expect(editRect.width, greaterThanOrEqualTo(48));
+          expect(
+            tester.widget<IconButton>(editIconButton).onPressed,
+            isNotNull,
+          );
+
+          // Older saved bubble also keeps Edit enabled while turn is running.
+          final olderEdit = find.byKey(const ValueKey('edit-message-4'));
+          if (olderEdit.evaluate().isNotEmpty) {
+            expect(tester.widget<IconButton>(olderEdit).onPressed, isNotNull);
+          }
+          await capture(
+            tester,
+            'inflight-bubble-${brightness.name}-$scale',
+          );
+
+          await tester.ensureVisible(editButton);
+          await tester.pump();
+          await tester.tap(editButton);
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 300));
+
+          expect(find.text('Edit message'), findsOneWidget);
+          expect(
+            find.text(
+              'Stops the current reply, replaces this message, and runs it again.',
+            ),
+            findsOneWidget,
+          );
+
+          final input = find.byKey(const ValueKey('saved-message-edit-input'));
+          await tester.enterText(input, 'ok, now review the UI');
+          await tester.pump();
+          await capture(
+            tester,
+            'inflight-sheet-${brightness.name}-$scale',
+          );
+
+          // Hold interrupt settlement and verify immediate visible progress,
+          // reduced-motion static ring, and locked dismissal.
+          host.interruptRequested = Completer<void>();
+          final heldResume = host.resumeDelay = Completer<void>();
+          host.mutationError = JsonRpcError(
+            'session.mutate',
+            'Session busy',
+            reason: 'session_busy',
+          );
+          final confirm = find.byTooltip('Replace message and resend');
+          await tester.tap(confirm);
+          await tester.pump();
+
+          expect(find.byType(CircularProgressIndicator), findsOneWidget);
+          if (scale == 2.0) {
+            expect(
+              tester
+                  .widget<CircularProgressIndicator>(
+                    find.byType(CircularProgressIndicator),
+                  )
+                  .value,
+              0.75,
+            );
+          }
+          expect(tester.widget<TextFormField>(input).enabled, isFalse);
+          await tester.binding.handlePopRoute();
+          await tester.pump();
+          expect(find.text('Edit message'), findsOneWidget);
+
+          for (
+            var i = 0;
+            i < 100 && !host.interruptRequested!.isCompleted;
+            i++
+          ) {
+            await tester.pump(const Duration(milliseconds: 1));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 1)),
+            );
+          }
+          expect(host.interruptRequested!.isCompleted, isTrue);
+          host.running = false;
+          heldResume.complete();
+          host.resumeDelay = null;
+
+          for (
+            var i = 0;
+            i < 100 &&
+                (original.runtime.changingAnswer ||
+                    !host.calls.any((call) => call.$1 == 'session.mutate'));
+            i++
+          ) {
+            await tester.pump(const Duration(milliseconds: 1));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 1)),
+            );
+          }
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 200));
+
+          // Failure keeps sheet open with inline error and retry available.
+          expect(find.text('Edit message'), findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('edit-message-error')),
+            findsOneWidget,
+          );
+          expect(tester.widget<TextFormField>(input).enabled, isTrue);
+
+          // Retry succeeds and closes the sheet cleanly.
+          host.mutationError = null;
+          await tester.tap(confirm);
+          await tester.pump();
+          for (var i = 0; i < 100 && original.runtime.changingAnswer; i++) {
+            await tester.pump(const Duration(milliseconds: 1));
+            await tester.runAsync(
+              () => Future<void>.delayed(const Duration(milliseconds: 1)),
+            );
+          }
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 400));
+
+          expect(find.text('Edit message'), findsNothing);
+          expect(
+            answerMessageText(original.reading.messages.last),
+            'ok, now review the UI',
+          );
+          final latest = find.byKey(const ValueKey('jump-to-latest'));
+          if (latest.evaluate().isNotEmpty) {
+            await tester.tap(latest);
+            await tester.pump();
+            await tester.pump(const Duration(milliseconds: 300));
+          }
+          await capture(tester, 'inflight-after-${brightness.name}-$scale');
+          expect(find.text('ok, now review the UI'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
 }

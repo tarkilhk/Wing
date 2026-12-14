@@ -535,10 +535,12 @@ class ProfileMessage extends StatelessWidget {
       if (user && showEditAction)
         _savedPromptActionButton(
           context,
-          key: ValueKey('edit-message-${message.id}'),
+          key: message.id != null
+              ? ValueKey('edit-message-${message.id}')
+              : ValueKey(('edit-message', key ?? message)),
           tooltip: 'Edit message',
           icon: Icons.edit_outlined,
-          errorKey: ('edit-message-unavailable', message.id),
+          errorKey: ('edit-message-unavailable', message.id ?? key ?? message),
           style: compactActionStyle,
           onPressed: onEdit,
           disabledReason: editDisabledReason,

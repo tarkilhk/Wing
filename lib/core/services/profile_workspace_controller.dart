@@ -8931,10 +8931,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
   void _requireRevisionDepth(
     List<Map<String, dynamic>> history,
     int index,
-    int? expected,
-  ) {
-    if (expected != null &&
-        history.skip(index + 1).where(isHumanAnswerPrompt).length != expected) {
+    int? expected, {
+    int maxUnpersistedTail = 0,
+  }) {
+    if (expected == null) return;
+    final actual = history.skip(index + 1).where(isHumanAnswerPrompt).length;
+    final minimum = math.max(0, expected - maxUnpersistedTail);
+    if (actual > expected || actual < minimum) {
       throw const FormatException(
         'Later work changed. Review the affected turns before revising this message.',
       );
@@ -9029,9 +9032,133 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return !rejected;
   }
 
+  ({int? previousSavedRowId, int humanOffsetAfterBoundary})?
+  _inFlightPromptAnchor(ProfileChat chat, Map<String, dynamic> selected) {
+    if (!isHumanAnswerPrompt(selected) || answerMessageId(selected) != null) {
+      return null;
+    }
+    final messages = chat.reading.messages;
+    final selectedIndex = messages.indexWhere((row) => identical(row, selected));
+    if (selectedIndex < 0) return null;
+    final lastSavedIndex = messages.lastIndexWhere(
+      (row) => (answerMessageId(row) ?? 0) > 0,
+    );
+    if (selectedIndex <= lastSavedIndex) return null;
+    var humanOffset = 0;
+    for (var i = lastSavedIndex + 1; i < selectedIndex; i++) {
+      if (isHumanAnswerPrompt(messages[i])) humanOffset++;
+    }
+    return (
+      previousSavedRowId: lastSavedIndex >= 0
+          ? answerMessageId(messages[lastSavedIndex])
+          : null,
+      humanOffsetAfterBoundary: humanOffset,
+    );
+  }
+
+  /// Whether a visible transcript row is eligible to show the Edit action.
+  bool isEditablePromptRow(ProfileChat chat, Map<String, dynamic> selected) =>
+      isHumanAnswerPrompt(selected) &&
+      ((answerMessageId(selected) ?? 0) > 0 ||
+          _inFlightPromptAnchor(chat, selected) != null);
+
+  /// Captures durable or boundary-anchored identity for editing a prompt across
+  /// ongoing-turn settlement and history refresh.
+  PromptEditTarget capturePromptEditTarget(
+    ProfileChat chat,
+    Map<String, dynamic> selected,
+  ) {
+    final savedId = answerMessageId(selected);
+    final anchor = savedId == null
+        ? _inFlightPromptAnchor(chat, selected)
+        : null;
+    final submission = answerMessageDisplayMetadata(selected)['submission_id'];
+    return PromptEditTarget._(
+      selected: selected,
+      savedId: savedId,
+      previousSavedRowId: anchor?.previousSavedRowId,
+      humanOffsetAfterBoundary: anchor?.humanOffsetAfterBoundary ?? 0,
+      originalText: answerMessageText(selected),
+      originalDisplayText: answerMessageDisplayText(selected).trim(),
+      submissionId: submission is String && submission.isNotEmpty
+          ? submission
+          : null,
+    );
+  }
+
+  bool _matchesPromptTarget(
+    Map<String, dynamic> row,
+    PromptEditTarget target,
+  ) {
+    if (!isHumanAnswerPrompt(row)) return false;
+    if (target.submissionId != null &&
+        answerMessageDisplayMetadata(row)['submission_id'] ==
+            target.submissionId) {
+      return true;
+    }
+    return answerMessageText(row) == target.originalText ||
+        answerMessageDisplayText(row).trim() == target.originalDisplayText;
+  }
+
+  ({int index, Map<String, dynamic> row})? _resolvePromptTargetInReading(
+    ProfileChat chat,
+    PromptEditTarget target,
+  ) {
+    final messages = chat.reading.messages;
+    if (target.savedId != null) {
+      final index = messages.indexWhere(
+        (row) => answerMessageId(row) == target.savedId,
+      );
+      return index < 0 ? null : (index: index, row: messages[index]);
+    }
+    final direct = messages.indexWhere((row) => identical(row, target.selected));
+    if (direct >= 0) return (index: direct, row: messages[direct]);
+    final boundaryIndex = target.previousSavedRowId == null
+        ? -1
+        : messages.indexWhere(
+            (row) => answerMessageId(row) == target.previousSavedRowId,
+          );
+    if (target.previousSavedRowId != null && boundaryIndex < 0) return null;
+    final suffixHumans = <int>[
+      for (var i = boundaryIndex + 1; i < messages.length; i++)
+        if (isHumanAnswerPrompt(messages[i])) i,
+    ];
+    if (target.submissionId != null) {
+      for (final index in suffixHumans) {
+        if (answerMessageDisplayMetadata(messages[index])['submission_id'] ==
+            target.submissionId) {
+          return (index: index, row: messages[index]);
+        }
+      }
+    }
+    if (target.humanOffsetAfterBoundary >= suffixHumans.length) return null;
+    final candidateIndex = suffixHumans[target.humanOffsetAfterBoundary];
+    final candidate = messages[candidateIndex];
+    if (!_matchesPromptTarget(candidate, target)) return null;
+    return (index: candidateIndex, row: candidate);
+  }
+
+  /// Number of later human prompts in the currently loaded transcript.
+  int laterUserTurnsForPrompt(ProfileChat chat, PromptEditTarget target) {
+    final resolved = _resolvePromptTargetInReading(chat, target);
+    if (resolved == null) return 0;
+    return chat.reading.messages
+        .skip(resolved.index + 1)
+        .where(isHumanAnswerPrompt)
+        .length;
+  }
+
   /// Admission for the durable prompt edit command, shared by its UI entry points.
   bool canEditSavedPrompt(ProfileChat chat, Map<String, dynamic> selected) =>
       _canReplaceSavedPrompt(chat, selected, restore: false);
+
+  /// Admission for a captured edit target, surviving live-turn settlement while
+  /// the edit sheet remains open.
+  bool canEditPromptTarget(ProfileChat chat, PromptEditTarget target) {
+    final resolved = _resolvePromptTargetInReading(chat, target);
+    if (resolved == null) return false;
+    return _canReplaceSavedPrompt(chat, resolved.row, restore: false);
+  }
 
   bool canRestoreSavedPrompt(ProfileChat chat, Map<String, dynamic> selected) =>
       _canReplaceSavedPrompt(chat, selected, restore: true) &&
@@ -9041,26 +9168,30 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     Map<String, dynamic> selected, {
     required bool restore,
-  }) =>
-      !_closed &&
-      chat.readOnlyReason == null &&
-      !chat.runtime.opening &&
-      !chat.runtime.offline &&
-      !recovering &&
-      (restore
-          ? !chat.runtime.reconnecting &&
-                chat.runtime.execution != ChatExecution.submitting
-          : !chat.runtime.blocksTurnAdmission) &&
-      !chat.runtime.changingAnswer &&
-      !chat.branchingAnswer &&
-      !chat._changingIntelligence &&
-      !chat.runtime.commandRunning &&
-      !chat.composer.observation.draining &&
-      !switching &&
-      isHumanAnswerPrompt(selected) &&
-      (answerMessageId(selected) ?? 0) > 0;
+  }) {
+    if (_closed ||
+        chat.readOnlyReason != null ||
+        chat.runtime.opening ||
+        chat.runtime.offline ||
+        recovering ||
+        chat.runtime.reconnecting ||
+        chat.runtime.execution == ChatExecution.submitting ||
+        chat.runtime.changingAnswer ||
+        chat.branchingAnswer ||
+        chat._changingIntelligence ||
+        chat.runtime.commandRunning ||
+        chat.composer.observation.sending ||
+        chat.composer.observation.draining ||
+        switching ||
+        !isHumanAnswerPrompt(selected)) {
+      return false;
+    }
+    if ((answerMessageId(selected) ?? 0) > 0) return true;
+    return !restore && _inFlightPromptAnchor(chat, selected) != null;
+  }
 
-  /// Replaces one saved user turn and everything after it in this session.
+  /// Replaces one saved or in-flight user turn and everything after it in this
+  /// session.
   Future<bool> editSavedPrompt(
     ProfileChat chat,
     Map<String, dynamic> selected,
@@ -9068,7 +9199,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
     int? expectedLaterTurns,
   }) => _replaceSavedPrompt(
     chat,
-    selected,
+    capturePromptEditTarget(chat, selected),
+    rawText,
+    restore: false,
+    expectedLaterTurns: expectedLaterTurns,
+  );
+
+  /// Replaces a captured prompt edit target and everything after it.
+  Future<bool> editPromptTarget(
+    ProfileChat chat,
+    PromptEditTarget target,
+    String rawText, {
+    int? expectedLaterTurns,
+  }) => _replaceSavedPrompt(
+    chat,
+    target,
     rawText,
     restore: false,
     expectedLaterTurns: expectedLaterTurns,
@@ -9081,7 +9226,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     int? expectedLaterTurns,
   }) => _replaceSavedPrompt(
     chat,
-    selected,
+    capturePromptEditTarget(chat, selected),
     answerMessageDisplayText(selected),
     restore: true,
     expectedLaterTurns: expectedLaterTurns,
@@ -9091,8 +9236,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     ProfileGateway gateway,
     CanonicalSessionObservation stopped,
-    void Function() requireOwner,
-  ) async {
+    void Function() requireOwner, {
+    required bool restore,
+  }) async {
+    final action = restore ? 'restoring' : 'editing';
     final elapsed = Stopwatch()..start();
     const limit = Duration(seconds: 10);
     while (elapsed.elapsed < limit) {
@@ -9101,8 +9248,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
           .resume(chat._key.sessionId)
           .timeout(
             limit - elapsed.elapsed,
-            onTimeout: () => throw const FormatException(
-              'Hermes is still stopping. Wait for the turn to finish before restoring this prompt.',
+            onTimeout: () => throw FormatException(
+              'Hermes is still stopping. Wait for the turn to finish before $action this prompt.',
             ),
           );
       requireOwner();
@@ -9112,13 +9259,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           current.generation != stopped.generation ||
           current.authorityEpoch != stopped.authorityEpoch ||
           current.replayEpoch != stopped.replayEpoch) {
-        throw const FormatException(
-          'The running turn changed. Review the conversation before restoring this prompt.',
+        throw FormatException(
+          'The running turn changed. Review the conversation before $action this prompt.',
         );
       }
       if (current.pending.any((row) => row.queued || row.unknown)) {
-        throw const FormatException(
-          'Queued or uncertain messages still belong to this conversation. Resolve them before restoring this prompt.',
+        throw FormatException(
+          'Queued or uncertain messages still belong to this conversation. Resolve them before $action this prompt.',
         );
       }
       if (snapshot['running'] == false &&
@@ -9132,14 +9279,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       await Future<void>.delayed(const Duration(milliseconds: 200));
     }
-    throw const FormatException(
-      'Hermes is still stopping. Wait for the turn to finish before restoring this prompt.',
+    throw FormatException(
+      'Hermes is still stopping. Wait for the turn to finish before $action this prompt.',
     );
   }
 
   Future<bool> _replaceSavedPrompt(
     ProfileChat chat,
-    Map<String, dynamic> selected,
+    PromptEditTarget target,
     String rawText, {
     required bool restore,
     int? expectedLaterTurns,
@@ -9156,16 +9303,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
 
     final text = rawText.trim();
-    final selectedId = answerMessageId(selected);
-    if (text.isEmpty ||
-        (!restore && text == answerMessageDisplayText(selected).trim())) {
+    if (text.isEmpty || (!restore && text == target.originalDisplayText)) {
       return false;
     }
-    if (!isHumanAnswerPrompt(selected) || selectedId == null) {
+    final resolved = _resolvePromptTargetInReading(chat, target);
+    final activeRow = resolved?.row ?? target.selected;
+    final activeSavedId = answerMessageId(activeRow);
+    final inFlightAnchor = activeSavedId == null
+        ? _inFlightPromptAnchor(chat, activeRow)
+        : null;
+    if (!isHumanAnswerPrompt(activeRow) ||
+        (activeSavedId == null && (restore || inFlightAnchor == null))) {
       throw StateError('Wait for this message to be saved');
     }
-    if (!_canReplaceSavedPrompt(chat, selected, restore: restore)) return false;
-    final interruptFirst = restore && chat.runtime.blocksTurnAdmission;
+    if (!_canReplaceSavedPrompt(chat, activeRow, restore: restore)) {
+      return false;
+    }
+    final unpersistedAfterTarget = resolved == null
+        ? 0
+        : chat.reading.messages
+              .skip(resolved.index + 1)
+              .where(
+                (row) =>
+                    isHumanAnswerPrompt(row) && answerMessageId(row) == null,
+              )
+              .length;
+    final interruptFirst = chat.runtime.blocksTurnAdmission;
     final originalReading = chat.reading.captureBranch();
     var runtimeChange = chat._runtime.beginAnswerChange(submitting: true);
     _changed();
@@ -9187,33 +9350,110 @@ class ProfileWorkspaceController extends ChangeNotifier {
           resource.gateway,
           stopped,
           requireOwner,
+          restore: restore,
         );
         chat._runtime.installResume(idle);
         runtimeChange = chat._runtime.beginAnswerChange(submitting: true);
       }
       final fence = resource.gateway.canonical.session(runtimeId)!;
       final history = await resource.gateway.fullHistory(runtimeId);
-      final targetIndex = history.indexWhere(
-        (message) => answerMessageId(message) == selectedId,
-      );
-      if (targetIndex < 0 ||
-          !isHumanAnswerPrompt(history[targetIndex]) ||
-          answerMessageText(history[targetIndex]) !=
-              answerMessageText(selected)) {
-        throw StateError(
-          'History changed. Reconnect to reload before replacing this prompt.',
+      final int targetIndex;
+      int? rowId;
+      if (activeSavedId != null) {
+        targetIndex = history.indexWhere(
+          (message) => answerMessageId(message) == activeSavedId,
         );
-      }
-      _requireRevisionDepth(history, targetIndex, expectedLaterTurns);
-      final rowId = history[targetIndex]['row_id'];
-      if (rowId is! int || rowId <= 0) {
-        throw StateError('The gateway did not return a saved message address');
+        if (targetIndex < 0 ||
+            !isHumanAnswerPrompt(history[targetIndex]) ||
+            answerMessageText(history[targetIndex]) !=
+                answerMessageText(activeRow)) {
+          throw StateError(
+            'History changed. Reconnect to reload before replacing this prompt.',
+          );
+        }
+        _requireRevisionDepth(
+          history,
+          targetIndex,
+          expectedLaterTurns,
+          maxUnpersistedTail: interruptFirst ? unpersistedAfterTarget : 0,
+        );
+        final persistedId = history[targetIndex]['row_id'];
+        if (persistedId is! int || persistedId <= 0) {
+          throw StateError(
+            'The gateway did not return a saved message address',
+          );
+        }
+        rowId = persistedId;
+      } else {
+        final anchor = inFlightAnchor!;
+        final boundaryIndex = anchor.previousSavedRowId == null
+            ? -1
+            : history.indexWhere(
+                (message) =>
+                    answerMessageId(message) == anchor.previousSavedRowId,
+              );
+        if (anchor.previousSavedRowId != null && boundaryIndex < 0) {
+          throw StateError(
+            'History changed. Reconnect to reload before replacing this prompt.',
+          );
+        }
+        final suffixHumans = <int>[
+          for (var i = boundaryIndex + 1; i < history.length; i++)
+            if (isHumanAnswerPrompt(history[i])) i,
+        ];
+        if (suffixHumans.isEmpty &&
+            anchor.humanOffsetAfterBoundary == 0 &&
+            history.length == boundaryIndex + 1) {
+          if (expectedLaterTurns != null &&
+              expectedLaterTurns > unpersistedAfterTarget) {
+            throw const FormatException(
+              'Later work changed. Review the affected turns before revising this message.',
+            );
+          }
+          targetIndex = history.length;
+        } else {
+          int? matchedIndex;
+          if (target.submissionId != null) {
+            for (final index in suffixHumans) {
+              if (answerMessageDisplayMetadata(
+                    history[index],
+                  )['submission_id'] ==
+                  target.submissionId) {
+                matchedIndex = index;
+                break;
+              }
+            }
+          }
+          matchedIndex ??= anchor.humanOffsetAfterBoundary < suffixHumans.length
+              ? suffixHumans[anchor.humanOffsetAfterBoundary]
+              : null;
+          if (matchedIndex == null ||
+              !_matchesPromptTarget(history[matchedIndex], target)) {
+            throw StateError(
+              'History changed. Reconnect to reload before replacing this prompt.',
+            );
+          }
+          _requireRevisionDepth(
+            history,
+            matchedIndex,
+            expectedLaterTurns,
+            maxUnpersistedTail: interruptFirst ? unpersistedAfterTarget : 0,
+          );
+          final persistedId = history[matchedIndex]['row_id'];
+          if (persistedId is! int || persistedId <= 0) {
+            throw StateError(
+              'The gateway did not return a saved message address',
+            );
+          }
+          targetIndex = matchedIndex;
+          rowId = persistedId;
+        }
       }
       _commandOwner(chat);
       final wireText = await _prepareReferences(
         chat,
         text,
-        selected: _savedReferences(selected),
+        selected: _savedReferences(activeRow),
       );
       requireOwner();
       await _journal();
@@ -9223,9 +9463,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _changed();
       requireOwner();
       submitted = true;
-      await resource.gateway.mutateSession(runtimeId, 'rewind', {
-        'target_message_id': rowId,
-      }, expected: fence);
+      if (rowId != null) {
+        await resource.gateway.mutateSession(runtimeId, 'rewind', {
+          'target_message_id': rowId,
+        }, expected: fence);
+      }
       await _submitRevisionPrompt(chat, wireText);
       acknowledged = true;
     } catch (e) {
@@ -14290,4 +14532,26 @@ final class _WorkspaceLibrarySource implements WorkspaceLibrarySource {
   @override
   Future<void> openSourceMessage(LibraryItem item) =>
       _onOpenSourceMessage(item);
+}
+
+/// Captured durable or boundary-anchored identity for editing a user prompt
+/// while a turn is ongoing or after it settles into saved history.
+final class PromptEditTarget {
+  const PromptEditTarget._({
+    required this.selected,
+    required this.savedId,
+    required this.previousSavedRowId,
+    required this.humanOffsetAfterBoundary,
+    required this.originalText,
+    required this.originalDisplayText,
+    required this.submissionId,
+  });
+
+  final Map<String, dynamic> selected;
+  final int? savedId;
+  final int? previousSavedRowId;
+  final int humanOffsetAfterBoundary;
+  final String originalText;
+  final String originalDisplayText;
+  final String? submissionId;
 }

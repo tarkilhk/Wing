@@ -2741,15 +2741,24 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   }
 
   String? _savedPromptBlockedReason(ProfileChat chat, {required bool restore}) {
-    final action = restore ? 'restore a checkpoint' : 'edit a saved prompt';
+    final action = restore ? 'restore a checkpoint' : 'edit this message';
     if (controller.connectionStatus.access !=
             ConnectionAvailability.available ||
         controller.connectionStatus.phase ==
-            ServerConnectionPhase.reconnecting) {
+            ServerConnectionPhase.reconnecting ||
+        chat.runtime.reconnecting ||
+        chat.runtime.offline) {
       return 'Reconnect to $action.';
     }
-    if (chat.runtime.blocksTurnAdmission) {
-      return 'Wait for the current turn to finish to $action.';
+    if (chat.runtime.execution == ChatExecution.submitting ||
+        chat.composer.observation.sending) {
+      return 'Wait for the message to finish sending to $action.';
+    }
+    if (chat.runtime.commandRunning) {
+      return 'Wait for the current command to finish to $action.';
+    }
+    if (chat.runtime.changingAnswer || chat.branchingAnswer) {
+      return 'Wait for the current revision to finish to $action.';
     }
     return 'Cannot $action right now.';
   }
@@ -3037,6 +3046,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       );
     }
     final savedPrompt = allowSavedActions && entry.editablePrompt;
+    final editablePrompt =
+        allowSavedActions && controller.isEditablePromptRow(chat, message);
     final savedAnswer = allowSavedActions && entry.branchAnswer;
     final enabled =
         chat.readOnlyReason == null &&
@@ -3056,7 +3067,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       onReadAloud: entry.message.role == 'assistant'
           ? () => _run(() => _requestReadAloud(chat, message))
           : null,
-      showEditAction: savedPrompt,
+      showEditAction: editablePrompt,
       showRestoreAction: savedPrompt,
       onRestore: savedPrompt && controller.canRestoreSavedPrompt(chat, message)
           ? () => _restoreSavedMessage(chat, message)
@@ -3065,11 +3076,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           savedPrompt && !controller.canRestoreSavedPrompt(chat, message)
           ? _savedPromptBlockedReason(chat, restore: true)
           : null,
-      onEdit: savedPrompt && controller.canEditSavedPrompt(chat, message)
+      onEdit: editablePrompt && controller.canEditSavedPrompt(chat, message)
           ? () => _editSavedMessage(chat, message)
           : null,
       editDisabledReason:
-          savedPrompt && !controller.canEditSavedPrompt(chat, message)
+          editablePrompt && !controller.canEditSavedPrompt(chat, message)
           ? _savedPromptBlockedReason(chat, restore: false)
           : null,
       actions: savedAnswer
@@ -3259,17 +3270,19 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     ProfileChat chat,
     Map<String, dynamic> message,
   ) async {
+    final target = controller.capturePromptEditTarget(chat, message);
     await showSavedPromptEditSheet(
       context,
       initialText: answerMessageDisplayText(message),
-      laterTurns: () => _laterUserTurns(chat, message),
-      canEdit: () => controller.canEditSavedPrompt(chat, message),
+      laterTurns: () => controller.laterUserTurnsForPrompt(chat, target),
+      canEdit: () => controller.canEditPromptTarget(chat, target),
+      turnOngoing: () => chat.runtime.blocksTurnAdmission,
       listenable: controller,
       errorMessage: () => chat.runtime.error,
       onSubmit: (text, {required expectedLaterTurns}) =>
-          controller.editSavedPrompt(
+          controller.editPromptTarget(
             chat,
-            message,
+            target,
             text,
             expectedLaterTurns: expectedLaterTurns,
           ),
