@@ -12,6 +12,7 @@ import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_form_actions.dart';
+import '../../widgets/studio_operation_banner.dart';
 import 'admin_plugin_detail_page.dart';
 import 'admin_plugin_skills_page.dart';
 import 'admin_widgets.dart';
@@ -81,6 +82,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   bool _resolvedAutoLanding = false;
   bool? _bundledExpanded;
   int _bundledVisibleLimit = 20;
+  final StudioOperationController _operation = StudioOperationController();
 
   @override
   void initState() {
@@ -110,6 +112,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   }
 
   Future<void> _refreshAll() async {
+    if (!_operation.isPending) {
+      _operation.clear();
+    }
     final refreshFuture = _session.refresh();
     final autoUpdateFuture = _session.state.autoUpdate == null
         ? _session.loadAutoUpdate()
@@ -122,6 +127,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.removeListener(_handleAutoLanding);
     _installedSearchController.dispose();
     _marketSearchController.dispose();
@@ -132,6 +138,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   void _selectTab(_PluginsTab next) {
     _userChangedTab = true;
     if (_tab == next) return;
+    if (!_operation.isPending) {
+      _operation.clear();
+    }
     setState(() => _tab = next);
     if (next == _PluginsTab.market) {
       _session.loadCatalog();
@@ -139,6 +148,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
   }
 
   Future<void> _choose(ProfilePlugin row, bool enabled) async {
+    if (!_operation.isPending) {
+      _operation.clear();
+    }
     await _session.toggle(row, enabled);
     if (!mounted) {
       return;
@@ -163,6 +175,130 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       );
     }
     return widget.onRunTerminalAction;
+  }
+
+  Future<void> _updateInstalled() async {
+    if (!_session.state.canUpdate || _operation.isPending) return;
+    _operation.start(
+      title: 'Updating installed plugins…',
+      detail: 'Checking and updating plugins on Hermes',
+      semanticsLabel: 'Updating installed plugins',
+    );
+    await _session.updateInstalled();
+    if (!mounted) return;
+    final state = _session.state;
+    if (state.error != null) {
+      _operation.clear();
+      return;
+    }
+    final result = state.maintenance;
+    if (result == null) {
+      _operation.clear();
+      return;
+    }
+    final failedCount = result.results
+        .where((row) => row.status == PluginUpdateStatus.failed)
+        .length;
+    final reviewCount = result.results
+        .where((row) => row.status == PluginUpdateStatus.needsReview)
+        .length;
+    final hasMaintenanceRows =
+        result.results.isNotEmpty || result.skipped.isNotEmpty;
+    if (result.updated > 0) {
+      final title = result.updated == 1
+          ? 'Updated 1 plugin'
+          : 'Updated ${result.updated} plugins';
+      _operation.succeed(
+        title: title,
+        detail: hasMaintenanceRows
+            ? null
+            : 'Updated plugins were reloaded on Hermes.',
+        semanticsLabel: title,
+      );
+    } else if (reviewCount > 0 || failedCount > 0) {
+      _operation.succeed(
+        title: reviewCount > 0
+            ? 'Updates need review'
+            : 'Plugin update check finished',
+        semanticsLabel: 'Plugin update check finished',
+      );
+    } else {
+      _operation.succeed(
+        title: 'All plugins up to date',
+        detail: hasMaintenanceRows
+            ? null
+            : result.alreadyCurrent > 0
+            ? 'Checked ${result.alreadyCurrent} ${result.alreadyCurrent == 1 ? 'plugin' : 'plugins'}.'
+            : 'No updates were available.',
+        semanticsLabel: 'All plugins up to date',
+      );
+    }
+  }
+
+  Future<void> _reviewPluginUpdate(ProfilePlugin plugin) async {
+    if (!_session.state.canToggle || _operation.isPending) return;
+    _operation.start(
+      title: 'Updating ${plugin.name}…',
+      detail: 'Checking source and applying update',
+      semanticsLabel: 'Updating ${plugin.name}',
+    );
+    final outcome = await runInteractivePluginUpdate(
+      context: context,
+      session: _session,
+      plugin: plugin,
+      showCompletionSnackbar: false,
+      onPhaseChanged: (phase) {
+        if (!mounted) return;
+        switch (phase) {
+          case PluginUpdateActivityPhase.updating:
+            _operation.start(
+              title: 'Updating ${plugin.name}…',
+              detail: 'Checking source and applying update',
+              semanticsLabel: 'Updating ${plugin.name}',
+            );
+          case PluginUpdateActivityPhase.awaitingReview:
+            _operation.pause(
+              title: 'Review required',
+              detail: 'Waiting for your confirmation',
+              semanticsLabel: 'Waiting for update confirmation',
+            );
+          case PluginUpdateActivityPhase.applyingApproved:
+            _operation.start(
+              title: 'Applying update…',
+              detail: 'Running approved update on Hermes',
+              semanticsLabel: 'Applying update for ${plugin.name}',
+            );
+        }
+      },
+    );
+    if (!mounted) return;
+    final failed = _session.state.error != null;
+    if (outcome == null ||
+        failed ||
+        (outcome.kind != PluginSingleUpdateKind.updated &&
+            outcome.kind != PluginSingleUpdateKind.unchanged)) {
+      _operation.clear();
+      return;
+    }
+    if (outcome.kind == PluginSingleUpdateKind.unchanged) {
+      _operation.succeed(
+        title: 'Already up to date',
+        detail: '${outcome.name} is already current.',
+        semanticsLabel: '${outcome.name} is already up to date',
+      );
+      return;
+    }
+    final refreshed = _session.state.pluginByKey(plugin.key);
+    final resolvedVersion = refreshed?.version ?? plugin.version;
+    _operation.succeed(
+      title: resolvedVersion.isNotEmpty
+          ? 'Updated ${outcome.name} to v$resolvedVersion'
+          : 'Updated ${outcome.name}',
+      detail: outcome.activation?.needsRestart == true
+          ? 'Restart Hermes to finish applying this update.'
+          : 'Updated plugin is active on Hermes.',
+      semanticsLabel: 'Updated ${outcome.name}',
+    );
   }
 
   Future<void> _openDetail(ProfilePlugin row) async {
@@ -242,13 +378,24 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         context: context,
         session: _session,
         catalogEntry: entry,
+        operation: _operation,
         openCardsChat: widget.openCardsChat,
         onRunPluginCommand: widget.onRunPluginCommand,
         onRunTerminalAction: widget.onRunTerminalAction,
       );
       return;
     }
-    final inspected = await _session.inspectSource(catalogName: entry.name);
+    _operation.start(
+      title: 'Inspecting ${entry.displayTitle}…',
+      detail: 'Reading plugin repository on Hermes',
+      semanticsLabel: 'Inspecting ${entry.displayTitle}',
+    );
+    PluginInspectResult? inspected;
+    try {
+      inspected = await _session.inspectSource(catalogName: entry.name);
+    } finally {
+      if (mounted) _operation.clear();
+    }
     if (!mounted || inspected == null) return;
     final confirmed = await _showPluginInspectDialog(
       context,
@@ -274,7 +421,17 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     );
     if (!mounted || url == null || url.isEmpty) return;
 
-    final inspected = await _session.inspectSource(repo: url);
+    _operation.start(
+      title: 'Inspecting repository…',
+      detail: 'Reading plugin repository on Hermes',
+      semanticsLabel: 'Inspecting plugin repository',
+    );
+    PluginInspectResult? inspected;
+    try {
+      inspected = await _session.inspectSource(repo: url);
+    } finally {
+      if (mounted) _operation.clear();
+    }
     if (!mounted || inspected == null) return;
     final confirmed = await _showPluginInspectDialog(
       context,
@@ -568,7 +725,9 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           StudioButtonPress(
             child: IconButton(
               tooltip: 'Update installed plugins',
-              onPressed: state.canUpdate ? _session.updateInstalled : null,
+              onPressed: state.canUpdate && !_operation.isPending
+                  ? _updateInstalled
+                  : null,
               icon: const Icon(Icons.system_update_alt),
             ),
           ),
@@ -581,6 +740,10 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           ),
         ]),
         const SizedBox(height: WingSpacing.sm),
+        StudioOperationBanner.controlled(
+          controller: _operation,
+          padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+        ),
         if (state.activeInstall case final activeInstall?) ...[
           _ActiveInstallBanner(install: activeInstall),
           const SizedBox(height: WingSpacing.sm),
@@ -593,11 +756,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
             state: state,
             onDismiss: state.busy ? null : _session.clearMaintenance,
             onOpenPlugin: _openDetail,
-            onReviewUpdate: (plugin) => runInteractivePluginUpdate(
-              context: context,
-              session: _session,
-              plugin: plugin,
-            ),
+            onReviewUpdate: _reviewPluginUpdate,
             onRunTerminalAction: _terminalActionHandler(_session) == null
                 ? null
                 : (action) => confirmAndRunPluginTerminalAction(
@@ -903,6 +1062,10 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                 ),
               ]),
               const SizedBox(height: WingSpacing.sm),
+              StudioOperationBanner.controlled(
+                controller: _operation,
+                padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+              ),
               viewportSelection(
                 TextField(
                   key: const ValueKey('plugin-market-search'),
@@ -2284,6 +2447,7 @@ Future<void> runWingInstallWorkflow({
   required BuildContext context,
   required ProfilePluginsSession session,
   PluginCatalogEntry? catalogEntry,
+  StudioOperationController? operation,
   bool replaceCurrentRoute = false,
   ValueChanged<WingCardsChatRequest>? openCardsChat,
   void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand,
@@ -2310,9 +2474,20 @@ Future<void> runWingInstallWorkflow({
 
   final isGithubMain = channel == WingPluginChannel.githubMain;
   const repo = WingPluginRelease.repository;
-  final inspected = isGithubMain
-      ? await session.inspectSource(repo: repo)
-      : await session.inspectSource(catalogName: 'wing');
+  final inspectLabel = resolvedEntry?.displayTitle ?? 'Wing Companion';
+  operation?.start(
+    title: 'Inspecting $inspectLabel…',
+    detail: 'Reading plugin repository on Hermes',
+    semanticsLabel: 'Inspecting $inspectLabel',
+  );
+  PluginInspectResult? inspected;
+  try {
+    inspected = isGithubMain
+        ? await session.inspectSource(repo: repo)
+        : await session.inspectSource(catalogName: 'wing');
+  } finally {
+    operation?.clear();
+  }
   if (!context.mounted || inspected == null) return;
 
   final title =

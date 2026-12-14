@@ -10,6 +10,7 @@ import '../../services/mcp_setup.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_operation_banner.dart';
 import '../../widgets/compact_switch.dart';
 import '../../theme/wing_theme.dart';
 import 'admin_mcp_tool_access_page.dart';
@@ -40,6 +41,8 @@ class AdminConnectorsPage extends StatefulWidget {
 
 class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
   late final _session = widget.createSession();
+  final StudioOperationController _operation = StudioOperationController();
+
   @override
   void initState() {
     super.initState();
@@ -48,6 +51,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.dispose();
     super.dispose();
   }
@@ -82,11 +86,23 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
   }
 
   Future<void> _toggle(ProfileConnector row, bool value) async {
+    if (!_session.state.canMutate) return;
+    _operation.start(
+      title: 'Updating ${row.name}…',
+      detail: value
+          ? 'Enabling connector and reconnecting MCP tools'
+          : 'Disabling connector and reconnecting MCP tools',
+    );
     await _session.toggle(row, value);
     if (!mounted) return;
     final state = _session.state;
     if (state.error == null && state.notice != null) {
-      adminMessage(context, state.notice!);
+      _operation.succeed(
+        title: value ? '${row.name} enabled' : '${row.name} disabled',
+        detail: state.notice!,
+      );
+    } else {
+      _operation.clear();
     }
   }
 
@@ -115,6 +131,10 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
               builder: (context, constraints) => Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
+                  StudioOperationBanner.controlled(
+                    controller: _operation,
+                    dismissTooltip: 'Dismiss connector status',
+                  ),
                   if (state.error case final error?)
                     ConstrainedBox(
                       constraints: BoxConstraints(
@@ -189,7 +209,10 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                                 ),
                           ),
                           const SizedBox(height: 12),
-                          AdminReloadConnectorsButton(session: _session),
+                          AdminReloadConnectorsButton(
+                            session: _session,
+                            operation: _operation,
+                          ),
                         ],
                       ),
                     ),
@@ -747,8 +770,13 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
 }
 
 class AdminReloadConnectorsButton extends StatelessWidget {
-  const AdminReloadConnectorsButton({super.key, required this.session});
+  const AdminReloadConnectorsButton({
+    super.key,
+    required this.session,
+    this.operation,
+  });
   final ProfileConnectorsSession session;
+  final StudioOperationController? operation;
   Future<bool> _confirmReconnect(BuildContext context) async =>
       await showDialog<bool>(
         context: context,
@@ -786,11 +814,25 @@ class AdminReloadConnectorsButton extends StatelessWidget {
         onPressed: session.state.busy
             ? null
             : () async {
-                await session.reconnect(() => _confirmReconnect(context));
+                var started = false;
+                await session.reconnect(() async {
+                  final confirmed = await _confirmReconnect(context);
+                  if (confirmed) {
+                    started = true;
+                    operation?.start(title: 'Reconnecting MCP tools…');
+                  }
+                  return confirmed;
+                });
                 if (!context.mounted) return;
                 final state = session.state;
                 if (state.error == null && state.notice != null) {
-                  adminMessage(context, state.notice!);
+                  if (operation != null) {
+                    operation!.succeed(title: state.notice!);
+                  } else {
+                    adminMessage(context, state.notice!);
+                  }
+                } else if (started) {
+                  operation?.clear();
                 }
               },
         icon: const Icon(Icons.refresh),

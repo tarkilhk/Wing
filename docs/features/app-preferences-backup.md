@@ -14,7 +14,7 @@ Feature ID: `app-preferences-backup`.
 
 ## How to get to it (user POV)
 
-Open App settings from the drawer. Change theme, accent or text size. Under Voice, select a GPT-Live voice. Settings backups include this phone-owned choice. Tap the adjacent speaker for an offline preview. Use its export/restore controls to back up connections/preferences with an optional passphrase, then review a restore result.
+Open App settings from the drawer. Change theme, accent or text size. Under Voice, select a GPT-Live voice. Settings backups include this phone-owned choice. Tap the adjacent speaker for an offline preview. Use its export/restore controls to back up connections/preferences with an optional passphrase, then review a restore result. Confirming an export or restore immediately opens the shared pulsating `StudioOperationBanner` (`Exporting backup…` / `Restoring backup…`) alongside the header Wing during encryption/decryption and file I/O, then settles to a 5-second auto-dismissing green confirmation (or clears to `StudioError` on failure).
 
 Under **About → Diagnostic logs**, tap the Share icon. Wing prepares a ZIP,
 then opens Android's share sheet so you can choose where to save or send it.

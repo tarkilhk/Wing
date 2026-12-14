@@ -1,6 +1,7 @@
 import 'package:wing/core/widgets/studio_error.dart';
 import 'support/form_family_capture.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'dart:async';
 import 'package:wing/core/services/profile_connectors_session.dart';
 import 'dart:io';
@@ -861,4 +862,153 @@ void main() {
       }
     }
   }
+
+  testWidgets(
+    'connectors page shows pinned StudioOperationBanner for MCP reconnect and toggle, auto-dismisses green confirmation, and clears on failure',
+    (tester) async {
+      final fixture = fixtureWith({});
+      addTearDown(fixture.server.close);
+      var enabled = true;
+      Completer<void>? toggleGate;
+      Completer<void>? reloadGate;
+      var failReload = false;
+      final baseOverride = fixture.override!;
+
+      fixture.override = (method, path, query, body) async {
+        if (method == 'GET' && path == 'mcp/servers') {
+          return {
+            'servers': [
+              {
+                'name': 'aspire',
+                'url': 'https://example.test/mcp',
+                'auth': 'oauth',
+                'transport': 'http',
+                'enabled': enabled,
+                'source': 'config',
+                'plugin': null,
+                'tools': null,
+              },
+            ],
+          };
+        }
+        if (method == 'PUT' && path == 'mcp/servers/aspire/enabled') {
+          if (toggleGate case final gate?) await gate.future;
+          enabled = body!['enabled'] as bool;
+          return {'ok': true, 'name': 'aspire', 'enabled': enabled};
+        }
+        return baseOverride(method, path, query, body);
+      };
+      fixture.rpcOverride = (method, params) async {
+        if (method == 'mcp.servers.status') {
+          return {
+            'servers': [],
+            'checked_at': DateTime.now().millisecondsSinceEpoch,
+          };
+        }
+        if (method == 'reload.mcp') {
+          if (reloadGate case final gate?) await gate.future;
+          if (failReload) {
+            throw JsonRpcError('reload.mcp', 'Reload failed', code: 5015);
+          }
+          return {'status': 'reloaded'};
+        }
+        throw StateError('Unexpected RPC $method');
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: profileConnectorsPage(fixture.server.profile('personal')),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Toggle connector: frame-0 pulsating Updating aspire… banner + header Wing -> 5s green confirmation.
+      toggleGate = Completer<void>();
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Updating aspire…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      toggleGate.complete();
+      toggleGate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('aspire disabled'), findsOneWidget);
+      expect(find.text('Saved. MCP tools reloaded.'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      // 2. Reconnect MCP tools: frame-0 pulsating Reconnecting MCP tools… -> 5s green confirmation.
+      reloadGate = Completer<void>();
+      await tester.tap(find.byTooltip('Reconnect MCP tools'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Reconnect tools'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Reconnecting MCP tools…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      reloadGate.complete();
+      reloadGate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('MCP tools reconnected.'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      // 3. Failed reconnect clears banner cleanly without false green confirmation.
+      failReload = true;
+      reloadGate = Completer<void>();
+      await tester.tap(find.byTooltip('Reconnect MCP tools'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Reconnect tools'));
+      await tester.pump();
+      expect(find.text('Reconnecting MCP tools…'), findsOneWidget);
+
+      reloadGate.complete();
+      reloadGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsNothing,
+      );
+      expect(find.textContaining('Reload failed'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

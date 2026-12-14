@@ -9,6 +9,7 @@ import '../../models/profile_tool_setup.dart';
 import '../../services/administration_operation_session.dart';
 import '../../widgets/studio_selection_tile.dart';
 import '../../widgets/studio_select.dart';
+import '../../widgets/studio_operation_banner.dart';
 import 'admin_widgets.dart';
 
 class AdminSpeechSynthesisPage extends StatefulWidget {
@@ -31,6 +32,9 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
     with WidgetsBindingObserver {
   late final _session = widget.createSession();
   final _custom = TextEditingController();
+  final StudioOperationController _operation = StudioOperationController();
+  int _voiceOpSeq = 0;
+
   @override
   void initState() {
     super.initState();
@@ -52,19 +56,47 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _session.removeListener(_changed);
+    _operation.dispose();
     _session.dispose();
     _custom.dispose();
     super.dispose();
   }
 
+  Future<void> _runVoiceSelect(String voice, {required bool clearCustom}) async {
+    final trimmed = voice.trim();
+    final before = _session.state;
+    if (clearCustom) _custom.clear();
+    if (!before.canSelectVoice ||
+        trimmed.isEmpty ||
+        trimmed.length > 256 ||
+        (!before.saving && trimmed == before.settings?.voice)) {
+      await _session.select(voice);
+      return;
+    }
+    final seq = ++_voiceOpSeq;
+    _operation.start(title: 'Updating voice…');
+    await _session.select(voice);
+    if (!mounted || seq != _voiceOpSeq) return;
+    final after = _session.state;
+    if (after.error == null && after.settings?.voice == trimmed) {
+      _operation.succeed(
+        title: 'Voice updated',
+        detail: 'Using ${after.selectedName}.',
+      );
+    } else {
+      _operation.clear();
+    }
+  }
+
   void _select(String? voice) {
     if (voice == null) return;
-    _custom.clear();
-    unawaited(_session.select(voice));
+    unawaited(_runVoiceSelect(voice, clearCustom: true));
   }
 
   void _customVoice() {
-    unawaited(_session.selectCustom(_custom.text));
+    final text = _custom.text.trim();
+    if (text.isEmpty || text == _session.state.selected) return;
+    unawaited(_runVoiceSelect(text, clearCustom: false));
   }
 
   Future<void> _refresh() {
@@ -74,23 +106,53 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
 
   Future<void> _selectProvider(String? name) async {
     if (name == null) return;
+    final before = _session.state;
+    if (!before.enabled || before.provider?.name == name) return;
     _custom.clear();
+    _operation.start(title: 'Switching speech provider…', detail: name);
     await _session.selectProvider(name);
+    if (!mounted) return;
+    final after = _session.state;
+    if (after.error == null && after.provider?.name == name) {
+      _operation.succeed(
+        title: 'Speech provider updated',
+        detail: 'Using $name.',
+      );
+    } else {
+      _operation.clear();
+    }
   }
 
-  Future<void> _setup(String key) => _session.setup(
-    key,
-    confirm: () => adminConfirm(
-      context,
-      'Install setup requirements?',
-      'Hermes may download and install dependencies on the server. Other profiles can share those dependencies.',
-      action: 'Run setup',
-
-      actionIcon: Icons.build_outlined,
-      destructive: false,
-    ),
-    openResult: (operation) => widget.onResult(context, operation),
-  );
+  Future<void> _setup(String key) async {
+    var started = false;
+    await _session.setup(
+      key,
+      confirm: () async {
+        final confirmed = await adminConfirm(
+          context,
+          'Install setup requirements?',
+          'Hermes may download and install dependencies on the server. Other profiles can share those dependencies.',
+          action: 'Run setup',
+          actionIcon: Icons.build_outlined,
+          destructive: false,
+        );
+        if (confirmed && mounted) {
+          started = true;
+          _operation.start(title: 'Starting speech setup…');
+        }
+        return confirmed;
+      },
+      openResult: (operation) async {
+        _operation.clear();
+        if (mounted) {
+          await widget.onResult(context, operation);
+        }
+      },
+    );
+    if (mounted && started) {
+      _operation.clear();
+    }
+  }
   Future<void> _secret(ToolSetupCredential field) => _session.reviewCredentials(
     field,
     () => widget.onCredential(context, field),
@@ -214,13 +276,25 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
           ),
         ),
       ],
-      child: StudioLoadingRegion(
-        available: state.readiness != null,
-        busy: state.showProgress,
-        label: 'Loading speech settings',
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+      child: StudioPageLoading(
+        active: state.showProgress || state.saving,
+        label: switch (state.phase) {
+          ProfileVoicePhase.savingVoice => 'Saving voice',
+          ProfileVoicePhase.changingProvider => 'Switching speech provider',
+          ProfileVoicePhase.runningSetup => 'Starting speech setup',
+          _ => 'Loading speech settings',
+        },
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
+            StudioOperationBanner.controlled(
+              controller: _operation,
+              dismissTooltip: 'Dismiss speech status',
+            ),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.all(16),
+                children: [
             if (state.error != null)
               AdminNotice.error(state.error!, retry: _refresh),
             if (state.readiness?.providers.isNotEmpty == true) ...[
@@ -324,6 +398,9 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
                 ],
               ),
             ],
+          ],
+        ),
+            ),
           ],
         ),
       ),

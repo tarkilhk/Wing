@@ -32,11 +32,13 @@ import 'package:wing/core/services/config_backup.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/main.dart';
 import 'package:wing/core/widgets/connection_icon_picker.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _MemoryCredentialStore implements CredentialStore {
   final Map<String, String> values = <String, String>{};
+  Completer<void>? writeGate;
 
   @override
   Future<void> delete(String key) async {
@@ -51,6 +53,7 @@ class _MemoryCredentialStore implements CredentialStore {
 
   @override
   Future<void> write(String key, String value) async {
+    if (writeGate != null) await writeGate!.future;
     values[key] = value;
   }
 }
@@ -69,17 +72,28 @@ class _MissingFileService extends AttachmentDraftService {
   }
 }
 
-Future<({ConnectionManager manager, AppPreferences appPreferences})>
+Future<
+  ({
+    ConnectionManager manager,
+    AppPreferences appPreferences,
+    _MemoryCredentialStore credentials,
+  })
+>
 createHomeFixture() async {
   SharedPreferences.setMockInitialValues(<String, Object>{});
   final prefs = await SharedPreferences.getInstance();
   final appPreferences = AppPreferences(prefs);
   addTearDown(appPreferences.dispose);
+  final credentials = _MemoryCredentialStore();
   final manager = await ConnectionManager.create(
     prefs,
-    credentialStore: _MemoryCredentialStore(),
+    credentialStore: credentials,
   );
-  return (manager: manager, appPreferences: appPreferences);
+  return (
+    manager: manager,
+    appPreferences: appPreferences,
+    credentials: credentials,
+  );
 }
 
 ProfileWorkspaceController profileController(
@@ -194,6 +208,7 @@ class _BackupPlatform extends ConfigBackupIo {
   String? pickedContents;
   String? deliveredContents;
   final delivery = Completer<String>();
+  Completer<void>? exportGate;
 
   @override
   Future<String> appVersion() async => 'test';
@@ -206,6 +221,9 @@ class _BackupPlatform extends ConfigBackupIo {
     String contents, {
     required bool Function() canDispatch,
   }) async {
+    if (exportGate case final gate?) {
+      await gate.future;
+    }
     if (!canDispatch()) return null;
     deliveredContents = contents;
     if (!delivery.isCompleted) delivery.complete(contents);
@@ -946,7 +964,7 @@ void main() {
         final manager = fixture.manager;
         final appPreferences = fixture.appPreferences;
         await manager.saveConnection('Work', 'localhost', 9119, '');
-        final platform = _BackupPlatform();
+        final platform = _BackupPlatform()..exportGate = Completer<void>();
         await pumpHome(
           tester,
           manager,
@@ -975,7 +993,20 @@ void main() {
           'test-passphrase',
         );
         await tester.tap(find.byKey(const Key('export_confirm_button')));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(
+          find.byKey(const ValueKey('settings-backup-operation-banner')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('settings-backup-operation-pulse-box')),
+          findsOneWidget,
+        );
+        expect(find.text('Exporting backup…'), findsOneWidget);
+        expect(find.bySemanticsLabel('Exporting backup'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        platform.exportGate!.complete();
         final exported = await tester.runAsync(() async {
           final contents = await platform.delivery.future.timeout(
             const Duration(seconds: 30),
@@ -996,10 +1027,121 @@ void main() {
           manager.getConnections().single.id,
         );
         expect(exported.connections.single.label, 'Work');
+        expect(
+          find.byKey(const ValueKey('settings-backup-operation-success-icon')),
+          findsOneWidget,
+        );
+        expect(find.text('Backup exported'), findsOneWidget);
         expect(find.text('Backup exported — wing-config.json'), findsOneWidget);
+        await tester.pump(studioOperationConfirmationDuration);
+        await tester.pumpAndSettle();
+        expect(
+          find.byKey(const ValueKey('settings-backup-operation-banner')),
+          findsNothing,
+        );
       },
     );
   }
+
+  testWidgets(
+    'settings restore shows frame-0 pulsing banner, survives connected settings reload with 5s green confirmation, and clears cleanly on cancel or error',
+    (tester) async {
+      final fixture = await createHomeFixture();
+      final manager = fixture.manager;
+      final appPreferences = fixture.appPreferences;
+      final credentials = fixture.credentials;
+      await manager.saveConnection('Work', 'localhost', 9119, 'secret-key');
+      await appPreferences.setAccent(AppAccentPreference.coral);
+      final validBackup = jsonEncode(
+        ConfigBackup(
+          createdAt: DateTime.utc(2026),
+          appVersion: 'test',
+          connections: manager.getConnections(),
+          preferences: const {'workspace_accent_v1': 'iris'},
+        ).toJson(),
+      );
+      final platform = _BackupPlatform()..pickedContents = validBackup;
+
+      await pumpHome(
+        tester,
+        manager,
+        appPreferences: appPreferences,
+        backupPlatform: platform,
+      );
+      await tester.tap(find.text('Work'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Open navigation menu'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('nav-settings')));
+      await tester.pumpAndSettle();
+
+      // 1. Cancelling the import sheet leaves no banner or header Wing active.
+      await tester.tap(find.byTooltip('Restore configuration'));
+      await tester.pumpAndSettle();
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-banner')),
+        findsNothing,
+      );
+
+      // 2. Confirming restore shows immediate frame-0 pulsing banner + header Wing,
+      //    then settles to 5s green confirmation that survives connected settings reload.
+      credentials.writeGate = Completer<void>();
+      await tester.tap(find.byTooltip('Restore configuration'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('import_confirm_button')));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Restoring backup…'), findsOneWidget);
+      expect(find.bySemanticsLabel('Restoring backup'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      credentials.writeGate!.complete();
+      credentials.writeGate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Backup restored'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-banner')),
+        findsNothing,
+      );
+
+      // 3. Failed restore (invalid backup payload) clears the banner immediately and shows StudioError.
+      platform.pickedContents = 'not-a-wing-backup';
+      await tester.tap(find.byTooltip('Restore configuration'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('import_confirm_button')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('settings-backup-operation-success-icon')),
+        findsNothing,
+      );
+      expect(
+        find.textContaining('not a Wing configuration backup'),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('a new connection never pre-fills a Desktop Gateway URL', (
     tester,

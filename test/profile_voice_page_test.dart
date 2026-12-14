@@ -9,6 +9,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/administration/admin_speech_synthesis_page.dart';
 import 'package:wing/core/screens/administration/admin_provider_credentials.dart';
 import 'package:wing/core/services/voice_sample.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/studio_select.dart';
 import 'package:wing/core/screens/administration/admin_voice_routes.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
@@ -553,5 +555,184 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  }
+
+  testWidgets(
+    'voice save, provider switch, and setup show header Wing and StudioOperationBanner and clear cleanly on failure',
+    (tester) async {
+      final f = _HeldSpeechFixture();
+      final device = VoiceDeviceFixture();
+      addTearDown(device.stream.close);
+      await show(tester, f, device, brightness: Brightness.dark);
+
+      // 1. Voice selection: header Wing + pulsating Updating voice… banner -> 5s green confirmation.
+      f.writeGate = Completer<void>();
+      await chooseVoice(tester, 'Jenny');
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Updating voice…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      f.writeGate!.complete();
+      f.writeGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Voice updated'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      // 2. Provider switch: header Wing + Switching speech provider… -> 5s green confirmation.
+      f.providerGate = Completer<void>();
+      await tester.tap(find.text('Edge'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('ElevenLabs').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Switching speech provider…'), findsOneWidget);
+
+      f.providerGate!.complete();
+      f.providerGate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Speech provider updated'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      // 3. Failed provider switch: clears running banner without green confirmation.
+      f.reject = true;
+      f.providerGate = Completer<void>();
+      await tester.tap(find.text('ElevenLabs'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Edge').last);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Switching speech provider…'), findsOneWidget);
+
+      f.providerGate!.complete();
+      f.providerGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsNothing,
+      );
+
+      // 4. Setup requirements: frame-0 Starting speech setup… banner + header Wing, clears on push.
+      f.reject = false;
+      await tester.tap(find.byTooltip('Refresh speech settings'));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.text('Advanced'));
+      await tester.tap(find.text('Advanced'));
+      await tester.pumpAndSettle();
+      await reveal(tester, find.text('Setup requirements'));
+      f.setupGate = Completer<void>();
+      await tester.tap(find.text('Setup requirements'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Run setup'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(
+        find.descendant(
+          of: find.byType(AppBar),
+          matching: find.byType(StudioLoading),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Starting speech setup…'), findsOneWidget);
+
+      f.setupGate!.complete();
+      f.setupGate = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+}
+
+class _HeldSpeechFixture extends ProfileVoiceFixture {
+  Completer<void>? providerGate;
+  Completer<void>? setupGate;
+
+  @override
+  Future<Map<String, dynamic>> send(
+    String method,
+    String path,
+    Map<String, String> query,
+    Map<String, dynamic>? body,
+  ) async {
+    if (method == 'PUT' && path == 'tools/toolsets/tts/provider') {
+      if (providerGate case final gate?) await gate.future;
+      return super.send(method, path, query, body);
+    }
+    if (method == 'POST' && path == 'tools/toolsets/tts/post-setup') {
+      if (setupGate case final gate?) await gate.future;
+      return {
+        'ok': true,
+        'key': 'tts-setup',
+        'name': 'tools-post-setup',
+        'pid': 7777,
+      };
+    }
+    if (method == 'GET' && path == 'actions/tools-post-setup/status') {
+      return {
+        'name': 'tools-post-setup',
+        'pid': 7777,
+        'running': false,
+        'exit_code': 0,
+        'lines': ['Speech setup complete'],
+      };
+    }
+    final result = await super.send(method, path, query, body);
+    if (method == 'GET' && path == 'tools/toolsets/tts/config') {
+      final providers = (result['providers'] as List)
+          .cast<Map<String, dynamic>>()
+          .map(
+            (row) => row['name'] == 'ElevenLabs'
+                ? {...row, 'post_setup': 'tts-setup'}
+                : row,
+          )
+          .toList();
+      return {...result, 'providers': providers};
+    }
+    return result;
   }
 }

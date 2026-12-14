@@ -2,6 +2,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'support/backend_update_channel_fixture.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -1182,7 +1183,7 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
       final before = tester.getRect(find.byKey(card));
       final refresh = controller.refreshStatus();
       await tester.pump(const Duration(seconds: 12));
@@ -1194,10 +1195,10 @@ void main() {
         'lines': ['Fresh update output'],
       });
       await refresh;
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
       expect(controller.status!.lines, ['Fresh update output']);
       await tester.tap(find.byType(ExpansionTile));
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
       expect(find.text('Fresh update output'), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
@@ -1436,7 +1437,7 @@ void main() {
     await openConfirmation(tester);
     host.source.targetSha = '4444444444444444444444444444444444444444';
     await tester.tap(find.byTooltip('Update backend').last);
-    await tester.pumpAndSettle();
+    await settleTrackedUpdate(tester);
     expect(host.posts, hasLength(1));
     expect(find.textContaining('Review it before updating'), findsNothing);
   });
@@ -1667,7 +1668,7 @@ void main() {
     await check(tester);
     await openConfirmation(tester);
     await tester.tap(find.byTooltip('Update backend').last);
-    await tester.pumpAndSettle();
+    await settleTrackedUpdate(tester);
 
     expect(
       host.reads.where((call) => call.$1 == 'hermes/update/check'),
@@ -1689,6 +1690,8 @@ void main() {
       host.pendingCheck = preflight;
       await tester.tap(find.byTooltip('Update backend').last);
       await tester.pump();
+      expect(find.text('Starting update…'), findsOneWidget);
+      await tester.pump(WingMotion.standard);
       expect(find.text('Starting update…').hitTestable(), findsOneWidget);
       expect(find.text('Update logs').hitTestable(), findsOneWidget);
       expect(find.byType(SelectableText), findsNothing);
@@ -1735,10 +1738,10 @@ void main() {
         ...host.statusResponse,
         'lines': ['First', 'Second'],
       });
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
       expect(find.byType(SelectableText), findsNothing);
       await tester.tap(find.text('Update logs'));
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
       expect(find.text('Second\nFirst'), findsOneWidget);
       host.statusResponse = {
         ...host.statusResponse,
@@ -1800,7 +1803,7 @@ void main() {
     final held = Completer<Map<String, dynamic>>();
     host.pendingStatus = held;
     await tester.tap(find.byTooltip('Update backend').last);
-    await tester.pumpAndSettle();
+    await settleTrackedUpdate(tester);
     final controller = tester
         .widget<BackendVersionCard>(find.byType(BackendVersionCard))
         .updateController;
@@ -1850,11 +1853,11 @@ void main() {
       await check(tester);
       await openConfirmation(tester);
       await tester.tap(find.byTooltip('Update backend').last);
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
       host.statusFails = true;
 
       await tester.tap(find.byTooltip('Check update progress'));
-      await tester.pumpAndSettle();
+      await settleTrackedUpdate(tester);
 
       expect(
         find.text('Update ongoing. Waiting for the server to reconnect.'),
@@ -1872,7 +1875,7 @@ void main() {
     await check(tester);
     await openConfirmation(tester);
     await tester.tap(find.byTooltip('Update backend').last);
-    await tester.pumpAndSettle();
+    await settleTrackedUpdate(tester);
     host.statusResponse = {
       'running': false,
       'pid': 41,
@@ -2232,4 +2235,157 @@ void main() {
     expect(find.text('From GitHub, newest first'), findsOneWidget);
     expect(find.text('Release highlight'), findsOneWidget);
   });
+
+  testWidgets(
+    'operation banner pulses during update without progress rings and auto-dismisses green confirmation after 5s',
+    (tester) async {
+      final host = _UpdateHost();
+      await showCard(tester, host, brightness: Brightness.dark);
+      await check(tester);
+      await openConfirmation(tester);
+      final preflight = Completer<Map<String, dynamic>>();
+      host.pendingCheck = preflight;
+
+      await tester.tap(find.byTooltip('Update backend').last);
+      await tester.pump();
+      await tester.pump(WingMotion.standard);
+
+      final banner = find.byKey(
+        const ValueKey('backend-update-operation-banner'),
+      );
+      expect(banner, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('backend-update-pulse-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Starting update…'), findsOneWidget);
+
+      host.pendingCheck = null;
+      preflight.complete(_available);
+      await settleTrackedUpdate(tester);
+
+      expect(
+        find.byKey(const ValueKey('backend-update-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Update ongoing'), findsOneWidget);
+
+      host.receiptResponse = {
+        'receipt': {
+          'pid': 41,
+          'finished_at': '2026-12-14T12:00:00Z',
+          'outcome': 'success',
+          'action_id': 'action-1',
+        },
+        'summary': 'success',
+      };
+      host.statusResponse = {
+        ...host.statusResponse,
+        'running': false,
+        'exit_code': 0,
+      };
+      await tester.tap(find.byTooltip('Check update progress'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('backend-update-pulse-box')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('backend-update-settled-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('backend-update-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Backend update succeeded'), findsOneWidget);
+      expect(
+        find.text('The backend update completed successfully.'),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('backend-update-status-dismiss')),
+        findsOneWidget,
+      );
+
+      // Stays visible during the 5-second confirmation window, then auto-dismisses.
+      expect(find.byType(StudioOperationBanner), findsOneWidget);
+      await tester.pump(
+        studioOperationConfirmationDuration - const Duration(seconds: 1),
+      );
+      expect(find.text('Backend update succeeded'), findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(banner, findsNothing);
+      expect(find.text('Backend update succeeded'), findsNothing);
+      expect(
+        find.text('The backend update completed successfully.'),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'operation banner clears without green confirmation when backend update fails',
+    (tester) async {
+      final host = _UpdateHost();
+      await showCard(tester, host, brightness: Brightness.light);
+      await check(tester);
+      await openConfirmation(tester);
+      await tester.tap(find.byTooltip('Update backend').last);
+      await settleTrackedUpdate(tester);
+
+      expect(
+        find.byKey(const ValueKey('backend-update-pulse-box')),
+        findsOneWidget,
+      );
+
+      host.statusResponse = {
+        'running': false,
+        'pid': 41,
+        'exit_code': 1,
+        'action_id': 'action-1',
+        'lines': ['Applying changes', 'Error: exit 1'],
+      };
+      host.receiptResponse = {
+        'receipt': {
+          'pid': 41,
+          'finished_at': '2026-12-14T12:00:00Z',
+          'outcome': 'failed',
+          'action_id': 'action-1',
+        },
+        'summary': 'failed',
+      };
+      await tester.tap(find.byTooltip('Check update progress'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('backend-update-operation-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('backend-update-success-icon')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(
+          of: find.byType(StudioError),
+          matching: find.text('The backend update failed.'),
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Update logs'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -11,6 +11,7 @@ import 'server_connection_label.dart';
 import 'studio_error.dart';
 import 'studio_form_actions.dart';
 import 'studio_loading.dart';
+import 'studio_operation_banner.dart';
 import 'web_link_scope.dart';
 import 'wing_app_bar.dart';
 
@@ -71,6 +72,8 @@ class _WingPluginManagerPageState extends State<WingPluginManagerPage> {
 
 enum _PluginOverflowAction { restartGateway, openGitHub }
 
+enum _WingPluginActiveOp { updating, enabling, restarting }
+
 /// Unified single-screen Wing plugin manager.
 /// Bulk updates strictly target enabled profiles; inactive profiles stay
 /// separate with individual install/enable controls.
@@ -92,12 +95,18 @@ class WingPluginPage extends StatefulWidget {
 
 class _WingPluginPageState extends State<WingPluginPage> {
   WingPluginSession get session => widget.session;
+  final StudioOperationController _operation = StudioOperationController();
   bool _openingGitHub = false, _githubFailed = false;
   bool _wasUpdating = false;
   bool _restartDialogOpen = false;
   bool _reviewDialogOpen = false;
   WingPluginReview? _lastReview;
   String? _expandedProfile;
+  _WingPluginActiveOp? _activeOp;
+  String? _enablingProfileName;
+  String? _enablingProfileLabel;
+  String? _lastRunningTitle;
+  String? _lastRunningDetail;
 
   @override
   void initState() {
@@ -105,6 +114,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
     _wasUpdating = session.updating;
     _lastReview = session.review;
     session.addListener(_operationChanged);
+    _syncOperationFromSession();
     if (session.review != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && ModalRoute.of(context)?.isCurrent == true) {
@@ -114,7 +124,162 @@ class _WingPluginPageState extends State<WingPluginPage> {
     }
   }
 
+  @override
+  void didUpdateWidget(covariant WingPluginPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (identical(oldWidget.session, widget.session)) return;
+    oldWidget.session.removeListener(_operationChanged);
+    _wasUpdating = session.updating;
+    _lastReview = session.review;
+    _activeOp = null;
+    _enablingProfileName = null;
+    _enablingProfileLabel = null;
+    _lastRunningTitle = null;
+    _lastRunningDetail = null;
+    _operation.clear();
+    session.addListener(_operationChanged);
+    _syncOperationFromSession();
+  }
+
+  void _startRunningOperation({required String title, String? detail}) {
+    if (_operation.isRunning &&
+        _lastRunningTitle == title &&
+        _lastRunningDetail == detail) {
+      return;
+    }
+    _lastRunningTitle = title;
+    _lastRunningDetail = detail;
+    _operation.start(title: title, detail: detail);
+  }
+
+  void _syncOperationFromSession() {
+    final isUpdating = session.updating;
+    final isEnabling =
+        session.busy &&
+        !session.updating &&
+        session.operationProfileLabel != null;
+    final isRestarting =
+        session.busy && session.progressLabel == 'Restarting Hermes gateway';
+
+    if (isUpdating) {
+      _activeOp = _WingPluginActiveOp.updating;
+      _enablingProfileName = null;
+      _enablingProfileLabel = null;
+      final version = session.release?.version.value;
+      final activeProfile = session.activeProfile;
+      final detail = activeProfile != null
+          ? version != null
+                ? 'Applying v$version in $activeProfile…'
+                : 'Applying in $activeProfile…'
+          : version != null
+          ? 'Preparing v$version update…'
+          : 'Preparing update…';
+      _startRunningOperation(title: 'Updating Wing…', detail: detail);
+      return;
+    }
+
+    if (isEnabling) {
+      _activeOp = _WingPluginActiveOp.enabling;
+      _enablingProfileName = session.activeProfileName;
+      _enablingProfileLabel = session.operationProfileLabel;
+      final label = _enablingProfileLabel ?? 'profile';
+      _startRunningOperation(title: 'Enabling Wing in $label…');
+      return;
+    }
+
+    if (isRestarting) {
+      _activeOp = _WingPluginActiveOp.restarting;
+      _enablingProfileName = null;
+      _enablingProfileLabel = null;
+      _startRunningOperation(title: 'Restarting Hermes gateway…');
+      return;
+    }
+
+    if (session.review case final review?) {
+      _activeOp = null;
+      _enablingProfileName = null;
+      _enablingProfileLabel = null;
+      _lastRunningTitle = null;
+      _lastRunningDetail = null;
+      _operation.pause(
+        title: 'Waiting for review',
+        detail: review.requiresScanForce
+            ? 'Review security scan findings for v${review.release.version.value}.'
+            : 'Review v${review.release.version.value} changes to continue.',
+      );
+      return;
+    }
+
+    final finished = _activeOp;
+    final enabledName = _enablingProfileName;
+    final enabledLabel = _enablingProfileLabel;
+    _activeOp = null;
+    _enablingProfileName = null;
+    _enablingProfileLabel = null;
+    _lastRunningTitle = null;
+    _lastRunningDetail = null;
+
+    switch (finished) {
+      case _WingPluginActiveOp.updating:
+        final clean =
+            session.error == null &&
+            !session.overview.needsAttention &&
+            session.profiles.every((row) => row.error == null);
+        if (clean) {
+          final version = session.release?.version.value;
+          _operation.succeed(
+            title: 'Wing updated',
+            detail: session.restartRequired
+                ? 'Restart the Hermes gateway to activate.'
+                : version != null
+                ? 'Now on v$version.'
+                : null,
+          );
+        } else {
+          _operation.clear();
+        }
+      case _WingPluginActiveOp.enabling:
+        final row = enabledName == null
+            ? null
+            : session.profiles
+                  .where((item) => item.profile.name == enabledName)
+                  .firstOrNull;
+        final succeeded =
+            session.error == null &&
+            row != null &&
+            row.error == null &&
+            row.plugin?.enabled == true;
+        if (succeeded) {
+          final label = enabledLabel ?? row.profile.label;
+          _operation.succeed(
+            title: 'Enabled Wing in $label',
+            detail: row.restartRequired
+                ? 'Restart the Hermes gateway to activate.'
+                : null,
+          );
+        } else {
+          _operation.clear();
+        }
+      case _WingPluginActiveOp.restarting:
+        final waiting = session.restartObservation?.isWaiting == true;
+        final succeeded =
+            session.error == null && !waiting && !session.restartRequired;
+        if (succeeded) {
+          _operation.succeed(title: 'Gateway restarted');
+        } else {
+          _operation.clear();
+        }
+      case null:
+        if (_operation.isPending ||
+            (_operation.isSucceeded && session.error != null)) {
+          _operation.clear();
+        }
+    }
+  }
+
   void _operationChanged() {
+    _syncOperationFromSession();
+
     final finishedUpdate = _wasUpdating && !session.updating;
     _wasUpdating = session.updating;
 
@@ -143,6 +308,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
   @override
   void dispose() {
     session.removeListener(_operationChanged);
+    _operation.dispose();
     super.dispose();
   }
 
@@ -444,50 +610,6 @@ class _WingPluginPageState extends State<WingPluginPage> {
                     StudioSkeletonBar(widthFactor: .52, height: 15),
                     const SizedBox(height: 8),
                     StudioSkeletonBar(widthFactor: .78, height: 12),
-                  ],
-                ),
-              ),
-            ],
-          ),
-        ),
-      );
-    }
-
-    if (session.updating) {
-      final activeName = session.activeProfile;
-      final detail = activeName != null
-          ? 'Applying v${session.release?.version.value ?? ''} in $activeName… ${overview.enabledReadyCount} of ${overview.enabledCount} on v${session.release?.version.value ?? ''}'
-          : overview.detail;
-      return Card(
-        margin: EdgeInsets.zero,
-        child: Padding(
-          padding: const EdgeInsets.all(14),
-          child: Row(
-            children: [
-              _BadgeCircle(
-                color: tokens.accent.withValues(alpha: .15),
-                child: SizedBox.square(
-                  dimension: 18,
-                  child: CircularProgressIndicator(
-                    strokeWidth: 2,
-                    value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
-                  ),
-                ),
-              ),
-              const SizedBox(width: WingSpacing.md),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      overview.title,
-                      style: tokens.typography.section.copyWith(fontSize: 15),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      detail,
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
                   ],
                 ),
               ),
@@ -1286,40 +1408,35 @@ class _WingPluginPageState extends State<WingPluginPage> {
               )
               .length;
 
-    return [
-      _buildStatusBanner(context),
-      if (_githubFailed) ...[
-        const SizedBox(height: WingSpacing.md),
+    final topNotices = <Widget>[
+      if (!session.updating) _buildStatusBanner(context),
+      if (_githubFailed)
         const StudioError('Could not open GitHub. Please try again.'),
-      ],
-      if (session.error case final error?) ...[
-        const SizedBox(height: WingSpacing.md),
-        StudioError(error),
-      ],
-      if (session.releaseError case final releaseError?) ...[
-        const SizedBox(height: WingSpacing.md),
+      if (session.error case final error?) StudioError(error),
+      if (session.releaseError case final releaseError?)
         StudioError(releaseError),
-      ],
       if (session.restartObservation case final restart?
-          when restart.isWaiting) ...[
-        const SizedBox(height: WingSpacing.md),
+          when restart.isWaiting)
         GatewayRestartStatusPanel(
           observation: restart,
           checking: session.checkingRestartStatus,
           onCheckStatus: session.checkRestartStatus,
           checkSucceeded: () => session.error == null,
           onDismiss: session.dismissRestartObservation,
-        ),
-      ] else if (session.restartRequired) ...[
-        const SizedBox(height: WingSpacing.md),
+        )
+      else if (session.restartRequired)
         _buildRestartBanner(context),
-      ],
       if (session.enabledMissingCards.length >= 2 &&
-          session.allCardsRequest != null) ...[
-        const SizedBox(height: WingSpacing.md),
+          session.allCardsRequest != null)
         _buildBatchCardsBanner(context),
+    ];
+
+    return [
+      for (var i = 0; i < topNotices.length; i++) ...[
+        if (i > 0) const SizedBox(height: WingSpacing.md),
+        topNotices[i],
       ],
-      const SizedBox(height: WingSpacing.lg),
+      if (topNotices.isNotEmpty) const SizedBox(height: WingSpacing.lg),
       if (session.initialSkeleton)
         _buildSkeletonProfiles(context)
       else ...[
@@ -1504,20 +1621,40 @@ class _WingPluginPageState extends State<WingPluginPage> {
       body: StudioPageLoading(
         active: session.loadingAny || _openingGitHub,
         label: _openingGitHub ? 'Opening GitHub' : session.progressLabel,
-        child: StudioRefresh(
-          available: !session.initialSkeleton,
-          label: 'Checking Wing plugin versions',
-          onRefresh: () async {
-            await session.refresh(explicit: true);
-          },
-          child: SingleChildScrollView(
-            physics: const AlwaysScrollableScrollPhysics(),
-            padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: _buildBodyChildren(context),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            StudioOperationBanner.controlled(
+              controller: _operation,
+              bannerKey: const ValueKey('wing-plugin-operation-banner'),
+              pulseBoxKey: const ValueKey('wing-plugin-operation-pulse-box'),
+              settledBoxKey: const ValueKey(
+                'wing-plugin-operation-settled-box',
+              ),
+              successIndicatorKey: const ValueKey(
+                'wing-plugin-operation-success-icon',
+              ),
+              dismissKey: const ValueKey('wing-plugin-operation-dismiss'),
+              dismissTooltip: 'Dismiss status',
             ),
-          ),
+            Expanded(
+              child: StudioRefresh(
+                available: !session.initialSkeleton,
+                label: 'Checking Wing plugin versions',
+                onRefresh: () async {
+                  await session.refresh(explicit: true);
+                },
+                child: SingleChildScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 14, 16, 24),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: _buildBodyChildren(context),
+                  ),
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     ),

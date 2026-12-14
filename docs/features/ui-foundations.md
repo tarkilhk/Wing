@@ -6,7 +6,7 @@ Feature ID: `ui-foundations`.
 
 ## Sub-features
 
-- `ui-foundations.feedback` — Show immediate visible action progress through settlement. Transient failures use tinted, actionless capsules beside their source controls; persistent repair uses the same error family.
+- `ui-foundations.feedback` — Show immediate visible action progress through settlement. Slow in-place operations (installs, updates, channel switches, setup, reconnects, uploads, and backups) use the shared `StudioOperationBanner` pulsating card (no progress ring or duplicate Wing alongside the top-right header Wing), settling to a 5-second auto-dismissing green confirmation on success or clearing cleanly to error recovery on failure. Transient failures use tinted, actionless capsules beside their source controls; persistent repair uses the same error family.
 - `ui-foundations.access` — Keep selection focus and controls usable.
 - `ui-foundations.phone-reading` — Open wide tables as horizontally scrolling grids, with stacked rows available from the toolbar; compact conversation controls on landscape phones. Table full screen enters reading mode directly, with no duplicate header action.
 - `ui-foundations.retain` — Preserve reader and recovery state.
@@ -24,7 +24,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
   ```sh
-  flutter test --no-pub test/phone_reading_test.dart test/studio_loading_test.dart test/studio_selection_test.dart test/profile_focus_recovery_test.dart test/studio_error_test.dart
+  flutter test --no-pub test/phone_reading_test.dart test/studio_loading_test.dart test/studio_operation_banner_test.dart test/studio_selection_test.dart test/profile_focus_recovery_test.dart test/studio_error_test.dart
   ```
 
 - **Android `journeys`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.

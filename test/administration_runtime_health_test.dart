@@ -253,7 +253,8 @@ void main() {
         expect(tester.widget<IconButton>(refresh).onPressed, isNull);
         expect(find.byType(StudioLoading), findsNothing);
         await tester.tap(find.text(title));
-        await tester.pumpAndSettle();
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
         final runAgain = find.byWidgetPredicate(
           (w) => w is IconButton && w.tooltip == 'Run $title again',
         );

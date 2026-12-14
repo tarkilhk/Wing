@@ -77,6 +77,7 @@ import 'core/screens/fleet_overview_screen.dart';
 import 'core/services/fleet_session.dart';
 import 'core/widgets/config_backup_card.dart';
 import 'core/widgets/config_backup_actions.dart';
+import 'core/widgets/studio_operation_banner.dart';
 import 'core/services/diagnostic_export.dart';
 
 void main() async {
@@ -919,11 +920,19 @@ class HomeScreenState extends State<HomeScreen> {
     BuildContext context, [
     VoidCallback? onRestored,
   ]) => ConfigBackupActions(
-    onBackup: () => _showBackupConfig(context),
-    onRestore: () => _showRestoreConfig(context, onRestored: onRestored),
+    onBackupWithOperation: (operation) =>
+        _showBackupConfig(context, operation: operation),
+    onRestoreWithOperation: (operation) => _showRestoreConfig(
+      context,
+      onRestored: onRestored,
+      operation: operation,
+    ),
   );
 
-  Future<void> _showBackupConfig(BuildContext context) async {
+  Future<void> _showBackupConfig(
+    BuildContext context, {
+    StudioOperationController? operation,
+  }) async {
     final attempt = _backupSession.beginExport();
     if (attempt == null) return;
     try {
@@ -933,9 +942,26 @@ class HomeScreenState extends State<HomeScreen> {
         builder: (_) => const ExportPassphraseSheet(),
       );
       if (choice == null || !mounted || !context.mounted) return;
+      operation?.start(
+        title: 'Exporting backup…',
+        detail: choice.passphrase.isEmpty
+            ? 'Packaging configuration'
+            : 'Encrypting configuration',
+      );
       await _backupSession.export(attempt, choice);
-      if (mounted && context.mounted) _showBackupOutcome(context);
+      if (mounted && context.mounted) {
+        _showBackupOutcome(
+          context,
+          operation: operation,
+          successTitle: 'Backup exported',
+        );
+      } else {
+        operation?.clear();
+      }
     } finally {
+      if (operation?.isPending ?? false) {
+        operation?.clear();
+      }
       _backupSession.cancel(attempt);
     }
   }
@@ -943,10 +969,13 @@ class HomeScreenState extends State<HomeScreen> {
   Future<void> _showRestoreConfig(
     BuildContext context, {
     VoidCallback? onRestored,
+    StudioOperationController? operation,
   }) async {
     final offer = await _backupSession.prepareImport();
     if (offer == null) {
-      if (mounted && context.mounted) _showBackupOutcome(context);
+      if (mounted && context.mounted) {
+        _showBackupOutcome(context, operation: operation);
+      }
       return;
     }
     try {
@@ -957,25 +986,56 @@ class HomeScreenState extends State<HomeScreen> {
         builder: (_) => const ImportOptionsSheet(),
       );
       if (choice == null || !mounted || !context.mounted) return;
+      operation?.start(
+        title: 'Restoring backup…',
+        detail: choice.passphrase.isEmpty
+            ? 'Importing configuration'
+            : 'Decrypting and importing configuration',
+      );
       final result = await _backupSession.restore(offer, choice);
-      if (!mounted || !context.mounted) return;
+      if (!mounted || !context.mounted) {
+        operation?.clear();
+        return;
+      }
       if (result != null) {
         _refresh();
         onRestored?.call();
       }
-      _showBackupOutcome(context);
+      _showBackupOutcome(
+        context,
+        operation: operation,
+        successTitle: 'Backup restored',
+      );
     } finally {
+      if (operation?.isPending ?? false) {
+        operation?.clear();
+      }
       _backupSession.cancel(offer);
     }
   }
 
-  void _showBackupOutcome(BuildContext context) {
+  void _showBackupOutcome(
+    BuildContext context, {
+    StudioOperationController? operation,
+    String? successTitle,
+  }) {
     final state = _backupSession.presentation.value;
     final message = state.error ?? state.notice;
-    if (message == null) return;
+    if (message == null) {
+      operation?.clear();
+      return;
+    }
     if (state.error != null) {
+      operation?.clear();
       showStudioError(context, message);
+    } else if (operation != null &&
+        ConfigBackupOperationBinding.hasBannerHost(operation)) {
+      operation.succeed(
+        title: successTitle ?? 'Backup updated',
+        detail: message,
+      );
     } else {
+      operation?.clear();
       ScaffoldMessenger.of(
         context,
       ).showSnackBar(SnackBar(content: Text(message)));

@@ -12,6 +12,7 @@ import '../widgets/selection_viewport.dart';
 import '../widgets/studio_error.dart';
 import '../widgets/studio_form_actions.dart';
 import '../widgets/studio_loading.dart';
+import '../widgets/studio_operation_banner.dart';
 import '../widgets/wing_app_bar.dart';
 
 /// Stock Hermes project and chat files workspace screen.
@@ -42,6 +43,7 @@ class ServerFilesScreen extends StatefulWidget {
 class _ServerFilesScreenState extends State<ServerFilesScreen>
     with WidgetsBindingObserver {
   late final ServerFilesWorkspaceSession _session;
+  final StudioOperationController _operation = StudioOperationController();
 
   @override
   void initState() {
@@ -53,6 +55,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
 
   @override
   void dispose() {
+    _operation.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _session.removeListener(_changed);
     _session.dispose();
@@ -86,6 +89,28 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
 
   Future<void> _openFile(ServerReferenceEntry entry) async {
     await launchRemoteFilePreview(context, session: _session, entry: entry);
+  }
+
+  Future<void> _uploadFile() async {
+    if (!_session.canUpload) return;
+    _operation.start(
+      title: 'Uploading file…',
+      detail: 'Sending file to Hermes',
+    );
+    try {
+      final uploaded = await _session.uploadPickedFile();
+      if (!mounted) return;
+      if (uploaded != null && _session.error == null) {
+        _operation.succeed(
+          title: 'File uploaded',
+          detail: 'Saved ${uploaded.name} to Hermes.',
+        );
+      } else {
+        _operation.clear();
+      }
+    } catch (_) {
+      if (mounted) _operation.clear();
+    }
   }
 
   Widget _iconAction({
@@ -344,7 +369,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
                 tooltip: 'Upload file',
                 icon: Icons.upload_file_outlined,
                 onPressed: _session.canUpload
-                    ? () => unawaited(_session.uploadPickedFile())
+                    ? () => unawaited(_uploadFile())
                     : null,
               ),
             _iconAction(
@@ -368,82 +393,101 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
         body: StudioPageLoading(
           active: _session.showHeaderLoading,
           label: _session.activeOperationLabel ?? 'Loading files',
-          child: StudioRefresh(
-            available: directoryLoaded,
-            onRefresh: () => _session.refresh(),
-            label: 'Refreshing files',
-            child: CustomScrollView(
-              key: const ValueKey('server-files-scroll'),
-              physics: const AlwaysScrollableScrollPhysics(),
-              slivers: [
-                if (_session.error case final error?)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      WingSpacing.lg,
-                      WingSpacing.md,
-                      WingSpacing.lg,
-                      WingSpacing.sm,
-                    ),
-                    sliver: SliverToBoxAdapter(
-                      child: StudioRetryNotice(
-                        key: const ValueKey('server-files-error'),
-                        message: error,
-                        onRetry: _session.busy
-                            ? null
-                            : () => unawaited(_session.retry()),
-                        busy: _session.busy,
-                      ),
-                    ),
-                  ),
-                if (firstLoad)
-                  const SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: SizedBox.shrink(),
-                  )
-                else if (directoryLoaded && entries.isEmpty)
-                  SliverFillRemaining(
-                    hasScrollBody: false,
-                    child: Center(
-                      child: Padding(
-                        padding: const EdgeInsets.all(WingSpacing.xl),
-                        child: Text(
-                          'This folder is empty.',
-                          style: Theme.of(
-                            context,
-                          ).textTheme.bodyMedium?.copyWith(color: tokens.muted),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StudioOperationBanner.controlled(
+                controller: _operation,
+                bannerKey: const ValueKey('server-files-operation-banner'),
+                pulseBoxKey: const ValueKey('server-files-operation-pulse-box'),
+                settledBoxKey: const ValueKey(
+                  'server-files-operation-settled-box',
+                ),
+                successIndicatorKey: const ValueKey(
+                  'server-files-operation-success-icon',
+                ),
+                dismissKey: const ValueKey('server-files-operation-dismiss'),
+                dismissTooltip: 'Dismiss upload status',
+              ),
+              Expanded(
+                child: StudioRefresh(
+                  available: directoryLoaded,
+                  onRefresh: () => _session.refresh(),
+                  label: 'Refreshing files',
+                  child: CustomScrollView(
+                    key: const ValueKey('server-files-scroll'),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
+                      if (_session.error case final error?)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            WingSpacing.lg,
+                            WingSpacing.md,
+                            WingSpacing.lg,
+                            WingSpacing.sm,
+                          ),
+                          sliver: SliverToBoxAdapter(
+                            child: StudioRetryNotice(
+                              key: const ValueKey('server-files-error'),
+                              message: error,
+                              onRetry: _session.busy
+                                  ? null
+                                  : () => unawaited(_session.retry()),
+                              busy: _session.busy,
+                            ),
+                          ),
                         ),
-                      ),
-                    ),
-                  )
-                else if (directoryLoaded)
-                  SliverPadding(
-                    padding: const EdgeInsets.fromLTRB(
-                      WingSpacing.lg,
-                      WingSpacing.md,
-                      WingSpacing.lg,
-                      WingSpacing.xl,
-                    ),
-                    sliver: DecoratedSliver(
-                      decoration: BoxDecoration(
-                        color: tokens.raised,
-                        borderRadius: WingRadius.card,
-                        border: Border.all(color: tokens.border),
-                      ),
-                      sliver: SliverList.separated(
-                        itemCount: entries.length,
-                        separatorBuilder: (_, _) => Divider(
-                          height: 1,
-                          indent: WingSpacing.md,
-                          endIndent: WingSpacing.md,
-                          color: tokens.border,
+                      if (firstLoad)
+                        const SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: SizedBox.shrink(),
+                        )
+                      else if (directoryLoaded && entries.isEmpty)
+                        SliverFillRemaining(
+                          hasScrollBody: false,
+                          child: Center(
+                            child: Padding(
+                              padding: const EdgeInsets.all(WingSpacing.xl),
+                              child: Text(
+                                'This folder is empty.',
+                                style: Theme.of(context).textTheme.bodyMedium
+                                    ?.copyWith(color: tokens.muted),
+                              ),
+                            ),
+                          ),
+                        )
+                      else if (directoryLoaded)
+                        SliverPadding(
+                          padding: const EdgeInsets.fromLTRB(
+                            WingSpacing.lg,
+                            WingSpacing.md,
+                            WingSpacing.lg,
+                            WingSpacing.xl,
+                          ),
+                          sliver: DecoratedSliver(
+                            decoration: BoxDecoration(
+                              color: tokens.raised,
+                              borderRadius: WingRadius.card,
+                              border: Border.all(color: tokens.border),
+                            ),
+                            sliver: SliverList.separated(
+                              itemCount: entries.length,
+                              separatorBuilder: (_, _) => Divider(
+                                height: 1,
+                                indent: WingSpacing.md,
+                                endIndent: WingSpacing.md,
+                                color: tokens.border,
+                              ),
+                              itemBuilder: (context, index) =>
+                                  _entryRow(context, entries[index]),
+                            ),
+                          ),
                         ),
-                        itemBuilder: (context, index) =>
-                            _entryRow(context, entries[index]),
-                      ),
-                    ),
+                    ],
                   ),
-              ],
-            ),
+                ),
+              ),
+            ],
           ),
         ),
       ),

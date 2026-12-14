@@ -2,14 +2,17 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/administration_operation.dart';
 import 'package:wing/core/models/profile_skills.dart';
 import 'package:wing/core/screens/administration/admin_skills_page.dart';
+import 'package:wing/core/services/administration_operation_session.dart';
 import 'package:wing/core/services/profile_skills_session.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/screens/administration/admin_operations_page.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 
 import 'support/administration_fixture.dart';
 
@@ -583,4 +586,175 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'Hub skill update shows frame-0 StudioOperationBanner, clears for AdminActionPage, and auto-dismisses completion',
+    (tester) async {
+      final fixture = AdministrationFixture()..hubUpdates = [_update];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillHubPage(
+            createSession: () => ProfileSkillsSession.hub(
+              fixture.server.profile('personal'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final dispatch = fixture.hubUpdateGate = Completer<void>();
+      await tester.tap(find.byTooltip('Update installed Hub skills'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Update skills'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Updating Hub skills…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-operation-banner')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+
+      dispatch.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminActionPage), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+
+      // Transient green confirmation replaces permanent 'Update started.' notice.
+      expect(find.text('Update started.'), findsNothing);
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Hub skill update finished'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(find.text('Update started.'), findsNothing);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.server.close();
+    },
+  );
+
+  testWidgets(
+    'AdminActionPage shows pulsating StudioOperationBanner while running, auto-dismisses on completion, and clears on failure',
+    (tester) async {
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      var running = true;
+      int? exitCode;
+      fixture.override = (_, _, _, _) async => {
+        'name': 'skills-update',
+        'pid': 907,
+        'running': running,
+        'exit_code': exitCode,
+        'lines': running ? ['Checking skills…'] : ['Hub update finished.'],
+      };
+      final operation = AdministrationOperationSession(
+        fixture.server,
+        const AdministrationAction('skills-update', 907),
+      );
+      addTearDown(operation.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminActionPage(
+            operation: operation,
+            title: 'Update skills',
+            scope: 'Server A / personal',
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Running'), findsOneWidget);
+      expect(find.text('Update skills is running on Hermes'), findsOneWidget);
+      expect(find.byType(StudioLoading), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-operation-banner')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+
+      // Transition running -> completed cleanly: green banner auto-dismisses after 5s, output remains.
+      running = false;
+      exitCode = 0;
+      await operation.refresh();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Completed'), findsOneWidget);
+      expect(find.text('Hub update finished.'), findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(find.text('Completed'), findsOneWidget);
+      expect(find.text('Hub update finished.'), findsOneWidget);
+
+      // Transition running -> failed: clears banner cleanly so StudioError stands out.
+      final failedFixture = AdministrationFixture();
+      addTearDown(failedFixture.server.close);
+      var failRunning = true;
+      failedFixture.override = (_, _, _, _) async => {
+        'name': 'skills-update',
+        'pid': 908,
+        'running': failRunning,
+        'exit_code': failRunning ? null : 1,
+        'lines': failRunning ? ['Running…'] : ['Command failed.'],
+      };
+      final failingOp = AdministrationOperationSession(
+        failedFixture.server,
+        const AdministrationAction('skills-update', 908),
+      );
+      addTearDown(failingOp.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminActionPage(
+            operation: failingOp,
+            title: 'Update skills',
+            scope: 'Server A / personal',
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+
+      failRunning = false;
+      await failingOp.refresh();
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(find.byType(StudioError), findsOneWidget);
+      expect(find.text('Failed'), findsOneWidget);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

@@ -18,6 +18,7 @@ import 'package:wing/core/services/server_files_workspace_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_overview_sheet.dart';
 import 'package:wing/core/widgets/remote_file_preview_launcher.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 
 class _FakeServerFilesHost {
   final directories = <String, List<Map<String, dynamic>>>{
@@ -85,9 +86,11 @@ class _FakeServerFilesHost {
 
   final requests = <(String, Object?)>[];
   Completer<void>? readDirectoryGate;
+  Completer<void>? uploadGate;
   Completer<void>? deleteGate;
   Completer<void>? readTextGate;
   Completer<void>? writeTextGate;
+  bool failUpload = false;
 
   ServerFilesRepository createRepository({
     bool allowDelete = true,
@@ -140,6 +143,14 @@ class _FakeServerFilesHost {
         };
       }
       if (endpoint == 'files/upload') {
+        if (uploadGate != null) await uploadGate!.future;
+        if (failUpload) {
+          throw const DashboardHttpException(
+            500,
+            'files/upload',
+            responseDetail: 'Disk full',
+          );
+        }
         final path = body['path'] as String;
         final parent = ServerReferencePath.pathContext.dirname(path);
         final name = ServerReferencePath.pathContext.basename(path);
@@ -1038,6 +1049,127 @@ void main() {
       expect(find.byTooltip('Save or share'), findsOneWidget);
       expect(find.byTooltip('Download'), findsOneWidget);
       expect(remoteSource.readTextCalls, isEmpty);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ServerFilesScreen upload shows frame-0 pulsing banner, settles to 5s green confirmation, and clears cleanly on cancel or failure',
+    (tester) async {
+      final host = _FakeServerFilesHost();
+      Completer<PickedUploadFile?>? pickerGate;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ServerFilesScreen(
+            initialPath: '/srv/project',
+            createSession: () => ServerFilesWorkspaceSession(
+              repository: host.createRepository(),
+              remoteFiles: OwnedRemoteFiles(
+                source: host.createRemoteFilesSource(),
+                profileName: 'work',
+                storedSessionId: null,
+                release: () {},
+              ),
+              isCurrent: () => true,
+              rootPath: '/srv/project',
+              rootLabel: 'Project root',
+              filePicker: () => pickerGate!.future,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Upload success: frame-0 pulsing banner -> 5s auto-dismissing green confirmation.
+      pickerGate = Completer<PickedUploadFile?>();
+      host.uploadGate = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('server-files-upload')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('server-files-operation-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('server-files-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Uploading file…'), findsOneWidget);
+      expect(find.text('Sending file to Hermes'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      pickerGate.complete(
+        PickedUploadFile(
+          name: 'report.txt',
+          bytes: Uint8List.fromList(utf8.encode('hello')),
+          mimeType: 'text/plain',
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.bySemanticsLabel('Uploading file'), findsOneWidget);
+
+      host.uploadGate!.complete();
+      host.uploadGate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('server-files-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('File uploaded'), findsOneWidget);
+      expect(find.text('Saved report.txt to Hermes.'), findsOneWidget);
+      expect(find.text('report.txt'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('server-files-operation-banner')),
+        findsNothing,
+      );
+
+      // 2. Cancelled picker clears the running banner cleanly without false success.
+      pickerGate = Completer<PickedUploadFile?>();
+      await tester.tap(find.byKey(const ValueKey('server-files-upload')));
+      await tester.pump();
+      expect(find.text('Uploading file…'), findsOneWidget);
+      pickerGate.complete(null);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('server-files-operation-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('server-files-operation-success-icon')),
+        findsNothing,
+      );
+
+      // 3. Failed upload clears the running banner cleanly and surfaces retry error.
+      host.failUpload = true;
+      pickerGate = Completer<PickedUploadFile?>();
+      await tester.tap(find.byKey(const ValueKey('server-files-upload')));
+      await tester.pump();
+      expect(find.text('Uploading file…'), findsOneWidget);
+      pickerGate.complete(
+        PickedUploadFile(
+          name: 'broken.txt',
+          bytes: Uint8List.fromList(utf8.encode('oops')),
+          mimeType: 'text/plain',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('server-files-operation-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('server-files-operation-success-icon')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('server-files-error')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

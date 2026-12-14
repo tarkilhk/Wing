@@ -2991,6 +2991,11 @@
       "feature": "ui-foundations",
       "library": "lib/core/widgets/studio_loading.dart"
     },
+    "lib/core/widgets/studio_operation_banner.dart": {
+      "role": "view",
+      "feature": "ui-foundations",
+      "library": "lib/core/widgets/studio_operation_banner.dart"
+    },
     "lib/core/widgets/studio_select.dart": {
       "role": "view",
       "feature": "ui-foundations",

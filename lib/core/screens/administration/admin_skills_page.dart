@@ -1,6 +1,7 @@
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_form_actions.dart';
+import '../../widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import '../../widgets/activity/activity_detail_actions.dart';
 import '../../widgets/activity/skill_document_viewer.dart';
@@ -14,6 +15,12 @@ import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
 import 'admin_widgets.dart';
 import 'admin_operations_page.dart';
+
+bool _isTransientSkillOperationNotice(String notice) =>
+    notice == 'Update started.' ||
+    notice == 'Install started.' ||
+    notice == 'Uninstall started.' ||
+    notice.startsWith('Inventory refreshed:');
 
 Future<void> _showResult(
   BuildContext context,
@@ -145,6 +152,7 @@ class AdminSkillDetail extends StatefulWidget {
 class _AdminSkillDetailState extends State<AdminSkillDetail> {
   late final _session = widget.session;
   late final _route = widget.route;
+  final StudioOperationController _operation = StudioOperationController();
   bool _initialReadPending = true;
   @override
   void initState() {
@@ -160,6 +168,7 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.releaseDetail(_route);
     super.dispose();
   }
@@ -198,22 +207,49 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
     }
   }
 
-  Future<void> _uninstall() => _session.uninstall(
-    _route,
-    confirm: () => adminConfirm(
-      context,
-      'Uninstall ${_route.skill.name}?',
-      'Remove this Hub skill from ${_session.profileName}.',
-      action: 'Uninstall',
-      actionIcon: Icons.delete_outline,
-      destructive: true,
-    ),
-    showResult: (operation) async {
-      if (mounted) {
-        await _showResult(context, _session, operation, 'Uninstall skill');
-      }
-    },
-  );
+  Future<void> _uninstall() async {
+    var confirmed = false;
+    var openedResult = false;
+    await _session.uninstall(
+      _route,
+      confirm: () async {
+        final ok = await adminConfirm(
+          context,
+          'Uninstall ${_route.skill.name}?',
+          'Remove this Hub skill from ${_session.profileName}.',
+          action: 'Uninstall',
+          actionIcon: Icons.delete_outline,
+          destructive: true,
+        );
+        if (ok && mounted) {
+          confirmed = true;
+          _operation.start(
+            title: 'Uninstalling ${_route.skill.name}…',
+            detail: 'Starting skill uninstall on Hermes',
+            semanticsLabel: 'Uninstalling ${_route.skill.name}',
+          );
+        }
+        return ok;
+      },
+      showResult: (operation) async {
+        if (mounted) {
+          openedResult = true;
+          _operation.clear();
+          await _showResult(context, _session, operation, 'Uninstall skill');
+        }
+      },
+    );
+    if (!mounted || !confirmed) return;
+    if (_session.state.error != null || !openedResult) {
+      _operation.clear();
+      return;
+    }
+    _operation.succeed(
+      title: 'Skill uninstall finished',
+      detail: 'Skill inventory refreshed.',
+      semanticsLabel: 'Skill uninstall finished',
+    );
+  }
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
@@ -281,11 +317,25 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
           ),
         ],
         bodyBuilder: (context, body) => StudioPageLoading(
-          active: state.saving || state.phase == SkillsPhase.reading,
-          label: state.saving ? 'Saving skill' : 'Refreshing skill',
+          active:
+              state.saving ||
+              state.phase == SkillsPhase.reading ||
+              state.phase == SkillsPhase.result,
+          label: state.saving || state.phase == SkillsPhase.result
+              ? 'Saving skill'
+              : 'Refreshing skill',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              StudioOperationBanner.controlled(
+                controller: _operation,
+                padding: const EdgeInsets.fromLTRB(
+                  WingSpacing.md,
+                  WingSpacing.sm,
+                  WingSpacing.md,
+                  0,
+                ),
+              ),
               Padding(
                 padding: const EdgeInsets.symmetric(
                   horizontal: WingSpacing.md,
@@ -444,6 +494,7 @@ class AdminSkillHubPage extends StatefulWidget {
 class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
   late final _session = widget.createSession();
   final _updateNamesScroll = ScrollController();
+  final StudioOperationController _operation = StudioOperationController();
   @override
   void initState() {
     super.initState();
@@ -453,6 +504,7 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.dispose();
     _updateNamesScroll.dispose();
     super.dispose();
@@ -471,21 +523,48 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
     await _session.refresh(automatic: true);
   }
 
-  Future<void> _update() => _session.update(
-    confirm: () => adminConfirm(
-      context,
-      'Update installed Hub skills?',
-      'Hermes will update installed Hub skills in ${_session.profileName} as a group.',
-      action: 'Update skills',
-      actionIcon: Icons.system_update_alt,
-      destructive: false,
-    ),
-    showResult: (operation) async {
-      if (mounted) {
-        await _showResult(context, _session, operation, 'Update skills');
-      }
-    },
-  );
+  Future<void> _update() async {
+    var confirmed = false;
+    var openedResult = false;
+    await _session.update(
+      confirm: () async {
+        final ok = await adminConfirm(
+          context,
+          'Update installed Hub skills?',
+          'Hermes will update installed Hub skills in ${_session.profileName} as a group.',
+          action: 'Update skills',
+          actionIcon: Icons.system_update_alt,
+          destructive: false,
+        );
+        if (ok && mounted) {
+          confirmed = true;
+          _operation.start(
+            title: 'Updating Hub skills…',
+            detail: 'Starting skill update on Hermes',
+            semanticsLabel: 'Updating Hub skills',
+          );
+        }
+        return ok;
+      },
+      showResult: (operation) async {
+        if (mounted) {
+          openedResult = true;
+          _operation.clear();
+          await _showResult(context, _session, operation, 'Update skills');
+        }
+      },
+    );
+    if (!mounted || !confirmed) return;
+    if (_session.state.error != null || !openedResult) {
+      _operation.clear();
+      return;
+    }
+    _operation.succeed(
+      title: 'Hub skill update finished',
+      detail: 'Catalog and update status refreshed.',
+      semanticsLabel: 'Hub skill update finished',
+    );
+  }
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
@@ -509,8 +588,13 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
           child: ReadRecovery(
             shouldRetry: () => _session.canRecoverRead,
             retry: () => _session.refresh(automatic: true),
-            child: ListView(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                StudioOperationBanner.controlled(controller: _operation),
+                Expanded(
+                  child: ListView(
+                    children: [
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: viewportSelection(
@@ -637,7 +721,8 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                       retry: state.busy ? null : _session.refresh,
                     ),
                   ),
-                if (state.notice case final notice?)
+                if (state.notice case final notice?
+                    when !_isTransientSkillOperationNotice(notice))
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     child: AdminNotice(notice),
@@ -663,6 +748,9 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                       onTap: state.canMutate ? () => _open(skill) : null,
                     ),
                   ),
+                    ],
+                  ),
+                ),
               ],
             ),
           ),
@@ -687,6 +775,7 @@ class AdminSkillPreview extends StatefulWidget {
 class _AdminSkillPreviewState extends State<AdminSkillPreview> {
   late final _session = widget.session;
   late final _route = widget.route;
+  final StudioOperationController _operation = StudioOperationController();
   bool _initialReadPending = true;
   @override
   void initState() {
@@ -701,26 +790,55 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.releasePreview(_route);
     super.dispose();
   }
 
-  Future<void> _install() => _session.install(
-    _route,
-    confirm: () => adminConfirm(
-      context,
-      'Install this skill?',
-      'Install ${_route.skill.identifier} into ${_session.profileName}. Review its source and instructions first.',
-      action: 'Install',
-      actionIcon: Icons.download_outlined,
-      destructive: false,
-    ),
-    showResult: (operation) async {
-      if (mounted) {
-        await _showResult(context, _session, operation, 'Install skill');
-      }
-    },
-  );
+  Future<void> _install() async {
+    var confirmed = false;
+    var openedResult = false;
+    await _session.install(
+      _route,
+      confirm: () async {
+        final ok = await adminConfirm(
+          context,
+          'Install this skill?',
+          'Install ${_route.skill.identifier} into ${_session.profileName}. Review its source and instructions first.',
+          action: 'Install',
+          actionIcon: Icons.download_outlined,
+          destructive: false,
+        );
+        if (ok && mounted) {
+          confirmed = true;
+          _operation.start(
+            title: 'Installing ${_route.skill.name}…',
+            detail: 'Starting skill install on Hermes',
+            semanticsLabel: 'Installing ${_route.skill.name}',
+          );
+        }
+        return ok;
+      },
+      showResult: (operation) async {
+        if (mounted) {
+          openedResult = true;
+          _operation.clear();
+          await _showResult(context, _session, operation, 'Install skill');
+        }
+      },
+    );
+    if (!mounted || !confirmed) return;
+    if (_session.state.error != null || !openedResult) {
+      _operation.clear();
+      return;
+    }
+    _operation.succeed(
+      title: 'Skill install finished',
+      detail:
+          'Inventory refreshed (${_session.state.installed.length} installed skills).',
+      semanticsLabel: 'Skill install finished',
+    );
+  }
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
@@ -754,27 +872,40 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
             onPressed: state.canMutate ? _install : null,
           ),
         ],
-        bodyBuilder: (context, body) => Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.all(WingSpacing.sm),
-              child: Text(
-                '${_session.scopeLabel} · ${preview.source} · ${preview.trust}',
-                style: WingTokens.of(context).typography.label.copyWith(
-                  color: WingTokens.of(context).muted,
+        bodyBuilder: (context, body) => StudioPageLoading(
+          active: state.saving || state.phase == SkillsPhase.result,
+          label: 'Installing skill',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              StudioOperationBanner.controlled(
+                controller: _operation,
+                padding: const EdgeInsets.fromLTRB(
+                  WingSpacing.md,
+                  WingSpacing.sm,
+                  WingSpacing.md,
+                  0,
                 ),
               ),
-            ),
-            Expanded(
-              child: _SkillsRead(
-                session: _session,
-                initialReadPending: _initialReadPending,
-                retry: () => _session.loadPreview(_route),
-                builder: (_) => body,
+              Padding(
+                padding: const EdgeInsets.all(WingSpacing.sm),
+                child: Text(
+                  '${_session.scopeLabel} · ${preview.source} · ${preview.trust}',
+                  style: WingTokens.of(context).typography.label.copyWith(
+                    color: WingTokens.of(context).muted,
+                  ),
+                ),
               ),
-            ),
-          ],
+              Expanded(
+                child: _SkillsRead(
+                  session: _session,
+                  initialReadPending: _initialReadPending,
+                  retry: () => _session.loadPreview(_route),
+                  builder: (_) => body,
+                ),
+              ),
+            ],
+          ),
         ),
       );
     },
@@ -821,7 +952,8 @@ class _SkillsRead extends StatelessWidget {
                     ),
                   ),
                 ),
-              if (state.notice case final notice?)
+              if (state.notice case final notice?
+                  when !_isTransientSkillOperationNotice(notice))
                 Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 16),
                   child: AdminNotice(notice),

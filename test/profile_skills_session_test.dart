@@ -5,10 +5,13 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/profile_skills.dart';
+import 'package:wing/core/screens/administration/admin_operations_page.dart';
 import 'package:wing/core/screens/administration/admin_skills_page.dart';
 import 'package:wing/core/services/profile_skills_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'support/administration_fixture.dart';
 
 const _captureSkills = bool.fromEnvironment('SKILL_AUDIT_REVIEW');
@@ -307,6 +310,192 @@ void main() {
       expect(session.state.instructions!.content, 'Saved instructions');
       expect(session.state.verified, isTrue);
       expect(fixture.requests.where((r) => r.$1 == 'PUT'), hasLength(1));
+    },
+  );
+
+  testWidgets(
+    'AdminSkillPreview install and AdminSkillDetail uninstall show frame-0 StudioOperationBanner and auto-dismiss completion',
+    (tester) async {
+      final installAction = skillHubActionName('install', 'qa/research');
+      final uninstallAction = skillHubActionName('uninstall', 'research');
+
+      // 1. AdminSkillPreview install
+      final installFixture = AdministrationFixture();
+      addTearDown(installFixture.server.close);
+      final installGate = Completer<void>();
+      installFixture.override = (method, path, query, body) async => switch (path) {
+        'profiles' => {
+          'profiles': [
+            {'name': 'personal'},
+          ],
+        },
+        'profiles/active' => {'current': 'personal', 'active': 'personal'},
+        'skills' => _library,
+        'skills/hub/official' => {
+          'skills': [
+            {
+              'name': 'research',
+              'description': 'Research',
+              'source': 'catalog',
+              'identifier': 'qa/research',
+            },
+          ],
+        },
+        'skills/hub/preview' => {
+          'identifier': 'qa/research',
+          'name': 'research',
+          'source': 'catalog',
+          'trust_level': 'community',
+          'skill_md': 'Opening instructions',
+        },
+        'skills/hub/install' => () async {
+          await installGate.future;
+          return {'ok': true, 'name': installAction, 'pid': 410};
+        }(),
+        _ when path == 'actions/$installAction/status' => {
+          'name': installAction,
+          'pid': 410,
+          'running': false,
+          'exit_code': 0,
+          'lines': ['Installed research.'],
+        },
+        _ => throw StateError('Unexpected $method $path'),
+      };
+      final hubSession = ProfileSkillsSession.hub(
+        installFixture.server.profile('personal'),
+      );
+      addTearDown(hubSession.dispose);
+      await hubSession.refresh();
+      final previewRoute = hubSession.openPreview(hubSession.state.catalog.single);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillPreview(session: hubSession, route: previewRoute),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install skill'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Installing research…'), findsOneWidget);
+
+      installGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminActionPage), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Inventory refreshed:'), findsNothing);
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Skill install finished'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      // 2. AdminSkillDetail uninstall
+      final uninstallFixture = AdministrationFixture();
+      addTearDown(uninstallFixture.server.close);
+      final uninstallGate = Completer<void>();
+      const hubLibrary = <String, dynamic>{
+        'data': [
+          {
+            'name': 'research',
+            'description': 'Research',
+            'provenance': 'hub',
+            'locked': false,
+            'usage': 3,
+            'enabled': true,
+          },
+        ],
+      };
+      uninstallFixture.override = (method, path, query, body) async => switch (path) {
+        'profiles' => {
+          'profiles': [
+            {'name': 'personal'},
+          ],
+        },
+        'profiles/active' => {'current': 'personal', 'active': 'personal'},
+        'skills' => hubLibrary,
+        'skills/content' => {
+          'name': 'research',
+          'content': 'Hub skill instructions',
+        },
+        'skills/hub/uninstall' => () async {
+          await uninstallGate.future;
+          return {'ok': true, 'name': uninstallAction, 'pid': 411};
+        }(),
+        _ when path == 'actions/$uninstallAction/status' => {
+          'name': uninstallAction,
+          'pid': 411,
+          'running': false,
+          'exit_code': 0,
+          'lines': ['Uninstalled research.'],
+        },
+        _ => throw StateError('Unexpected $method $path'),
+      };
+      final librarySession = ProfileSkillsSession.library(
+        uninstallFixture.server.profile('personal'),
+      );
+      addTearDown(librarySession.dispose);
+      await librarySession.refresh();
+      final detailRoute = librarySession.openSkill(
+        librarySession.state.installed.single,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillDetail(session: librarySession, route: detailRoute),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Uninstall Hub skill'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Uninstall'));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Uninstalling research…'), findsOneWidget);
+
+      uninstallGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminActionPage), findsOneWidget);
+
+      await tester.pageBack();
+      await tester.pumpAndSettle();
+      expect(find.text('Uninstall started.'), findsNothing);
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Skill uninstall finished'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
     },
   );
 }

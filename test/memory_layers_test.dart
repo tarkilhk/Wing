@@ -13,6 +13,7 @@ import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/memory_layers_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 
 import 'support/administration_fixture.dart';
 import 'support/retained_memory_fixture.dart';
@@ -1347,6 +1348,109 @@ void main() {
           textScale: 2.0,
           failLayers: true,
         );
+      },
+    );
+
+    testWidgets(
+      'provider switcher sheet shows pulsating StudioOperationBanner on frame 0 and clears cleanly on failure and success',
+      (tester) async {
+        final f = AdministrationFixture();
+        var active = 'hindsight';
+        Completer<void>? switchGate;
+        var failSwitch = false;
+        f.override = (method, path, query, body) async {
+          if (method == 'GET' && path == 'learning/graph') {
+            return {'memory': const [], 'nodes': const []};
+          }
+          if (method == 'GET' && path == 'memory') {
+            return _hindsightMemoryStatus(active: active);
+          }
+          if (method == 'GET' && path == 'config') {
+            return {
+              'memory': {
+                'memory_enabled': true,
+                'user_profile_enabled': true,
+                'provider': active,
+              },
+            };
+          }
+          if (method == 'GET' && path == 'memory/providers/hindsight/config') {
+            return _hindsightProviderConfig();
+          }
+          if (method == 'PUT' && path == 'memory/provider') {
+            if (switchGate case final gate?) await gate.future;
+            if (failSwitch) {
+              throw const DashboardHttpException(
+                400,
+                'memory/provider',
+                responseDetail: 'Switch rejected by server.',
+              );
+            }
+            active = body?['provider'] as String? ?? '';
+            return {'ok': true, 'active': active};
+          }
+          throw StateError('Unexpected $method $path');
+        };
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: AdminMemoryPage(profile: f.server.profile('personal')),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        await tester.tap(find.byTooltip('Switch memory provider'));
+        await tester.pumpAndSettle();
+
+        // Held failure: frame-0 pulsating banner inside sheet, no progress ring, clears on error.
+        failSwitch = true;
+        switchGate = Completer<void>();
+        await tester.tap(find.text('Built-in only'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 250));
+
+        expect(find.byType(StudioOperationBanner), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('studio-operation-pulse-box')),
+          findsOneWidget,
+        );
+        expect(find.text('Switching memory provider…'), findsOneWidget);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+
+        switchGate.complete();
+        switchGate = null;
+        await tester.pumpAndSettle();
+
+        expect(
+          find.byKey(const ValueKey('studio-operation-banner')),
+          findsNothing,
+        );
+        expect(find.text('Switch rejected by server.'), findsOneWidget);
+
+        // Held success: frame-0 pulsating banner -> closes sheet cleanly when done.
+        failSwitch = false;
+        switchGate = Completer<void>();
+        await tester.tap(find.text('Built-in only'));
+        await tester.pump();
+        expect(find.byType(StudioOperationBanner), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('studio-operation-pulse-box')),
+          findsOneWidget,
+        );
+        expect(find.text('Switching memory provider…'), findsOneWidget);
+
+        switchGate.complete();
+        switchGate = null;
+        await tester.pumpAndSettle();
+
+        expect(active, '');
+        expect(find.text('Memory provider'), findsNothing);
+        expect(
+          find.byKey(const ValueKey('studio-operation-banner')),
+          findsNothing,
+        );
+        expect(tester.takeException(), isNull);
       },
     );
   });

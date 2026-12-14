@@ -212,7 +212,12 @@ void main() {
           ),
         ),
       );
-      await tester.pumpAndSettle();
+      if (name == 'running') {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      } else {
+        await tester.pumpAndSettle();
+      }
       expect(find.text(expected), findsOneWidget);
       if (name == 'running' || name == 'unknown') {
         expect(find.textContaining('Last updated '), findsOneWidget);
@@ -222,7 +227,12 @@ void main() {
       expect(find.text('High · 4'), findsNothing);
       expect(find.text(output.join('\n')), findsNothing);
       await tester.tap(find.text('Diagnostic output'));
-      await tester.pumpAndSettle();
+      if (name == 'running') {
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 300));
+      } else {
+        await tester.pumpAndSettle();
+      }
       expect(find.text(output.join('\n')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());

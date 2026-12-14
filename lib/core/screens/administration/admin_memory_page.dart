@@ -11,6 +11,7 @@ import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
+import '../../widgets/studio_operation_banner.dart';
 import 'admin_memory_provider_config_page.dart';
 import 'admin_settings_page.dart';
 import 'admin_widgets.dart';
@@ -718,7 +719,7 @@ class _ProviderStatusBadge extends StatelessWidget {
   }
 }
 
-class _MemoryProviderSwitcherSheet extends StatelessWidget {
+class _MemoryProviderSwitcherSheet extends StatefulWidget {
   const _MemoryProviderSwitcherSheet({
     required this.layersSession,
     required this.onConfigureProvider,
@@ -728,11 +729,43 @@ class _MemoryProviderSwitcherSheet extends StatelessWidget {
   final Future<void> Function(MemoryProviderSummary provider) onConfigureProvider;
 
   @override
+  State<_MemoryProviderSwitcherSheet> createState() =>
+      _MemoryProviderSwitcherSheetState();
+}
+
+class _MemoryProviderSwitcherSheetState
+    extends State<_MemoryProviderSwitcherSheet> {
+  final StudioOperationController _operation = StudioOperationController();
+
+  @override
+  void dispose() {
+    _operation.dispose();
+    super.dispose();
+  }
+
+  Future<void> _switchTo(
+    String providerNameOrEmpty, {
+    required String label,
+  }) async {
+    if (widget.layersSession.state.switching) return;
+    _operation.start(
+      title: 'Switching memory provider…',
+      detail: 'Applying $label',
+    );
+    final ok = await widget.layersSession.switchProvider(providerNameOrEmpty);
+    if (!mounted) return;
+    _operation.clear();
+    if (ok) {
+      Navigator.pop(context);
+    }
+  }
+
+  @override
   Widget build(BuildContext context) => StudioLoadingFrame(
     child: ListenableBuilder(
-      listenable: layersSession,
+      listenable: widget.layersSession,
       builder: (context, _) {
-        final state = layersSession.state;
+        final state = widget.layersSession.state;
         final snapshot = state.snapshot;
         final active = snapshot?.effectiveExternalProvider ?? '';
         final providers = snapshot?.providers ?? const <MemoryProviderSummary>[];
@@ -758,6 +791,11 @@ class _MemoryProviderSwitcherSheet extends StatelessWidget {
                           : () => Navigator.pop(context),
                       closeLabel: 'Close',
                     ),
+                  ),
+                  StudioOperationBanner.controlled(
+                    controller: _operation,
+                    padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+                    dismissTooltip: 'Dismiss memory provider status',
                   ),
                   if (state.actionError != null)
                     Padding(
@@ -794,12 +832,7 @@ class _MemoryProviderSwitcherSheet extends StatelessWidget {
                                     Navigator.pop(context);
                                     return;
                                   }
-                                  final ok = await layersSession.switchProvider(
-                                    '',
-                                  );
-                                  if (ok && context.mounted) {
-                                    Navigator.pop(context);
-                                  }
+                                  await _switchTo('', label: 'Built-in only');
                                 },
                               ),
                             ),
@@ -872,27 +905,29 @@ class _MemoryProviderSwitcherSheet extends StatelessWidget {
                                             icon: const Icon(Icons.tune),
                                             onPressed: state.switching
                                                 ? null
-                                                : () => onConfigureProvider(
-                                                    provider,
-                                                  ),
+                                                : () => widget
+                                                      .onConfigureProvider(
+                                                        provider,
+                                                      ),
                                           ),
                                         ),
                                   enabled: !state.switching,
                                   onTap: () async {
                                     if (provider.status ==
                                         MemoryProviderStatus.needsConfig) {
-                                      await onConfigureProvider(provider);
+                                      await widget.onConfigureProvider(
+                                        provider,
+                                      );
                                       return;
                                     }
                                     if (active == provider.name) {
                                       Navigator.pop(context);
                                       return;
                                     }
-                                    final ok = await layersSession
-                                        .switchProvider(provider.name);
-                                    if (ok && context.mounted) {
-                                      Navigator.pop(context);
-                                    }
+                                    await _switchTo(
+                                      provider.name,
+                                      label: provider.displayName,
+                                    );
                                   },
                                 ),
                               ),

@@ -21,6 +21,8 @@ import '../services/app_preferences.dart';
 import '../models/app_preferences.dart';
 import '../theme/app_preferences_rendering.dart';
 import '../widgets/studio_error.dart';
+import '../widgets/studio_operation_banner.dart';
+import '../widgets/config_backup_actions.dart';
 import '../widgets/support_wing_section.dart';
 import '../widgets/text_size_settings_card.dart';
 import '../widgets/installed_app_version_card.dart';
@@ -79,6 +81,7 @@ class AppSettingsContent extends StatefulWidget {
     this.backgroundMonitoringState,
     this.retryBackgroundMonitoring,
     this.openMonitoringBatterySettings,
+    this.backupOperation,
   });
 
   final AppPreferences preferences;
@@ -92,17 +95,46 @@ class AppSettingsContent extends StatefulWidget {
   final ValueListenable<BackgroundMonitoringState>? backgroundMonitoringState;
   final Future<void> Function()? retryBackgroundMonitoring;
   final Future<void> Function()? openMonitoringBatterySettings;
+  final StudioOperationController? backupOperation;
 
   @override
   State<AppSettingsContent> createState() => _AppSettingsContentState();
 }
 
 class _AppSettingsContentState extends State<AppSettingsContent> {
+  final _backupOperationHandle = ConfigBackupOperationHandle(bannerHost: true);
+  StudioOperationController? _backupOperation;
   bool _requesting = false;
   bool _retryingMonitoring = false;
   _SettingsCategory _selectedCategory = _SettingsCategory.appearance;
   bool _inspectorOpen = true;
   late final Future<PackageInfo> _packageInfo = PackageInfo.fromPlatform();
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _backupOperation = _backupOperationHandle.sync(
+      context,
+      explicit: widget.backupOperation,
+    );
+  }
+
+  @override
+  void didUpdateWidget(AppSettingsContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.backupOperation != widget.backupOperation) {
+      _backupOperation = _backupOperationHandle.sync(
+        context,
+        explicit: widget.backupOperation,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _backupOperationHandle.detach();
+    super.dispose();
+  }
 
   void _toggleInspector() => setState(() => _inspectorOpen = !_inspectorOpen);
 
@@ -199,13 +231,33 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
 
   Widget _buildSettings(BuildContext context, AppPreferencesState state) {
     final windowLayout = WingWindowLayout.of(context);
-    if (windowLayout.supportsInspector) {
-      return AdaptiveInspectorShortcutScope(
-        onToggle: _toggleInspector,
-        child: _buildWideDesktopSettings(context, state, windowLayout),
-      );
-    }
-    return _buildCompactSettings(context, state);
+    final Widget content = windowLayout.supportsInspector
+        ? AdaptiveInspectorShortcutScope(
+            onToggle: _toggleInspector,
+            child: _buildWideDesktopSettings(context, state, windowLayout),
+          )
+        : _buildCompactSettings(context, state);
+    final operation = _backupOperation;
+    if (operation == null) return content;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StudioOperationBanner.controlled(
+          controller: operation,
+          bannerKey: const ValueKey('settings-backup-operation-banner'),
+          pulseBoxKey: const ValueKey('settings-backup-operation-pulse-box'),
+          settledBoxKey: const ValueKey(
+            'settings-backup-operation-settled-box',
+          ),
+          successIndicatorKey: const ValueKey(
+            'settings-backup-operation-success-icon',
+          ),
+          dismissKey: const ValueKey('settings-backup-operation-dismiss'),
+          dismissTooltip: 'Dismiss backup status',
+        ),
+        Expanded(child: content),
+      ],
+    );
   }
 
   Widget _buildReloadCard(BuildContext context, AppPreferencesState state) =>

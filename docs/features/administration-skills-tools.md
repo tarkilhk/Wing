@@ -79,14 +79,19 @@ skills, open each skill's full `SKILL.md` in `SkillDocumentViewer` via its
 icon-only eye action (with a pinned bottom enable/disable switch and no
 three-dot overflow menu), and persist only changed toggles through stock
 `PUT /api/skills/toggle`. On the plugin detail page, the header context row preserves live profile switching (showing pulsing skeleton placeholders while the switched profile's inventory loads, and an inline **Install Wing Companion** action when switching on `wing` to a profile where it is not yet installed), and the top **Enabled** card displays the currently installed version, tracking channel and short commit SHA above the fold. For Wing Companion installs, switching from a pinned or catalog copy to unpinned **GitHub main (tarkilhk)** removes the pinned install metadata first and reinstalls unpinned `tarkilhk/wing-hermes-plugin` so stock Hermes does not silently retain the old pin, verifies the post-install channel and version, restores enabled `wing_a2ui`/`wing_email` toolsets, and notes if `conversation.cards` needs re-approval under **Chat cards**. Updating a user-installed plugin (from the top-bar
-update icon or in-page update row) keeps the shared top-right header Wing active
-and immediately opens a compact pulsating status card pinned at the top of the
-screen (no progress ring or duplicate Wing) through update dispatch, review
-dialogs and inventory readback (pausing its pulse cleanly during
-capability-consent or caution security-scan confirmation), then settles into a
-green success confirmation (including concise live-reload details for live-only
-updates) that auto-dismisses after 5 seconds or on manual close without leaving
-permanent green success clutter. Persistent activation receipts carrying **Next session**,
+update icon or in-page update row) or switching Wing Companion's update channel
+(between **Official Hermes catalog** and **GitHub main (tarkilhk)**) keeps the
+shared top-right header Wing active and immediately opens the shared
+`StudioOperationBanner` pulsating status card pinned at the top of the screen
+(no progress ring or duplicate Wing) through dispatch, review dialogs and
+inventory readback (pausing its pulse cleanly during capability-consent or
+caution security-scan confirmation), then settles into a green success
+confirmation (including concise live-reload details for live-only updates) that
+auto-dismisses after 5 seconds or on manual close without leaving permanent
+green success clutter. Batch plugin updates, maintenance review updates,
+repository inspections, Skill Hub install/update/uninstall dispatch, running
+`AdminActionPage` server jobs, capability toggles, and tool/speech provider
+setup use the same `StudioOperationBanner` feedback contract. Persistent activation receipts carrying **Next session**,
 **Needs restart** or bundled **Skills** details remain visible below until
 manually dismissed via their icon-only close action, and the **Live now**
 receipt separates active skills (green check) from disabled skills (muted

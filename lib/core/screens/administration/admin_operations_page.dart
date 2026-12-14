@@ -6,6 +6,7 @@ import '../../services/administration_operation_session.dart';
 import '../../services/doctor_finding_draft_session.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_operation_banner.dart';
 import 'package:flutter/material.dart';
 import 'admin_widgets.dart';
 import 'admin_doctor_diagnosis.dart';
@@ -35,15 +36,63 @@ class AdminActionPage extends StatefulWidget {
 class _AdminActionPageState extends State<AdminActionPage> {
   DoctorFindingDraftSession? _draft;
   final _draftError = GlobalKey();
+  final StudioOperationController _operationBanner = StudioOperationController();
+  bool _observedRunning = false;
+
   @override
   void initState() {
     super.initState();
     widget.operation.addListener(_changed);
     _draft = widget.createDraftSession?.call();
     _draft?.addListener(_draftChanged);
+    _syncOperationBanner();
+  }
+
+  void _syncOperationBanner() {
+    final observation = widget.operation.state.observation;
+    final isRunning =
+        observation.classification == AdministrationOperationOutcome.running;
+    if (isRunning) {
+      if (observation.checkedAt != null) {
+        _observedRunning = true;
+        if (!_operationBanner.isRunning) {
+          _operationBanner.start(
+            title: 'Running',
+            detail: '${widget.title} is running on Hermes',
+            semanticsLabel: '${widget.title} running',
+          );
+        }
+      } else {
+        _operationBanner.clear();
+      }
+      return;
+    }
+
+    if (_observedRunning &&
+        observation.classification ==
+            AdministrationOperationOutcome.completed &&
+        !observation.auditSummaryUnavailable) {
+      _observedRunning = false;
+      _operationBanner.succeed(
+        title: 'Completed',
+        detail: observation.diagnosis != null || observation.audit != null
+            ? 'Review the summary and output below.'
+            : 'Review the output below.',
+        semanticsLabel: '${widget.title} completed',
+      );
+      return;
+    }
+
+    _observedRunning = false;
+    if (_operationBanner.isPending ||
+        observation.classification !=
+            AdministrationOperationOutcome.completed) {
+      _operationBanner.clear();
+    }
   }
 
   void _changed() {
+    _syncOperationBanner();
     if (mounted) setState(() {});
   }
 
@@ -57,6 +106,9 @@ class _AdminActionPageState extends State<AdminActionPage> {
       _draft?.dispose();
       _draft = widget.createDraftSession?.call();
       _draft?.addListener(_draftChanged);
+      _observedRunning = false;
+      _operationBanner.clear();
+      _syncOperationBanner();
     }
   }
 
@@ -83,6 +135,7 @@ class _AdminActionPageState extends State<AdminActionPage> {
 
   @override
   void dispose() {
+    _operationBanner.dispose();
     widget.operation.removeListener(_changed);
     _draft?.removeListener(_draftChanged);
     _draft?.dispose();
@@ -104,6 +157,9 @@ class _AdminActionPageState extends State<AdminActionPage> {
     final error = observation.readError;
     final checkedAt = observation.checkedAt;
     final hasSummary = diagnosis != null || audit != null;
+    final isRunning =
+        checkedAt != null &&
+        observation.classification == AdministrationOperationOutcome.running;
     return AdminPage(
       title: widget.title,
       scope: widget.scope,
@@ -128,112 +184,149 @@ class _AdminActionPageState extends State<AdminActionPage> {
           ),
       ],
       child: StudioPageLoading(
-        active: openingFinding,
-        label: 'Opening chat',
+        active: openingFinding || isRunning,
+        label: openingFinding ? 'Opening chat' : '${widget.title} running',
         child: StudioLoadingRegion(
           available: hasSummary || checkedAt != null,
           busy: loading,
           label: 'Checking operation',
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              if (error != null) AdminNotice.error(error),
-              if (draftNotice != null &&
-                  (failedFinding == null || diagnosis == null))
-                if (failedFinding != null)
-                  AdminNotice.error(draftNotice, key: _draftError)
-                else
-                  AdminNotice(draftNotice),
-              if (observation.classification ==
-                  AdministrationOperationOutcome.failed)
-                const StudioError('Failed')
-              else if (!hasSummary && !(checkedAt == null && loading))
-                Text(
-                  observation.auditSummaryUnavailable
-                      ? 'Audit summary unavailable'
-                      : observation.outcome,
-                ),
-              if (!hasSummary &&
-                  observation.classification ==
-                      AdministrationOperationOutcome.completed) ...[
-                const SizedBox(height: 8),
-                Text(
-                  'Review the findings below.',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              if (checkedAt != null && !hasSummary) ...[
-                const SizedBox(height: 8),
-                Text(
-                  '${observation.terminal ? 'Checked' : 'Last updated'} ${TimeOfDay.fromDateTime(checkedAt).format(context)}',
-                  style: Theme.of(context).textTheme.bodySmall,
-                ),
-              ],
-              if (diagnosis != null) ...[
-                AdminDoctorDiagnosis(
-                  diagnosis: diagnosis,
-                  checkedAt: checkedAt,
-                  openingFinding: _draft?.openingFinding,
-                  findingError: draftNotice == null || failedFinding == null
-                      ? null
-                      : (
-                          index: failedFinding,
-                          notice: AdminNotice.error(
-                            draftNotice,
-                            key: _draftError,
-                          ),
-                        ),
-                  onAskHermes:
-                      _draft?.canAsk == true && widget.onOpenSession != null
-                      ? _askHermes
-                      : null,
-                ),
-                const SizedBox(height: WingSpacing.lg),
-              ],
-              if (audit != null) ...[
-                AdminSecurityDiagnosis(report: audit, checkedAt: checkedAt),
-                const SizedBox(height: WingSpacing.lg),
-              ],
-              const SizedBox(height: 12),
-              AdminGroup(
+          child: ListenableBuilder(
+            listenable: _operationBanner,
+            builder: (context, _) {
+              final bannerStatus = _operationBanner.status;
+              final bannerShowsOutcome =
+                  (bannerStatus?.isRunning == true &&
+                      observation.classification ==
+                          AdministrationOperationOutcome.running) ||
+                  (bannerStatus?.isSucceeded == true &&
+                      observation.classification ==
+                          AdministrationOperationOutcome.completed);
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  ExpansionTile(
-                    key: ValueKey(hasSummary),
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    initiallyExpanded: !hasSummary && !isAudit,
-                    title: const Text('Diagnostic output'),
-                    childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-                    children: [
-                      Align(
-                        alignment: Alignment.centerLeft,
-                        child: viewportSelection(
-                          SelectableText(
-                            observation.lines.isEmpty
-                                ? 'No output yet.'
-                                : observation.lines.join('\n'),
-                            style: WingTokens.of(context).typography.mono,
-                            selectionWidthStyle: .tight,
+                  StudioOperationBanner.controlled(
+                    controller: _operationBanner,
+                  ),
+                  Expanded(
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (error != null) AdminNotice.error(error),
+                        if (draftNotice != null &&
+                            (failedFinding == null || diagnosis == null))
+                          if (failedFinding != null)
+                            AdminNotice.error(draftNotice, key: _draftError)
+                          else
+                            AdminNotice(draftNotice),
+                        if (observation.classification ==
+                            AdministrationOperationOutcome.failed)
+                          const StudioError('Failed')
+                        else if (!hasSummary &&
+                            !(checkedAt == null && loading) &&
+                            !bannerShowsOutcome)
+                          Text(
+                            observation.auditSummaryUnavailable
+                                ? 'Audit summary unavailable'
+                                : observation.outcome,
                           ),
+                        if (!hasSummary &&
+                            observation.classification ==
+                                AdministrationOperationOutcome.completed) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            'Review the findings below.',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                        if (checkedAt != null && !hasSummary) ...[
+                          const SizedBox(height: 8),
+                          Text(
+                            '${observation.terminal ? 'Checked' : 'Last updated'} ${TimeOfDay.fromDateTime(checkedAt).format(context)}',
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                        ],
+                        if (diagnosis != null) ...[
+                          AdminDoctorDiagnosis(
+                            diagnosis: diagnosis,
+                            checkedAt: checkedAt,
+                            openingFinding: _draft?.openingFinding,
+                            findingError:
+                                draftNotice == null || failedFinding == null
+                                ? null
+                                : (
+                                    index: failedFinding,
+                                    notice: AdminNotice.error(
+                                      draftNotice,
+                                      key: _draftError,
+                                    ),
+                                  ),
+                            onAskHermes:
+                                _draft?.canAsk == true &&
+                                    widget.onOpenSession != null
+                                ? _askHermes
+                                : null,
+                          ),
+                          const SizedBox(height: WingSpacing.lg),
+                        ],
+                        if (audit != null) ...[
+                          AdminSecurityDiagnosis(
+                            report: audit,
+                            checkedAt: checkedAt,
+                          ),
+                          const SizedBox(height: WingSpacing.lg),
+                        ],
+                        const SizedBox(height: 12),
+                        AdminGroup(
+                          children: [
+                            ExpansionTile(
+                              key: ValueKey(hasSummary),
+                              shape: const Border(),
+                              collapsedShape: const Border(),
+                              initiallyExpanded: !hasSummary && !isAudit,
+                              title: const Text('Diagnostic output'),
+                              childrenPadding: const EdgeInsets.fromLTRB(
+                                16,
+                                0,
+                                16,
+                                16,
+                              ),
+                              children: [
+                                Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: viewportSelection(
+                                    SelectableText(
+                                      observation.lines.isEmpty
+                                          ? 'No output yet.'
+                                          : observation.lines.join('\n'),
+                                      style: WingTokens.of(
+                                        context,
+                                      ).typography.mono,
+                                      selectionWidthStyle: .tight,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ],
                         ),
-                      ),
-                    ],
+                        if (!isDiagnostic &&
+                            widget.onRunAgain != null &&
+                            state.canRunAgain) ...[
+                          const SizedBox(height: 16),
+                          StudioButtonPress(
+                            child: OutlinedButton.icon(
+                              onPressed: widget.onRunAgain,
+                              icon: const Icon(Icons.play_arrow),
+                              label: Text('Run ${widget.title} again'),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
                   ),
                 ],
-              ),
-              if (!isDiagnostic &&
-                  widget.onRunAgain != null &&
-                  state.canRunAgain) ...[
-                const SizedBox(height: 16),
-                StudioButtonPress(
-                  child: OutlinedButton.icon(
-                    onPressed: widget.onRunAgain,
-                    icon: const Icon(Icons.play_arrow),
-                    label: Text('Run ${widget.title} again'),
-                  ),
-                ),
-              ],
-            ],
+              );
+            },
           ),
         ),
       ),

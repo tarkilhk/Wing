@@ -19,6 +19,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/web_link_scope.dart';
 import 'package:wing/core/widgets/wing_plugin_page.dart';
 import 'support/form_family_capture.dart';
@@ -1977,4 +1978,261 @@ void main() {
       });
     }
   }
+
+  testWidgets(
+    'operation banner pulses during bulk update without banner spinner and auto-dismisses green confirmation after 5s',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = Fixture()..writeGate = Completer<void>();
+      final session = fixture.session();
+      await frame(tester, session, brightness: Brightness.dark);
+      await flush(tester);
+      await openManager(tester);
+
+      await tester.tap(find.byKey(bulkUpdateKey));
+      await tester.pump();
+      await tester.pump(WingMotion.standard);
+
+      final banner = find.byKey(const ValueKey('wing-plugin-operation-banner'));
+      expect(banner, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Updating Wing…'), findsOneWidget);
+      expect(find.textContaining('Applying v0.3.0 in default…'), findsOneWidget);
+
+      fixture.writeGate!.complete();
+      await flush(tester);
+
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-pulse-box')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-settled-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Wing updated'), findsOneWidget);
+      // Permanent overview card below remains accurate.
+      expect(find.text('Up to date'), findsOneWidget);
+
+      // Auto-dismisses after the 5-second confirmation window.
+      await tester.pump(studioOperationConfirmationDuration);
+      await flush(tester);
+      expect(banner, findsNothing);
+      expect(find.text('Wing updated'), findsNothing);
+      expect(find.text('Up to date'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'operation banner pulses during enable, confirms on success for 5s, and clears without green on failure',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = Fixture()..writeGate = Completer<void>();
+      final session = fixture.session();
+      await frame(tester, session, brightness: Brightness.light);
+      await flush(tester);
+      await openManager(tester);
+
+      final enableButton = find.byTooltip('Enable Wing in work');
+      await tester.ensureVisible(enableButton);
+      await tester.tap(enableButton);
+      await tester.pump();
+      await tester.pump(WingMotion.standard);
+
+      final banner = find.byKey(const ValueKey('wing-plugin-operation-banner'));
+      expect(banner, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: banner,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      expect(find.text('Enabling Wing in work…'), findsOneWidget);
+
+      fixture.writeGate!.complete();
+      await flush(tester);
+
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-settled-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Enabled Wing in work'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await flush(tester);
+      expect(banner, findsNothing);
+      expect(find.text('Enabled Wing in work'), findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // Failure path clears the running banner without showing green.
+      final failFixture = Fixture()
+        ..writeGate = Completer<void>()
+        ..failWrite = 'work'
+        ..refusal = 'Enablement refused.';
+      final failSession = failFixture.session();
+      await frame(
+        tester,
+        failSession,
+        key: 'server-enable-fail',
+        brightness: Brightness.dark,
+      );
+      await flush(tester);
+      await openManager(tester);
+
+      final failEnable = find.byTooltip('Enable Wing in work');
+      await tester.ensureVisible(failEnable);
+      await tester.tap(failEnable);
+      await tester.pump();
+      await tester.pump(WingMotion.standard);
+      expect(find.text('Enabling Wing in work…'), findsOneWidget);
+
+      failFixture.writeGate!.complete();
+      await flush(tester);
+      expect(banner, findsNothing);
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-success-icon')),
+        findsNothing,
+      );
+      expect(find.textContaining('Enablement refused.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'operation banner pulses during gateway restart, confirms immediate completion for 5s, and yields cleanly to waiting panel',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = Fixture()..updateNeedsRestart = true;
+      fixture.rows['default'] = plugin('0.2.3');
+      final session = fixture.session();
+      await session.refresh();
+      await session.requestApply(profileName: 'default');
+      await frame(tester, session, brightness: Brightness.dark);
+      await openManager(tester);
+
+      await tester.tap(
+        find.byKey(const ValueKey('wing-plugin-restart-required-button')),
+      );
+      await flush(tester);
+      fixture.restartGate = Completer<void>();
+      await tester.tap(find.byTooltip('Restart gateway'));
+      await tester.pump();
+      await tester.pump(WingMotion.standard);
+
+      final banner = find.byKey(const ValueKey('wing-plugin-operation-banner'));
+      expect(banner, findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Restarting Hermes gateway…'), findsOneWidget);
+
+      fixture.restartGate!.complete();
+      await flush(tester);
+
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-settled-box')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('wing-plugin-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Gateway restarted'), findsOneWidget);
+
+      await tester.pump(studioOperationConfirmationDuration);
+      await flush(tester);
+      expect(banner, findsNothing);
+      await tester.pumpWidget(const SizedBox.shrink());
+
+      // When gateway restart waits on background work, the waiting panel takes
+      // over and the operation banner clears cleanly without green confirmation.
+      final drainFixture = Fixture()
+        ..updateNeedsRestart = true
+        ..restartActionStatus = {
+          'name': 'gateway-restart',
+          'running': true,
+          'pid': 1234,
+          'exit_code': null,
+          'lines': [
+            '=== gateway-restart started 2026-12-14 13:58:05 ===',
+            '  ⏳ still waiting for idle — 1800s left of this wait',
+          ],
+        }
+        ..activeWorkResponse = {
+          'count': 1,
+          'active_work': [
+            {
+              'kind': 'process',
+              'profile': 'default',
+              'title': 'background compile',
+              'elapsed_s': 45,
+              'pid': 9001,
+            },
+          ],
+        };
+      drainFixture.rows['default'] = plugin('0.2.3');
+      final drainSession = drainFixture.session();
+      await drainSession.refresh();
+      await drainSession.requestApply(profileName: 'default');
+      await frame(
+        tester,
+        drainSession,
+        key: 'server-restart-drain',
+        brightness: Brightness.dark,
+      );
+      await openManager(tester);
+
+      await tester.tap(
+        find.byKey(const ValueKey('wing-plugin-restart-required-button')),
+      );
+      await flush(tester);
+      await tester.tap(find.byTooltip('Restart gateway'));
+      await flush(tester);
+
+      expect(banner, findsNothing);
+      expect(find.text('Gateway restarted'), findsNothing);
+      expect(
+        find.byKey(const ValueKey('gateway-restart-waiting-banner')),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

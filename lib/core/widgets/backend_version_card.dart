@@ -4,6 +4,7 @@ import 'studio_form_actions.dart';
 import '../theme/wing_theme.dart';
 import 'studio_error.dart';
 import 'studio_loading.dart';
+import 'studio_operation_banner.dart';
 import 'package:flutter/material.dart';
 
 import '../models/backend_update.dart';
@@ -28,24 +29,32 @@ class BackendVersionCard extends StatefulWidget {
 class _BackendVersionCardState extends State<BackendVersionCard>
     with SingleTickerProviderStateMixin {
   final _logScroll = ScrollController();
+  final StudioOperationController _operation = StudioOperationController();
   late final _refreshRotation = AnimationController(
     vsync: this,
     duration: const Duration(milliseconds: 1100),
   );
+  late BackendUpdateController _controller;
+  late BackendUpdatePhase _lastPhase;
+  String? _lastRunningTitle;
+  String? _lastRunningDetail;
 
   @override
   void dispose() {
+    _controller.removeListener(_onControllerChanged);
+    _operation.dispose();
     _logScroll.dispose();
     _refreshRotation.dispose();
     super.dispose();
   }
 
-  late BackendUpdateController _controller;
-
   @override
   void initState() {
     super.initState();
     _controller = widget.updateController;
+    _lastPhase = _controller.phase;
+    _controller.addListener(_onControllerChanged);
+    _syncOperation(allowSuccessTransition: false);
     _checkOnOpen();
   }
 
@@ -57,8 +66,82 @@ class _BackendVersionCardState extends State<BackendVersionCard>
       widget.updateController,
     );
     if (!suppliedControllerChanged) return;
+    _controller.removeListener(_onControllerChanged);
     _controller = widget.updateController;
+    _lastPhase = _controller.phase;
+    _lastRunningTitle = null;
+    _lastRunningDetail = null;
+    _operation.clear();
+    _controller.addListener(_onControllerChanged);
+    _syncOperation(allowSuccessTransition: false);
     _checkOnOpen();
+  }
+
+  void _onControllerChanged() {
+    _syncOperation(allowSuccessTransition: true);
+  }
+
+  void _syncOperation({required bool allowSuccessTransition}) {
+    final controller = _controller;
+    final phase = controller.phase;
+    final status = controller.status;
+    final isRunning =
+        !controller.cloudManaged &&
+        (controller.cancellationPending ||
+            controller.waitingForIdle ||
+            controller.starting ||
+            phase == BackendUpdatePhase.starting ||
+            phase == BackendUpdatePhase.running);
+
+    if (isRunning) {
+      final String title;
+      String? detail;
+      if (controller.cancellationPending) {
+        title = 'Cancelling backend update…';
+      } else if (controller.waitingForIdle) {
+        title = 'Waiting for active work to finish';
+        final activeWork = status?.activeWork ?? const <String>[];
+        if (activeWork.isNotEmpty) {
+          detail = activeWork.join(' · ');
+        } else if (status?.waitRemainingSeconds case final seconds?) {
+          detail = 'Wait limit remaining: ${_waitLimit(seconds)}';
+        }
+      } else if (controller.starting || phase == BackendUpdatePhase.starting) {
+        title = 'Starting update…';
+      } else {
+        final rawMessage = controller.message?.trim();
+        title = rawMessage != null && rawMessage.isNotEmpty
+            ? rawMessage
+            : 'Update ongoing';
+      }
+      if (!_operation.isRunning ||
+          _lastRunningTitle != title ||
+          _lastRunningDetail != detail) {
+        _lastRunningTitle = title;
+        _lastRunningDetail = detail;
+        _operation.start(title: title, detail: detail, trackElapsed: false);
+      }
+    } else if (phase == BackendUpdatePhase.succeeded &&
+        !controller.cloudManaged) {
+      _lastRunningTitle = null;
+      _lastRunningDetail = null;
+      if (allowSuccessTransition &&
+          _lastPhase != BackendUpdatePhase.succeeded) {
+        final rawMessage = controller.message?.trim();
+        final detail =
+            rawMessage != null &&
+                rawMessage.isNotEmpty &&
+                rawMessage != 'Backend update succeeded'
+            ? rawMessage
+            : null;
+        _operation.succeed(title: 'Backend update succeeded', detail: detail);
+      }
+    } else {
+      _lastRunningTitle = null;
+      _lastRunningDetail = null;
+      _operation.clear();
+    }
+    _lastPhase = phase;
   }
 
   void _checkOnOpen() {
@@ -197,6 +280,13 @@ class _BackendVersionCardState extends State<BackendVersionCard>
               controller.phase != BackendUpdatePhase.refused) ||
           status != null ||
           controller.statusLoading;
+      final updateHandledByBanner =
+          controller.cancellationPending ||
+          controller.waitingForIdle ||
+          controller.starting ||
+          controller.phase == BackendUpdatePhase.starting ||
+          controller.phase == BackendUpdatePhase.running ||
+          controller.phase == BackendUpdatePhase.succeeded;
       final lines = status?.lines ?? const <String>[];
       return StudioPageLoading(
         active: busy || controller.requestOutstanding,
@@ -366,30 +456,53 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                   ],
                   if (check?.canApply == false)
                     const Text('Updates must be applied from the server host.'),
-                  if (controller.phase != BackendUpdatePhase.idle &&
+                  StudioOperationBanner.controlled(
+                    controller: _operation,
+                    padding: const EdgeInsets.symmetric(
+                      vertical: WingSpacing.xs,
+                    ),
+                    bannerKey: const ValueKey(
+                      'backend-update-operation-banner',
+                    ),
+                    pulseBoxKey: const ValueKey('backend-update-pulse-box'),
+                    settledBoxKey: const ValueKey(
+                      'backend-update-settled-box',
+                    ),
+                    successIndicatorKey: const ValueKey(
+                      'backend-update-success-icon',
+                    ),
+                    dismissKey: const ValueKey(
+                      'backend-update-status-dismiss',
+                    ),
+                    dismissTooltip: 'Dismiss update status',
+                  ),
+                  if (!controller.cancellationPending &&
+                      controller.waitingForIdle &&
+                      status?.activeWork.isNotEmpty == true &&
+                      status?.waitRemainingSeconds != null) ...[
+                    const SizedBox(height: WingSpacing.xs),
+                    Text(
+                      'Wait limit remaining: ${_waitLimit(status!.waitRemainingSeconds!)}',
+                      style: tokens.typography.label.copyWith(
+                        color: tokens.muted,
+                      ),
+                    ),
+                  ],
+                  if (!updateHandledByBanner &&
+                      controller.phase != BackendUpdatePhase.idle &&
                       controller.phase != BackendUpdatePhase.ready &&
                       controller.message == null)
                     Text(_phaseLabel(controller.phase)),
-                  if (controller.message case final message?
-                      when message != checkMessage &&
-                          controller.phase != BackendUpdatePhase.refused &&
-                          !controller.waitingForIdle &&
-                          !controller.cancellationPending)
+                  if (!updateHandledByBanner &&
+                      controller.message != null &&
+                      controller.message != checkMessage &&
+                      controller.phase != BackendUpdatePhase.refused)
                     const {
                           BackendUpdatePhase.failed,
                           BackendUpdatePhase.partial,
                         }.contains(controller.phase)
-                        ? StudioError(message)
-                        : Text(message),
-                  if (controller.cancellationPending)
-                    const Text('Cancelling backend update…')
-                  else if (controller.waitingForIdle) ...[
-                    const Text('Waiting for active work to finish'),
-                    if (status?.waitRemainingSeconds case final seconds?)
-                      Text('Wait limit remaining: ${_waitLimit(seconds)}'),
-                    if (status case final work? when work.activeWork.isNotEmpty)
-                      Text(work.activeWork.join(' · ')),
-                  ],
+                        ? StudioError(controller.message!)
+                        : Text(controller.message!),
                   if (controller.cancelError case final message?)
                     StudioError(message),
                   if (showUpdate)

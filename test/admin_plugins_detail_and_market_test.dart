@@ -16,6 +16,7 @@ import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/server_connection_label.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/wing_plugin_settings_card.dart';
 import 'package:wing/core/widgets/workspace_picker.dart';
 import 'package:wing/core/widgets/workspace_profile_navigation.dart';
@@ -2955,8 +2956,12 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         return baseHttp!(method, path, query, body);
       };
       final baseRpc = fixture.http.rpcOverride!;
+      Completer<void>? holdChannelSwitch;
       fixture.http.rpcOverride = (method, params) async {
         if (method == 'plugins.manage' && params['action'] == 'install') {
+          if (holdChannelSwitch != null) {
+            await holdChannelSwitch.future;
+          }
           installCalls.add(Map<String, dynamic>.from(params));
           if (params['catalog_name'] == 'wing') {
             wingRow = {
@@ -3061,18 +3066,42 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         findsOneWidget,
       );
 
-      // Switch seamlessly from Pinned -> GitHub main (unpinned, force: true, no ref).
+      // Switch seamlessly from Pinned -> GitHub main (unpinned, force: true, no ref):
+      // immediately shows pulsating inline status card (no progress ring) while
+      // held, settles to green confirmation absorbing the live-only receipt, and
+      // auto-dismisses after 5 seconds.
+      holdChannelSwitch = Completer<void>();
       await tester.tap(find.byKey(const ValueKey('wing-channel-github')));
       await tester.pumpAndSettle();
       expect(find.text('Switch Wing update channel?'), findsOneWidget);
       expect(find.textContaining('GitHub main (tarkilhk) (v0.6.2)'), findsOneWidget);
       await tester.tap(find.byTooltip('Switch to GitHub main'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('plugin-update-status-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-update-pulse-box')), findsOneWidget);
+      expect(find.text('Switching to GitHub main…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('plugin-update-status-banner')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      holdChannelSwitch.complete();
+      holdChannelSwitch = null;
       await tester.pumpAndSettle();
       expect(installCalls.single['repo'], WingPluginRelease.repository);
       expect(installCalls.single['force'], isTrue);
       expect(installCalls.single.containsKey('ref'), isFalse);
       expect(find.byKey(const ValueKey('wing-pinned-channel-notice')), findsNothing);
-      expect(find.byKey(const ValueKey('wing-channel-status-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-update-status-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-update-indicator-success')), findsOneWidget);
+      expect(find.text('Switched to GitHub main'), findsOneWidget);
+      expect(find.textContaining('Now tracking GitHub main'), findsOneWidget);
+      expect(find.byKey(const ValueKey('plugin-activation-receipt')), findsNothing);
+      await tester.pump(pluginUpdateConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('plugin-update-status-banner')), findsNothing);
 
       // Switch seamlessly from GitHub main -> Official Hermes catalog (catalog_name: wing, force: true).
       await tester.tap(find.byKey(const ValueKey('wing-channel-catalog')));
@@ -3081,6 +3110,10 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       await tester.pumpAndSettle();
       expect(installCalls.last['catalog_name'], 'wing');
       expect(installCalls.last['force'], isTrue);
+      expect(find.text('Switched to Official catalog'), findsOneWidget);
+      await tester.pump(pluginUpdateConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('plugin-update-status-banner')), findsNothing);
 
       // Toggle wing_a2ui on and wing_email off cleanly.
       final listScrollable = find.byType(Scrollable).first;
@@ -3491,6 +3524,8 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
               },
               child: Scaffold(
                 body: WingPluginSettingsCard(
+                  // Mirrors AppSettingsContent keying by (server, profileName):
+                  // switching profiles must NOT tear down the pushed route.
                   key: ValueKey((http.server, activeProfile)),
                   createPluginsSession: () => ProfilePluginsSession(
                     http.server.profile(activeProfile),
@@ -3508,17 +3543,20 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       await tester.pumpAndSettle();
 
+      // Open Agent plugins from App settings -> shows ServerConnectionLabel with live profile switcher.
       await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
       await tester.pumpAndSettle();
       expect(find.byType(AdminPluginsPage), findsOneWidget);
       expect(find.byType(ServerConnectionLabel), findsOneWidget);
       expect(find.text('Claw / butler'), findsOneWidget);
 
+      // Switch profile on Agent plugins from butler -> personal (where wing is not installed).
       await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('workspace-profile-personal')));
       await tester.pumpAndSettle();
 
+      // Route stays open, rebinds to personal, and auto-opens Market prefilled with Wing companion.
       expect(find.byType(AdminPluginsPage), findsOneWidget);
       expect(find.text('Claw / personal'), findsOneWidget);
       expect(
@@ -3530,6 +3568,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       expect(find.text('Wing Companion'), findsOneWidget);
 
+      // Switch back to butler and open Wing detail page.
       await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('workspace-profile-butler')));
@@ -3537,9 +3576,14 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       await tester.tap(find.byKey(const ValueKey('plugin-row-wing')));
       await tester.pumpAndSettle();
 
+      // Detail page shows ServerConnectionLabel AND prominent installed version at the top.
       expect(find.byType(AdminPluginDetailPage), findsOneWidget);
       expect(find.byType(ServerConnectionLabel), findsOneWidget);
       expect(find.text('Claw / butler'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-detail-installed-version')),
+        findsOneWidget,
+      );
       expect(
         tester
             .widget<Text>(
@@ -3553,6 +3597,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         findsOneWidget,
       );
 
+      // Switch profile directly from Wing detail page (butler -> personal) while holding personal's read.
       holdPersonalList = Completer<void>();
       await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
       await tester.pumpAndSettle();
@@ -3566,6 +3611,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       expect(find.textContaining('is not installed'), findsNothing);
 
+      // Release personal's read -> shows missing notice + direct Install Wing Companion action.
       holdPersonalList.complete();
       holdPersonalList = null;
       await tester.pumpAndSettle();
@@ -3575,6 +3621,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         findsOneWidget,
       );
 
+      // Install Wing Companion directly into personal via GitHub main -> lands on personal detail with ServerConnectionLabel & v0.6.2.
       await tester.tap(find.byKey(const ValueKey('plugin-detail-install-wing')));
       await tester.pumpAndSettle();
       await tester.tap(find.byKey(const ValueKey('wing-install-channel-github')));
@@ -3673,6 +3720,9 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         return baseHttp(method, path, query, body);
       };
 
+      // Simulate stock Hermes's exact _install_plugin_core pin-retention rule:
+      // calling install(repo: ..., force: true) without remove keeps the old
+      // pinned commit and version! Only remove clears the pin metadata first.
       final baseRpc = fixture.http.rpcOverride!;
       var forceStubbornPin = false;
       fixture.http.rpcOverride = (method, params) async {
@@ -3693,6 +3743,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
             if (pinnedInMetadata &&
                 params['ref'] == null &&
                 params['catalog_name'] == null) {
+              // Stock Hermes silently re-pins to the old commit!
               fixture.installed
                 ..clear()
                 ..add(wingRow);
@@ -3749,7 +3800,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
 
       // Counterexample first: if a server stubbornly leaves wing pinned,
-      // the confirmation dialog stays open with an inline error (no false success).
+      // switchWingChannel MUST fail truthfully instead of showing success.
       forceStubbornPin = true;
       await tester.tap(find.byKey(const ValueKey('wing-channel-github')));
       await tester.pumpAndSettle();
@@ -3759,20 +3810,17 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       );
       await tester.tap(find.byTooltip('Switch to GitHub main'));
       await tester.pumpAndSettle();
-      expect(find.byKey(const ValueKey('wing-channel-status-banner')), findsNothing);
+      expect(find.text('Switched to GitHub main'), findsNothing);
       expect(
-        find.descendant(
-          of: find.byType(StudioDialog),
-          matching: find.textContaining(
-            'Hermes left wing on Pinned (v0.6.0) instead of GitHub main',
-          ),
-        ),
+        find.textContaining('Hermes left wing on Pinned (v0.6.0) instead of GitHub main'),
         findsOneWidget,
       );
 
-      // Retry in the same dialog with real stock Hermes behavior: remove clears pin -> install clones unpinned v0.6.2.
+      // Real stock Hermes path: remove clears pin metadata -> install clones unpinned v0.6.2.
       forceStubbornPin = false;
       rpcSequence.clear();
+      await tester.tap(find.byKey(const ValueKey('wing-channel-github')));
+      await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Switch to GitHub main'));
       await tester.pumpAndSettle();
 
@@ -3786,16 +3834,161 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         'Installed v0.6.2 · GitHub main · aa6c2ae',
       );
       expect(find.byKey(const ValueKey('wing-pinned-channel-notice')), findsNothing);
-      expect(find.byKey(const ValueKey('wing-channel-status-banner')), findsOneWidget);
+      expect(find.text('Switched to GitHub main'), findsOneWidget);
       expect(
         find.textContaining('Re-approve conversation.cards under Chat cards below'),
         findsOneWidget,
       );
+      // wing_a2ui was disabled by remove and automatically restored.
       expect(toolsetWrites, [('wing_a2ui', true)]);
       expect(a2uiEnabled, isTrue);
 
+      await tester.pump(pluginUpdateConfirmationDuration);
       await tester.pumpWidget(const SizedBox.shrink());
       session.dispose();
+      fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'AdminPluginsPage uses StudioOperationBanner for update_all, review update, and source inspect',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = _FullPluginsFixture()..updateNeedsConsent = true;
+      Completer<void>? holdUpdateAll;
+      Completer<void>? holdInspect;
+      var failUpdateAll = false;
+      final baseRpc = fixture.http.rpcOverride!;
+      fixture.http.rpcOverride = (method, params) async {
+        final action = params['action'];
+        if (action == 'update_all') {
+          if (holdUpdateAll != null) {
+            await holdUpdateAll.future;
+          }
+          if (failUpdateAll) {
+            throw StateError('Update service unavailable');
+          }
+          return {
+            'results': [
+              {'name': 'meshy', 'status': 'needs_review', 'detail': 'Adds tools'},
+            ],
+            'skipped': <Map<String, dynamic>>[],
+            'current': 1,
+          };
+        }
+        if (action == 'inspect' && holdInspect != null) {
+          await holdInspect.future;
+        }
+        return baseRpc(method, params);
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginsPage(
+            createSession: () =>
+                ProfilePluginsSession(fixture.http.server.profile('work')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Update installed plugins: frame-0 pulsating banner (no progress ring),
+      // settles to green confirmation keeping maintenance rows below, and auto-dismisses after 5s.
+      holdUpdateAll = Completer<void>();
+      await tester.tap(find.byTooltip('Update installed plugins'));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Updating installed plugins…'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('studio-operation-banner')),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsNothing,
+      );
+      holdUpdateAll.complete();
+      holdUpdateAll = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('0 updated · 1 already current'), findsOneWidget);
+      expect(find.byKey(const ValueKey('maintenance-review-meshy')), findsOneWidget);
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(find.byKey(const ValueKey('maintenance-review-meshy')), findsOneWidget);
+
+      // 2. Maintenance review update: pulses while fetching, pauses for consent,
+      // resumes pulsing on approval, settles green without snackbar, auto-dismisses after 5s.
+      fixture.holdUpdate = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('maintenance-review-meshy')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Updating meshy…'), findsOneWidget);
+      fixture.holdUpdate!.complete();
+      fixture.holdUpdate = null;
+      await tester.pumpAndSettle();
+      expect(find.text('Review new capabilities'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-operation-settled-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Review required'), findsOneWidget);
+
+      fixture.holdUpdate = Completer<void>();
+      await tester.tap(find.byTooltip('Accept capabilities and update'));
+      await tester.pump();
+      await tester.pump();
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Applying update…'), findsOneWidget);
+      fixture.holdUpdate!.complete();
+      fixture.holdUpdate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('studio-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.byType(SnackBar), findsNothing);
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+
+      // 3. Failure clears banner cleanly without false green confirmation.
+      failUpdateAll = true;
+      await tester.tap(find.byTooltip('Update installed plugins'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(find.textContaining('could not be confirmed'), findsOneWidget);
+      failUpdateAll = false;
+      await tester.tap(find.byTooltip('Refresh plugins'));
+      await tester.pumpAndSettle();
+
+      // 4. Market catalog inspect: frame-0 pulsating banner clears before inspect dialog opens.
+      await tester.tap(find.byKey(const ValueKey('plugins-tab-market')));
+      await tester.pumpAndSettle();
+      holdInspect = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('catalog-entry-obsidian-notes')));
+      await tester.pump();
+      expect(find.byKey(const ValueKey('studio-operation-pulse-box')), findsOneWidget);
+      expect(find.text('Inspecting Obsidian Notes…'), findsOneWidget);
+      holdInspect.complete();
+      holdInspect = null;
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
+      expect(find.text('Agent plugin half: ready to install (obsidian-notes).'), findsOneWidget);
+      await tester.tap(find.byTooltip('Cancel install'));
+      await tester.pumpAndSettle();
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
       fixture.http.server.close();
     },
   );

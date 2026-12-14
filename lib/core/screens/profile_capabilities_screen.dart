@@ -10,6 +10,7 @@ import 'package:flutter/material.dart';
 import '../models/profile_capabilities.dart';
 import '../services/profile_capabilities_session.dart';
 import '../widgets/compact_switch.dart';
+import '../widgets/studio_operation_banner.dart';
 import '../widgets/studio_select.dart';
 import '../presentation/skill_document.dart';
 
@@ -43,6 +44,7 @@ class ProfileCapabilitiesScreen extends StatefulWidget {
 
 class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
   late final _session = widget.createSession();
+  final StudioOperationController _operation = StudioOperationController();
   ProfileCapabilityKind _kind = ProfileCapabilityKind.tools;
   String _query = '';
   ProfileCapabilityFilter _filter = ProfileCapabilityFilter.all;
@@ -62,9 +64,59 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.removeListener(_changed);
     _session.dispose();
     super.dispose();
+  }
+
+  Future<void> _toggleCapability(ProfileCapability row, bool value) async {
+    if (!_state.canToggle) return;
+    final targetKind = _kind;
+    final needsConfirmation =
+        targetKind == ProfileCapabilityKind.tools &&
+        value &&
+        row.needsEnableConfirmation;
+    var started = false;
+    void beginBanner() {
+      started = true;
+      _operation.start(
+        title: 'Saving ${row.title}…',
+        detail: targetKind == ProfileCapabilityKind.skills
+            ? 'Updating skill on ${_session.profileName}'
+            : 'Updating capability on ${_session.profileName}',
+      );
+    }
+
+    if (!needsConfirmation) {
+      beginBanner();
+    }
+    await _session.toggle(
+      targetKind,
+      row.name,
+      value,
+      confirm: (target) async {
+        final approved = await _confirmEnable(target);
+        if (approved && mounted) {
+          beginBanner();
+        }
+        return approved;
+      },
+    );
+    if (!mounted || !started) return;
+    if (_kind != targetKind) {
+      _operation.clear();
+      return;
+    }
+    final notice = _state.notice;
+    if (_state.error == null && notice != null) {
+      _operation.succeed(
+        title: '${row.title} ${value ? 'enabled' : 'disabled'}',
+        detail: notice,
+      );
+    } else {
+      _operation.clear();
+    }
   }
 
   Future<bool> _confirmEnable(ProfileCapability row) async =>
@@ -180,246 +232,296 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
             ),
         ],
       ),
-      body: CustomScrollView(
-        slivers: [
-          SliverToBoxAdapter(
-            child: StudioPageLoading(
-              active: _state.loading || _state.saving,
-              label: 'Loading capabilities',
-              child: Column(
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.all(16),
+      body: StudioPageLoading(
+        active: _state.loading || _state.saving,
+        label: _state.saving ? 'Saving capability' : 'Loading capabilities',
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            StudioOperationBanner.controlled(
+              controller: _operation,
+              bannerKey: const ValueKey('capabilities-operation-banner'),
+              pulseBoxKey: const ValueKey('capabilities-operation-pulse-box'),
+              settledBoxKey: const ValueKey(
+                'capabilities-operation-settled-box',
+              ),
+              successIndicatorKey: const ValueKey(
+                'capabilities-operation-success-icon',
+              ),
+              dismissKey: const ValueKey('capabilities-operation-dismiss'),
+              dismissTooltip: 'Dismiss status',
+            ),
+            Expanded(
+              child: CustomScrollView(
+                slivers: [
+                  SliverToBoxAdapter(
                     child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          '${widget.connectionLabel} · ${_session.profileName}',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          'Changes are saved on Hermes and affect other clients using this profile.',
-                          style: metadataStyle,
-                        ),
-                        const SizedBox(height: 12),
-                        LayoutBuilder(
-                          builder: (context, constraints) =>
-                              SegmentedButton<ProfileCapabilityKind>(
-                                showSelectedIcon: false,
-                                direction:
-                                    constraints.maxWidth <
-                                        MediaQuery.textScalerOf(
-                                          context,
-                                        ).scale(300)
-                                    ? Axis.vertical
-                                    : Axis.horizontal,
-                                segments: const [
-                                  ButtonSegment(
-                                    value: ProfileCapabilityKind.tools,
-                                    label: Text('Capabilities'),
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                '${widget.connectionLabel} · ${_session.profileName}',
+                                style: Theme.of(context).textTheme.titleMedium,
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Changes are saved on Hermes and affect other clients using this profile.',
+                                style: metadataStyle,
+                              ),
+                              const SizedBox(height: 12),
+                              LayoutBuilder(
+                                builder: (context, constraints) =>
+                                    SegmentedButton<ProfileCapabilityKind>(
+                                      showSelectedIcon: false,
+                                      direction:
+                                          constraints.maxWidth <
+                                              MediaQuery.textScalerOf(
+                                                context,
+                                              ).scale(300)
+                                          ? Axis.vertical
+                                          : Axis.horizontal,
+                                      segments: const [
+                                        ButtonSegment(
+                                          value: ProfileCapabilityKind.tools,
+                                          label: Text('Capabilities'),
+                                        ),
+                                        ButtonSegment(
+                                          value: ProfileCapabilityKind.skills,
+                                          label: Text('Installed skills'),
+                                        ),
+                                      ],
+                                      selected: {_kind},
+                                      onSelectionChanged: _state.busy
+                                          ? null
+                                          : (value) {
+                                              _operation.clear();
+                                              setState(
+                                                () => _kind = value.single,
+                                              );
+                                              _session.load(_kind);
+                                            },
+                                    ),
+                              ),
+                              const SizedBox(height: 12),
+                              Wrap(
+                                spacing: WingSpacing.sm,
+                                runSpacing: WingSpacing.xs,
+                                children: [
+                                  StudioButtonPress(
+                                    child: ActionChip(
+                                      key: const ValueKey(
+                                        'capabilities-skill-hub',
+                                      ),
+                                      label: const Text('Skill Hub'),
+                                      onPressed: () =>
+                                          _openManagedRoute(widget.onHub),
+                                    ),
                                   ),
-                                  ButtonSegment(
-                                    value: ProfileCapabilityKind.skills,
-                                    label: Text('Installed skills'),
+                                  StudioButtonPress(
+                                    child: ActionChip(
+                                      key: const ValueKey(
+                                        'capabilities-skill-library',
+                                      ),
+                                      label: const Text('Skill library'),
+                                      onPressed: () =>
+                                          _openManagedRoute(widget.onLibrary),
+                                    ),
                                   ),
                                 ],
-                                selected: {_kind},
-                                onSelectionChanged: _state.busy
-                                    ? null
-                                    : (value) {
-                                        setState(() => _kind = value.single);
-                                        _session.load(_kind);
-                                      },
                               ),
-                        ),
-                        const SizedBox(height: 12),
-                        Wrap(
-                          spacing: WingSpacing.sm,
-                          runSpacing: WingSpacing.xs,
-                          children: [
-                            StudioButtonPress(
-                              child: ActionChip(
-                                key: const ValueKey('capabilities-skill-hub'),
-                                label: const Text('Skill Hub'),
-                                onPressed: () =>
-                                    _openManagedRoute(widget.onHub),
+                              const SizedBox(height: 12),
+                              viewportSelection(
+                                TextField(
+                                  decoration: InputDecoration(
+                                    hintText:
+                                        _kind == ProfileCapabilityKind.tools
+                                        ? 'Find a capability'
+                                        : 'Find a skill',
+                                    prefixIcon: Icon(Icons.search),
+                                  ),
+                                  onChanged: (value) =>
+                                      setState(() => _query = value),
+                                  selectionWidthStyle: .tight,
+                                ),
                               ),
-                            ),
-                            StudioButtonPress(
-                              child: ActionChip(
-                                key: const ValueKey('capabilities-skill-library'),
-                                label: const Text('Skill library'),
-                                onPressed: () =>
-                                    _openManagedRoute(widget.onLibrary),
-                              ),
-                            ),
-                          ],
-                        ),
-                        const SizedBox(height: 12),
-                        viewportSelection(
-                          TextField(
-                            decoration: InputDecoration(
-                              hintText: _kind == ProfileCapabilityKind.tools
-                                  ? 'Find a capability'
-                                  : 'Find a skill',
-                              prefixIcon: Icon(Icons.search),
-                            ),
-                            onChanged: (value) =>
-                                setState(() => _query = value),
-                            selectionWidthStyle: .tight,
-                          ),
-                        ),
-                        if (!_skills) ...[
-                          const SizedBox(height: 12),
-                          StudioSelect<ProfileCapabilityFilter>(
-                            value: _filter,
-                            label: 'Show capabilities',
-                            options: const [
-                              (
-                                value: ProfileCapabilityFilter.all,
-                                label: 'All capabilities',
-                              ),
-                              (
-                                value: ProfileCapabilityFilter.enabled,
-                                label: 'Enabled',
-                              ),
-                              (
-                                value: ProfileCapabilityFilter.needsSetup,
-                                label: 'Needs setup',
-                              ),
+                              if (!_skills) ...[
+                                const SizedBox(height: 12),
+                                StudioSelect<ProfileCapabilityFilter>(
+                                  value: _filter,
+                                  label: 'Show capabilities',
+                                  options: const [
+                                    (
+                                      value: ProfileCapabilityFilter.all,
+                                      label: 'All capabilities',
+                                    ),
+                                    (
+                                      value: ProfileCapabilityFilter.enabled,
+                                      label: 'Enabled',
+                                    ),
+                                    (
+                                      value: ProfileCapabilityFilter.needsSetup,
+                                      label: 'Needs setup',
+                                    ),
+                                  ],
+                                  onChanged: (value) {
+                                    if (value != null) {
+                                      setState(() => _filter = value);
+                                    }
+                                  },
+                                ),
+                              ],
                             ],
-                            onChanged: (value) {
-                              if (value != null) {
-                                setState(() => _filter = value);
-                              }
-                            },
                           ),
-                        ],
+                        ),
+                        if (_state.error != null)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: StudioRetryNotice(
+                              message: _state.error!,
+                              onRetry: _state.loading || _state.busy
+                                  ? null
+                                  : () => _session.load(_kind),
+                            ),
+                          ),
                       ],
                     ),
                   ),
-                  if (_state.notice != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: Text(_state.notice!),
-                    ),
-                  if (_state.error != null)
-                    Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
-                      child: StudioRetryNotice(
-                        message: _state.error!,
-                        onRetry: _state.loading || _state.busy
-                            ? null
-                            : () => _session.load(_kind),
+                  if (!_state.loading && rows.isEmpty && _state.error == null)
+                    SliverFillRemaining(
+                      hasScrollBody: false,
+                      child: Center(
+                        child: Text(
+                          _query.isEmpty &&
+                                  (_skills ||
+                                      _filter == ProfileCapabilityFilter.all)
+                              ? 'No ${_skills ? 'skills' : 'tools'} returned by this profile.'
+                              : 'No matching capabilities.',
+                        ),
                       ),
+                    )
+                  else
+                    SliverList.builder(
+                      itemCount: rows.length,
+                      itemBuilder: (context, index) {
+                        final row = rows[index];
+                        final name = row.name;
+                        final title = row.title;
+                        final tools = row.tools;
+                        final group = row.group;
+                        return Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (!_skills &&
+                                (index == 0 || rows[index - 1].group != group))
+                              Padding(
+                                padding: const EdgeInsets.fromLTRB(
+                                  16,
+                                  16,
+                                  16,
+                                  8,
+                                ),
+                                child: Text(
+                                  switch (group) {
+                                    ProfileCapabilityGroup.needsSetup =>
+                                      'Needs setup',
+                                    ProfileCapabilityGroup.enabled =>
+                                      'Enabled capabilities',
+                                    ProfileCapabilityGroup.disabled =>
+                                      'Not enabled',
+                                  },
+                                  style: theme.textTheme.labelLarge?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              ),
+                            ExpansionTile(
+                              key: ValueKey((_kind, name)),
+                              tilePadding: const EdgeInsets.symmetric(
+                                horizontal: 16,
+                              ),
+                              minTileHeight: 56,
+                              childrenPadding: const EdgeInsets.fromLTRB(
+                                16,
+                                0,
+                                16,
+                                12,
+                              ),
+                              title: Text(
+                                title,
+                                style: theme.textTheme.bodyLarge,
+                              ),
+                              subtitle: Text(
+                                row.subtitle(_kind),
+                                style: metadataStyle,
+                              ),
+                              trailing: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (_skills)
+                                    SizedBox.square(
+                                      dimension: 48,
+                                      child: StudioButtonPress(
+                                        child: IconButton(
+                                          tooltip:
+                                              'Read instructions for $title',
+                                          onPressed: () => _readSkill(name),
+                                          icon: const Icon(
+                                            Icons.visibility_outlined,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  CompactSwitch(
+                                    semanticLabel: 'Enable $title',
+                                    value: row.enabled,
+                                    onChanged: !_state.canToggle
+                                        ? null
+                                        : (value) =>
+                                              _toggleCapability(row, value),
+                                  ),
+                                ],
+                              ),
+                              expandedCrossAxisAlignment:
+                                  CrossAxisAlignment.start,
+                              children: [
+                                Text(row.description),
+                                if (!_skills)
+                                  StudioButtonPress(
+                                    child: IconButton(
+                                      tooltip:
+                                          'Setup and providers for $title',
+                                      onPressed: _state.busy
+                                          ? null
+                                          : () => _session.reviewSetup(
+                                              name,
+                                              widget.onToolSetup,
+                                            ),
+                                      icon: const Icon(Icons.tune, size: 18),
+                                    ),
+                                  ),
+                                if (!_skills && row.hasTools) ...[
+                                  const SizedBox(height: 8),
+                                  viewportSelection(
+                                    SelectableText(
+                                      tools.join(', '),
+                                      selectionWidthStyle: .tight,
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ],
+                        );
+                      },
                     ),
                 ],
               ),
             ),
-          ),
-          if (!_state.loading && rows.isEmpty && _state.error == null)
-            SliverFillRemaining(
-              hasScrollBody: false,
-              child: Center(
-                child: Text(
-                  _query.isEmpty &&
-                          (_skills || _filter == ProfileCapabilityFilter.all)
-                      ? 'No ${_skills ? 'skills' : 'tools'} returned by this profile.'
-                      : 'No matching capabilities.',
-                ),
-              ),
-            )
-          else
-            SliverList.builder(
-              itemCount: rows.length,
-              itemBuilder: (context, index) {
-                final row = rows[index];
-                final name = row.name;
-                final title = row.title;
-                final tools = row.tools;
-                final group = row.group;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    if (!_skills &&
-                        (index == 0 || rows[index - 1].group != group))
-                      Padding(
-                        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                        child: Text(
-                          switch (group) {
-                            ProfileCapabilityGroup.needsSetup => 'Needs setup',
-                            ProfileCapabilityGroup.enabled =>
-                              'Enabled capabilities',
-                            ProfileCapabilityGroup.disabled => 'Not enabled',
-                          },
-                          style: theme.textTheme.labelLarge?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                          ),
-                        ),
-                      ),
-                    ExpansionTile(
-                      key: ValueKey((_kind, name)),
-                      tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-                      minTileHeight: 56,
-                      childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      title: Text(title, style: theme.textTheme.bodyLarge),
-                      subtitle: Text(row.subtitle(_kind), style: metadataStyle),
-                      trailing: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_skills)
-                            SizedBox.square(
-                              dimension: 48,
-                              child: StudioButtonPress(
-                                child: IconButton(
-                                  tooltip: 'Read instructions for $title',
-                                  onPressed: () => _readSkill(name),
-                                  icon: const Icon(Icons.visibility_outlined),
-                                ),
-                              ),
-                            ),
-                          CompactSwitch(
-                            semanticLabel: 'Enable $title',
-                            value: row.enabled,
-                            onChanged: !_state.canToggle
-                                ? null
-                                : (value) => _session.toggle(
-                                    _kind,
-                                    name,
-                                    value,
-                                    confirm: _confirmEnable,
-                                  ),
-                          ),
-                        ],
-                      ),
-                      expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(row.description),
-                        if (!_skills)
-                          StudioButtonPress(
-                            child: IconButton(
-                              tooltip: 'Setup and providers for $title',
-                              onPressed: _state.busy
-                                  ? null
-                                  : () => _session.reviewSetup(
-                                      name,
-                                      widget.onToolSetup,
-                                    ),
-                              icon: const Icon(Icons.tune, size: 18),
-                            ),
-                          ),
-                        if (!_skills && row.hasTools) ...[
-                          const SizedBox(height: 8),
-                          viewportSelection(SelectableText(tools.join(', '), selectionWidthStyle: .tight)),
-                        ],
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
-        ],
+          ],
+        ),
       ),
     );
   }

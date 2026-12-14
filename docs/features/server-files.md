@@ -8,7 +8,7 @@ Feature ID: `server-files`.
 
 - `server-files.browse` — List folders and files via stock `GET /api/files` (with default folder discovery via `GET /api/fs/default-cwd`), step back through visited folders on Back until returning to the landing folder (then return to the previous screen), track changed `(size, mtime)` fingerprints across refreshes, and preview or download files via `GET /api/fs/read-text` and `GET /api/fs/download`.
 - `server-files.select` — Choose a project folder in `ProjectFolderPickerDialog` (with system Back stepping through visited folders to the landing folder before closing) or pick a server file/folder for composer `@` references.
-- `server-files.mutate` — Create folders (`POST /api/files/mkdir`), upload device files (`POST /api/files/upload`), delete files or folders recursively (`DELETE /api/files`), edit UTF-8 text files (`POST /api/fs/write-text`) with pre-write stat conflict checks, and recover from failed operations.
+- `server-files.mutate` — Create folders (`POST /api/files/mkdir`), upload device files (`POST /api/files/upload`, showing immediate pulsating `StudioOperationBanner` feedback that settles to a 5-second auto-dismissing green confirmation), delete files or folders recursively (`DELETE /api/files`), edit UTF-8 text files (`POST /api/fs/write-text`) with pre-write stat conflict checks, and recover from failed operations.
 
 ## How to get to it (user POV)
 

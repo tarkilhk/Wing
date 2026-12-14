@@ -1,6 +1,7 @@
 import 'package:wing/core/widgets/activity/skill_document_viewer.dart';
 import 'package:wing/core/services/profile_capabilities_session.dart';
 import 'package:wing/core/models/profile_capabilities.dart';
+import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/studio_select.dart';
 import 'dart:async';
 
@@ -291,6 +292,138 @@ void main() {
       await tester.settleMarkdown();
       expect(find.byType(SkillDocumentViewer), findsOneWidget);
       expect(find.text('Read the original sources.'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'capability toggle shows immediate pulsing banner, Saving capability header Wing, 5s green confirmation with server notice, and clears cleanly on error',
+    (tester) async {
+      var enabled = false;
+      Completer<Map<String, dynamic>>? pendingPut;
+      final gateway = _gateway(
+        skillsOnly: false,
+        get: (path, _) async {
+          expect(path, 'tools/toolsets');
+          return {
+            'data': [
+              {
+                'name': 'browser',
+                'label': 'Browser',
+                'description': 'Browse pages',
+                'enabled': enabled,
+                'configured': false,
+                'tools': ['browse'],
+              },
+            ],
+          };
+        },
+        put: (path, body) {
+          expect(path, 'tools/toolsets/browser?profile=work');
+          return pendingPut!.future;
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileCapabilitiesScreen(
+            onToolSetup: (_) async {},
+            onLibrary: () async {},
+            onHub: () async {},
+            onPlugins: () async {},
+            onConnectedApps: () async {},
+            onMcpConnectors: () async {},
+            createSession: () => ProfileCapabilitiesSession(gateway),
+            connectionLabel: 'Server A',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Open consent dialog for unconfigured capability: banner must stay hidden until confirmed.
+      pendingPut = Completer<Map<String, dynamic>>();
+      await tester.tap(find.byType(Switch));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-banner')),
+        findsNothing,
+      );
+
+      // Confirm enable: immediate frame-0 pulsing banner + header Wing "Saving capability" (no progress ring).
+      await tester.tap(find.byTooltip('Enable capability'));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-banner')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Saving Browser…'), findsOneWidget);
+      expect(find.bySemanticsLabel('Saving capability'), findsOneWidget);
+      expect(find.bySemanticsLabel('Loading capabilities'), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      // Complete toggle with server setup notice -> settles to 5s green confirmation carrying server notice.
+      enabled = true;
+      pendingPut.complete({
+        'ok': true,
+        'name': 'browser',
+        'enabled': true,
+        'post_setup_started': 'browser',
+      });
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-success-icon')),
+        findsOneWidget,
+      );
+      expect(find.text('Browser enabled'), findsOneWidget);
+      expect(
+        find.text(
+          'Saved. Hermes started server setup; refresh to check readiness.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Saving capability'), findsNothing);
+
+      // Auto-dismisses cleanly after 5 seconds.
+      await tester.pump(studioOperationConfirmationDuration);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-banner')),
+        findsNothing,
+      );
+      expect(
+        find.text(
+          'Saved. Hermes started server setup; refresh to check readiness.',
+        ),
+        findsNothing,
+      );
+
+      // Disabling without dialog starts pulsing immediately on frame 0, then clears cleanly on failure.
+      pendingPut = Completer<Map<String, dynamic>>();
+      await tester.tap(find.byType(Switch));
+      await tester.pump();
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-pulse-box')),
+        findsOneWidget,
+      );
+      expect(find.text('Saving Browser…'), findsOneWidget);
+
+      pendingPut.completeError(StateError('Server unreachable'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-banner')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('capabilities-operation-success-icon')),
+        findsNothing,
+      );
+      expect(find.textContaining('could not be confirmed'), findsOneWidget);
+      expect(tester.takeException(), isNull);
     },
   );
 }

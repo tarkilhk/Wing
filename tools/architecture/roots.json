@@ -8122,6 +8122,11 @@
       "provenance": "intentional-untracked"
     },
     {
+      "path": "lib/core/widgets/studio_operation_banner.dart",
+      "area": "lib",
+      "provenance": "tracked"
+    },
+    {
       "path": "lib/core/widgets/studio_select.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -11287,6 +11292,11 @@
       "provenance": "tracked"
     },
     {
+      "path": "test/studio_operation_banner_test.dart",
+      "area": "test",
+      "provenance": "tracked"
+    },
+    {
       "path": "test/studio_error_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
@@ -13877,6 +13887,7 @@
         "lib/core/widgets/status_transition.dart",
         "lib/core/widgets/studio_action_label.dart",
         "lib/core/widgets/studio_error.dart",
+        "lib/core/widgets/studio_operation_banner.dart",
         "lib/core/widgets/studio_select.dart",
         "lib/core/widgets/studio_selection_tile.dart",
         "lib/core/widgets/studio_task_marker.dart",

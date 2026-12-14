@@ -1,4 +1,5 @@
 import '../../widgets/studio_form_actions.dart';
+import '../../widgets/studio_operation_banner.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import '../../widgets/read_recovery.dart';
@@ -23,6 +24,7 @@ class AdminToolSetupPage extends StatefulWidget {
 
 class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
   late final _session = widget.createSession();
+  final StudioOperationController _operation = StudioOperationController();
   late final Future<void> Function(BuildContext, ToolSetupCredential)
   _onCredential;
 
@@ -35,6 +37,7 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
 
   @override
   void dispose() {
+    _operation.dispose();
     _session.dispose();
     super.dispose();
   }
@@ -51,30 +54,64 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
     }
   }
 
-  Future<void> _setup(String key) => _session.runSetup(
-    key,
-    confirm: () => adminConfirm(
-      context,
-      'Install setup requirements?',
-      'Hermes may download and install dependencies on the server. Other profiles can share those dependencies.',
-      action: 'Run setup',
+  Future<void> _selectProvider(
+    String name, {
+    required ToolWebCapability? capability,
+  }) async {
+    if (!_session.state.canChooseProvider) return;
+    _operation.start(
+      title: 'Switching provider…',
+      detail: capability != null ? '$name (${capability.name})' : name,
+    );
+    await _session.selectProvider(name, capability: capability);
+    if (!mounted) return;
+    final state = _session.state;
+    if (state.error == null &&
+        state.acknowledgement?.kind == ToolSetupWriteKind.provider &&
+        state.notice != null) {
+      _operation.succeed(title: state.notice!);
+    } else {
+      _operation.clear();
+    }
+  }
 
-      actionIcon: Icons.build_outlined,
-      destructive: false,
-    ),
-    showResult: (operation) async {
-      if (mounted) {
-        await adminPush(
+  Future<void> _setup(String key) async {
+    var started = false;
+    await _session.runSetup(
+      key,
+      confirm: () async {
+        final confirmed = await adminConfirm(
           context,
-          (context) => AdminActionPage(
-            operation: operation,
-            title: 'Tool setup',
-            scope: _session.scopeLabel,
-          ),
+          'Install setup requirements?',
+          'Hermes may download and install dependencies on the server. Other profiles can share those dependencies.',
+          action: 'Run setup',
+          actionIcon: Icons.build_outlined,
+          destructive: false,
         );
-      }
-    },
-  );
+        if (confirmed && mounted) {
+          started = true;
+          _operation.start(title: 'Starting setup…');
+        }
+        return confirmed;
+      },
+      showResult: (operation) async {
+        _operation.clear();
+        if (mounted) {
+          await adminPush(
+            context,
+            (context) => AdminActionPage(
+              operation: operation,
+              title: 'Tool setup',
+              scope: _session.scopeLabel,
+            ),
+          );
+        }
+      },
+    );
+    if (mounted && started) {
+      _operation.clear();
+    }
+  }
 
   @override
   Widget build(BuildContext context) => AdminPage(
@@ -88,16 +125,22 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
         builder: (context, _) {
           final state = _session.state;
           final data = state.readiness;
-          return StudioLoadingRegion(
-            available: data != null,
-            busy:
-                state.busy &&
-                !state.saving &&
-                state.phase != ToolSetupPhase.confirming,
-            label: 'Loading tool settings',
+          final loadingActive =
+              state.saving ||
+              state.phase == ToolSetupPhase.loadingReadiness ||
+              state.phase == ToolSetupPhase.reviewingResult;
+          return StudioPageLoading(
+            active: loadingActive,
+            label: state.saving
+                ? 'Saving tool settings'
+                : 'Loading tool settings',
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
+                StudioOperationBanner.controlled(
+                  controller: _operation,
+                  dismissTooltip: 'Dismiss tool setup status',
+                ),
                 if (data == null && state.error != null)
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -109,148 +152,139 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                 if (data != null)
                   Expanded(
                     key: const ValueKey('content'),
-                    child: StudioLoadingRegion(
-                      available: true,
-                      busy: state.saving,
-                      label: 'Saving tool settings',
-                      child: ListView(
-                        padding: const EdgeInsets.all(16),
-                        children: [
-                          if (state.notice case final notice?)
-                            AdminNotice(notice),
-                          if (state.error case final error?)
-                            AdminNotice.error(error),
-                          StudioButtonPress(
-                            child: TextButton(
-                              onPressed: state.busy ? null : _session.refresh,
-                              child: const Text('Refresh readiness'),
-                            ),
+                    child: ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (state.notice case final notice?
+                            when state.acknowledgement?.kind !=
+                                ToolSetupWriteKind.provider)
+                          AdminNotice(notice),
+                        if (state.error case final error?)
+                          AdminNotice.error(error),
+                        StudioButtonPress(
+                          child: TextButton(
+                            onPressed: state.busy ? null : _session.refresh,
+                            child: const Text('Refresh readiness'),
                           ),
-                          if (data.providers.isEmpty)
-                            const AdminNotice(
-                              'No guided provider setup is reported for this toolset.',
-                            ),
-                          for (final row in data.providers)
-                            Padding(
-                              padding: const EdgeInsets.only(bottom: 16),
-                              child: AdminGroup(
-                                key: Key('tool-provider-${row.name}'),
-                                selected: row.selected,
-                                children: [
-                                  Semantics(
+                        ),
+                        if (data.providers.isEmpty)
+                          const AdminNotice(
+                            'No guided provider setup is reported for this toolset.',
+                          ),
+                        for (final row in data.providers)
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 16),
+                            child: AdminGroup(
+                              key: Key('tool-provider-${row.name}'),
+                              selected: row.selected,
+                              children: [
+                                Semantics(
+                                  selected: row.selected,
+                                  child: ListTile(
                                     selected: row.selected,
-                                    child: ListTile(
-                                      selected: row.selected,
-                                      title: Text(row.name),
-                                      subtitle: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          if (row.selectedLabel
-                                              case final label?)
-                                            Text(
-                                              label,
-                                              style: TextStyle(
-                                                color: Theme.of(
-                                                  context,
-                                                ).colorScheme.primary,
-                                                fontWeight: FontWeight.w600,
-                                              ),
-                                            ),
-                                          Text(row.status),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                    ),
-                                    child: Wrap(
-                                      spacing: 8,
+                                    title: Text(row.name),
+                                    subtitle: Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
                                       children: [
-                                        if (row.capabilities.isNotEmpty)
-                                          for (final capability
-                                              in row.capabilities)
-                                            StudioButtonPress(
-                                              child: TextButton(
-                                                onPressed:
-                                                    state.canChooseProvider
-                                                    ? () => _session
-                                                          .selectProvider(
-                                                            row.name,
-                                                            capability:
-                                                                capability,
-                                                          )
-                                                    : null,
-                                                child: Text(
-                                                  'Use for ${capability.name}',
-                                                ),
-                                              ),
-                                            )
-                                        else if (data.offersProviderSelection)
-                                          StudioButtonPress(
-                                            child: TextButton(
-                                              onPressed: state.canChooseProvider
-                                                  ? () =>
-                                                        _session.selectProvider(
-                                                          row.name,
-                                                          capability: null,
-                                                        )
-                                                  : null,
-                                              child: const Text('Use provider'),
+                                        if (row.selectedLabel
+                                            case final label?)
+                                          Text(
+                                            label,
+                                            style: TextStyle(
+                                              color: Theme.of(
+                                                context,
+                                              ).colorScheme.primary,
+                                              fontWeight: FontWeight.w600,
                                             ),
                                           ),
-                                        if (data.hasModelCatalog)
-                                          StudioButtonPress(
-                                            child: TextButton(
-                                              onPressed: state.canOpenModels
-                                                  ? () => _models(row.name)
-                                                  : null,
-                                              child: const Text('Models'),
-                                            ),
-                                          ),
-                                        if (row.setupKey case final key?)
-                                          StudioButtonPress(
-                                            child: TextButton(
-                                              onPressed: state.canRunSetup
-                                                  ? () => _setup(key)
-                                                  : null,
-                                              child: const Text(
-                                                'Setup requirements',
-                                              ),
-                                            ),
-                                          ),
+                                        Text(row.status),
                                       ],
                                     ),
                                   ),
-                                  for (final field in row.credentials)
-                                    StudioButtonPress(
-                                      child: ListTile(
-                                        title: Text(field.prompt),
-                                        subtitle: Text(
-                                          field.isSet
-                                              ? 'Available to this profile'
-                                              : 'Not available',
+                                ),
+                                Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 12,
+                                  ),
+                                  child: Wrap(
+                                    spacing: 8,
+                                    children: [
+                                      if (row.capabilities.isNotEmpty)
+                                        for (final capability
+                                            in row.capabilities)
+                                          StudioButtonPress(
+                                            child: TextButton(
+                                              onPressed: state.canChooseProvider
+                                                  ? () => _selectProvider(
+                                                      row.name,
+                                                      capability: capability,
+                                                    )
+                                                  : null,
+                                              child: Text(
+                                                'Use for ${capability.name}',
+                                              ),
+                                            ),
+                                          )
+                                      else if (data.offersProviderSelection)
+                                        StudioButtonPress(
+                                          child: TextButton(
+                                            onPressed: state.canChooseProvider
+                                                ? () => _selectProvider(
+                                                    row.name,
+                                                    capability: null,
+                                                  )
+                                                : null,
+                                            child: const Text('Use provider'),
+                                          ),
                                         ),
-                                        trailing: const Icon(
-                                          Icons.key_outlined,
+                                      if (data.hasModelCatalog)
+                                        StudioButtonPress(
+                                          child: TextButton(
+                                            onPressed: state.canOpenModels
+                                                ? () => _models(row.name)
+                                                : null,
+                                            child: const Text('Models'),
+                                          ),
                                         ),
-                                        onTap: state.canReviewCredentials
-                                            ? () => _session.reviewCredentials(
-                                                () => _onCredential(
-                                                  context,
-                                                  field,
-                                                ),
-                                              )
-                                            : null,
+                                      if (row.setupKey case final key?)
+                                        StudioButtonPress(
+                                          child: TextButton(
+                                            onPressed: state.canRunSetup
+                                                ? () => _setup(key)
+                                                : null,
+                                            child: const Text(
+                                              'Setup requirements',
+                                            ),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                                for (final field in row.credentials)
+                                  StudioButtonPress(
+                                    child: ListTile(
+                                      title: Text(field.prompt),
+                                      subtitle: Text(
+                                        field.isSet
+                                            ? 'Available to this profile'
+                                            : 'Not available',
                                       ),
+                                      trailing: const Icon(Icons.key_outlined),
+                                      onTap: state.canReviewCredentials
+                                          ? () => _session.reviewCredentials(
+                                              () => _onCredential(
+                                                context,
+                                                field,
+                                              ),
+                                            )
+                                          : null,
                                     ),
-                                ],
-                              ),
+                                  ),
+                              ],
                             ),
-                        ],
-                      ),
+                          ),
+                      ],
                     ),
                   ),
               ],
