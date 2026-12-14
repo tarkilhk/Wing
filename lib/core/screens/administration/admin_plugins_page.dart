@@ -2106,13 +2106,12 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
                       setState(() => _selected = WingPluginChannel.catalog),
                 ),
               ),
-              StudioButtonPress(
-                child: ListenableBuilder(
-                  listenable: widget.session,
-                  builder: (context, _) {
-                    final githubVersion =
-                        widget.session.state.wingGithubVersion;
-                    return ListTile(
+              ListenableBuilder(
+                listenable: widget.session,
+                builder: (context, _) {
+                  final githubVersion = widget.session.state.wingGithubVersion;
+                  return StudioButtonPress(
+                    child: ListTile(
                       key: const ValueKey('wing-install-channel-github'),
                       tileColor: _selected == WingPluginChannel.githubMain
                           ? theme.colorScheme.primaryContainer.withValues(
@@ -2150,9 +2149,9 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
                       onTap: () => setState(
                         () => _selected = WingPluginChannel.githubMain,
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
             ],
           ),
