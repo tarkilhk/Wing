@@ -145,12 +145,7 @@ class _BotSettingsScreenState extends State<BotSettingsScreen> {
   );
   Widget _pluginsPage(BuildContext context) => AdminPluginsPage(
     createSession: () => ProfilePluginsSession(profile),
-    onRunTerminalAction: widget.onRunPluginCommand == null
-        ? null
-        : (action) => widget.onRunPluginCommand!(
-            profile.scope,
-            action.promptForProfile(profile.name),
-          ),
+    onRunPluginCommand: widget.onRunPluginCommand,
   );
   @override
   Widget build(BuildContext context) => _scoped(

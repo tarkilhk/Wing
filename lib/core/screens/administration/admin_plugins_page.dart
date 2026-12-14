@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
+import '../../models/hermes_profile.dart';
 import '../../models/profile_plugins.dart';
 import '../../models/wing_plugin.dart';
 import '../../services/profile_plugins_session.dart';
@@ -46,6 +47,7 @@ class AdminPluginsPage extends StatefulWidget {
     this.initialMarketQuery = '',
     this.autoOpenMarketIfWingMissing = false,
     this.openCardsChat,
+    this.onRunPluginCommand,
     this.onRunTerminalAction,
   });
 
@@ -55,6 +57,7 @@ class AdminPluginsPage extends StatefulWidget {
   final String initialMarketQuery;
   final bool autoOpenMarketIfWingMissing;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
@@ -149,15 +152,59 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     }
   }
 
+  ValueChanged<PluginTerminalAction>? _terminalActionHandler(
+    ProfilePluginsSession session,
+  ) {
+    final runCommand = widget.onRunPluginCommand;
+    if (runCommand != null) {
+      return (action) => runCommand(
+        session.profileScope,
+        action.promptForProfile(session.profileName),
+      );
+    }
+    return widget.onRunTerminalAction;
+  }
+
   Future<void> _openDetail(ProfilePlugin row) async {
-    await adminPush<void>(
+    final baseProfile = _session.profileName;
+    final baseSession = _session;
+    final openCardsChat = widget.openCardsChat;
+    final onRunPluginCommand = widget.onRunPluginCommand;
+    final onRunTerminalAction = widget.onRunTerminalAction;
+    await adminPushFollowingProfile<void>(
       context,
-      (_) => AdminPluginDetailPage(
-        session: _session,
-        pluginKey: row.key,
-        openCardsChat: widget.openCardsChat,
-        onRunTerminalAction: widget.onRunTerminalAction,
-      ),
+      baseProfile,
+      (_, selectedProfile) => selectedProfile == baseProfile
+          ? AdminPluginDetailPage(
+              session: baseSession,
+              pluginKey: row.key,
+              openCardsChat: openCardsChat,
+              onRunPluginCommand: onRunPluginCommand,
+              onRunTerminalAction: onRunTerminalAction,
+              onInstallWing: (ctx, session) => runWingInstallWorkflow(
+                context: ctx,
+                session: session,
+                replaceCurrentRoute: true,
+                openCardsChat: openCardsChat,
+                onRunPluginCommand: onRunPluginCommand,
+                onRunTerminalAction: onRunTerminalAction,
+              ),
+            )
+          : AdminPluginDetailPage.forProfile(
+              createSession: () => baseSession.forProfileName(selectedProfile),
+              pluginKey: row.key,
+              openCardsChat: openCardsChat,
+              onRunPluginCommand: onRunPluginCommand,
+              onRunTerminalAction: onRunTerminalAction,
+              onInstallWing: (ctx, session) => runWingInstallWorkflow(
+                context: ctx,
+                session: session,
+                replaceCurrentRoute: true,
+                openCardsChat: openCardsChat,
+                onRunPluginCommand: onRunPluginCommand,
+                onRunTerminalAction: onRunTerminalAction,
+              ),
+            ),
     );
   }
 
@@ -178,6 +225,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         repo: repo,
         inspectedSha: inspectedSha,
         openCardsChat: widget.openCardsChat,
+        onRunPluginCommand: widget.onRunPluginCommand,
         onRunTerminalAction: widget.onRunTerminalAction,
       ),
     );
@@ -190,40 +238,20 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         await _openDetail(existing);
         return;
       }
-      unawaited(_session.loadWingGithubRelease());
-      final channel = await showDialog<WingPluginChannel>(
+      await runWingInstallWorkflow(
         context: context,
-        builder: (context) => _WingInstallChannelDialog(
-          session: _session,
-          profileName: _session.profileName,
-          catalogVersion: entry.version,
-        ),
+        session: _session,
+        catalogEntry: entry,
+        openCardsChat: widget.openCardsChat,
+        onRunPluginCommand: widget.onRunPluginCommand,
+        onRunTerminalAction: widget.onRunTerminalAction,
       );
-      if (!mounted || channel == null) return;
-      if (channel == WingPluginChannel.githubMain) {
-        const repo = WingPluginRelease.repository;
-        final inspected = await _session.inspectSource(repo: repo);
-        if (!mounted || inspected == null) return;
-        final confirmed = await _showInspectDialog(
-          title: inspected.agentName ?? entry.displayTitle,
-          repo: repo,
-          inspected: inspected,
-          knownIssues: entry.knownIssues,
-          requiresEnv: entry.requiresEnv,
-        );
-        if (!mounted || !confirmed) return;
-        await _runInteractiveInstall(
-          repo: repo,
-          inspectedSha: inspected.sha,
-          displayName: inspected.agentName ?? entry.displayTitle,
-          sourceLabel: repo,
-        );
-        return;
-      }
+      return;
     }
     final inspected = await _session.inspectSource(catalogName: entry.name);
     if (!mounted || inspected == null) return;
-    final confirmed = await _showInspectDialog(
+    final confirmed = await _showPluginInspectDialog(
+      context,
       title: entry.displayTitle,
       repo: entry.repo,
       inspected: inspected,
@@ -248,7 +276,8 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
 
     final inspected = await _session.inspectSource(repo: url);
     if (!mounted || inspected == null) return;
-    final confirmed = await _showInspectDialog(
+    final confirmed = await _showPluginInspectDialog(
+      context,
       title: inspected.agentName ?? url,
       repo: url,
       inspected: inspected,
@@ -260,124 +289,6 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       displayName: inspected.agentName ?? url,
       sourceLabel: url,
     );
-  }
-
-  Future<bool> _showInspectDialog({
-    required String title,
-    required String repo,
-    required PluginInspectResult inspected,
-    List<String> knownIssues = const [],
-    List<String> requiresEnv = const [],
-  }) async {
-    final canInstall = inspected.ok && inspected.agent;
-    return await showDialog<bool>(
-          context: context,
-          builder: (context) => StudioDialog(
-            title: Text(title),
-            content: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                if (repo.isNotEmpty) ...[
-                  Text('Repository', style: Theme.of(context).textTheme.labelMedium),
-                  const SizedBox(height: 2),
-                  viewportSelection(
-                    SelectableText(
-                      repo,
-                      style: WingTokens.of(context).typography.mono,
-                      selectionWidthStyle: .tight,
-                    ),
-                  ),
-                  const SizedBox(height: WingSpacing.sm),
-                ],
-                if (inspected.sha != null && inspected.sha!.isNotEmpty) ...[
-                  Text(
-                    'Inspected commit',
-                    style: Theme.of(context).textTheme.labelMedium,
-                  ),
-                  const SizedBox(height: 2),
-                  viewportSelection(
-                    SelectableText(
-                      inspected.sha!,
-                      style: WingTokens.of(context).typography.mono,
-                      selectionWidthStyle: .tight,
-                    ),
-                  ),
-                  const SizedBox(height: WingSpacing.sm),
-                ],
-                if (!inspected.ok)
-                  AdminNotice.error(
-                    inspected.error ?? 'Could not inspect this plugin source.',
-                  )
-                else ...[
-                  Text(
-                    inspected.agent
-                        ? 'Agent plugin half: ready to install${inspected.agentName != null ? ' (${inspected.agentName})' : ''}.'
-                        : 'No agent plugin half was found in this source. Nothing can be installed on Android.',
-                  ),
-                  if (inspected.desktop) ...[
-                    const SizedBox(height: WingSpacing.xs),
-                    Text(
-                      'Desktop UI half (${inspected.desktopName ?? 'desktop'}) is skipped on Android — agent half only.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  if (inspected.insecure) ...[
-                    const SizedBox(height: WingSpacing.sm),
-                    const AdminNotice.error(
-                      'This repository uses an insecure URL scheme.',
-                    ),
-                  ],
-                  if (inspected.warnings.isNotEmpty) ...[
-                    const SizedBox(height: WingSpacing.sm),
-                    for (final warning in inspected.warnings)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: WingSpacing.xs),
-                        child: Text('• $warning'),
-                      ),
-                  ],
-                  if (requiresEnv.isNotEmpty) ...[
-                    const SizedBox(height: WingSpacing.sm),
-                    Text(
-                      'Required environment variables: ${requiresEnv.join(', ')}',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                  ],
-                  if (knownIssues.isNotEmpty) ...[
-                    const SizedBox(height: WingSpacing.sm),
-                    for (final issue in knownIssues)
-                      Padding(
-                        padding: const EdgeInsets.only(bottom: WingSpacing.xs),
-                        child: Text(
-                          'Known issue: $issue',
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                  ],
-                ],
-              ],
-            ),
-            actions: [
-              if (canInstall)
-                StudioFormActions(
-                  onCancel: () => Navigator.pop(context, false),
-                  onConfirm: () => Navigator.pop(context, true),
-                  cancelLabel: 'Cancel install',
-                  confirmLabel: 'Install plugin',
-                  confirmIcon: Icons.download_outlined,
-                )
-              else
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Close',
-                    onPressed: () => Navigator.pop(context, false),
-                    icon: const Icon(Icons.close),
-                  ),
-                ),
-            ],
-          ),
-        ) ??
-        false;
   }
 
   @override
@@ -687,13 +598,13 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
               session: _session,
               plugin: plugin,
             ),
-            onRunTerminalAction: widget.onRunTerminalAction == null
+            onRunTerminalAction: _terminalActionHandler(_session) == null
                 ? null
                 : (action) => confirmAndRunPluginTerminalAction(
                     context: context,
                     action: action,
                     profileName: _session.profileName,
-                    onApprove: widget.onRunTerminalAction!,
+                    onApprove: _terminalActionHandler(_session)!,
                   ),
           ),
         AdminGroup(
@@ -1660,6 +1571,7 @@ class AdminPluginInstallPage extends StatefulWidget {
     this.repo,
     this.inspectedSha,
     this.openCardsChat,
+    this.onRunPluginCommand,
     this.onRunTerminalAction,
   });
 
@@ -1670,6 +1582,7 @@ class AdminPluginInstallPage extends StatefulWidget {
   final String? repo;
   final String? inspectedSha;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
 
   @override
@@ -1864,15 +1777,46 @@ class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
     ];
     adminMessage(context, notes.join(' '));
     if (installed != null) {
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute<void>(
-          builder: (_) => AdminPluginDetailPage(
-            session: widget.session,
-            pluginKey: installed.key,
-            openCardsChat: widget.openCardsChat,
-            onRunTerminalAction: widget.onRunTerminalAction,
-          ),
-        ),
+      final baseProfile = widget.session.profileName;
+      final baseSession = widget.session;
+      final openCardsChat = widget.openCardsChat;
+      final onRunPluginCommand = widget.onRunPluginCommand;
+      final onRunTerminalAction = widget.onRunTerminalAction;
+      adminPushReplacementFollowingProfile<void, void>(
+        context,
+        baseProfile,
+        (_, selectedProfile) => selectedProfile == baseProfile
+            ? AdminPluginDetailPage(
+                session: baseSession,
+                pluginKey: installed.key,
+                openCardsChat: openCardsChat,
+                onRunPluginCommand: onRunPluginCommand,
+                onRunTerminalAction: onRunTerminalAction,
+                onInstallWing: (ctx, session) => runWingInstallWorkflow(
+                  context: ctx,
+                  session: session,
+                  replaceCurrentRoute: true,
+                  openCardsChat: openCardsChat,
+                  onRunPluginCommand: onRunPluginCommand,
+                  onRunTerminalAction: onRunTerminalAction,
+                ),
+              )
+            : AdminPluginDetailPage.forProfile(
+                createSession: () =>
+                    baseSession.forProfileName(selectedProfile),
+                pluginKey: installed.key,
+                openCardsChat: openCardsChat,
+                onRunPluginCommand: onRunPluginCommand,
+                onRunTerminalAction: onRunTerminalAction,
+                onInstallWing: (ctx, session) => runWingInstallWorkflow(
+                  context: ctx,
+                  session: session,
+                  replaceCurrentRoute: true,
+                  openCardsChat: openCardsChat,
+                  onRunPluginCommand: onRunPluginCommand,
+                  onRunTerminalAction: onRunTerminalAction,
+                ),
+              ),
       );
     } else {
       Navigator.pop(context);
@@ -2099,43 +2043,57 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
           const SizedBox(height: WingSpacing.md),
           AdminGroup(
             children: [
-              StudioButtonPress(
-                child: ListTile(
-                  key: const ValueKey('wing-install-channel-catalog'),
-                  tileColor: _selected == WingPluginChannel.catalog
-                      ? theme.colorScheme.primaryContainer.withValues(
-                          alpha: 0.45,
-                        )
-                      : null,
-                  title: Wrap(
-                    spacing: WingSpacing.sm,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    children: [
-                      Text(
-                        'Official Hermes catalog',
-                        style: theme.textTheme.titleSmall?.copyWith(
-                          fontWeight: FontWeight.w600,
-                          color: _selected == WingPluginChannel.catalog
-                              ? tokens.accent
-                              : null,
-                        ),
+              ListenableBuilder(
+                listenable: widget.session,
+                builder: (context, _) {
+                  final resolvedCatalogVersion =
+                      widget.catalogVersion.isNotEmpty
+                      ? widget.catalogVersion
+                      : (widget.session.state.catalog
+                                .where((entry) => entry.name == 'wing')
+                                .map((entry) => entry.version)
+                                .where((v) => v.isNotEmpty)
+                                .firstOrNull ??
+                            '');
+                  return StudioButtonPress(
+                    child: ListTile(
+                      key: const ValueKey('wing-install-channel-catalog'),
+                      tileColor: _selected == WingPluginChannel.catalog
+                          ? theme.colorScheme.primaryContainer.withValues(
+                              alpha: 0.45,
+                            )
+                          : null,
+                      title: Wrap(
+                        spacing: WingSpacing.sm,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'Official Hermes catalog',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: _selected == WingPluginChannel.catalog
+                                  ? tokens.accent
+                                  : null,
+                            ),
+                          ),
+                          if (resolvedCatalogVersion.isNotEmpty)
+                            _CatalogChip(
+                              label: 'v$resolvedCatalogVersion',
+                              color: _selected == WingPluginChannel.catalog
+                                  ? tokens.accent
+                                  : tokens.muted,
+                            ),
+                        ],
                       ),
-                      if (widget.catalogVersion.isNotEmpty)
-                        _CatalogChip(
-                          label: 'v${widget.catalogVersion}',
-                          color: _selected == WingPluginChannel.catalog
-                              ? tokens.accent
-                              : tokens.muted,
-                        ),
-                    ],
-                  ),
-                  subtitle: const Padding(
-                    padding: EdgeInsets.only(top: 3),
-                    child: Text('Reviewed pin in plugin-catalog/wing.yaml.'),
-                  ),
-                  onTap: () =>
-                      setState(() => _selected = WingPluginChannel.catalog),
-                ),
+                      subtitle: const Padding(
+                        padding: EdgeInsets.only(top: 3),
+                        child: Text('Reviewed pin in plugin-catalog/wing.yaml.'),
+                      ),
+                      onTap: () =>
+                          setState(() => _selected = WingPluginChannel.catalog),
+                    ),
+                  );
+                },
               ),
               ListenableBuilder(
                 listenable: widget.session,
@@ -2198,5 +2156,197 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
         ),
       ],
     );
+  }
+}
+
+Future<bool> _showPluginInspectDialog(
+  BuildContext context, {
+  required String title,
+  required String repo,
+  required PluginInspectResult inspected,
+  List<String> knownIssues = const [],
+  List<String> requiresEnv = const [],
+}) async {
+  final canInstall = inspected.ok && inspected.agent;
+  return await showDialog<bool>(
+        context: context,
+        builder: (context) => StudioDialog(
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (repo.isNotEmpty) ...[
+                Text('Repository', style: Theme.of(context).textTheme.labelMedium),
+                const SizedBox(height: 2),
+                viewportSelection(
+                  SelectableText(
+                    repo,
+                    style: WingTokens.of(context).typography.mono,
+                    selectionWidthStyle: .tight,
+                  ),
+                ),
+                const SizedBox(height: WingSpacing.sm),
+              ],
+              if (inspected.sha != null && inspected.sha!.isNotEmpty) ...[
+                Text(
+                  'Inspected commit',
+                  style: Theme.of(context).textTheme.labelMedium,
+                ),
+                const SizedBox(height: 2),
+                viewportSelection(
+                  SelectableText(
+                    inspected.sha!,
+                    style: WingTokens.of(context).typography.mono,
+                    selectionWidthStyle: .tight,
+                  ),
+                ),
+                const SizedBox(height: WingSpacing.sm),
+              ],
+              if (!inspected.ok)
+                AdminNotice.error(
+                  inspected.error ?? 'Could not inspect this plugin source.',
+                )
+              else ...[
+                Text(
+                  inspected.agent
+                      ? 'Agent plugin half: ready to install${inspected.agentName != null ? ' (${inspected.agentName})' : ''}.'
+                      : 'No agent plugin half was found in this source. Nothing can be installed on Android.',
+                ),
+                if (inspected.desktop) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  Text(
+                    'Desktop UI half (${inspected.desktopName ?? 'desktop'}) is skipped on Android — agent half only.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (inspected.insecure) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  const AdminNotice.error(
+                    'This repository uses an insecure URL scheme.',
+                  ),
+                ],
+                if (inspected.warnings.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  for (final warning in inspected.warnings)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+                      child: Text('• $warning'),
+                    ),
+                ],
+                if (requiresEnv.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  Text(
+                    'Required environment variables: ${requiresEnv.join(', ')}',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (knownIssues.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  for (final issue in knownIssues)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: WingSpacing.xs),
+                      child: Text(
+                        'Known issue: $issue',
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              ],
+            ],
+          ),
+          actions: [
+            if (canInstall)
+              StudioFormActions(
+                onCancel: () => Navigator.pop(context, false),
+                onConfirm: () => Navigator.pop(context, true),
+                cancelLabel: 'Cancel install',
+                confirmLabel: 'Install plugin',
+                confirmIcon: Icons.download_outlined,
+              )
+            else
+              StudioButtonPress(
+                child: IconButton(
+                  tooltip: 'Close',
+                  onPressed: () => Navigator.pop(context, false),
+                  icon: const Icon(Icons.close),
+                ),
+              ),
+          ],
+        ),
+      ) ??
+      false;
+}
+
+/// Shared Wing Companion channel-choice, source inspection, and install
+/// workflow used from both Market and a profile-switched detail screen.
+Future<void> runWingInstallWorkflow({
+  required BuildContext context,
+  required ProfilePluginsSession session,
+  PluginCatalogEntry? catalogEntry,
+  bool replaceCurrentRoute = false,
+  ValueChanged<WingCardsChatRequest>? openCardsChat,
+  void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand,
+  ValueChanged<PluginTerminalAction>? onRunTerminalAction,
+}) async {
+  unawaited(session.loadWingGithubRelease());
+  if (catalogEntry == null && !session.state.catalogLoaded) {
+    unawaited(session.loadCatalog());
+  }
+  final resolvedEntry =
+      catalogEntry ??
+      session.state.catalog
+          .where((entry) => entry.name == 'wing')
+          .firstOrNull;
+  final channel = await showDialog<WingPluginChannel>(
+    context: context,
+    builder: (context) => _WingInstallChannelDialog(
+      session: session,
+      profileName: session.profileName,
+      catalogVersion: resolvedEntry?.version ?? '',
+    ),
+  );
+  if (!context.mounted || channel == null) return;
+
+  final isGithubMain = channel == WingPluginChannel.githubMain;
+  const repo = WingPluginRelease.repository;
+  final inspected = isGithubMain
+      ? await session.inspectSource(repo: repo)
+      : await session.inspectSource(catalogName: 'wing');
+  if (!context.mounted || inspected == null) return;
+
+  final title =
+      inspected.agentName ?? resolvedEntry?.displayTitle ?? 'Wing Companion';
+  final confirmed = await _showPluginInspectDialog(
+    context,
+    title: title,
+    repo: isGithubMain ? repo : (resolvedEntry?.repo ?? repo),
+    inspected: inspected,
+    knownIssues: resolvedEntry?.knownIssues ?? const [],
+    requiresEnv: resolvedEntry?.requiresEnv ?? const [],
+  );
+  if (!context.mounted || !confirmed) return;
+
+  final inspectedSha = inspected.sha;
+  Widget buildInstallPage(BuildContext _) => AdminPluginInstallPage(
+    session: session,
+    displayName: title,
+    sourceLabel: isGithubMain ? repo : (resolvedEntry?.repo ?? 'wing'),
+    catalogName: isGithubMain ? null : 'wing',
+    repo: isGithubMain ? repo : null,
+    inspectedSha: inspectedSha,
+    openCardsChat: openCardsChat,
+    onRunPluginCommand: onRunPluginCommand,
+    onRunTerminalAction: onRunTerminalAction,
+  );
+
+  if (replaceCurrentRoute) {
+    await adminPushReplacementFollowingProfile<void, void>(
+      context,
+      session.profileName,
+      (ctx, _) => buildInstallPage(ctx),
+    );
+  } else {
+    await adminPush<void>(context, buildInstallPage);
   }
 }

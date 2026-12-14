@@ -27,9 +27,18 @@ class ProfilePluginsSession extends ChangeNotifier {
   final ProfileAdministration _profile;
   final Future<WingPluginRelease> Function({bool forceRefresh})
       _readWingRelease;
+  ProfileAdministration get profile => _profile;
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
   WorkspaceScope get profileScope => _profile.scope;
+
+  /// Creates an independent session bound to [profileName] on the same server
+  /// while preserving the configured Wing release reader.
+  ProfilePluginsSession forProfileName(String profileName) =>
+      ProfilePluginsSession(
+        _profile.server.profile(profileName),
+        readWingRelease: _readWingRelease,
+      );
 
   ProfilePluginsState _state = ProfilePluginsState(
     hasObservation: false,
@@ -1661,34 +1670,337 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
   }
 
-  /// Switches the installed Wing plugin in place between Official Hermes
-  /// catalog (`catalog_name: "wing"`) and unpinned GitHub `main`
-  /// (`repo: tarkilhk/wing-hermes-plugin`, no `ref`). Both keep manifest name
-  /// `wing`, preserving `conversation.cards`, `wing_a2ui`, and `wing_email`.
+  /// Switches the installed Wing plugin between Official Hermes catalog
+  /// (`catalog_name: "wing"`) and unpinned GitHub `main`
+  /// (`repo: tarkilhk/wing-hermes-plugin`, no `ref`).
+  ///
+  /// Stock Hermes (`_install_plugin_core`) silently retains an existing pin
+  /// whenever `install` is called without `ref` for the same pinned source —
+  /// which covers both legacy `--ref` pins and Official Hermes catalog pins.
+  /// To unpin cleanly onto GitHub `main`, remove the pinned metadata entry
+  /// first and then install unpinned `repo` in one continuous operation,
+  /// restoring Wing toolset toggles afterward and verifying the post-install
+  /// channel before reporting success.
   Future<PluginInstallOutcome?> switchWingChannel(
     WingPluginChannel target, {
     required bool enable,
   }) async {
     assert(target != WingPluginChannel.pinned);
-    final outcome = switch (target) {
-      WingPluginChannel.catalog => await installPlugin(
-        catalogName: 'wing',
-        displayName: 'wing',
-        force: true,
+    if (_disposed || _state.busy) return null;
+    if (target == WingPluginChannel.pinned) return null;
+
+    final current = _state.rows.where((row) => row.isWingCompanion).firstOrNull;
+    final needsRemoveToUnpin =
+        target == WingPluginChannel.githubMain &&
+        current != null &&
+        current.isUserInstall &&
+        ((current.pinnedSha?.isNotEmpty ?? false) ||
+            (current.catalogName?.isNotEmpty ?? false));
+
+    final previousCards = _state.wingCards;
+    PluginInstallOutcome? outcome;
+    if (needsRemoveToUnpin) {
+      outcome = await _unpinAndInstallWingGithubMain(
+        current,
         enable: enable,
-      ),
-      WingPluginChannel.githubMain => await installPlugin(
-        repo: WingPluginRelease.repository,
-        displayName: 'wing',
-        force: true,
-        enable: enable,
-      ),
-      WingPluginChannel.pinned => null,
-    };
-    if (!_disposed && outcome != null && !outcome.isScanBlocked) {
-      await loadWingCards(forceRefresh: true);
+      );
+    } else {
+      outcome = switch (target) {
+        WingPluginChannel.catalog => await installPlugin(
+          catalogName: 'wing',
+          displayName: 'wing',
+          force: true,
+          enable: enable,
+        ),
+        WingPluginChannel.githubMain => await installPlugin(
+          repo: WingPluginRelease.repository,
+          displayName: 'wing',
+          force: true,
+          enable: enable,
+        ),
+        WingPluginChannel.pinned => null,
+      };
+    }
+
+    if (_disposed || outcome == null || outcome.isScanBlocked) {
+      return outcome;
+    }
+
+    final updated = _state.rows.where((row) => row.isWingCompanion).firstOrNull;
+    if (updated == null || updated.wingChannel != target) {
+      final actualLabel = updated == null
+          ? 'not installed'
+          : updated.version.isNotEmpty
+          ? '${updated.wingChannel.label} (v${updated.version})'
+          : updated.wingChannel.label;
+      _publish(
+        _copyState(
+          error:
+              'Hermes left wing on $actualLabel instead of ${target.label}. Refresh or remove and reinstall wing.',
+          retryable: false,
+        ),
+      );
+      return null;
+    }
+
+    await loadWingCards(forceRefresh: true);
+    if (!_disposed && needsRemoveToUnpin && previousCards != null) {
+      await _restoreWingToolsetsAfterUnpin(previousCards);
     }
     return outcome;
+  }
+
+  Future<PluginInstallOutcome?> _unpinAndInstallWingGithubMain(
+    ProfilePlugin current, {
+    required bool enable,
+  }) async {
+    final generation = ++_generation;
+    var rows = _state.rows;
+    final previousVerified = _state.verified;
+    var removed = false;
+    var installDispatched = false;
+    PluginInstallOutcome? outcome;
+    const repo = WingPluginRelease.repository;
+    final activeInstall = ActivePluginInstall(
+      displayName: 'wing',
+      sourceLabel: repo,
+      startedAt: DateTime.now(),
+      cautionAccepted: true,
+    );
+    _profile.server.retain();
+    try {
+      _publish(
+        _copyState(
+          phase: ProfilePluginsPhase.installing,
+          verified: false,
+          clearError: true,
+          retryable: false,
+          activeInstall: activeInstall,
+        ),
+      );
+      if (!_active(generation)) return null;
+
+      final removeResponse = await _callPluginsRpc(
+        {'action': 'remove', 'name': current.name},
+        mutation: true,
+        isActive: () => _active(generation),
+      );
+      if (!_active(generation)) return null;
+      if (removeResponse['ok'] == false) {
+        final serverError = removeResponse['error'] is String
+            ? removeResponse['error'] as String
+            : null;
+        throw AdministrationFailure(
+          'Hermes refused to remove the pinned wing installation.',
+          serverError: serverError,
+        );
+      }
+      removed = true;
+
+      final installResponse = await _callPluginsRpc(
+        {
+          'action': 'install',
+          'repo': repo,
+          'enable': enable,
+          'force': true,
+        },
+        mutation: true,
+        isActive: () => _active(generation),
+        onDispatched: () => installDispatched = true,
+      );
+      if (!_active(generation)) return null;
+      if (installResponse['ok'] == false &&
+          installResponse['scan_blocked'] != true) {
+        final serverError = installResponse['error'] is String
+            ? installResponse['error'] as String
+            : null;
+        final scanOutcome = serverError == null
+            ? null
+            : PluginInstallOutcome.tryDecodeScanBlockedError(
+                serverError,
+                fallbackName: 'wing',
+              );
+        if (scanOutcome != null) {
+          rows = await _readBestEffort(
+            fallback: rows.where((r) => !r.isWingCompanion).toList(),
+          );
+          if (!_active(generation)) return scanOutcome;
+          _publish(
+            _copyState(
+              rows: rows,
+              phase: ProfilePluginsPhase.idle,
+              verified: true,
+              hasObservation: true,
+              clearError: true,
+              retryable: false,
+              clearActiveInstall: true,
+            ),
+          );
+          return scanOutcome;
+        }
+        throw AdministrationFailure(
+          'Hermes refused to install wing from GitHub main.',
+          serverError: serverError,
+        );
+      }
+
+      outcome = PluginInstallOutcome.decode(
+        installResponse,
+        fallbackName: 'wing',
+      );
+      if (outcome.isScanBlocked) {
+        rows = await _readBestEffort(
+          fallback: rows.where((r) => !r.isWingCompanion).toList(),
+        );
+        if (!_active(generation)) return outcome;
+        _publish(
+          _copyState(
+            rows: rows,
+            phase: ProfilePluginsPhase.idle,
+            verified: true,
+            hasObservation: true,
+            clearError: true,
+            retryable: false,
+            clearActiveInstall: true,
+          ),
+        );
+        return outcome;
+      }
+
+      rows = await _read();
+      if (!_active(generation)) return outcome;
+      final installedRow = rows
+          .where((r) => r.isWingCompanion || r.name == outcome!.pluginName)
+          .firstOrNull;
+      final activationKey = installedRow?.key ?? outcome.pluginName;
+      final updatedCatalog = _state.catalog
+          .map(
+            (entry) => entry.name == 'wing'
+                ? PluginCatalogEntry(
+                    name: entry.name,
+                    repo: entry.repo,
+                    sha: entry.sha,
+                    description: entry.description,
+                    tier: entry.tier,
+                    subdir: entry.subdir,
+                    platforms: entry.platforms,
+                    title: entry.title,
+                    version: entry.version,
+                    category: entry.category,
+                    maintainer: entry.maintainer,
+                    installed: installedRow != null,
+                    installedSha: installedRow?.installedSha,
+                    updateAvailable: false,
+                    knownIssues: entry.knownIssues,
+                    requiresEnv: entry.requiresEnv,
+                  )
+                : entry,
+          )
+          .toList();
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: true,
+          hasObservation: true,
+          clearError: true,
+          retryable: false,
+          catalog: updatedCatalog,
+          activations: _withActivation(activationKey, outcome.activation),
+          clearActiveInstall: true,
+          pluginOrigins: {
+            ..._state.pluginOrigins,
+            activationKey: _scrubOriginUrl(repo),
+          },
+        ),
+      );
+      return outcome;
+    } catch (error) {
+      if (!_active(generation)) return outcome;
+      if (outcome == null && error is JsonRpcError) {
+        final scanOutcome = PluginInstallOutcome.tryDecodeScanBlockedError(
+          error.message,
+          fallbackName: 'wing',
+        );
+        if (scanOutcome != null) {
+          if (removed) {
+            rows = await _readBestEffort(
+              fallback: rows.where((r) => !r.isWingCompanion).toList(),
+            );
+            if (!_active(generation)) return scanOutcome;
+          }
+          _publish(
+            _copyState(
+              rows: rows,
+              phase: ProfilePluginsPhase.idle,
+              verified: removed ? true : previousVerified,
+              clearError: true,
+              retryable: false,
+              clearActiveInstall: true,
+            ),
+          );
+          return scanOutcome;
+        }
+      }
+      if (removed && outcome == null) {
+        rows = await _readBestEffort(
+          fallback: rows.where((r) => !r.isWingCompanion).toList(),
+        );
+        if (!_active(generation)) return null;
+      }
+      final definite =
+          error is JsonRpcError || error is AdministrationFailure;
+      final detail = definite ? _readError(error) : _readError(error);
+      final message = outcome != null
+          ? 'Wing installed from GitHub main. Current inventory is unavailable; refresh to check it.'
+          : removed
+          ? installDispatched && !definite
+                ? 'Removed pinned wing, but installing GitHub main could not be confirmed. Refresh before trying again.'
+                : 'Removed pinned wing, but installing GitHub main failed: $detail'
+          : detail;
+      _publish(
+        _copyState(
+          rows: rows,
+          phase: ProfilePluginsPhase.idle,
+          verified: false,
+          error: message,
+          retryable: false,
+          clearActiveInstall: true,
+        ),
+      );
+      return outcome;
+    } finally {
+      _profile.server.release();
+    }
+  }
+
+  Future<List<ProfilePlugin>> _readBestEffort({
+    required List<ProfilePlugin> fallback,
+  }) async {
+    try {
+      return await _read();
+    } catch (_) {
+      return fallback;
+    }
+  }
+
+  Future<void> _restoreWingToolsetsAfterUnpin(
+    WingPluginCardsState previous,
+  ) async {
+    final current = _state.wingCards;
+    if (current == null) return;
+    if (previous.a2uiTool?.enabled == true &&
+        current.a2uiTool != null &&
+        !current.a2uiTool!.enabled) {
+      await toggleWingToolset(WingCardsSetup.toolset, true);
+      if (_disposed) return;
+    }
+    final refreshed = _state.wingCards;
+    if (previous.emailTool?.enabled == true &&
+        refreshed?.emailTool != null &&
+        !refreshed!.emailTool!.enabled) {
+      await toggleWingToolset(WingCardsSetup.emailToolset, true);
+    }
   }
 
   @override

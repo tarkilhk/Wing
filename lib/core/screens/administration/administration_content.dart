@@ -845,13 +845,10 @@ class _HermesAdministrationContentState
                 (context, profile) => AdminPluginsPage(
                   createSession: () => ProfilePluginsSession(profile),
                   openCardsChat: widget.openCardsChat,
-                  onRunTerminalAction: widget.onRunPluginCommand == null
+                  onRunPluginCommand: widget.onRunPluginCommand == null
                       ? null
-                      : (action) {
-                          widget.onRunPluginCommand!(
-                            profile.scope,
-                            action.promptForProfile(profile.name),
-                          );
+                      : (owner, prompt) {
+                          widget.onRunPluginCommand!(owner, prompt);
                           if (navigator.mounted) {
                             navigator.popUntil((route) => route == root);
                           }
@@ -1582,12 +1579,7 @@ Widget profileCapabilitiesPage(
     (context, profile) => AdminPluginsPage(
       createSession: () => ProfilePluginsSession(profile),
       openCardsChat: openCardsChat,
-      onRunTerminalAction: onRunPluginCommand == null
-          ? null
-          : (action) => onRunPluginCommand(
-              profile.scope,
-              action.promptForProfile(profile.name),
-            ),
+      onRunPluginCommand: onRunPluginCommand,
     ),
   ),
 );

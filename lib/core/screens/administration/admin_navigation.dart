@@ -21,6 +21,40 @@ Future<T?> adminPushProfile<T>(
   followsProfile: true,
 );
 
+/// Keep a profile page at its current place in the stack without requiring the
+/// caller to depend on [ProfileAdministration]. Each explicit picker selection
+/// passes the newly selected profile name to [builder].
+Future<T?> adminPushFollowingProfile<T>(
+  BuildContext context,
+  String initialProfileName,
+  Widget Function(BuildContext context, String profileName) builder,
+) => _pushAdminRoute(
+  context,
+  (context, name) => builder(context, name ?? initialProfileName),
+  followsProfile: true,
+);
+
+/// Replace the current route with a profile-following route that preserves
+/// [ServerConnectionScope] and rebuilds with the newly selected profile name.
+Future<T?> adminPushReplacementFollowingProfile<T, TO>(
+  BuildContext context,
+  String initialProfileName,
+  Widget Function(BuildContext context, String profileName) builder, {
+  TO? result,
+}) {
+  final scope = ServerConnectionScope.scopeOf(context);
+  return Navigator.of(context).pushReplacement<T, TO>(
+    MaterialPageRoute<T>(
+      builder: (_) => _AdminRoute(
+        scope: scope,
+        builder: (context, name) => builder(context, name ?? initialProfileName),
+        followsProfile: true,
+      ),
+    ),
+    result: result,
+  );
+}
+
 Future<T?> _pushAdminRoute<T>(
   BuildContext context,
   Widget Function(BuildContext, String?) builder, {

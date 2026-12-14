@@ -1,7 +1,8 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
-import '../models/profile_plugins.dart';
+import '../models/hermes_profile.dart';
 import '../models/wing_plugin.dart';
+import '../screens/administration/admin_navigation.dart';
 import '../screens/administration/admin_plugins_page.dart';
 import '../services/profile_plugins_session.dart';
 import '../theme/wing_theme.dart';
@@ -10,18 +11,19 @@ import 'studio_loading.dart';
 
 /// Displays the active profile's Wing Companion version and routes into
 /// Hermes's unified Agent plugins screen (Custom filter if installed, or
-/// Market prefiltered to Wing companion if not yet installed).
+/// Market prefiltered to Wing companion if not yet installed), preserving
+/// [ServerConnectionScope] and live profile switching across stacked routes.
 class WingPluginSettingsCard extends StatefulWidget {
   const WingPluginSettingsCard({
     super.key,
     required this.createPluginsSession,
     this.openCardsChat,
-    this.onRunTerminalAction,
+    this.onRunPluginCommand,
   });
 
   final ProfilePluginsSession Function()? createPluginsSession;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
-  final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
 
   @override
   State<WingPluginSettingsCard> createState() => _WingPluginSettingsCardState();
@@ -30,7 +32,7 @@ class WingPluginSettingsCard extends StatefulWidget {
 class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
   late final ProfilePluginsSession? _session =
       widget.createPluginsSession?.call();
-  MaterialPageRoute<void>? _route;
+  bool _opening = false;
 
   @override
   void initState() {
@@ -38,60 +40,70 @@ class _WingPluginSettingsCardState extends State<WingPluginSettingsCard> {
     unawaited(_session?.refresh());
   }
 
-  void _openCardsChat(WingCardsChatRequest request) {
-    final open = widget.openCardsChat;
-    if (open == null) return;
-    final route = _route;
-    if (route != null && route.isActive) {
-      route.navigator?.removeRoute(route);
-    }
-    open(request);
-  }
-
   Future<void> _open() async {
     final session = _session;
     final createSession = widget.createPluginsSession;
-    if (!mounted || session == null || createSession == null || _route != null) {
+    if (!mounted || session == null || createSession == null || _opening) {
       return;
     }
     final state = session.state;
     final wing = state.rows.where((row) => row.isWingCompanion).firstOrNull;
     final knownInstalled = state.hasObservation && wing != null;
     final knownMissing = state.hasObservation && wing == null;
-    final route = MaterialPageRoute<void>(
-      builder: (_) => AdminPluginsPage(
-        createSession: createSession,
-        initialMarketTab: knownMissing,
-        initialCustomFilter: !knownMissing,
-        initialMarketQuery: knownInstalled ? '' : 'Wing companion',
-        autoOpenMarketIfWingMissing: !state.hasObservation,
-        openCardsChat: widget.openCardsChat == null ? null : _openCardsChat,
-        onRunTerminalAction: widget.onRunTerminalAction,
-      ),
-    );
-    _route = route;
+    final initialProfile = session.profileName;
+    final root = ModalRoute.of(context);
+    final navigator = Navigator.of(context);
+    final openCardsChat = widget.openCardsChat;
+    final onRunPluginCommand = widget.onRunPluginCommand;
+    _opening = true;
     try {
-      await Navigator.of(context).push(route);
+      await adminPushFollowingProfile<void>(
+        context,
+        initialProfile,
+        (_, selectedProfile) {
+          final isInitial = selectedProfile == initialProfile;
+          return AdminPluginsPage(
+            createSession: isInitial
+                ? createSession
+                : () => session.forProfileName(selectedProfile),
+            initialMarketTab: isInitial && knownMissing,
+            initialCustomFilter: !(isInitial && knownMissing),
+            initialMarketQuery: isInitial && knownInstalled
+                ? ''
+                : 'Wing companion',
+            autoOpenMarketIfWingMissing: isInitial
+                ? !state.hasObservation
+                : true,
+            openCardsChat: openCardsChat == null
+                ? null
+                : (request) {
+                    openCardsChat(request);
+                    if (navigator.mounted) {
+                      navigator.popUntil((route) => route == root);
+                    }
+                  },
+            onRunPluginCommand: onRunPluginCommand == null
+                ? null
+                : (owner, prompt) {
+                    onRunPluginCommand(owner, prompt);
+                    if (navigator.mounted) {
+                      navigator.popUntil((route) => route == root);
+                    }
+                  },
+          );
+        },
+      );
       if (mounted) {
         unawaited(session.refresh());
       }
     } finally {
-      if (identical(_route, route)) _route = null;
+      _opening = false;
     }
   }
 
   @override
   void dispose() {
     _session?.dispose();
-    final route = _route;
-    if (route != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        final navigator = route.navigator;
-        if (route.isActive && navigator != null && navigator.mounted) {
-          navigator.removeRoute(route);
-        }
-      });
-    }
     super.dispose();
   }
 

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 
+import '../../models/hermes_profile.dart';
 import '../../models/profile_plugins.dart';
 import '../../models/wing_plugin.dart';
 import '../../services/profile_plugins_session.dart';
@@ -514,22 +515,46 @@ Future<bool> confirmAndRunPluginTerminalAction({
 class AdminPluginDetailPage extends StatefulWidget {
   const AdminPluginDetailPage({
     super.key,
-    required this.session,
+    required ProfilePluginsSession this.session,
     required this.pluginKey,
     this.openCardsChat,
+    this.onRunPluginCommand,
     this.onRunTerminalAction,
-  });
+    this.onInstallWing,
+  }) : createSession = null;
 
-  final ProfilePluginsSession session;
+  /// Creates a route-owned detail page for a newly switched profile, refreshing
+  /// and disposing its own [ProfilePluginsSession].
+  const AdminPluginDetailPage.forProfile({
+    super.key,
+    required ProfilePluginsSession Function() this.createSession,
+    required this.pluginKey,
+    this.openCardsChat,
+    this.onRunPluginCommand,
+    this.onRunTerminalAction,
+    this.onInstallWing,
+  }) : session = null;
+
+  final ProfilePluginsSession? session;
+  final ProfilePluginsSession Function()? createSession;
   final String pluginKey;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
+  final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
+  final Future<void> Function(
+    BuildContext context,
+    ProfilePluginsSession session,
+  )? onInstallWing;
 
   @override
   State<AdminPluginDetailPage> createState() => _AdminPluginDetailPageState();
 }
 
 class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
+  late final ProfilePluginsSession _session =
+      widget.session ?? widget.createSession!();
+  bool get _ownsSession => widget.session == null;
+  String? _metadataLoadedKey;
   final Map<String, TextEditingController> _controllers = {};
   final Map<String, Object?> _draftValues = {};
   final Map<String, String> _fieldErrors = {};
@@ -543,7 +568,18 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   Timer? _liveReceiptTimer;
   PluginActivationReceipt? _timedLiveReceipt;
 
-  ProfilePlugin? get _plugin => widget.session.state.pluginByKey(widget.pluginKey);
+  ProfilePlugin? get _plugin => _session.state.pluginByKey(widget.pluginKey);
+
+  ValueChanged<PluginTerminalAction>? get _terminalActionHandler {
+    final runCommand = widget.onRunPluginCommand;
+    if (runCommand != null) {
+      return (action) => runCommand(
+        _session.profileScope,
+        action.promptForProfile(_session.profileName),
+      );
+    }
+    return widget.onRunTerminalAction;
+  }
 
   bool get _hasInlineUpdateProgress => _updateStatus?.isPending ?? false;
 
@@ -551,8 +587,11 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   void initState() {
     super.initState();
     _syncDraftFromPlugin(_plugin, force: true);
-    widget.session.addListener(_onSessionChanged);
+    _session.addListener(_onSessionChanged);
     _syncLiveReceiptAutoDismiss();
+    if (_ownsSession) {
+      unawaited(_session.refresh());
+    }
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _loadDetailMetadata();
     });
@@ -561,19 +600,20 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   void _loadDetailMetadata({bool forceWingCards = false}) {
     final plugin = _plugin;
     if (plugin == null) return;
+    _metadataLoadedKey = plugin.key;
     if (plugin.isUserInstall) {
-      unawaited(widget.session.loadPluginOrigin(plugin));
+      unawaited(_session.loadPluginOrigin(plugin));
     }
     if (plugin.isWingCompanion) {
-      unawaited(widget.session.loadWingCards(forceRefresh: forceWingCards));
-      unawaited(widget.session.loadCatalog());
+      unawaited(_session.loadWingCards(forceRefresh: forceWingCards));
+      unawaited(_session.loadCatalog());
       unawaited(
-        widget.session.loadWingGithubRelease(forceRefresh: forceWingCards),
+        _session.loadWingGithubRelease(forceRefresh: forceWingCards),
       );
     }
-    final activation = widget.session.state.activationFor(widget.pluginKey);
+    final activation = _session.state.activationFor(widget.pluginKey);
     if (plugin.portable || (activation?.liveSkills.isNotEmpty ?? false)) {
-      unawaited(widget.session.loadDisabledSkills());
+      unawaited(_session.loadDisabledSkills());
     }
   }
 
@@ -582,7 +622,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     _updateDismissTimer?.cancel();
     _updateElapsedTimer?.cancel();
     _liveReceiptTimer?.cancel();
-    widget.session.removeListener(_onSessionChanged);
+    _session.removeListener(_onSessionChanged);
+    if (_ownsSession) {
+      _session.dispose();
+    }
     for (final controller in _controllers.values) {
       controller.dispose();
     }
@@ -592,14 +635,19 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
   void _onSessionChanged() {
     if (!mounted) return;
     final plugin = _plugin;
-    if (plugin != null && !_dirty) {
-      _syncDraftFromPlugin(plugin, force: false);
+    if (plugin != null) {
+      if (!_dirty) {
+        _syncDraftFromPlugin(plugin, force: false);
+      }
+      if (_metadataLoadedKey != plugin.key) {
+        _loadDetailMetadata();
+      }
     }
     _syncLiveReceiptAutoDismiss();
   }
 
   void _syncLiveReceiptAutoDismiss() {
-    final activation = widget.session.state.activationFor(widget.pluginKey);
+    final activation = _session.state.activationFor(widget.pluginKey);
     final ownedByUpdateBanner =
         _updateStatus != null &&
         (_updateStatus!.isPending || _updateStatus!.absorbsLiveOnlyReceipt);
@@ -612,7 +660,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         _liveReceiptTimer = Timer(pluginUpdateConfirmationDuration, () {
           if (!mounted) return;
           _timedLiveReceipt = null;
-          widget.session.clearActivation(widget.pluginKey);
+          _session.clearActivation(widget.pluginKey);
         });
       }
     } else {
@@ -645,7 +693,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     _updateElapsedTimer = null;
     final shouldClearActivation =
         clearTransientActivation &&
-        (widget.session.state
+        (_session.state
                 .activationFor(widget.pluginKey)
                 ?.isTransientLiveOnly ??
             false);
@@ -653,7 +701,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
       setState(() => _updateStatus = null);
     }
     if (shouldClearActivation) {
-      widget.session.clearActivation(widget.pluginKey);
+      _session.clearActivation(widget.pluginKey);
     }
   }
 
@@ -803,7 +851,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     }
 
     setState(() => _fieldErrors.clear());
-    final saved = await widget.session.saveSettings(plugin, payload);
+    final saved = await _session.saveSettings(plugin, payload);
     if (!mounted) return;
     if (saved) {
       setState(() {
@@ -816,9 +864,9 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
 
   Future<void> _togglePlugin(ProfilePlugin plugin, bool enabled) async {
     _clearUpdateBanner(clearTransientActivation: true);
-    await widget.session.toggle(plugin, enabled);
+    await _session.toggle(plugin, enabled);
     if (!mounted) return;
-    final state = widget.session.state;
+    final state = _session.state;
     if (state.error == null && state.acknowledgement?.restartRequired == true) {
       adminMessage(
         context,
@@ -832,12 +880,12 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     if (_channelBanner != null) {
       setState(() => _channelBanner = null);
     }
-    await widget.session.refresh();
+    await _session.refresh();
     if (!mounted) return;
     if (_plugin?.isWingCompanion == true) {
       await Future.wait([
-        widget.session.loadWingCards(forceRefresh: true),
-        widget.session.loadWingGithubRelease(forceRefresh: true),
+        _session.loadWingCards(forceRefresh: true),
+        _session.loadWingGithubRelease(forceRefresh: true),
       ]);
     }
   }
@@ -846,19 +894,19 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     ProfilePlugin plugin,
     WingPluginChannel target,
   ) async {
-    if (!widget.session.state.canToggle ||
+    if (!_session.state.canToggle ||
         plugin.wingChannel == target ||
         target == WingPluginChannel.pinned) {
       return;
     }
-    final catalogVersion = widget.session.state.catalog
+    final catalogVersion = _session.state.catalog
         .where((entry) => entry.name == 'wing')
         .map((entry) => entry.version)
         .where((v) => v.isNotEmpty)
         .firstOrNull;
-    final githubVersion = widget.session.state.wingGithubVersion;
+    final githubVersion = _session.state.wingGithubVersion;
     final fromLabel = plugin.version.isNotEmpty
-        ? '${plugin.wingChannel.label} (${plugin.version})'
+        ? '${plugin.wingChannel.label} (v${plugin.version})'
         : plugin.wingChannel.label;
     final toLabel = switch (target) {
       WingPluginChannel.catalog =>
@@ -871,54 +919,77 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
             : 'GitHub main (tarkilhk)',
       WingPluginChannel.pinned => 'Pinned',
     };
+    final removesPinnedCopy =
+        target == WingPluginChannel.githubMain &&
+        ((plugin.pinnedSha?.isNotEmpty ?? false) ||
+            (plugin.catalogName?.isNotEmpty ?? false));
     final detail = switch (target) {
       WingPluginChannel.catalog =>
         'Hermes reinstalls wing from plugin-catalog/wing.yaml '
             '(catalog_name: "wing", force: true). Your conversation.cards '
             'permission, wing_a2ui, and wing_email settings stay intact.',
-      WingPluginChannel.githubMain =>
-        'Hermes reinstalls wing unpinned from tarkilhk/wing-hermes-plugin '
-            '(force: true). Your conversation.cards permission, wing_a2ui, and '
-            'wing_email settings stay intact, and Hermes native Update & '
-            'Auto-update will track GitHub main going forward.',
+      WingPluginChannel.githubMain => removesPinnedCopy
+          ? 'Hermes removes the pinned copy and reinstalls wing unpinned from '
+                'tarkilhk/wing-hermes-plugin so native Update & Auto-update '
+                'track GitHub main. Because Hermes clears plugin capability '
+                'grants on remove, you may need to re-approve conversation.cards '
+                'in chat afterward.'
+          : 'Hermes reinstalls wing unpinned from tarkilhk/wing-hermes-plugin '
+                '(force: true), and Hermes native Update & Auto-update will '
+                'track GitHub main going forward.',
       WingPluginChannel.pinned => '',
     };
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => StudioDialog(
-        title: const Text('Switch Wing update channel?'),
-        content: Text(
-          'Switch wing in ${widget.session.profileName} from $fromLabel to $toLabel.\n\n$detail',
-        ),
-        actions: [
-          StudioFormActions(
-            onCancel: () => Navigator.of(context).pop(false),
-            onConfirm: () => Navigator.of(context).pop(true),
-            cancelLabel: 'Cancel',
-            confirmLabel: 'Switch to ${target.label}',
-            confirmIcon: Icons.check,
-          ),
-        ],
-      ),
-    );
-    if (!mounted || confirmed != true) return;
     _clearUpdateBanner(clearTransientActivation: true);
     setState(() => _channelBanner = null);
-    final outcome = await widget.session.switchWingChannel(
-      target,
-      enable: plugin.enabled,
+    final outcome = await adminConfirmAction<PluginInstallOutcome>(
+      context,
+      'Switch Wing update channel?',
+      'Switch wing in ${_session.profileName} from $fromLabel to $toLabel.\n\n$detail',
+      action: 'Switch to ${target.label}',
+      actionIcon: Icons.check,
+      destructive: false,
+      progressLabel: 'Switching to ${target.label}',
+      onConfirm: () async {
+        final result = await _session.switchWingChannel(
+          target,
+          enable: plugin.enabled,
+        );
+        if (result == null || _session.state.error != null) {
+          return AdminActionResult.failed(
+            _session.state.error ??
+                'Could not switch wing to ${target.label}.',
+          );
+        }
+        return AdminActionResult.completed(result);
+      },
     );
-    if (!mounted || outcome == null || outcome.isScanBlocked) return;
+    if (!mounted || outcome == null) return;
+    if (outcome.isScanBlocked) {
+      await showPluginScanBlockedDialog(
+        context,
+        pluginName: outcome.pluginName,
+        scanVerdict: outcome.scanVerdict,
+        scanFindings: outcome.scanFindings,
+        canForceScan: false,
+        isInstall: true,
+        fallbackDetail: outcome.error,
+      );
+      return;
+    }
     final updated = _plugin;
     final ver = (updated?.version.isNotEmpty ?? false)
         ? ' (v${updated!.version})'
         : '';
+    final needsCardsReapproval =
+        target == WingPluginChannel.githubMain &&
+        _session.state.wingCards?.granted == false;
     setState(() {
       _channelBanner = switch (target) {
         WingPluginChannel.catalog =>
           'Now tracking Official Hermes catalog$ver. Auto-updates when Hermes bumps plugin-catalog/wing.yaml.',
-        WingPluginChannel.githubMain =>
-          'Now tracking GitHub main$ver. Hermes native Update & Auto-update track tarkilhk/wing-hermes-plugin.',
+        WingPluginChannel.githubMain => needsCardsReapproval
+            ? 'Now tracking GitHub main$ver. Re-approve conversation.cards under Chat cards below.'
+            : 'Now tracking GitHub main$ver. Hermes native Update & Auto-update track tarkilhk/wing-hermes-plugin.',
         WingPluginChannel.pinned => null,
       };
     });
@@ -930,13 +1001,13 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
       await _switchWingChannel(plugin, WingPluginChannel.githubMain);
       return;
     }
-    if (!widget.session.state.canToggle || _hasInlineUpdateProgress) return;
+    if (!_session.state.canToggle || _hasInlineUpdateProgress) return;
     _updateDismissTimer?.cancel();
     _updateDismissTimer = null;
     _liveReceiptTimer?.cancel();
     _liveReceiptTimer = null;
     _timedLiveReceipt = null;
-    widget.session.clearActivation(widget.pluginKey);
+    _session.clearActivation(widget.pluginKey);
     setState(() {
       _updateStatus = _PluginUpdateStatus.active(
         phase: PluginUpdateActivityPhase.updating,
@@ -947,7 +1018,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
 
     final outcome = await runInteractivePluginUpdate(
       context: context,
-      session: widget.session,
+      session: _session,
       plugin: plugin,
       showCompletionSnackbar: false,
       onPhaseChanged: (phase) {
@@ -971,7 +1042,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     _updateElapsedTimer?.cancel();
     _updateElapsedTimer = null;
 
-    final failed = widget.session.state.error != null;
+    final failed = _session.state.error != null;
     if (outcome == null ||
         failed ||
         (outcome.kind != PluginSingleUpdateKind.updated &&
@@ -1000,16 +1071,16 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     final outcome = await adminConfirmAction<PluginRemoveOutcome>(
       context,
       'Remove ${plugin.name}?',
-      'Uninstall this user plugin from ${widget.session.profileName}. Bundled plugins cannot be removed.',
+      'Uninstall this user plugin from ${_session.profileName}. Bundled plugins cannot be removed.',
       action: 'Remove plugin',
       actionIcon: Icons.delete_outline,
       destructive: true,
       progressLabel: 'Removing ${plugin.name}',
       onConfirm: () async {
-        final result = await widget.session.removePlugin(plugin);
+        final result = await _session.removePlugin(plugin);
         if (result == null) {
           return AdminActionResult.failed(
-            widget.session.state.error ?? 'Could not remove ${plugin.name}.',
+            _session.state.error ?? 'Could not remove ${plugin.name}.',
           );
         }
         return AdminActionResult.completed(result);
@@ -1026,19 +1097,49 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     Navigator.pop(context);
   }
 
+  String _installedVersionSummary(ProfilePlugin plugin) {
+    final parts = <String>[];
+    if (plugin.version.isNotEmpty) {
+      parts.add('Installed v${plugin.version}');
+    }
+    if (plugin.isWingCompanion && plugin.isUserInstall) {
+      parts.add(plugin.wingChannel.label);
+    } else if (plugin.pinnedSha case final pin? when pin.isNotEmpty) {
+      parts.add('Pinned');
+    }
+    final rawSha = (plugin.installedSha?.isNotEmpty ?? false)
+        ? plugin.installedSha!
+        : (plugin.pinnedSha ?? '');
+    if (rawSha.isNotEmpty) {
+      parts.add(rawSha.length > 7 ? rawSha.substring(0, 7) : rawSha);
+    }
+    if (!plugin.enabled) {
+      final label = plugin.status.label;
+      parts.add(
+        label.isEmpty ? label : '${label[0].toUpperCase()}${label.substring(1)}',
+      );
+    }
+    if (parts.isEmpty) {
+      return 'Status: ${plugin.status.label}';
+    }
+    return parts.join(' · ');
+  }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
-    listenable: widget.session,
+    listenable: _session,
     builder: (context, _) {
-      final state = widget.session.state;
+      final state = _session.state;
       final plugin = state.pluginByKey(widget.pluginKey);
       final activation = state.activationFor(widget.pluginKey);
       final editableFields =
           plugin?.settingsSchema.where((f) => !f.isSecret).toList() ?? const [];
+      final terminalHandler = _terminalActionHandler;
+      final isInitialLoad = !state.hasObservation && state.busy;
 
       return AdminPage(
         title: plugin?.name ?? widget.pluginKey,
-        scope: widget.session.scopeLabel,
+        scope: _session.scopeLabel,
         actions: [
           if (plugin != null && plugin.isUserInstall) ...[
             StudioButtonPress(
@@ -1077,15 +1178,48 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                   : 'Refreshing plugin',
           },
           child: plugin == null
-              ? ListView(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
-                  children: [
-                    if (state.error != null) AdminNotice.error(state.error!),
-                    const AdminNotice(
-                      'This plugin is no longer installed in this profile.',
-                    ),
-                  ],
-                )
+              ? isInitialLoad
+                    ? const _PluginDetailSkeleton()
+                    : ListView(
+                        padding: const EdgeInsets.all(WingSpacing.lg),
+                        children: [
+                          if (state.error != null)
+                            AdminNotice.error(
+                              state.error!,
+                              retry: state.canRefresh ? _refreshPlugin : null,
+                            )
+                          else ...[
+                            AdminNotice(
+                              '${widget.pluginKey} is not installed in ${_session.profileName}.',
+                            ),
+                            if (widget.pluginKey == 'wing' &&
+                                widget.onInstallWing != null) ...[
+                              const SizedBox(height: WingSpacing.sm),
+                              AdminGroup(
+                                children: [
+                                  AdminRow(
+                                    key: const ValueKey(
+                                      'plugin-detail-install-wing',
+                                    ),
+                                    title: 'Install Wing Companion',
+                                    subtitle:
+                                        'Choose Official Hermes catalog or GitHub main for ${_session.profileName}',
+                                    icon: Icons.download_outlined,
+                                    onTap: state.busy
+                                        ? null
+                                        : () => unawaited(
+                                            widget.onInstallWing!(
+                                              context,
+                                              _session,
+                                            ),
+                                          ),
+                                  ),
+                                ],
+                              ),
+                            ],
+                          ],
+                        ],
+                      )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1117,7 +1251,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                 ? activation
                                 : null,
                             isSkillDisabled: state.isSkillDisabled,
-                            onDismiss: () => widget.session.clearActivation(
+                            onDismiss: () => _session.clearActivation(
                               widget.pluginKey,
                             ),
                           ),
@@ -1127,7 +1261,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                 PluginUpdateStatus.needsReview ||
                             state.maintenanceResultFor(plugin)?.status ==
                                 PluginUpdateStatus.failed ||
-                            (widget.onRunTerminalAction != null &&
+                            (terminalHandler != null &&
                                 PluginTerminalAction.tryAdoptSkipped(
                                       pluginKey: plugin.key,
                                       pluginName: plugin.name,
@@ -1148,7 +1282,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                   PluginUpdateStatus.needsReview ||
                               maintenance?.status == PluginUpdateStatus.failed;
                           final terminalAction =
-                              widget.onRunTerminalAction == null
+                              terminalHandler == null
                               ? null
                               : PluginTerminalAction.tryExtract(
                                   pluginName: plugin.name,
@@ -1209,9 +1343,8 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                                           context: context,
                                           action: terminalAction,
                                           profileName:
-                                              widget.session.profileName,
-                                          onApprove:
-                                              widget.onRunTerminalAction!,
+                                              _session.profileName,
+                                          onApprove: terminalHandler!,
                                         ),
                                 ),
                             ],
@@ -1225,7 +1358,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                         CompactSwitchListTile(
                           title: const Text('Enabled'),
                           subtitle: Text(
-                            'Status: ${plugin.status.label}',
+                            _installedVersionSummary(plugin),
+                            key: const ValueKey(
+                              'plugin-detail-installed-version',
+                            ),
                           ),
                           value: plugin.enabled,
                           onChanged: state.canToggle
@@ -1256,17 +1392,17 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                         busyToolset: state.busyWingToolset,
                         canMutate: !state.busy && state.busyWingToolset == null,
                         onRetry: () =>
-                            widget.session.loadWingCards(forceRefresh: true),
+                            _session.loadWingCards(forceRefresh: true),
                         onAskCardsPermission: widget.openCardsChat == null
                             ? null
                             : () => widget.openCardsChat!((
-                                owner: widget.session.profileScope,
+                                owner: _session.profileScope,
                                 prompt: WingCardsSetup.permissionRequest(
-                                  widget.session.profileName,
+                                  _session.profileName,
                                 ),
                               )),
                         onToggleToolset: (toolset, enabled) =>
-                            widget.session.toggleWingToolset(toolset, enabled),
+                            _session.toggleWingToolset(toolset, enabled),
                       ),
                     ],
                     if (plugin.portable ||
@@ -1288,7 +1424,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                               final counts = await adminPush<(int, int)>(
                                 context,
                                 (_) => AdminPluginSkillsPage(
-                                  session: widget.session,
+                                  session: _session,
                                   plugin: plugin,
                                   activation: activation,
                                 ),
@@ -1594,6 +1730,51 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         );
     }
   }
+}
+
+class _PluginDetailSkeleton extends StatelessWidget {
+  const _PluginDetailSkeleton();
+
+  @override
+  Widget build(BuildContext context) => ExcludeSemantics(
+    child: ListView(
+      key: const ValueKey('plugin-detail-loading-placeholder'),
+      padding: const EdgeInsets.all(WingSpacing.lg),
+      children: const [
+        AdminGroup(
+          children: [
+            ListTile(
+              title: StudioSkeletonBar(height: 15, widthFactor: 0.34),
+              subtitle: Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: StudioSkeletonBar(height: 12, widthFactor: 0.62),
+              ),
+              trailing: StudioSkeletonBar(height: 22, width: 38, radius: 11),
+            ),
+          ],
+        ),
+        SizedBox(height: WingSpacing.lg),
+        AdminGroup(
+          children: [
+            ListTile(
+              title: StudioSkeletonBar(height: 15, widthFactor: 0.52),
+              subtitle: Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: StudioSkeletonBar(height: 12, widthFactor: 0.84),
+              ),
+            ),
+            ListTile(
+              title: StudioSkeletonBar(height: 15, widthFactor: 0.48),
+              subtitle: Padding(
+                padding: EdgeInsets.only(top: 6),
+                child: StudioSkeletonBar(height: 12, widthFactor: 0.78),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
 }
 
 class _ProvenanceSection extends StatelessWidget {
@@ -2544,8 +2725,12 @@ class _WingUpdateChannelSection extends StatelessWidget {
                   const SizedBox(width: WingSpacing.sm),
                   Expanded(
                     child: Text(
-                      shortPin.isNotEmpty
+                      plugin.version.isNotEmpty && shortPin.isNotEmpty
+                          ? 'Installed v${plugin.version} (pinned to commit $shortPin). Hermes skips auto-updates for pinned copies — choose a tracked channel below.'
+                          : shortPin.isNotEmpty
                           ? 'Pinned to commit $shortPin. Hermes skips auto-updates for pinned copies — choose a tracked channel below.'
+                          : plugin.version.isNotEmpty
+                          ? 'Installed v${plugin.version} (pinned to a specific commit). Hermes skips auto-updates for pinned copies — choose a tracked channel below.'
                           : 'Pinned to a specific commit. Hermes skips auto-updates for pinned copies — choose a tracked channel below.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: tokens.onSurface,

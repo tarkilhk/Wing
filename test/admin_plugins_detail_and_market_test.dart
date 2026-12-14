@@ -2,17 +2,23 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/connection.dart';
+import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/profile_plugins.dart';
 import 'package:wing/core/models/wing_plugin.dart';
 import 'package:wing/core/screens/administration/admin_plugin_detail_page.dart';
 import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
+import 'package:wing/core/widgets/server_connection_label.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/wing_plugin_settings_card.dart';
+import 'package:wing/core/widgets/workspace_picker.dart';
+import 'package:wing/core/widgets/workspace_profile_navigation.dart';
 
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
@@ -3290,6 +3296,507 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       await tester.pumpWidget(const SizedBox.shrink());
       fixture.http.server.close();
       fixture2.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'App settings Wing Companion preserves ServerConnectionScope and profile switching across Agent plugins, detail, and post-install detail',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final http = AdministrationFixture('Claw');
+      final navigation = WorkspaceProfileNavigation();
+      addTearDown(navigation.dispose);
+      final status = ServerConnectionStatus('Claw');
+      final connection = SavedConnection(
+        id: 'claw',
+        label: 'Claw',
+        host: '127.0.0.1',
+        port: 8642,
+        apiKey: 'tok',
+      );
+      final profiles = [
+        HermesProfile(name: 'butler', isDefault: true, displayName: 'Butler'),
+        HermesProfile(
+          name: 'personal',
+          isDefault: false,
+          displayName: 'Personal',
+        ),
+      ];
+      var activeProfile = 'butler';
+      final installedByProfile = <String, List<Map<String, dynamic>>>{
+        'butler': [
+          {
+            'key': 'wing',
+            'name': 'wing',
+            'source': 'git',
+            'description': 'Wing Companion.',
+            'status': 'enabled',
+            'version': '0.6.0',
+            'installed_sha': '9257bed000000000000000000000000000000001',
+            'pinned_sha': '9257bed000000000000000000000000000000001',
+          },
+        ],
+        'personal': [],
+      };
+      Completer<void>? holdPersonalList;
+
+      http.override = (method, path, query, body) async {
+        final profile = query['profile'] ?? activeProfile;
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'butler', 'is_default': true},
+              {'name': 'personal', 'is_default': false},
+            ],
+          };
+        }
+        if (path == 'profiles/active') {
+          return {'current': activeProfile, 'active': activeProfile};
+        }
+        if (path == 'dashboard/plugins/catalog') {
+          final hasWing =
+              installedByProfile[profile]?.any((r) => r['key'] == 'wing') ??
+              false;
+          return {
+            'entries': [
+              {
+                'name': 'wing',
+                'title': 'Wing',
+                'description': 'Extra features for Wing.',
+                'tier': 'community',
+                'version': '0.5.0',
+                'sha': '02c889d23afc33f7c24f5dad2ac42fe61c96ccb0',
+                'repo': WingPluginRelease.repository,
+                'installed': hasWing,
+              },
+            ],
+            'removed': [],
+            'generated_at': '2026-12-14T12:00:00Z',
+          };
+        }
+        if (path == 'config') {
+          return {
+            'plugins': {
+              'entries': {
+                'wing': {
+                  'granted_capabilities': const ['conversation.cards'],
+                },
+              },
+            },
+          };
+        }
+        if (path == 'tools/toolsets') {
+          return {
+            'data': [
+              {
+                'name': 'wing_a2ui',
+                'enabled': true,
+                'configured': true,
+                'platform': 'cli',
+              },
+              {
+                'name': 'wing_email',
+                'enabled': true,
+                'configured': true,
+                'platform': 'cli',
+              },
+            ],
+          };
+        }
+        if (path == 'fs/read-text') {
+          throw StateError('no sidecar');
+        }
+        throw StateError('Unexpected HTTP $method $path');
+      };
+
+      http.rpcOverride = (method, params) async {
+        expect(method, 'plugins.manage');
+        final profile = params['profile'] as String? ?? activeProfile;
+        final action = params['action'] as String?;
+        if (action == 'list') {
+          final pendingList = holdPersonalList;
+          if (profile == 'personal' && pendingList != null) {
+            await pendingList.future;
+          }
+          final rows = installedByProfile[profile] ?? const [];
+          return {
+            'plugins': rows,
+            'user_count': rows.length,
+            'bundled_count': 0,
+          };
+        }
+        if (action == 'auto_update') {
+          return {'auto_apply': false, 'check_hours': 24};
+        }
+        if (action == 'inspect') {
+          return {
+            'ok': true,
+            'agent': true,
+            'agent_name': 'wing',
+            'desktop': false,
+            'sha': 'aa6c2ae000000000000000000000000000000002',
+          };
+        }
+        if (action == 'install') {
+          installedByProfile[profile] = [
+            {
+              'key': 'wing',
+              'name': 'wing',
+              'source': 'git',
+              'description': 'Wing Companion.',
+              'status': 'enabled',
+              'version': '0.6.2',
+              'installed_sha': 'aa6c2ae000000000000000000000000000000002',
+              'pinned_sha': null,
+            },
+          ];
+          return {
+            'ok': true,
+            'plugin_name': 'wing',
+            'enabled': true,
+            'restart_required': false,
+            'gateway_reloaded': true,
+          };
+        }
+        throw StateError('Unexpected RPC action: $action');
+      };
+
+      await tester.pumpWidget(
+        StatefulBuilder(
+          builder: (context, setState) => MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: ServerConnectionScope(
+              status: status,
+              profileNavigation: navigation,
+              onPickWorkspace: (anchor, {required mode}) async {
+                final choice = await showWorkspacePicker(
+                  anchor,
+                  connections: [connection],
+                  connectionId: connection.id,
+                  profiles: profiles,
+                  profileName: activeProfile,
+                  busy: false,
+                  mode: mode,
+                );
+                if (choice?.kind == WorkspaceChoiceKind.profile &&
+                    choice?.id != null) {
+                  await navigation.switchTo(choice!.id!, () async {
+                    setState(() => activeProfile = choice.id!);
+                    return true;
+                  });
+                }
+              },
+              child: Scaffold(
+                body: WingPluginSettingsCard(
+                  key: ValueKey((http.server, activeProfile)),
+                  createPluginsSession: () => ProfilePluginsSession(
+                    http.server.profile(activeProfile),
+                    readWingRelease: ({bool forceRefresh = false}) async =>
+                        WingPluginRelease(
+                          WingPluginVersion.parse('0.6.1')!,
+                          '0c1919b111111111111111111111111111111111',
+                        ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminPluginsPage), findsOneWidget);
+      expect(find.byType(ServerConnectionLabel), findsOneWidget);
+      expect(find.text('Claw / butler'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('workspace-profile-personal')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminPluginsPage), findsOneWidget);
+      expect(find.text('Claw / personal'), findsOneWidget);
+      expect(
+        tester
+            .widget<TextField>(find.byKey(const ValueKey('plugin-market-search')))
+            .controller
+            ?.text,
+        'Wing companion',
+      );
+      expect(find.text('Wing Companion'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('workspace-profile-butler')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('plugin-row-wing')));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminPluginDetailPage), findsOneWidget);
+      expect(find.byType(ServerConnectionLabel), findsOneWidget);
+      expect(find.text('Claw / butler'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('plugin-detail-installed-version')),
+            )
+            .data,
+        'Installed v0.6.0 · Pinned · 9257bed',
+      );
+      expect(
+        find.textContaining('Installed v0.6.0 (pinned to commit 9257bed)'),
+        findsOneWidget,
+      );
+
+      holdPersonalList = Completer<void>();
+      await tester.tap(find.byKey(const ValueKey('workspace-picker-target')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('workspace-profile-personal')));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Claw / personal'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-detail-loading-placeholder')),
+        findsOneWidget,
+      );
+      expect(find.textContaining('is not installed'), findsNothing);
+
+      holdPersonalList.complete();
+      holdPersonalList = null;
+      await tester.pumpAndSettle();
+      expect(find.text('wing is not installed in personal.'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('plugin-detail-install-wing')),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-install-wing')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const ValueKey('wing-install-channel-github')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install Wing Companion'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install plugin'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(AdminPluginDetailPage), findsOneWidget);
+      expect(find.byType(ServerConnectionLabel), findsOneWidget);
+      expect(find.text('Claw / personal'), findsOneWidget);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('plugin-detail-installed-version')),
+            )
+            .data,
+        'Installed v0.6.2 · GitHub main · aa6c2ae',
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      http.server.close();
+    },
+  );
+
+  testWidgets(
+    'Switching Wing from Pinned to GitHub main removes pin before installing unpinned main, restores toolsets, and fails truthfully if server stays pinned',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = _FullPluginsFixture();
+      var pinnedInMetadata = true;
+      var cardsGranted = true;
+      var a2uiEnabled = true;
+      var emailEnabled = true;
+      final rpcSequence = <String>[];
+      final toolsetWrites = <(String, bool)>[];
+      var wingRow = <String, dynamic>{
+        'key': 'wing',
+        'name': 'wing',
+        'source': 'git',
+        'description': 'Wing Companion.',
+        'status': 'enabled',
+        'version': '0.6.0',
+        'installed_sha': '9257bed000000000000000000000000000000001',
+        'pinned_sha': '9257bed000000000000000000000000000000001',
+      };
+      fixture.installed
+        ..clear()
+        ..add(wingRow);
+
+      final baseHttp = fixture.http.override!;
+      fixture.http.override = (method, path, query, body) async {
+        if (method == 'GET' && path == 'config') {
+          return {
+            'plugins': {
+              'entries': {
+                'wing': {
+                  'granted_capabilities': [
+                    if (cardsGranted) 'conversation.cards',
+                  ],
+                },
+              },
+            },
+          };
+        }
+        if (method == 'GET' && path == 'tools/toolsets') {
+          return {
+            'data': [
+              {
+                'name': 'wing_a2ui',
+                'enabled': a2uiEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+              {
+                'name': 'wing_email',
+                'enabled': emailEnabled,
+                'configured': true,
+                'platform': 'cli',
+              },
+            ],
+          };
+        }
+        if (method == 'PUT' && path.startsWith('tools/toolsets/')) {
+          final name = path.substring('tools/toolsets/'.length);
+          final enabled = body?['enabled'] == true;
+          toolsetWrites.add((name, enabled));
+          if (name == 'wing_a2ui') a2uiEnabled = enabled;
+          if (name == 'wing_email') emailEnabled = enabled;
+          return {'ok': true};
+        }
+        return baseHttp(method, path, query, body);
+      };
+
+      final baseRpc = fixture.http.rpcOverride!;
+      var forceStubbornPin = false;
+      fixture.http.rpcOverride = (method, params) async {
+        if (method == 'plugins.manage') {
+          final action = params['action'] as String?;
+          if (action == 'remove') {
+            rpcSequence.add('remove');
+            if (!forceStubbornPin) {
+              pinnedInMetadata = false;
+            }
+            cardsGranted = false;
+            a2uiEnabled = false;
+            fixture.installed.clear();
+            return {'ok': true, 'name': 'wing'};
+          }
+          if (action == 'install') {
+            rpcSequence.add('install');
+            if (pinnedInMetadata &&
+                params['ref'] == null &&
+                params['catalog_name'] == null) {
+              fixture.installed
+                ..clear()
+                ..add(wingRow);
+            } else {
+              wingRow = {
+                ...wingRow,
+                'version': '0.6.2',
+                'catalog_name': null,
+                'catalog_tier': null,
+                'installed_sha': 'aa6c2ae000000000000000000000000000000002',
+                'pinned_sha': null,
+              };
+              fixture.installed
+                ..clear()
+                ..add(wingRow);
+            }
+            return {
+              'ok': true,
+              'plugin_name': 'wing',
+              'enabled': true,
+              'restart_required': false,
+              'gateway_reloaded': true,
+            };
+          }
+        }
+        return baseRpc(method, params);
+      };
+
+      final session = ProfilePluginsSession(
+        fixture.http.server.profile('work'),
+        readWingRelease: ({bool forceRefresh = false}) async =>
+            WingPluginRelease(
+              WingPluginVersion.parse('0.6.1')!,
+              '0c1919b111111111111111111111111111111111',
+            ),
+      );
+      await session.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDetailPage(session: session, pluginKey: 'wing'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('plugin-detail-installed-version')),
+            )
+            .data,
+        'Installed v0.6.0 · Pinned · 9257bed',
+      );
+
+      // Counterexample first: if a server stubbornly leaves wing pinned,
+      // the confirmation dialog stays open with an inline error (no false success).
+      forceStubbornPin = true;
+      await tester.tap(find.byKey(const ValueKey('wing-channel-github')));
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('removes the pinned copy and reinstalls wing unpinned'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Switch to GitHub main'));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const ValueKey('wing-channel-status-banner')), findsNothing);
+      expect(
+        find.descendant(
+          of: find.byType(StudioDialog),
+          matching: find.textContaining(
+            'Hermes left wing on Pinned (v0.6.0) instead of GitHub main',
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      // Retry in the same dialog with real stock Hermes behavior: remove clears pin -> install clones unpinned v0.6.2.
+      forceStubbornPin = false;
+      rpcSequence.clear();
+      await tester.tap(find.byTooltip('Switch to GitHub main'));
+      await tester.pumpAndSettle();
+
+      expect(rpcSequence, ['remove', 'install']);
+      expect(
+        tester
+            .widget<Text>(
+              find.byKey(const ValueKey('plugin-detail-installed-version')),
+            )
+            .data,
+        'Installed v0.6.2 · GitHub main · aa6c2ae',
+      );
+      expect(find.byKey(const ValueKey('wing-pinned-channel-notice')), findsNothing);
+      expect(find.byKey(const ValueKey('wing-channel-status-banner')), findsOneWidget);
+      expect(
+        find.textContaining('Re-approve conversation.cards under Chat cards below'),
+        findsOneWidget,
+      );
+      expect(toolsetWrites, [('wing_a2ui', true)]);
+      expect(a2uiEnabled, isTrue);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      session.dispose();
+      fixture.http.server.close();
     },
   );
 }

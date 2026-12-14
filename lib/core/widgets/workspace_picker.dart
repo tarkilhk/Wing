@@ -88,8 +88,7 @@ Future<WorkspaceChoice?> showWorkspacePicker(
   final colors = Theme.of(context).colorScheme;
   final overlay =
       Navigator.of(context).overlay!.context.findRenderObject()! as RenderBox;
-  RelativeRect position() {
-    final box = context.findRenderObject()! as RenderBox;
+  RelativeRect positionFor(RenderBox box) {
     final rect = box.localToGlobal(Offset.zero, ancestor: overlay) & box.size;
     return RelativeRect.fromRect(
       Rect.fromLTWH(rect.left, rect.bottom + 4, rect.width, 0),
@@ -97,7 +96,8 @@ Future<WorkspaceChoice?> showWorkspacePicker(
     );
   }
 
-  var lastPosition = position();
+  var lastPosition = positionFor(context.findRenderObject()! as RenderBox);
+  var closed = false;
   PopupMenuItem<WorkspaceChoice> heading(String label) => StudioPopupMenuItem(
     enabled: false,
     height: 32,
@@ -140,7 +140,12 @@ Future<WorkspaceChoice?> showWorkspacePicker(
     semanticLabel: mode.label,
     requestFocus: true,
     positionBuilder: (_, _) {
-      if (context.mounted) lastPosition = position();
+      if (!closed && context.mounted && overlay.attached) {
+        final box = context.findRenderObject();
+        if (box is RenderBox && box.attached && box.hasSize) {
+          lastPosition = positionFor(box);
+        }
+      }
       return lastPosition;
     },
     constraints: const BoxConstraints(minWidth: 240, maxWidth: 300),
@@ -180,5 +185,5 @@ Future<WorkspaceChoice?> showWorkspacePicker(
           ),
       ],
     ],
-  );
+  ).whenComplete(() => closed = true);
 }

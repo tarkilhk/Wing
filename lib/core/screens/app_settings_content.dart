@@ -494,12 +494,7 @@ class _AppSettingsContentState extends State<AppSettingsContent> {
       child: WingPluginSettingsCard(
         key: ValueKey((server, profileName)),
         openCardsChat: widget.openCardsChat,
-        onRunTerminalAction: server == null || widget.onRunPluginCommand == null
-            ? null
-            : (action) => widget.onRunPluginCommand!(
-                server.profile(profileName).scope,
-                action.promptForProfile(profileName),
-              ),
+        onRunPluginCommand: server == null ? null : widget.onRunPluginCommand,
         createPluginsSession: server == null
             ? null
             : () => ProfilePluginsSession(server.profile(profileName)),
