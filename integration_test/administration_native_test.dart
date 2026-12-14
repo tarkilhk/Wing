@@ -323,7 +323,10 @@ void main() {
       );
       expect(oauthReads, isNotEmpty);
       expect(oauthReads.every((r) => r.$3['profile'] == 'personal'), isTrue);
-      await tester.tap(find.byTooltip('Cancel sign-in'));
+      final cancelSignIn = find.byTooltip('Cancel sign-in');
+      await tester.ensureVisible(cancelSignIn);
+      await tester.pumpAndSettle();
+      await tester.tap(cancelSignIn);
       await tester.pumpAndSettle();
       await tester.pumpWidget(
         MaterialApp(
