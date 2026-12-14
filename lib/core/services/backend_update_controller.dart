@@ -189,6 +189,26 @@ class BackendUpdateController extends ChangeNotifier {
   bool get waitingForIdle =>
       _trackedStatus?.waitingForIdle == true && _statusFailures == 0;
 
+  /// Freshest installation log line while the tracked update is running and reachable.
+  String? get latestLogLine {
+    if (cloudManaged ||
+        phase != BackendUpdatePhase.running ||
+        _statusFailures > 0 ||
+        cancellationPending ||
+        waitingForIdle ||
+        starting ||
+        (message != null && message != 'Update ongoing')) {
+      return null;
+    }
+    final actionId = store.current?.actionId;
+    final currentStatus = status;
+    if (currentStatus == null ||
+        (actionId != null && currentStatus.actionId != actionId)) {
+      return null;
+    }
+    return currentStatus.latestLine;
+  }
+
   bool get showCancel =>
       !cloudManaged &&
       _requestOutstanding &&

@@ -337,4 +337,23 @@ void main() {
     expect(partial?.behind, 5);
     expect(partial?.commits, isEmpty);
   });
+
+  test('BackendUpdateStatus.latestLine returns the freshest single-line log entry', () {
+    final empty = BackendUpdateStatus.fromJson({
+      'running': true,
+      'action_id': 'action-1',
+      'lines': ['   ', '\n\t'],
+    });
+    expect(empty?.latestLine, isNull);
+
+    final populated = BackendUpdateStatus.fromJson({
+      'running': true,
+      'action_id': 'action-1',
+      'lines': [
+        'Fetching origin',
+        '  Installing\thermes-agent\r\nfrom wheel  ',
+      ],
+    });
+    expect(populated?.latestLine, 'Installing hermes-agent from wheel');
+  });
 }

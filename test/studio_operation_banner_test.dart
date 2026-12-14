@@ -113,4 +113,68 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets(
+    'StudioOperationBanner singleLineTitle fills banner width on one line and truncates with ellipsis without wrapping',
+    (tester) async {
+      final controller = StudioOperationController();
+      addTearDown(controller.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: Center(
+              child: SizedBox(
+                width: 320,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    StudioOperationBanner.controlled(controller: controller),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+
+      controller.start(
+        title: 'Short line',
+        singleLineTitle: true,
+        trackElapsed: false,
+      );
+      await tester.pump();
+      await tester.pump(WingMotion.standard);
+
+      final shortRect = tester.getRect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+      );
+      final shortTextRect = tester.getRect(find.text('Short line'));
+
+      const longLine =
+          'Installing collected packages: hermes-agent, anthropic, httpx, pydantic, uvicorn, websockets, fastmcp';
+      controller.start(
+        title: longLine,
+        singleLineTitle: true,
+        trackElapsed: false,
+      );
+      await tester.pump();
+
+      final textWidget = tester.widget<Text>(find.text(longLine));
+      expect(textWidget.maxLines, 1);
+      expect(textWidget.softWrap, isFalse);
+      expect(textWidget.overflow, TextOverflow.ellipsis);
+
+      final longRect = tester.getRect(
+        find.byKey(const ValueKey('studio-operation-pulse-box')),
+      );
+      final longTextRect = tester.getRect(find.text(longLine));
+      expect(longRect.height, closeTo(shortRect.height, 0.5));
+      expect(longTextRect.height, closeTo(shortTextRect.height, 0.5));
+      expect(longTextRect.width, closeTo(longRect.width - WingSpacing.md * 2, 2.0));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

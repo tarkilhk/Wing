@@ -1197,9 +1197,22 @@ void main() {
       await refresh;
       await settleTrackedUpdate(tester);
       expect(controller.status!.lines, ['Fresh update output']);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('backend-update-operation-banner')),
+          matching: find.text('Fresh update output'),
+        ),
+        findsOneWidget,
+      );
       await tester.tap(find.byType(ExpansionTile));
       await settleTrackedUpdate(tester);
-      expect(find.text('Fresh update output'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(ExpansionTile),
+          matching: find.text('Fresh update output'),
+        ),
+        findsOneWidget,
+      );
       await tester.pumpWidget(const SizedBox.shrink());
       controller.dispose();
     },
@@ -2386,6 +2399,155 @@ void main() {
       );
       expect(find.text('Update logs'), findsOneWidget);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'operation banner shows freshest single-line log truncated with ellipsis and keeps reconnect/success transitions across themes and text sizes',
+    (tester) async {
+      const longFirstLine =
+          '[12/164] Resolving dependencies from pyproject.toml for hermes-agent on main branch';
+      const longSecondLine =
+          '[164/164] Successfully installed hermes-agent-1.0.3 anthropic-0.75.0 httpx-0.28.1 pydantic-2.12.0';
+
+      for (final scenario in [
+        (
+          name: 'dark-1x',
+          brightness: Brightness.dark,
+          width: 390.0,
+          scale: 1.0,
+          reduced: false,
+        ),
+        (
+          name: 'light-2x',
+          brightness: Brightness.light,
+          width: 320.0,
+          scale: 2.0,
+          reduced: true,
+        ),
+      ]) {
+        tester.platformDispatcher.accessibilityFeaturesTestValue =
+            FakeAccessibilityFeatures(disableAnimations: scenario.reduced);
+        addTearDown(
+          tester.platformDispatcher.clearAccessibilityFeaturesTestValue,
+        );
+
+        final host = _UpdateHost();
+        await showCard(
+          tester,
+          host,
+          size: Size(scenario.width, 844),
+          brightness: scenario.brightness,
+          textScale: scenario.scale,
+        );
+        await check(tester);
+        await openConfirmation(tester);
+        await tester.tap(find.byTooltip('Update backend').last);
+        await settleTrackedUpdate(tester);
+
+        // Before log lines arrive, fallback text stays visible.
+        expect(find.text('Update ongoing'), findsOneWidget);
+
+        // Short log line establishes exact single-line banner height for this font/scale.
+        host.statusResponse = {
+          ...host.statusResponse,
+          'lines': ['Sync'],
+        };
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(find.text('Update ongoing'), findsNothing);
+        final shortBoxRect = tester.getRect(
+          find.byKey(const ValueKey('backend-update-pulse-box')),
+        );
+
+        // Long log line replaces text on a single line without wrapping or height jump.
+        host.statusResponse = {
+          ...host.statusResponse,
+          'lines': ['Fetching origin', longFirstLine],
+        };
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        await snapshot(tester, 'update-log-banner-${scenario.name}');
+
+        expect(find.text('Update ongoing'), findsNothing);
+        final firstTextFinder = find.descendant(
+          of: find.byKey(const ValueKey('backend-update-operation-banner')),
+          matching: find.text(longFirstLine),
+        );
+        expect(firstTextFinder, findsOneWidget);
+        final firstText = tester.widget<Text>(firstTextFinder);
+        expect(firstText.maxLines, 1);
+        expect(firstText.softWrap, isFalse);
+        expect(firstText.overflow, TextOverflow.ellipsis);
+
+        final firstBoxRect = tester.getRect(
+          find.byKey(const ValueKey('backend-update-pulse-box')),
+        );
+        final firstTextRect = tester.getRect(firstTextFinder);
+        // Single-line truncation prevents line breaks and fills full banner inner width.
+        expect(firstBoxRect.height, closeTo(shortBoxRect.height, 0.5));
+        expect(
+          firstTextRect.width,
+          closeTo(firstBoxRect.width - WingSpacing.md * 2, 2.0),
+        );
+
+        // Fresher line updates the banner in place without height jump.
+        host.statusResponse = {
+          ...host.statusResponse,
+          'lines': ['Fetching origin', longFirstLine, longSecondLine],
+        };
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+
+        expect(firstTextFinder, findsNothing);
+        final secondTextFinder = find.descendant(
+          of: find.byKey(const ValueKey('backend-update-operation-banner')),
+          matching: find.text(longSecondLine),
+        );
+        expect(secondTextFinder, findsOneWidget);
+        final secondBoxRect = tester.getRect(
+          find.byKey(const ValueKey('backend-update-pulse-box')),
+        );
+        expect(secondBoxRect.height, closeTo(firstBoxRect.height, 0.5));
+
+        // Temporary disconnect restores explicit reconnect message.
+        host.statusFails = true;
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+        expect(
+          find.text('Update ongoing. Waiting for the server to reconnect.'),
+          findsOneWidget,
+        );
+        expect(secondTextFinder, findsNothing);
+
+        // Reconnect resumes freshest log line.
+        host.statusFails = false;
+        await tester.tap(find.byTooltip('Check update progress'));
+        await tester.pump();
+        await tester.pump();
+        expect(secondTextFinder, findsOneWidget);
+
+        // Completion settles into standard multi-line-capable green confirmation.
+        host.receiptResponse = {
+          'receipt': {
+            'pid': 41,
+            'finished_at': '2026-12-15T00:40:00Z',
+            'outcome': 'success',
+            'action_id': 'action-1',
+          },
+          'summary': 'success',
+        };
+        host.statusResponse = {
+          ...host.statusResponse,
+          'running': false,
+          'exit_code': 0,
+        };
+        await tester.tap(find.byTooltip('Check update progress'));
+        await tester.pumpAndSettle();
+        expect(find.text('Backend update succeeded'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+      }
     },
   );
 }

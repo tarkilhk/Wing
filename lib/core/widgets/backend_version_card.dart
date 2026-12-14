@@ -38,6 +38,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
   late BackendUpdatePhase _lastPhase;
   String? _lastRunningTitle;
   String? _lastRunningDetail;
+  String? _lastRunningSemanticsLabel;
+  bool _lastRunningSingleLineTitle = false;
 
   @override
   void dispose() {
@@ -71,6 +73,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
     _lastPhase = _controller.phase;
     _lastRunningTitle = null;
     _lastRunningDetail = null;
+    _lastRunningSemanticsLabel = null;
+    _lastRunningSingleLineTitle = false;
     _operation.clear();
     _controller.addListener(_onControllerChanged);
     _syncOperation(allowSuccessTransition: false);
@@ -96,6 +100,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
     if (isRunning) {
       final String title;
       String? detail;
+      String? semanticsLabel;
+      var singleLineTitle = false;
       if (controller.cancellationPending) {
         title = 'Cancelling backend update…';
       } else if (controller.waitingForIdle) {
@@ -108,6 +114,10 @@ class _BackendVersionCardState extends State<BackendVersionCard>
         }
       } else if (controller.starting || phase == BackendUpdatePhase.starting) {
         title = 'Starting update…';
+      } else if (controller.latestLogLine case final latestLine?) {
+        title = latestLine;
+        semanticsLabel = 'Update ongoing: $latestLine';
+        singleLineTitle = true;
       } else {
         final rawMessage = controller.message?.trim();
         title = rawMessage != null && rawMessage.isNotEmpty
@@ -116,15 +126,27 @@ class _BackendVersionCardState extends State<BackendVersionCard>
       }
       if (!_operation.isRunning ||
           _lastRunningTitle != title ||
-          _lastRunningDetail != detail) {
+          _lastRunningDetail != detail ||
+          _lastRunningSemanticsLabel != semanticsLabel ||
+          _lastRunningSingleLineTitle != singleLineTitle) {
         _lastRunningTitle = title;
         _lastRunningDetail = detail;
-        _operation.start(title: title, detail: detail, trackElapsed: false);
+        _lastRunningSemanticsLabel = semanticsLabel;
+        _lastRunningSingleLineTitle = singleLineTitle;
+        _operation.start(
+          title: title,
+          detail: detail,
+          semanticsLabel: semanticsLabel,
+          singleLineTitle: singleLineTitle,
+          trackElapsed: false,
+        );
       }
     } else if (phase == BackendUpdatePhase.succeeded &&
         !controller.cloudManaged) {
       _lastRunningTitle = null;
       _lastRunningDetail = null;
+      _lastRunningSemanticsLabel = null;
+      _lastRunningSingleLineTitle = false;
       if (allowSuccessTransition &&
           _lastPhase != BackendUpdatePhase.succeeded) {
         final rawMessage = controller.message?.trim();
@@ -139,6 +161,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
     } else {
       _lastRunningTitle = null;
       _lastRunningDetail = null;
+      _lastRunningSemanticsLabel = null;
+      _lastRunningSingleLineTitle = false;
       _operation.clear();
     }
     _lastPhase = phase;

@@ -39,6 +39,7 @@ final class StudioOperationStatus {
     this.semanticsLabel,
     this.elapsedSeconds = 0,
     this.dismissible,
+    this.singleLineTitle = false,
   });
 
   factory StudioOperationStatus.running({
@@ -47,6 +48,7 @@ final class StudioOperationStatus {
     List<String> details = const [],
     String? semanticsLabel,
     int elapsedSeconds = 0,
+    bool singleLineTitle = false,
   }) => StudioOperationStatus(
     tone: StudioOperationTone.running,
     title: title,
@@ -54,6 +56,7 @@ final class StudioOperationStatus {
     semanticsLabel: semanticsLabel,
     elapsedSeconds: elapsedSeconds,
     dismissible: false,
+    singleLineTitle: singleLineTitle,
   );
 
   factory StudioOperationStatus.attention({
@@ -103,6 +106,7 @@ final class StudioOperationStatus {
   final String? semanticsLabel;
   final int elapsedSeconds;
   final bool? dismissible;
+  final bool singleLineTitle;
 
   bool get isRunning => tone == StudioOperationTone.running;
   bool get isPending =>
@@ -120,6 +124,7 @@ final class StudioOperationStatus {
         semanticsLabel: semanticsLabel,
         elapsedSeconds: seconds,
         dismissible: dismissible,
+        singleLineTitle: singleLineTitle,
       );
 }
 
@@ -173,6 +178,7 @@ class StudioOperationController extends ChangeNotifier {
     List<String> details = const [],
     String? semanticsLabel,
     bool trackElapsed = true,
+    bool singleLineTitle = false,
   }) {
     if (_disposed) return;
     _cancelTimers();
@@ -182,6 +188,7 @@ class StudioOperationController extends ChangeNotifier {
       detail: detail,
       details: details,
       semanticsLabel: semanticsLabel,
+      singleLineTitle: singleLineTitle,
     );
     if (trackElapsed) {
       _startElapsedTimer();
@@ -657,6 +664,11 @@ class _StudioOperationCardState extends State<_StudioOperationCard>
                     Expanded(
                       child: Text(
                         status.title,
+                        maxLines: status.singleLineTitle ? 1 : null,
+                        softWrap: status.singleLineTitle ? false : null,
+                        overflow: status.singleLineTitle
+                            ? TextOverflow.ellipsis
+                            : null,
                         style: theme.textTheme.titleSmall?.copyWith(
                           color: titleColor,
                           fontWeight: FontWeight.w600,

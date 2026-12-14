@@ -329,6 +329,16 @@ class BackendUpdateStatus {
     required this.activeWork,
   });
 
+  /// Freshest non-empty output line normalized onto a single line for compact
+  /// progress display, or `null` when no output has been received.
+  String? get latestLine {
+    for (var i = lines.length - 1; i >= 0; i--) {
+      final normalized = lines[i].replaceAll(RegExp(r'[\r\n\t]+'), ' ').trim();
+      if (normalized.isNotEmpty) return normalized;
+    }
+    return null;
+  }
+
   static BackendUpdateStatus? fromJson(Map<String, dynamic> value) {
     final rawId = value['action_id'];
     final rawLines = value['lines'];

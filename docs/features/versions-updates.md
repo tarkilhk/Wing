@@ -71,13 +71,13 @@ Refreshing also reconciles a preview channel changed on the server while
 preserving an unsaved Stable/Main choice.
 
 Update tracking belongs to the saved connection and server origin. Starting an
-update saves a non-secret marker before the request leaves the device. Once
-accepted, the card renders the shared `StudioOperationBanner` pulsating status
-card (**Starting update…** / **Update ongoing** / **Waiting for active work to
-finish** / **Cancelling backend update…**, without a progress ring inside the
-banner), then settles into a steady green **Backend update succeeded**
-confirmation that auto-dismisses after 5 seconds (or on manual close) while
-keeping **Update logs** available. Temporary progress failures retain
+update saves a non-secret marker before the request leaves the device. Once accepted, the card renders the shared `StudioOperationBanner` pulsating
+status card (**Starting update…** / freshest installation log line truncated to
+one line with an ellipsis, falling back to **Update ongoing** before output
+arrives / **Waiting for active work to finish** / **Cancelling backend
+update…**, without a progress ring inside the banner), then settles into a
+steady green **Backend update succeeded** confirmation that auto-dismisses after
+5 seconds (or on manual close) while keeping **Update logs** available. Temporary progress failures retain
 the marker and logs, show **Update ongoing. Waiting for the server to reconnect.**,
 and retry with delays capped at 30 seconds. Reopening Wing or Versions resumes
 progress checks before checking for another available update.

@@ -1579,4 +1579,107 @@ void main() {
       expect(failingController.canStart, isTrue);
     },
   );
+
+  test(
+    'latestLogLine exposes freshest output only while tracked update is running and reachable',
+    () async {
+      final host = _UpdateHost();
+      final controller = await _started(host);
+      addTearDown(controller.dispose);
+
+      // No log lines yet -> null (UI falls back to Update ongoing).
+      await controller.refreshStatus();
+      expect(controller.phase, BackendUpdatePhase.running);
+      expect(controller.latestLogLine, isNull);
+
+      // Output arrives -> freshest trimmed single-line entry.
+      host.statusResponse = {
+        ...host.statusResponse,
+        'lines': [
+          'Fetching origin',
+          '  Downloading hermes-agent-1.0.3.whl\t(4.2 MB)  ',
+        ],
+      };
+      await controller.refreshStatus();
+      expect(
+        controller.latestLogLine,
+        'Downloading hermes-agent-1.0.3.whl (4.2 MB)',
+      );
+
+      // Waiting for active work takes precedence over log output.
+      host.statusResponse = {
+        ...host.statusResponse,
+        'waiting_for_idle': true,
+        'active_work': [
+          {'title': 'Nightly sync'},
+        ],
+      };
+      await controller.refreshStatus();
+      expect(controller.waitingForIdle, isTrue);
+      expect(controller.latestLogLine, isNull);
+
+      // Back to active installation with a newer line.
+      host.statusResponse = {
+        ...host.statusResponse,
+        'waiting_for_idle': false,
+        'active_work': <Map<String, dynamic>>[],
+        'can_cancel': true,
+        'lines': [
+          'Fetching origin',
+          'Downloading hermes-agent-1.0.3.whl (4.2 MB)',
+          'Installing collected packages: hermes-agent',
+        ],
+      };
+      await controller.refreshStatus();
+      expect(
+        controller.latestLogLine,
+        'Installing collected packages: hermes-agent',
+      );
+
+      // Temporary disconnect suppresses stale log line so reconnect warning surfaces.
+      host.statusFails = true;
+      await controller.refreshStatus();
+      expect(
+        controller.message,
+        'Update ongoing. Waiting for the server to reconnect.',
+      );
+      expect(controller.latestLogLine, isNull);
+
+      // Reconnecting resumes freshest line.
+      host.statusFails = false;
+      await controller.refreshStatus();
+      expect(
+        controller.latestLogLine,
+        'Installing collected packages: hermes-agent',
+      );
+
+      // Cancellation takes precedence over log output.
+      host.statusResponse = {
+        ...host.statusResponse,
+        'cancelling': true,
+      };
+      await controller.refreshStatus();
+      expect(controller.cancellationPending, isTrue);
+      expect(controller.latestLogLine, isNull);
+
+      // Terminal receipt clears latestLogLine.
+      host.statusResponse = {
+        ...host.statusResponse,
+        'running': false,
+        'cancelling': false,
+        'exit_code': 0,
+      };
+      host.receiptResponse = {
+        'receipt': {
+          'pid': 41,
+          'finished_at': '2026-12-15T00:40:00Z',
+          'outcome': 'cancelled',
+          'action_id': 'action-1',
+        },
+      };
+      await controller.refreshStatus();
+      expect(controller.phase, BackendUpdatePhase.cancelled);
+      expect(controller.latestLogLine, isNull);
+    },
+  );
 }
