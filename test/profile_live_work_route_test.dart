@@ -450,7 +450,10 @@ void main() {
           await picture('pending');
           held.completeError(StateError('Temporary process read failure'));
           await settle();
-          expect(find.text('Could not refresh processes.'), findsOneWidget);
+          expect(
+            find.text('Could not refresh background commands.'),
+            findsOneWidget,
+          );
           await picture('failed');
           expect(find.byTooltip('Retry'), findsOneWidget);
           final recoveryNotice = find.ancestor(
@@ -471,7 +474,7 @@ void main() {
             greaterThanOrEqualTo(48),
           );
           final errorCopy = tester.getRect(
-            find.text('Could not refresh processes.'),
+            find.text('Could not refresh background commands.'),
           );
           final noticeBounds = tester.getRect(recoveryNotice);
           expect(noticeBounds.contains(errorCopy.topLeft), isTrue);

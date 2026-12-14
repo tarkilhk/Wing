@@ -147,4 +147,7 @@ the target, including when another profile is selected.
 The statistics and pressure reads from a Host resources refresh have one card.
 The memory, disk and CPU threshold groups each retain their metric. Profile
 summaries and other operations use their own alert groups unless their producer
-identifies a shared recovery path.
+identifies a shared recovery path. Live-chat background-command watch alerts
+(**Background commands unavailable**) are suppressed during live-transport
+disconnects/reconnection, clear when switching away from that chat or on
+confirmed refresh, and are not resurrected across cold app restarts.

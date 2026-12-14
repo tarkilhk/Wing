@@ -15,6 +15,11 @@ class HealthAlertIncidentStore {
   String _key(String connection) =>
       '$_prefix${Uri.encodeComponent(connection)}';
 
+  static bool _isEphemeralProcessWatchAlert(Map value, String connection) =>
+      value['scope'] == HealthAlertScope.operational.name &&
+      value['id'] is String &&
+      (value['id'] as String).startsWith('$connection:operational:processes:');
+
   List<HealthAlert> read(String connection) {
     final key = _key(connection);
     if (_removals.containsKey(key)) return const [];
@@ -24,8 +29,9 @@ class HealthAlertIncidentStore {
         .cast<Map>()
         .where(
           (value) =>
-              value['destination'] != _connectorDestination ||
-              value['groupId'] is String,
+              (value['destination'] != _connectorDestination ||
+                  value['groupId'] is String) &&
+              !_isEphemeralProcessWatchAlert(value, connection),
         )
         .map(_decode)
         .toList();

@@ -18,7 +18,7 @@ Feature ID: `chat-activity`.
 - Active recurring work shows a next-wakeup countdown with compact days/hours for long delays and the exact scheduled time in its tooltip. Paused work, a pending response and work deferred by a goal do not show a countdown; an overdue deadline says Due now without implying execution began.
 - `chat-activity.respond` — Answer the current question or approval. Live approvals in normal, bot and group chats share review content with notification review. Current stock native and group approvals remain command-only. Commands show their exact text; folder and website server requests show the exact target, supplied access mode and risk. Allow for a folder or website lasts until the sandbox is switched off; saving a rule persists it. Those requests can include an optional denial reason. Missing or malformed targets cannot be allowed; completed request receipts remain under collapsed Activity. Native prompts stay bound to their turn, while server-request prompts retain their own reply identity. Reopening keeps all waiting native questions in order and a settled request cannot close a newer one.
 - `chat-activity.delegate` — Follow a child through its parent, including before its saved chat is known. Read the latest saved window and load older pages in Hermes display order. Refresh replaces the loaded depth together, retaining readable content on failure. Child and nested-child images, file previews, skill documents and attachments follow the currently returned child chat; preview, share and download use the main trace’s viewers and delivery flows.
-- `chat-activity.processes` — Discover and follow background terminal commands in the optional Background tab above the composer. Read recent output, stop a running command or dismiss an exited row during its active response. Exited rows leave the dock when that response ends and do not return on later turns; running processes remain visible until they exit. Discovery happens on entering or returning to a visible connected chat; relevant tool receipts and a five-second running-work refresh keep it current. Hidden/offline chats and settled lists do not poll. Failed reads retain the last rows and stop polling. Use the icon-only Retry inside the error notice; its progress ring remains visible until the read succeeds or fails.
+- `chat-activity.processes` — Discover and follow background terminal commands in the optional Background tab above the composer. Read recent output, stop a running command or dismiss an exited row during its active response. Exited rows leave the dock when that response ends and do not return on later turns; running processes remain visible until they exit. Discovery happens on entering or returning to a visible connected chat once live transport recovery settles; relevant tool receipts and a five-second running-work refresh keep it current. Hidden, offline, disconnected or reconnecting chats and settled lists do not poll. Live-transport disconnects defer to connection recovery without raising a separate background-command alert and resume automatically after reconnect. Failed reads on a healthy connection retain the last rows and stop polling. Use the icon-only Retry inside the error notice; its progress ring remains visible until the read succeeds or fails.
 - `chat-activity.tasks` — Follow the current task batch above the composer. Tap anywhere on a task row's header, including its text, status, padding or chevron, to expand or collapse it. The expanded body remains selectable and scrollable. Once every task is completed or cancelled and its response ends, read the batch in that response's Activity Tasks tab. Later rounds and replayed updates do not restore it to the composer.
 
 ## How to get to it (user POV)
@@ -37,8 +37,8 @@ imply a PR, completion or merge state.
 Open Activity from a conversation. Inspect tools, requests and saved results. During active work open the Subagents, Tasks or Background tab, inspect a child, and return while the parent continues.
 
 Use [Alerts in Hermes health](health-alerts.md) to review failed automatic
-process reads and subagent output updates. Readable content remains available
-with its last-received context. Refresh in the affected view to retry.
+background-command reads and subagent output updates. Readable content remains
+available with its last-received context. Refresh in the affected view to retry.
 
 Swipe up on a Subagents/Tasks/Background bar zone above the composer to open that
 category at its compact height. Swipe upward again on the open bar or anywhere
@@ -107,8 +107,13 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/profile_background_work_test.dart test/profile_background_work_panel_test.dart test/profile_live_work_route_test.dart
   ```
 
-  `profile_background_work_test.dart` checks that a failed automatic read
-  retains the process rows and reports the incident for the exact chat.
+  `profile_background_work_test.dart` checks that a failed automatic read on a
+  healthy live connection retains the process rows and reports the
+  **Background commands unavailable** incident for the exact chat, that live
+  WebSocket disconnects raise no separate background-command alert and refresh
+  automatically after reconnect, and that switching away to another chat clears
+  the previous chat's watch alert while hiding the route retains it for
+  inspection.
   `subagent_timeline_session_test.dart` checks that a successful live replay
   cannot clear an unresolved saved-history failure.
 

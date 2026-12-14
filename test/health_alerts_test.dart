@@ -134,6 +134,47 @@ void main() {
     },
   );
 
+  test(
+    'cold restore drops ephemeral chat process watch alerts while keeping other operational alerts',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final store = HealthAlertIncidentStore(prefs);
+      const connection = 'exact-endpoint';
+      await store.write(connection, [
+        HealthAlert(
+          id: '$connection:operational:processes:butler:old-chat',
+          connectionIdentity: connection,
+          connectionLabel: 'Claw',
+          profileName: 'butler',
+          scope: HealthAlertScope.operational,
+          title: 'Process updates unavailable',
+          detail: 'Could not refresh processes.',
+          severity: HealthAlertSeverity.warning,
+          observedAt: start,
+          occurrence: 1,
+          destination: null,
+        ),
+        HealthAlert(
+          id: '$connection:operational:bots-roster',
+          connectionIdentity: connection,
+          connectionLabel: 'Claw',
+          scope: HealthAlertScope.operational,
+          title: 'Bot list could not refresh',
+          detail: 'Open Bots to refresh the list.',
+          severity: HealthAlertSeverity.warning,
+          observedAt: start,
+          occurrence: 2,
+          destination: null,
+        ),
+      ]);
+      final restored = HealthAlertIncidentStore(prefs).read(connection);
+      expect(restored.map((alert) => alert.id), [
+        '$connection:operational:bots-roster',
+      ]);
+    },
+  );
+
   test('connector recovery uses the saved target and finding kind', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();

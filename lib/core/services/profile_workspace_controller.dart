@@ -5775,21 +5775,69 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat.runtime.runtimeId == runtime &&
       chat._subagents.any((item) => item.id == id);
 
+  static const _backgroundCommandsInlineError =
+      'Could not refresh background commands.';
+  static const _backgroundCommandsAlertTitle =
+      'Background commands unavailable';
+  static const _processOperationalPrefix = 'processes:';
+
   Timer? _processWatchTimer;
   (ProfileChat, String)? _processWatchTarget;
   Object? _processWatchRead;
   bool _processWatchPending = false;
   bool _processWatchPolling = false;
+  final Set<ProfileSessionKey> _reportedProcessIncidentChats = {};
+
+  String _processOperationalScope(ProfileSessionKey key) =>
+      '$_processOperationalPrefix${key.workspace.profileName}:${key.sessionId}';
+
+  String _backgroundCommandsAlertDetail(ProfileChat chat) {
+    final title = chat.title.trim();
+    if (title.isNotEmpty && title != 'Chat' && title != 'New chat') {
+      return 'Could not refresh background terminal commands in “$title”. Open its Background tab to retry.';
+    }
+    return 'Could not refresh background terminal commands. Open the chat’s Background tab to retry.';
+  }
+
+  void _clearProcessOperationalError(ProfileSessionKey key) {
+    _reportedProcessIncidentChats.remove(key);
+    reportOperationalError(
+      OperationalErrorObservation(
+        connectionIdentity: connectionIdentity,
+        profileName: key.workspace.profileName,
+        operation: _processOperationalScope(key),
+        title: _backgroundCommandsAlertTitle,
+        error: null,
+      ),
+    );
+  }
+
+  bool _canWatchProcesses(ProfileWorkspaceData resource, ProfileChat chat) =>
+      !_closed &&
+      visible &&
+      !chat.runtime.offline &&
+      !chat.runtime.opening &&
+      !chat.runtime.reconnecting &&
+      !resource._recovering &&
+      !resource._reconnecting &&
+      connectionStatus.liveAvailable(resource.scope.profileName);
 
   void _syncProcessWatch() {
     final chat = notificationChat ?? _current?.chat;
+    if (_reportedProcessIncidentChats.isNotEmpty) {
+      final retained = {?_current?.chat?._key, ?notificationChat?._key};
+      for (final key in _reportedProcessIncidentChats.toList()) {
+        if (!retained.contains(key)) {
+          _clearProcessOperationalError(key);
+        }
+      }
+    }
+    final resource = chat == null ? null : _resources[chat._key.workspace];
     final target =
-        !_closed &&
-            visible &&
-            chat != null &&
-            !chat.runtime.offline &&
-            !chat.runtime.opening &&
-            !chat.runtime.reconnecting
+        chat != null &&
+            resource != null &&
+            identical(resource._chats[chat._key.sessionId], chat) &&
+            _canWatchProcesses(resource, chat)
         ? (chat, chat.runtime.runtimeId)
         : null;
     if (_processWatchPolling &&
@@ -5941,33 +5989,38 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat._processes = admitted;
       }
       chat._processesError = null;
-      reportOperationalError(
-        OperationalErrorObservation(
-          connectionIdentity: connectionIdentity,
-          profileName: chat.key.workspace.profileName,
-          operation:
-              'processes:${chat.key.workspace.profileName}:${chat.key.sessionId}',
-          title: 'Process updates unavailable',
-          error: null,
-        ),
-      );
+      chat._passiveProcessFailure = false;
+      _clearProcessOperationalError(chat.key);
       return true;
-    } catch (_) {
+    } catch (error) {
       if (_processReadIsCurrent(resource, chat, runtime, before, generation)) {
-        chat._processesError = 'Could not refresh processes.';
+        final transportInterrupted =
+            !connectionStatus.liveAvailable(resource.scope.profileName) ||
+            resource._recovering ||
+            resource._reconnecting ||
+            chat.runtime.offline ||
+            chat.runtime.opening ||
+            chat.runtime.reconnecting ||
+            error is JsonRpcError && error.reason == 'connection_closed';
+        if (quiet &&
+            !chat._explicitAutomaticProcessRead &&
+            transportInterrupted) {
+          return false;
+        }
+        chat._processesError = _backgroundCommandsInlineError;
         chat._passiveProcessFailure =
             quiet &&
             !chat._explicitAutomaticProcessRead &&
             chat.currentProcesses.isNotEmpty;
-        if (quiet) {
+        if (quiet && !transportInterrupted) {
+          _reportedProcessIncidentChats.add(chat.key);
           reportOperationalError(
             OperationalErrorObservation(
               connectionIdentity: connectionIdentity,
               profileName: chat.key.workspace.profileName,
-              operation:
-                  'processes:${chat.key.workspace.profileName}:${chat.key.sessionId}',
-              title: 'Process updates unavailable',
-              error: chat._processesError,
+              operation: _processOperationalScope(chat.key),
+              title: _backgroundCommandsAlertTitle,
+              error: _backgroundCommandsAlertDetail(chat),
             ),
           );
         }
@@ -14032,6 +14085,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._processCompletionTurns.clear();
       chat._processesLoading = false;
       chat._processesError = null;
+      chat._passiveProcessFailure = false;
+      if (_reportedProcessIncidentChats.contains(chat._key)) {
+        _clearProcessOperationalError(chat._key);
+      }
       chat._dismissedProcessIds.clear();
       chat._stoppingProcessIds.clear();
       chat._processesReadGeneration++;

@@ -12,6 +12,7 @@ import 'package:wing/core/models/operational_error.dart';
 import 'package:wing/core/models/session_control.dart';
 import 'package:wing/core/models/side_question_delivery.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profile_supervision_session.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -53,6 +54,7 @@ class _BackgroundHost extends Host {
   Completer<Map<String, dynamic>>? pendingList;
   Completer<Map<String, dynamic>>? pendingKill;
   bool listFails = false;
+  Object? listError;
   int controlRevision = 0;
   Object? sideTasks = const {'retention': 'live_session', 'tasks': <Object>[]};
   bool includeSideTasks = true;
@@ -76,7 +78,14 @@ class _BackgroundHost extends Host {
           calls.add((scope.profileName, method, params));
           final pending = pendingList;
           if (pending != null) return pending.future;
-          if (listFails) throw TimeoutException('list acknowledgement lost');
+          if (listError case final error?) throw error;
+          if (listFails) {
+            throw JsonRpcError(
+              'process.list',
+              'Process list unavailable',
+              code: -32603,
+            );
+          }
           return listResponse;
         }
         if (method == 'process.kill') {
@@ -327,6 +336,11 @@ void main() {
         issue.operation,
         'processes:${chat.key.workspace.profileName}:${chat.key.sessionId}',
       );
+      expect(issue.title, 'Background commands unavailable');
+      expect(
+        issue.error,
+        'Could not refresh background terminal commands. Open the chat’s Background tab to retry.',
+      );
       final failedReads = reads();
       await tester.pump(const Duration(seconds: 30));
       expect(reads(), failedReads);
@@ -341,6 +355,123 @@ void main() {
       final retiredReads = reads();
       await tester.pump(const Duration(seconds: 30));
       expect(reads(), retiredReads);
+    },
+  );
+
+  testWidgets(
+    'disconnect during automatic process read raises no alert and refreshes after reconnect',
+    (tester) async {
+      final route = Object();
+      host.listResponse = {
+        'processes': [_process('bg-1', 'running')],
+      };
+      controller.setRouteVisibility(route, true);
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(reads(), 1);
+      final inFlight = host.pendingList = Completer<Map<String, dynamic>>();
+      await tester.pump(const Duration(seconds: 5));
+      expect(reads(), 2);
+
+      // Simulate a WebSocket disconnect rejecting the in-flight RPC and
+      // transitioning the profile transport into automatic recovery.
+      host.pendingList = null;
+      host.connectDelay = Completer<void>();
+      inFlight.completeError(
+        JsonRpcError(
+          'process.list',
+          'Desktop gateway connection closed',
+          reason: 'connection_closed',
+        ),
+      );
+      host.gateways['a']!.onConnectionChanged?.call(false);
+      await tester.pump();
+      expect(chat.processesError, isNull);
+      expect(operationalErrors.where((item) => item.error != null), isEmpty);
+
+      // Returning while still disconnected/recovering must not fire process.list
+      // onto the closed socket or race session.resume during reconnect.
+      controller.setRouteVisibility(route, false);
+      controller.setRouteVisibility(route, true);
+      await tester.pump(const Duration(milliseconds: 100));
+      expect(reads(), 2);
+
+      // Once reconnect finishes, the watch resumes automatically.
+      host.listResponse = {
+        'processes': [
+          {..._process('bg-1', 'running'), 'output_tail': 'after reconnect'},
+        ],
+      };
+      host.connectDelay!.complete();
+      host.connectDelay = null;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump(const Duration(milliseconds: 1));
+      expect(reads(), 3);
+      expect(chat.processes.single.outputTail, 'after reconnect');
+      expect(chat.processesError, isNull);
+      expect(operationalErrors.where((item) => item.error != null), isEmpty);
+      controller.setRouteVisibility(route, false);
+    },
+  );
+
+  testWidgets(
+    'switching chats clears an active background-command alert while hiding the route keeps it',
+    (tester) async {
+      final route = Object();
+      host.listResponse = {
+        'processes': [_process('bg-1', 'running')],
+      };
+      controller.setRouteVisibility(route, true);
+      await tester.pump(const Duration(milliseconds: 1));
+      host.listFails = true;
+      await tester.pump(const Duration(seconds: 5));
+      final issue = operationalErrors
+          .where((item) => item.error != null)
+          .single;
+      expect(issue.operation, 'processes:a:${chat.key.sessionId}');
+
+      // Opening Hermes health hides the chat route while keeping the chat
+      // selected, so the active incident stays visible for inspection.
+      controller.setRouteVisibility(route, false);
+      await tester.pump();
+      expect(
+        operationalErrors
+            .where((item) => item.operation == issue.operation)
+            .last
+            .error,
+        isNotNull,
+      );
+
+      // Creating or switching to another chat retires the previous chat's
+      // stale watch alert instead of leaving it stranded.
+      host.listFails = false;
+      host.sessionTitle = 'Rotate camera';
+      final other = await tester.runAsync(
+        () => controller.createChat(canDispatch: () => true),
+      );
+      expect(other!.key, isNot(chat.key));
+      expect(
+        operationalErrors
+            .where((item) => item.operation == issue.operation)
+            .last
+            .error,
+        isNull,
+      );
+
+      // A titled chat names itself in the alert copy so the user knows which
+      // chat's Background tab to open.
+      host.listFails = true;
+      controller.setRouteVisibility(route, true);
+      await tester.pump(const Duration(milliseconds: 1));
+      final namedIssue = operationalErrors
+          .where((item) => item.operation == 'processes:a:${other.key.sessionId}')
+          .last;
+      expect(namedIssue.title, 'Background commands unavailable');
+      expect(
+        namedIssue.error,
+        'Could not refresh background terminal commands in “Rotate camera”. Open its Background tab to retry.',
+      );
+      controller.setRouteMounted(route, false);
     },
   );
 
@@ -415,7 +546,7 @@ void main() {
 
       expect(chat.processes.single.id, 'live');
       expect(chat.processes.single.isRunning, isTrue);
-      expect(chat.processesError, 'Could not refresh processes.');
+      expect(chat.processesError, 'Could not refresh background commands.');
 
       host.listResponse = {
         'processes': [
@@ -426,7 +557,7 @@ void main() {
       await controller.refreshProcesses(chat);
 
       expect(chat.processes.single.id, 'live');
-      expect(chat.processesError, 'Could not refresh processes.');
+      expect(chat.processesError, 'Could not refresh background commands.');
     },
   );
 
