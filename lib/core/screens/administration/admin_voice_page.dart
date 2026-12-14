@@ -36,26 +36,35 @@ class _AdminVoicePageState extends State<AdminVoicePage> {
   }
 
   @override
-  Widget build(BuildContext context) => AdminPage(
-    title: 'Voice',
-    scope: _session.scopeLabel,
-    child: ReadRecovery(
-      shouldRetry: () => _session.canRecoverRead,
-      retry: _session.loadDefaults,
-      child: ListenableBuilder(
-        listenable: _session,
-        builder: (context, _) {
-          final state = _session.state;
-          return StudioLoadingRegion(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _session,
+    builder: (context, _) {
+      final state = _session.state;
+      return AdminPage(
+        title: 'Voice',
+        scope: _session.scopeLabel,
+        actions: [
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Refresh configured providers',
+              onPressed: state.busy ? null : _session.loadDefaults,
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ],
+        child: ReadRecovery(
+          shouldRetry: () => _session.canRecoverRead,
+          retry: _session.loadDefaults,
+          child: StudioLoadingRegion(
             available: state.settings != null,
             busy: state.loading,
             label: 'Loading voice settings',
             child: ListView(
-              padding: const EdgeInsets.all(16),
+              padding: const EdgeInsets.all(WingSpacing.lg),
               children: [
                 if (state.error != null)
                   AdminNotice.error(state.error!, retry: _session.loadDefaults),
-                if (state.settings != null) ...[
+                if (state.settings != null)
                   AdminGroup(
                     children: [
                       AdminRow(
@@ -78,18 +87,11 @@ class _AdminVoicePageState extends State<AdminVoicePage> {
                       ),
                     ],
                   ),
-                  StudioButtonPress(
-                    child: TextButton(
-                      onPressed: state.busy ? null : _session.loadDefaults,
-                      child: const Text('Refresh configured providers'),
-                    ),
-                  ),
-                ],
               ],
             ),
-          );
-        },
-      ),
-    ),
+          ),
+        ),
+      );
+    },
   );
 }

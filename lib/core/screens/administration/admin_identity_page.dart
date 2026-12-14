@@ -1,4 +1,5 @@
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -145,39 +146,54 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
   Widget _comparison(
     ProfileIdentityField field,
     ProfileIdentityFieldState value,
-  ) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Current server value: ${value.serverText}',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        Wrap(
-          spacing: 8,
-          children: [
-            StudioButtonPress(
-              child: OutlinedButton(
-                onPressed: _state.saving
-                    ? null
-                    : () => _session.resolve(field, useServer: false),
-                child: const Text('Keep my value'),
+  ) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: WingSpacing.sm),
+      child: StudioErrorFrame(
+        severity: StudioErrorSeverity.noResult,
+        child: Padding(
+          padding: const EdgeInsets.all(WingSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Current server value: ${value.serverText ?? ''}',
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: tokens.onSurface,
+                ),
               ),
-            ),
-            StudioButtonPress(
-              child: TextButton(
-                onPressed: _state.saving
-                    ? null
-                    : () => _session.resolve(field, useServer: true),
-                child: const Text('Use server value'),
+              const SizedBox(height: WingSpacing.sm),
+              Wrap(
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  StudioButtonPress(
+                    child: OutlinedButton(
+                      onPressed: _state.saving
+                          ? null
+                          : () => _session.resolve(field, useServer: false),
+                      child: const Text('Keep my value'),
+                    ),
+                  ),
+                  StudioButtonPress(
+                    child: TextButton(
+                      onPressed: _state.saving
+                          ? null
+                          : () => _session.resolve(field, useServer: true),
+                      child: const Text('Use server value'),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => PopScope(
@@ -212,24 +228,14 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
             : SingleChildScrollView(
                 keyboardDismissBehavior:
                     ScrollViewKeyboardDismissBehavior.onDrag,
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(WingSpacing.lg),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    Text(
-                      'Give your agent a point of view',
-                      style: Theme.of(context).textTheme.titleLarge,
+                    AdminScopeNote(
+                      'Stored for this profile on ${_state.connectionLabel}. Description identifies this profile; SOUL guides how the agent works.',
                     ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'A short description helps you recognize this profile. Its SOUL gives the agent instructions about how to work.',
-                    ),
-                    const SizedBox(height: 8),
-                    Text(
-                      'Stored for this profile on ${_state.connectionLabel}.',
-                      style: Theme.of(context).textTheme.bodySmall,
-                    ),
-                    const SizedBox(height: 24),
+                    const SizedBox(height: WingSpacing.md),
                     Column(
                       key: _noticeAnchor,
                       crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -242,49 +248,73 @@ class _AdminIdentityPageState extends State<AdminIdentityPage> {
                           ),
                       ],
                     ),
-                    viewportSelection(
-                      TextField(
-                        key: const ValueKey('profile-description-field'),
-                        controller: _description,
-                        enabled: _state.description.enabled,
-                        minLines: 2,
-                        maxLines: 6,
-                        decoration: InputDecoration(
-                          labelText: 'Description',
-                          hintText: 'What this profile is for',
-                          alignLabelWithHint: true,
-                          errorText: _state.description.issue,
-                          errorMaxLines: 4,
+                    AdminGroup(
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.all(WingSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              viewportSelection(
+                                TextField(
+                                  key: const ValueKey(
+                                    'profile-description-field',
+                                  ),
+                                  controller: _description,
+                                  enabled: _state.description.enabled,
+                                  minLines: 2,
+                                  maxLines: 6,
+                                  decoration: InputDecoration(
+                                    labelText: 'Description',
+                                    hintText: 'What this profile is for',
+                                    alignLabelWithHint: true,
+                                    errorText: _state.description.issue,
+                                    errorMaxLines: 4,
+                                  ),
+                                  selectionWidthStyle: .tight,
+                                ),
+                              ),
+                              if (_state.description.conflicted)
+                                _comparison(
+                                  ProfileIdentityField.description,
+                                  _state.description,
+                                ),
+                            ],
+                          ),
                         ),
-                        selectionWidthStyle: .tight,
-                      ),
-                    ),
-                    if (_state.description.conflicted)
-                      _comparison(
-                        ProfileIdentityField.description,
-                        _state.description,
-                      ),
-                    const SizedBox(height: 24),
-                    viewportSelection(
-                      TextField(
-                        key: const ValueKey('profile-soul-field'),
-                        controller: _soul,
-                        enabled: _state.soul.enabled,
-                        minLines: 12,
-                        maxLines: null,
-                        decoration: InputDecoration(
-                          labelText: 'SOUL',
-                          hintText: 'Instructions that shape this profile',
-                          alignLabelWithHint: true,
-                          errorText: _state.soul.issue,
-                          errorMaxLines: 4,
+                        Padding(
+                          padding: const EdgeInsets.all(WingSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              viewportSelection(
+                                TextField(
+                                  key: const ValueKey('profile-soul-field'),
+                                  controller: _soul,
+                                  enabled: _state.soul.enabled,
+                                  minLines: 12,
+                                  maxLines: null,
+                                  decoration: InputDecoration(
+                                    labelText: 'SOUL',
+                                    hintText:
+                                        'Instructions that shape this profile',
+                                    alignLabelWithHint: true,
+                                    errorText: _state.soul.issue,
+                                    errorMaxLines: 4,
+                                  ),
+                                  selectionWidthStyle: .tight,
+                                ),
+                              ),
+                              if (_state.soul.conflicted)
+                                _comparison(
+                                  ProfileIdentityField.soul,
+                                  _state.soul,
+                                ),
+                            ],
+                          ),
                         ),
-                        selectionWidthStyle: .tight,
-                      ),
+                      ],
                     ),
-                    if (_state.soul.conflicted)
-                      _comparison(ProfileIdentityField.soul, _state.soul),
-                    const SizedBox(height: 24),
                   ],
                 ),
               ),

@@ -1,15 +1,16 @@
-import '../../widgets/selection_viewport.dart';
+import 'dart:async';
+import 'package:flutter/material.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
-import '../../widgets/studio_capacity_meter.dart';
-import 'dart:async';
-import '../../widgets/studio_select.dart';
-import 'package:flutter/material.dart';
-import '../../widgets/compact_switch.dart';
-import '../../services/administration_repository.dart';
 import '../../models/model_choice.dart';
 import '../../models/settings_edit.dart';
+import '../../services/administration_repository.dart';
 import '../../services/settings_edit_session.dart';
+import '../../widgets/compact_switch.dart';
+import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_capacity_meter.dart';
+import '../../widgets/studio_error.dart';
+import '../../widgets/studio_select.dart';
 import 'admin_widgets.dart';
 
 class AdminSettingsPage extends StatefulWidget {
@@ -282,79 +283,136 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     );
   }
 
-  Widget _comparison(SettingsFieldState item) => Padding(
-    padding: const EdgeInsets.only(top: 8),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Current server value: ${item.serverText}',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        Text(
-          'Your value: ${item.text}',
-          style: Theme.of(context).textTheme.bodyMedium,
-        ),
-        Wrap(
-          spacing: 8,
-          children: [
-            StudioButtonPress(
-              child: OutlinedButton(
-                onPressed: _saving
-                    ? null
-                    : () => _resolve(item, useServer: false),
-                child: const Text('Keep my value'),
+  Widget _comparison(SettingsFieldState item) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(top: WingSpacing.sm),
+      child: StudioErrorFrame(
+        severity: StudioErrorSeverity.noResult,
+        child: Padding(
+          padding: const EdgeInsets.all(WingSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Current server value: ${item.serverText}',
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: tokens.onSurface,
+                ),
               ),
-            ),
-            StudioButtonPress(
-              child: TextButton(
-                onPressed: _saving
-                    ? null
-                    : () => _resolve(item, useServer: true),
-                child: const Text('Use server value'),
+              const SizedBox(height: WingSpacing.xs),
+              Text(
+                'Your value: ${item.text}',
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: tokens.muted,
+                ),
               ),
-            ),
-          ],
+              const SizedBox(height: WingSpacing.sm),
+              Wrap(
+                spacing: WingSpacing.sm,
+                runSpacing: WingSpacing.xs,
+                children: [
+                  StudioButtonPress(
+                    child: OutlinedButton(
+                      onPressed: _saving
+                          ? null
+                          : () => _resolve(item, useServer: false),
+                      child: const Text('Keep my value'),
+                    ),
+                  ),
+                  StudioButtonPress(
+                    child: TextButton(
+                      onPressed: _saving
+                          ? null
+                          : () => _resolve(item, useServer: true),
+                      child: const Text('Use server value'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
         ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
-  Widget _compressionDiagram() => Padding(
-    padding: const EdgeInsets.only(bottom: 24),
-    child: Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        Text(
-          'Make room in long conversations',
-          style: Theme.of(context).textTheme.titleMedium,
+  Widget _compressionDiagram() {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: WingSpacing.md),
+      child: Card(
+        child: Padding(
+          padding: const EdgeInsets.all(WingSpacing.md),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Text(
+                'Make room in long conversations',
+                style: tokens.typography.section.copyWith(fontSize: 14),
+              ),
+              const SizedBox(height: WingSpacing.xs),
+              Text(
+                'Compression starts at the threshold and aims for the target below. Recent protected messages stay in context.',
+                style: tokens.typography.body.copyWith(
+                  fontSize: 13,
+                  height: 1.35,
+                  color: tokens.muted,
+                ),
+              ),
+              for (final (key, label) in [
+                ('compression.threshold', 'Start at'),
+                ('compression.target_ratio', 'Target'),
+              ])
+                if (_fields.where((item) => item.field.key == key).firstOrNull
+                    case final item? when item.value is num) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  Row(
+                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        label,
+                        style: tokens.typography.body.copyWith(
+                          fontSize: 13,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      Text(
+                        '${item.text}%',
+                        style: tokens.typography.label.copyWith(
+                          color: tokens.onSurface,
+                          fontWeight: FontWeight.w600,
+                          letterSpacing: 0,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: WingSpacing.xs),
+                  StudioCapacityMeter(
+                    fraction: (item.value as num).toDouble().clamp(0, 1),
+                    label: '$label ${item.text} percent of capacity',
+                  ),
+                ],
+              const SizedBox(height: WingSpacing.sm),
+              Text(
+                'Configured limits · Not live usage',
+                style: tokens.typography.label.copyWith(
+                  color: tokens.muted,
+                  fontWeight: FontWeight.w400,
+                  letterSpacing: 0,
+                ),
+              ),
+            ],
+          ),
         ),
-        const SizedBox(height: 6),
-        const Text(
-          'Compression starts at the threshold and aims for the target below. Recent protected messages stay in context.',
-        ),
-        for (final (key, label) in [
-          ('compression.threshold', 'Start at'),
-          ('compression.target_ratio', 'Target'),
-        ])
-          if (_fields.where((item) => item.field.key == key).firstOrNull
-              case final item? when item.value is num) ...[
-            const SizedBox(height: 12),
-            Text('$label ${item.text}%'),
-            const SizedBox(height: 4),
-            StudioCapacityMeter(
-              fraction: (item.value as num).toDouble().clamp(0, 1),
-              label: '$label ${item.text} percent of capacity',
-            ),
-          ],
-        const SizedBox(height: 8),
-        Text(
-          'Configured limits · Not live usage',
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-      ],
-    ),
-  );
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) => ListenableBuilder(
@@ -394,14 +452,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                     Expanded(
                       child: Form(
                         child: SingleChildScrollView(
-                          padding: const EdgeInsets.all(16),
+                          padding: const EdgeInsets.all(WingSpacing.lg),
                           child: Column(
                             crossAxisAlignment: CrossAxisAlignment.stretch,
                             children: [
-                              const Text(
+                              const AdminScopeNote(
                                 'Saved for this profile. Existing chats may keep their current settings.',
                               ),
-                              const SizedBox(height: 16),
+                              const SizedBox(height: WingSpacing.md),
                               if (_fields.any((item) => item.field.percentage))
                                 _compressionDiagram(),
                               if (widget.explanation != null)
@@ -409,43 +467,55 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                               if (_error != null)
                                 AdminNotice.error(_error!, key: _noticeAnchor),
                               if (state.uncertain)
-                                StudioButtonPress(
-                                  child: TextButton(
-                                    onPressed: _loading || _saving
-                                        ? null
-                                        : session.reviewUncertain,
-                                    child: const Text('Refresh and review'),
+                                Align(
+                                  alignment: AlignmentDirectional.centerStart,
+                                  child: StudioButtonPress(
+                                    child: TextButton(
+                                      onPressed: _loading || _saving
+                                          ? null
+                                          : session.reviewUncertain,
+                                      child: const Text('Refresh and review'),
+                                    ),
                                   ),
                                 ),
                               if (_fields.length < session.requestedCount)
                                 const AdminNotice(
                                   'Some settings are not exposed by this server.',
                                 ),
-                              for (final item in _fields)
-                                Padding(
-                                  padding: const EdgeInsets.only(bottom: 20),
-                                  child: Container(
-                                    key: _anchors[item.field.key],
-                                    decoration: BoxDecoration(
-                                      color:
-                                          _emphasizeField &&
-                                              widget.initialField ==
-                                                  item.field.key
-                                          ? Theme.of(
+                              if (_fields.isNotEmpty)
+                                AdminGroup(
+                                  children: [
+                                    for (final item in _fields)
+                                      AnimatedContainer(
+                                        key: _anchors[item.field.key],
+                                        duration:
+                                            MediaQuery.disableAnimationsOf(
                                               context,
-                                            ).colorScheme.primaryContainer
-                                          : null,
-                                      borderRadius: BorderRadius.circular(8),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment:
-                                          CrossAxisAlignment.stretch,
-                                      children: [
-                                        _field(item),
-                                        if (item.conflicted) _comparison(item),
-                                      ],
-                                    ),
-                                  ),
+                                            )
+                                            ? Duration.zero
+                                            : WingMotion.standard,
+                                        color:
+                                            _emphasizeField &&
+                                                widget.initialField ==
+                                                    item.field.key
+                                            ? Theme.of(
+                                                context,
+                                              ).colorScheme.primaryContainer
+                                            : Colors.transparent,
+                                        padding: const EdgeInsets.all(
+                                          WingSpacing.md,
+                                        ),
+                                        child: Column(
+                                          crossAxisAlignment:
+                                              CrossAxisAlignment.stretch,
+                                          children: [
+                                            _field(item),
+                                            if (item.conflicted)
+                                              _comparison(item),
+                                          ],
+                                        ),
+                                      ),
+                                  ],
                                 ),
                             ],
                           ),

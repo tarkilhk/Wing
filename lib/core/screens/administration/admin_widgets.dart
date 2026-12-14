@@ -1,14 +1,15 @@
-import '../../widgets/studio_form_actions.dart';
-import '../../widgets/wing_app_bar.dart';
 import 'dart:async';
 export 'admin_navigation.dart';
-import '../../theme/wing_theme.dart';
-import '../../theme/wing_icons.dart';
-import '../../widgets/server_connection_label.dart';
-import '../../widgets/workspace_picker.dart';
 import 'package:flutter/material.dart';
-
+import 'package:flutter/services.dart';
+import '../../theme/wing_icons.dart';
+import '../../theme/wing_theme.dart';
+import '../../widgets/selection_viewport.dart';
+import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_form_actions.dart';
+import '../../widgets/wing_app_bar.dart';
+import '../../widgets/workspace_picker.dart';
 
 class AdminPage extends StatelessWidget {
   final String title;
@@ -61,23 +62,600 @@ class AdminGroup extends StatelessWidget {
   const AdminGroup({super.key, required this.children, this.selected = false});
   @override
   Widget build(BuildContext context) => Card(
+    clipBehavior: Clip.antiAlias,
     color: selected ? Theme.of(context).colorScheme.primaryContainer : null,
-    shape: selected
-        ? RoundedRectangleBorder(
-            borderRadius: WingRadius.card,
-            side: BorderSide(
-              color: Theme.of(context).colorScheme.primary,
-              width: 2,
-            ),
-          )
-        : null,
     child: Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         for (var i = 0; i < children.length; i++) ...[
           if (i > 0) const Divider(height: 1),
           children[i],
         ],
       ],
+    ),
+  );
+}
+
+/// Quiet, restrained scope caption placed at the top of an administration page.
+class AdminScopeNote extends StatelessWidget {
+  const AdminScopeNote(this.text, {super.key});
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Text(
+      text,
+      style: tokens.typography.body.copyWith(
+        fontSize: 13,
+        height: 1.35,
+        color: tokens.muted,
+      ),
+    );
+  }
+}
+
+/// Subordinate Studio section header with consistent spacing rhythm and optional
+/// trailing action or count. Stacks cleanly at enlarged text sizes.
+class AdminSectionHeader extends StatelessWidget {
+  const AdminSectionHeader(
+    this.title, {
+    super.key,
+    this.subtitle,
+    this.trailing,
+    this.topPadding = WingSpacing.lg,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? trailing;
+  final double topPadding;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final titleWidget = Semantics(
+      header: true,
+      child: Text(
+        title,
+        style: tokens.typography.section.copyWith(
+          fontSize: 14,
+          color: tokens.muted,
+        ),
+      ),
+    );
+    return Padding(
+      padding: EdgeInsets.only(top: topPadding, bottom: WingSpacing.sm),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (trailing == null)
+            titleWidget
+          else if (largeText) ...[
+            titleWidget,
+            const SizedBox(height: WingSpacing.xs),
+            Align(alignment: AlignmentDirectional.centerStart, child: trailing),
+          ] else
+            Row(
+              children: [
+                Expanded(child: titleWidget),
+                const SizedBox(width: WingSpacing.sm),
+                trailing!,
+              ],
+            ),
+          if (subtitle != null) ...[
+            const SizedBox(height: 2),
+            Text(
+              subtitle!,
+              style: tokens.typography.label.copyWith(
+                color: tokens.muted,
+                fontWeight: FontWeight.w400,
+                letterSpacing: 0,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact Studio status and action card used by provider, connector, sign-in
+/// and routing detail screens. Keeps status, timestamp, optional body and
+/// natural-width actions grouped inside one bordered surface.
+class AdminStatusCard extends StatelessWidget {
+  const AdminStatusCard({
+    super.key,
+    required this.icon,
+    required this.iconColor,
+    this.title,
+    this.titleColor,
+    this.trailingMeta,
+    this.subtitle,
+    this.detail,
+    this.body,
+    this.actions = const [],
+    this.footerMeta,
+    this.trailingAction,
+    this.busyIcon = false,
+    this.busySemanticsLabel,
+    this.liveRegion = false,
+  });
+
+  final IconData icon;
+  final Color iconColor;
+  final String? title;
+  final Color? titleColor;
+  final Widget? trailingMeta;
+  final String? subtitle;
+  final String? detail;
+  final Widget? body;
+  final List<Widget> actions;
+  final Widget? footerMeta;
+  final Widget? trailingAction;
+  final bool busyIcon;
+  final String? busySemanticsLabel;
+  final bool liveRegion;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final reducedMotion = MediaQuery.disableAnimationsOf(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final hasTitle = title != null && title!.isNotEmpty;
+    final hasSubtitle = subtitle != null && subtitle!.isNotEmpty;
+    final hasDetail = detail != null && detail!.isNotEmpty;
+    final badge = DecoratedBox(
+      decoration: BoxDecoration(
+        color: iconColor.withValues(alpha: 0.14),
+        borderRadius: WingRadius.control,
+      ),
+      child: SizedBox.square(
+        dimension: 34,
+        child: Center(
+          child: busyIcon
+              ? Semantics(
+                  liveRegion: liveRegion,
+                  child: SizedBox.square(
+                    dimension: 16,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 2,
+                      color: iconColor,
+                      value: reducedMotion ? 0.75 : null,
+                      semanticsLabel: busySemanticsLabel,
+                    ),
+                  ),
+                )
+              : ExcludeSemantics(child: Icon(icon, size: 18, color: iconColor)),
+        ),
+      ),
+    );
+    final subtitleWidget = hasSubtitle
+        ? Text(
+            subtitle!,
+            style: tokens.typography.label.copyWith(
+              color: tokens.muted,
+              fontWeight: FontWeight.w400,
+              letterSpacing: 0,
+              fontFeatures: const [FontFeature.tabularFigures()],
+            ),
+          )
+        : null;
+    final detailWidget = hasDetail
+        ? Text(
+            detail!,
+            style: tokens.typography.body.copyWith(
+              fontSize: 13,
+              height: 1.35,
+              color: tokens.muted,
+            ),
+          )
+        : null;
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.all(WingSpacing.md),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  crossAxisAlignment: !largeText && (hasSubtitle || hasDetail)
+                      ? CrossAxisAlignment.start
+                      : CrossAxisAlignment.center,
+                  children: [
+                    badge,
+                    if (hasTitle ||
+                        trailingMeta != null ||
+                        (!largeText && (hasSubtitle || hasDetail))) ...[
+                      const SizedBox(width: WingSpacing.md),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            if (hasTitle || trailingMeta != null)
+                              Wrap(
+                                alignment: WrapAlignment.spaceBetween,
+                                crossAxisAlignment: WrapCrossAlignment.center,
+                                spacing: WingSpacing.md,
+                                runSpacing: 2,
+                                children: [
+                                  if (hasTitle)
+                                    Text(
+                                      title!,
+                                      style: tokens.typography.section.copyWith(
+                                        color: titleColor ?? tokens.onSurface,
+                                      ),
+                                    ),
+                                  ?trailingMeta,
+                                ],
+                              ),
+                            if (!largeText && subtitleWidget != null) ...[
+                              if (hasTitle || trailingMeta != null)
+                                const SizedBox(height: 2),
+                              subtitleWidget,
+                            ],
+                            if (!largeText && detailWidget != null) ...[
+                              if (hasTitle ||
+                                  trailingMeta != null ||
+                                  hasSubtitle)
+                                const SizedBox(height: WingSpacing.xs),
+                              detailWidget,
+                            ],
+                          ],
+                        ),
+                      ),
+                    ],
+                  ],
+                ),
+                if (largeText && subtitleWidget != null) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  subtitleWidget,
+                ],
+                if (largeText && detailWidget != null) ...[
+                  const SizedBox(height: WingSpacing.xs),
+                  detailWidget,
+                ],
+                if (body case final content?) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  content,
+                ],
+              ],
+            ),
+          ),
+          if (actions.isNotEmpty ||
+              footerMeta != null ||
+              trailingAction != null) ...[
+            const Divider(height: 1),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(
+                WingSpacing.md,
+                WingSpacing.xs,
+                WingSpacing.sm,
+                WingSpacing.xs,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  if (actions.isNotEmpty)
+                    Padding(
+                      padding: const EdgeInsets.only(right: WingSpacing.xs),
+                      child: Wrap(
+                        spacing: WingSpacing.sm,
+                        runSpacing: 0,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: actions,
+                      ),
+                    ),
+                  if (footerMeta != null && trailingAction != null)
+                    largeText
+                        ? Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(
+                                  top: WingSpacing.xs,
+                                ),
+                                child: footerMeta!,
+                              ),
+                              Align(
+                                alignment: AlignmentDirectional.centerEnd,
+                                child: trailingAction!,
+                              ),
+                            ],
+                          )
+                        : Row(
+                            children: [
+                              Expanded(child: footerMeta!),
+                              const SizedBox(width: WingSpacing.sm),
+                              trailingAction!,
+                            ],
+                          )
+                  else if (footerMeta != null)
+                    footerMeta!
+                  else if (trailingAction != null)
+                    Align(
+                      alignment: AlignmentDirectional.centerEnd,
+                      child: trailingAction!,
+                    ),
+                ],
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Framed Studio collapsible section replacing bare unpadded [ExpansionTile].
+/// Suppresses Material's harsh expanded top/bottom dividers so the card border
+/// owns framing cleanly in both themes.
+class AdminDisclosureCard extends StatelessWidget {
+  const AdminDisclosureCard({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.leading,
+    this.initiallyExpanded = false,
+    required this.children,
+  });
+
+  final String title;
+  final String? subtitle;
+  final Widget? leading;
+  final bool initiallyExpanded;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
+    return Card(
+      clipBehavior: Clip.antiAlias,
+      child: Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          initiallyExpanded: initiallyExpanded,
+          tilePadding: const EdgeInsets.symmetric(
+            horizontal: WingSpacing.md,
+            vertical: 2,
+          ),
+          childrenPadding: const EdgeInsets.fromLTRB(
+            WingSpacing.md,
+            0,
+            WingSpacing.md,
+            WingSpacing.md,
+          ),
+          expandedCrossAxisAlignment: CrossAxisAlignment.stretch,
+          iconColor: tokens.muted,
+          collapsedIconColor: tokens.muted,
+          leading: leading,
+          title: Text(
+            title,
+            style: tokens.typography.section.copyWith(
+              fontSize: 15,
+              color: tokens.onSurface,
+            ),
+          ),
+          subtitle: subtitle == null
+              ? null
+              : Text(
+                  subtitle!,
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.muted,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 0,
+                  ),
+                ),
+          children: children,
+        ),
+      ),
+    );
+  }
+}
+
+/// Aligned label/value metadata row inside a detail or disclosure card.
+/// Stacks cleanly at enlarged text sizes without clipping.
+class AdminFactRow extends StatelessWidget {
+  const AdminFactRow({
+    super.key,
+    required this.label,
+    required this.value,
+    this.tabular = false,
+  });
+
+  final String label;
+  final String value;
+  final bool tabular;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final labelWidget = Text(
+      label,
+      style: tokens.typography.label.copyWith(
+        color: tokens.muted,
+        fontWeight: FontWeight.w500,
+        letterSpacing: 0,
+      ),
+    );
+    final valueWidget = Text(
+      value,
+      textAlign: largeText ? TextAlign.start : TextAlign.end,
+      style: tokens.typography.body.copyWith(
+        fontSize: 13,
+        height: 1.35,
+        color: tokens.onSurface,
+        fontFeatures: tabular ? const [FontFeature.tabularFigures()] : null,
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: WingSpacing.xs),
+      child: largeText
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [labelWidget, const SizedBox(height: 2), valueWidget],
+            )
+          : Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                labelWidget,
+                const SizedBox(width: WingSpacing.md),
+                Expanded(child: valueWidget),
+              ],
+            ),
+    );
+  }
+}
+
+/// Framed monospace surface for commands, device codes, or server file paths,
+/// with an optional inline icon-only copy button.
+class AdminCodeBlock extends StatelessWidget {
+  const AdminCodeBlock({
+    super.key,
+    required this.text,
+    this.style,
+    this.copyTooltip,
+  });
+
+  final String text;
+  final TextStyle? style;
+  final String? copyTooltip;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Container(
+      padding: EdgeInsets.fromLTRB(
+        WingSpacing.md,
+        WingSpacing.sm,
+        copyTooltip == null ? WingSpacing.md : WingSpacing.xs,
+        WingSpacing.sm,
+      ),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Row(
+        children: [
+          Expanded(
+            child: viewportSelection(
+              SelectableText(
+                text,
+                style: style ?? tokens.typography.mono,
+                selectionWidthStyle: .tight,
+              ),
+            ),
+          ),
+          if (copyTooltip case final tooltip?) ...[
+            const SizedBox(width: WingSpacing.xs),
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: tooltip,
+                onPressed: () => Clipboard.setData(ClipboardData(text: text)),
+                icon: const Icon(Icons.copy, size: 18),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Compact Studio action/navigation row inside an [AdminGroup], suited for
+/// secondary routes or destructive account/resource removal.
+class AdminActionRow extends StatelessWidget {
+  const AdminActionRow({
+    super.key,
+    required this.title,
+    this.subtitle,
+    this.icon,
+    this.destructive = false,
+    this.showChevron = true,
+    this.onTap,
+  });
+
+  final String title;
+  final String? subtitle;
+  final IconData? icon;
+  final bool destructive;
+  final bool showChevron;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final fg = destructive ? tokens.danger : tokens.onSurface;
+    return StudioButtonPress(
+      child: ListTile(
+        contentPadding: const EdgeInsets.symmetric(horizontal: WingSpacing.md),
+        minTileHeight: 52,
+        minVerticalPadding: WingSpacing.sm,
+        minLeadingWidth: 20,
+        horizontalTitleGap: WingSpacing.md,
+        leading: icon == null
+            ? null
+            : Icon(
+                icon,
+                size: 20,
+                color: destructive ? tokens.danger : tokens.muted,
+              ),
+        title: Text(
+          title,
+          style: TextStyle(fontWeight: FontWeight.w500, color: fg),
+        ),
+        subtitle: subtitle == null
+            ? null
+            : Text(subtitle!, style: Theme.of(context).textTheme.bodySmall),
+        trailing: showChevron && onTap != null
+            ? Icon(Icons.chevron_right, size: 20, color: tokens.muted)
+            : null,
+        onTap: onTap,
+      ),
+    );
+  }
+}
+
+/// Compact pill badge used for status or count cues inside administration cards.
+class AdminStatusPill extends StatelessWidget {
+  const AdminStatusPill({
+    super.key,
+    required this.label,
+    required this.color,
+    this.filled = true,
+  });
+
+  final String label;
+  final Color color;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(
+      horizontal: WingSpacing.sm,
+      vertical: 2,
+    ),
+    decoration: BoxDecoration(
+      color: filled ? color.withValues(alpha: 0.14) : Colors.transparent,
+      borderRadius: WingRadius.control,
+      border: Border.all(color: color.withValues(alpha: filled ? 0.35 : 0.4)),
+    ),
+    child: Text(
+      label,
+      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+        color: color,
+        fontWeight: FontWeight.w600,
+        fontFeatures: const [FontFeature.tabularFigures()],
+      ),
     ),
   );
 }
@@ -95,32 +673,57 @@ class AdminEditorActions extends StatelessWidget {
   final VoidCallback onClose;
   final VoidCallback? onSave;
   @override
-  Widget build(BuildContext context) => SafeArea(
-    top: false,
-    child: Padding(
-      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [
-          Text(
-            dirtyCount == 0
-                ? 'No unsaved changes'
-                : '$dirtyCount unsaved ${dirtyCount == 1 ? 'change' : 'changes'}',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          const SizedBox(height: 4),
-          StudioFormActions(
-            onCancel: saving ? null : onClose,
-            onConfirm: saving ? null : onSave,
-            confirmLabel: 'Save changes',
-            busy: saving,
-            progressLabel: 'Saving changes',
-          ),
-        ],
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final largeText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final status = Text(
+      dirtyCount == 0
+          ? 'No unsaved changes'
+          : '$dirtyCount unsaved ${dirtyCount == 1 ? 'change' : 'changes'}',
+      style: Theme.of(context).textTheme.bodySmall,
+    );
+    final actions = StudioFormActions(
+      onCancel: saving ? null : onClose,
+      onConfirm: saving ? null : onSave,
+      confirmLabel: 'Save changes',
+      busy: saving,
+      progressLabel: 'Saving changes',
+    );
+    return DecoratedBox(
+      decoration: BoxDecoration(
+        color: tokens.raised,
+        border: Border(top: BorderSide(color: tokens.border)),
       ),
-    ),
-  );
+      child: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(
+            WingSpacing.lg,
+            WingSpacing.sm,
+            WingSpacing.lg,
+            WingSpacing.sm,
+          ),
+          child: largeText
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    status,
+                    const SizedBox(height: WingSpacing.xs),
+                    actions,
+                  ],
+                )
+              : Row(
+                  children: [
+                    Expanded(child: status),
+                    const SizedBox(width: WingSpacing.sm),
+                    actions,
+                  ],
+                ),
+        ),
+      ),
+    );
+  }
 }
 
 class AdminRow extends StatefulWidget {
@@ -237,28 +840,38 @@ class AdminNotice extends StatelessWidget {
   const AdminNotice(this.text, {super.key, this.retry, this.isError = false});
   const AdminNotice.error(this.text, {super.key, this.retry}) : isError = true;
   @override
-  Widget build(BuildContext context) => Padding(
-    padding: const EdgeInsets.symmetric(vertical: 12),
-    child: isError && retry != null
-        ? StudioRetryNotice(message: text, onRetry: retry)
-        : Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (isError)
-                StudioError(text)
-              else
-                Text(text, style: Theme.of(context).textTheme.bodyMedium),
-              if (retry != null)
-                StudioButtonPress(
-                  child: IconButton(
-                    onPressed: retry,
-                    tooltip: 'Retry',
-                    icon: const Icon(Icons.refresh),
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: WingSpacing.sm),
+      child: isError && retry != null
+          ? StudioRetryNotice(message: text, onRetry: retry)
+          : Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (isError)
+                  StudioError(text)
+                else
+                  Text(
+                    text,
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: tokens.muted,
+                    ),
                   ),
-                ),
-            ],
-          ),
-  );
+                if (retry != null)
+                  StudioButtonPress(
+                    child: IconButton(
+                      onPressed: retry,
+                      tooltip: 'Retry',
+                      icon: const Icon(Icons.refresh),
+                    ),
+                  ),
+              ],
+            ),
+    );
+  }
 }
 
 /// Bring a failed/partial save into view without moving focus into an input.

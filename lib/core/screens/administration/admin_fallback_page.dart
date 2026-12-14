@@ -1,7 +1,8 @@
-import 'package:wing/core/theme/wing_theme.dart';
-import 'package:wing/core/widgets/studio_loading.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
 import '../../models/fallback_model.dart';
 import '../../models/model_choice.dart';
 import '../../services/administration_repository.dart';
@@ -85,85 +86,159 @@ class _AdminFallbackPageState extends State<AdminFallbackPage> {
   }
 
   @override
-  Widget build(BuildContext context) => AdminPage(
-    title: 'Fallback models',
-    scope: widget.profile.label,
-    child: StudioPageLoading(
-      active: _busy,
-      label: 'Updating fallback models',
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          const AdminNotice(
-            'Hermes tries these models in order. Changes are saved individually.',
-          ),
-          if (_error != null)
-            AdminNotice.error(_error!, retry: _busy ? null : _edit.load),
-          if (_pendingRows != null)
-            StudioButtonPress(
-              child: TextButton(
-                onPressed: _busy
-                    ? null
-                    : _conflict
-                    ? _reviewPending
-                    : _edit.retry,
-                child: Text(
-                  _conflict
-                      ? 'Review pending fallback change'
-                      : 'Retry pending fallback change',
-                ),
-              ),
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return AdminPage(
+      title: 'Fallback models',
+      scope: widget.profile.label,
+      child: StudioPageLoading(
+        active: _busy,
+        label: 'Updating fallback models',
+        child: ListView(
+          padding: const EdgeInsets.all(WingSpacing.lg),
+          children: [
+            const AdminScopeNote(
+              'Hermes tries these models in order. Changes are saved individually.',
             ),
-          if (_rows != null) ...[
-            if (_rows!.isEmpty)
-              const AdminNotice('No fallback models configured.'),
-            for (final entry in _rows!.indexed)
-              StudioButtonPress(
-                child: ListTile(
-                  title: Text(entry.$2.model),
-                  subtitle: Text(entry.$2.provider),
-                  onTap: _busy ? null : () => _pickFallback(index: entry.$1),
-                  trailing: StudioButtonPress(
-                    child: PopupMenuButton<String>(
-                      tooltip: 'Manage fallback ${entry.$1 + 1}',
-                      enabled: !_busy,
-                      itemBuilder: (_) => [
-                        if (entry.$1 > 0)
-                          const StudioPopupMenuItem(
-                            value: 'up',
-                            child: Text('Move up'),
-                          ),
-                        if (entry.$1 < _rows!.length - 1)
-                          const StudioPopupMenuItem(
-                            value: 'down',
-                            child: Text('Move down'),
-                          ),
-                        const StudioPopupMenuItem(
-                          value: 'remove',
-                          child: Text('Remove'),
+            if (_error != null) ...[
+              const SizedBox(height: WingSpacing.sm),
+              AdminNotice.error(_error!, retry: _busy ? null : _edit.load),
+            ],
+            if (_pendingRows != null) ...[
+              const SizedBox(height: WingSpacing.sm),
+              StudioErrorFrame(
+                severity: StudioErrorSeverity.noResult,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.md,
+                    vertical: WingSpacing.xs,
+                  ),
+                  child: Align(
+                    alignment: AlignmentDirectional.centerStart,
+                    child: StudioButtonPress(
+                      child: TextButton(
+                        onPressed: _busy
+                            ? null
+                            : _conflict
+                            ? _reviewPending
+                            : _edit.retry,
+                        child: Text(
+                          _conflict
+                              ? 'Review pending fallback change'
+                              : 'Retry pending fallback change',
                         ),
-                      ],
-                      onSelected: (action) {
-                        if (action == 'remove') {
-                          unawaited(_edit.remove(entry.$1));
-                        } else {
-                          unawaited(_edit.move(entry.$1, up: action == 'up'));
-                        }
-                      },
+                      ),
                     ),
                   ),
                 ),
               ),
-            StudioButtonPress(
-              child: IconButton.filled(
-                tooltip: 'Add fallback',
-                onPressed: _busy ? null : () => _pickFallback(),
-                icon: const Icon(Icons.add),
+            ],
+            if (_rows != null) ...[
+              const SizedBox(height: WingSpacing.md),
+              if (_rows!.isEmpty)
+                AdminStatusCard(
+                  icon: Icons.alt_route,
+                  iconColor: tokens.muted,
+                  title: 'No fallback models configured.',
+                  detail:
+                      'Add an ordered backup model to use when the primary route is unavailable.',
+                )
+              else
+                AdminGroup(
+                  children: [
+                    for (final entry in _rows!.indexed)
+                      StudioButtonPress(
+                        child: ListTile(
+                          contentPadding: const EdgeInsets.only(
+                            left: WingSpacing.md,
+                            right: WingSpacing.xs,
+                          ),
+                          minTileHeight: 56,
+                          minVerticalPadding: WingSpacing.sm,
+                          leading: DecoratedBox(
+                            decoration: BoxDecoration(
+                              color: tokens.surface,
+                              borderRadius: WingRadius.control,
+                              border: Border.all(color: tokens.border),
+                            ),
+                            child: SizedBox.square(
+                              dimension: 28,
+                              child: Center(
+                                child: Text(
+                                  '${entry.$1 + 1}',
+                                  style: tokens.typography.label.copyWith(
+                                    color: tokens.muted,
+                                    fontWeight: FontWeight.w600,
+                                    letterSpacing: 0,
+                                    fontFeatures: const [
+                                      FontFeature.tabularFigures(),
+                                    ],
+                                  ),
+                                ),
+                              ),
+                            ),
+                          ),
+                          title: Text(
+                            entry.$2.model,
+                            style: const TextStyle(fontWeight: FontWeight.w600),
+                          ),
+                          subtitle: Text(
+                            entry.$2.provider,
+                            style: Theme.of(context).textTheme.bodySmall,
+                          ),
+                          onTap: _busy
+                              ? null
+                              : () => _pickFallback(index: entry.$1),
+                          trailing: StudioButtonPress(
+                            child: PopupMenuButton<String>(
+                              tooltip: 'Manage fallback ${entry.$1 + 1}',
+                              enabled: !_busy,
+                              itemBuilder: (_) => [
+                                if (entry.$1 > 0)
+                                  const StudioPopupMenuItem(
+                                    value: 'up',
+                                    child: Text('Move up'),
+                                  ),
+                                if (entry.$1 < _rows!.length - 1)
+                                  const StudioPopupMenuItem(
+                                    value: 'down',
+                                    child: Text('Move down'),
+                                  ),
+                                const StudioPopupMenuItem(
+                                  value: 'remove',
+                                  child: Text('Remove'),
+                                ),
+                              ],
+                              onSelected: (action) {
+                                if (action == 'remove') {
+                                  unawaited(_edit.remove(entry.$1));
+                                } else {
+                                  unawaited(
+                                    _edit.move(entry.$1, up: action == 'up'),
+                                  );
+                                }
+                              },
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              const SizedBox(height: WingSpacing.md),
+              Align(
+                alignment: AlignmentDirectional.centerEnd,
+                child: StudioButtonPress(
+                  child: IconButton.filled(
+                    tooltip: 'Add fallback',
+                    onPressed: _busy ? null : () => _pickFallback(),
+                    icon: const Icon(Icons.add),
+                  ),
+                ),
               ),
-            ),
+            ],
           ],
-        ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }

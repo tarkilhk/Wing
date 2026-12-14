@@ -5,8 +5,8 @@ import '../../widgets/studio_form_actions.dart';
 import '../../widgets/subscription_quota_view.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 
+import '../../models/provider_access.dart';
 import '../../models/provider_recovery.dart';
 import '../../models/provider_inventory.dart';
 import '../../services/profile_quota_session.dart';
@@ -75,6 +75,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
     ]);
     return _recovery.state.error == null;
   }
+
   Future<void> _renew() => _recovery.renewAccess(
     choose: (entries) => showDialog<ProviderCredential>(
       context: context,
@@ -139,115 +140,121 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
     final canRenew = access?.canRenew == true;
     final key = access?.managesKeys == true;
     final expired = access?.expired == true;
+    final connected = access?.state == ProviderAccessState.connected;
+    final hasRemovalRow =
+        access != null &&
+        (access.canRemove ||
+            access.canReviewFile ||
+            access.hasRemovalInstructions);
+
     return PopScope(
       canPop: !_isBusy,
       child: AdminPage(
         title: access?.name ?? 'Provider account',
         scope: _recovery.scopeLabel,
         child: ListView(
-          padding: const EdgeInsets.all(16),
+          padding: const EdgeInsets.all(WingSpacing.lg),
           children: [
             if (_noticeError != null) AdminNotice.error(_noticeError!),
             if (_notice != null)
               Semantics(liveRegion: true, child: AdminNotice(_notice!)),
             if (access == null && _isBusy)
-              StudioPageLoading.waiting(label: 'Loading provider'),
+              const StudioPageLoading.waiting(label: 'Loading provider'),
             if (access != null) ...[
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Icon(
-                    expired
-                        ? Icons.schedule
-                        : access.hasCredential
-                        ? Icons.key
-                        : Icons.info_outline,
-                    size: 20,
-                    color: expired ? tokens.warning : tokens.muted,
-                  ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      access.statusLabel,
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        color: expired ? tokens.warning : null,
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              if (access.expiresAt != null)
-                Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Text(
-                    _providerExpiryLabel(context, access),
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                ),
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(
-                  'Checked ${formatCheckedTime(context, access.checkedAt)}',
-                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                    color: tokens.muted,
-                    fontFeatures: const [FontFeature.tabularFigures()],
-                  ),
-                ),
-              ),
-              const SizedBox(height: 12),
-              Text(access.detail, style: TextStyle(color: tokens.muted)),
-              const SizedBox(height: 24),
-              if (canRenew) ...[
-                StudioButtonPress(
-                  child: FilledButton(
-                    onPressed: _isBusy ? null : _renew,
-                    child: StudioActionLabel('Renew access', busy: _isRenewing),
-                  ),
-                ),
-                const SizedBox(height: 8),
-              ],
-              if (key)
-                StudioButtonPress(
-                  child: FilledButton(
-                    onPressed: _isBusy ? null : _keys,
-                    child: const Text('Manage API keys'),
-                  ),
-                )
-              else if (!canRenew)
-                StudioButtonPress(
-                  child: FilledButton(
-                    onPressed: _isBusy ? null : _signIn,
-                    child: Text(access.signInLabel),
-                  ),
-                )
-              else
-                StudioButtonPress(
-                  child: OutlinedButton(
-                    onPressed: _isBusy ? null : _signIn,
-                    child: Text(access.signInLabel),
-                  ),
-                ),
-              const SizedBox(height: 8),
-              StudioCheckAction(
-                key: const ValueKey('provider-detail-check-status'),
-                busy: _isChecking,
-                enabled: !_isBusy,
-                onCheck: _checkManually,
-                builder: (context, {required busy, required confirmed, required onPressed}) =>
+              AdminStatusCard(
+                key: const ValueKey('provider-detail-status-card'),
+                icon: expired
+                    ? Icons.schedule
+                    : access.hasCredential
+                    ? Icons.key_outlined
+                    : Icons.info_outline,
+                iconColor: expired
+                    ? tokens.warning
+                    : connected
+                    ? tokens.success
+                    : tokens.muted,
+                title: access.statusLabel,
+                titleColor: expired ? tokens.warning : null,
+                subtitle: access.expiresAt != null
+                    ? _providerExpiryLabel(context, access)
+                    : connected && access.sourceLabel != 'Not reported'
+                    ? access.sourceLabel
+                    : null,
+                detail: connected ? null : access.detail,
+                actions: [
+                  if (canRenew)
                     StudioButtonPress(
-                      child: TextButton(
-                        onPressed: onPressed,
-                        child: StudioActionLabel.check(
-                          'Check status',
-                          busy: busy,
-                          confirmed: confirmed,
+                      child: FilledButton(
+                        onPressed: _isBusy ? null : _renew,
+                        child: StudioActionLabel(
+                          'Renew access',
+                          busy: _isRenewing,
                         ),
                       ),
                     ),
+                  if (key)
+                    StudioButtonPress(
+                      child: FilledButton(
+                        onPressed: _isBusy ? null : _keys,
+                        child: const Text('Manage API keys'),
+                      ),
+                    )
+                  else if (!canRenew)
+                    StudioButtonPress(
+                      child: FilledButton(
+                        onPressed: _isBusy ? null : _signIn,
+                        child: Text(access.signInLabel),
+                      ),
+                    )
+                  else
+                    StudioButtonPress(
+                      child: OutlinedButton(
+                        onPressed: _isBusy ? null : _signIn,
+                        child: Text(access.signInLabel),
+                      ),
+                    ),
+                ],
+                footerMeta: Text(
+                  'Checked ${formatCheckedTime(context, access.checkedAt)}',
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.muted,
+                    fontWeight: FontWeight.w400,
+                    letterSpacing: 0,
+                    fontFeatures: const [FontFeature.tabularFigures()],
+                  ),
+                ),
+                trailingAction: StudioCheckAction(
+                  key: const ValueKey('provider-detail-check-status'),
+                  busy: _isChecking,
+                  enabled: !_isBusy,
+                  onCheck: _checkManually,
+                  builder:
+                      (
+                        context, {
+                        required busy,
+                        required confirmed,
+                        required onPressed,
+                      }) => StudioButtonPress(
+                        child: TextButton(
+                          style: TextButton.styleFrom(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: WingSpacing.sm,
+                            ),
+                          ),
+                          onPressed: onPressed,
+                          child: StudioActionLabel.check(
+                            'Check status',
+                            icon: Icons.refresh,
+                            busy: busy,
+                            confirmed: confirmed,
+                          ),
+                        ),
+                      ),
+                ),
               ),
-              const SizedBox(height: 16),
               if (_quotaSession?.state case final quotaState?
                   when quotaState.snapshots.isNotEmpty) ...[
+                const SizedBox(height: WingSpacing.md),
                 ProviderQuotaCard(
                   key: ValueKey(
                     'provider-detail-quota-${quotaState.snapshots.first.providerSlug}',
@@ -258,88 +265,108 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                     quotaState.snapshots.first,
                   ),
                 ),
-                const SizedBox(height: 16),
               ],
-              const Divider(),
-              if (access.canRemove)
-                StudioButtonPress(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(
-                      'Remove saved sign-in',
-                      style: TextStyle(color: tokens.danger),
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: _isBusy ? null : _remove,
-                  ),
-                )
-              else if (access.canReviewFile)
-                StudioButtonPress(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Delete saved credentials'),
-                    subtitle: const Text('Shared file on the server'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: _isBusy ? null : _fileRemoval,
-                  ),
-                )
-              else if (access.hasRemovalInstructions)
-                StudioButtonPress(
-                  child: ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Removal options'),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: _isBusy
-                        ? null
-                        : () => adminPush(
-                            context,
-                            (context) => AdminProviderInstructions(
-                              instructions: _recovery.instructions(
-                                removal: true,
-                              ),
-                            ),
-                          ),
-                  ),
-                ),
-              ExpansionTile(
-                tilePadding: EdgeInsets.zero,
-                title: const Text('Credential details'),
-                expandedCrossAxisAlignment: CrossAxisAlignment.start,
+              const SizedBox(height: WingSpacing.md),
+              AdminDisclosureCard(
+                title: 'Credential details',
                 children: [
-                  Text('Source: ${access.sourceLabel}'),
-                  if (access.external)
-                    const Text(
-                      'External credentials may be used by other profiles or tools.',
+                  AdminFactRow(label: 'Source', value: access.sourceLabel),
+                  if (access.expiresAt != null)
+                    AdminFactRow(
+                      label: access.expiryPrefix,
+                      value: _providerExpiryLabel(
+                        context,
+                        access,
+                      ).replaceFirst('${access.expiryPrefix} ', ''),
+                      tabular: true,
                     ),
                   if (access.canRefresh)
-                    const Text(
-                      'A refresh token is stored. Renewal may still require signing in again.',
+                    const AdminFactRow(
+                      label: 'Refresh token',
+                      value: 'Stored · renewal may still require sign-in',
                     ),
-                  Text(
-                    'Checked ${formatCheckedTime(context, access.checkedAt)}',
-                  ),
-                  if (access.reportedName != access.name)
-                    Text('${access.reportedName}'),
-                  const SizedBox(height: 12),
+                  if (access.external)
+                    const AdminFactRow(
+                      label: 'Scope',
+                      value:
+                          'External · may be shared with other profiles or tools',
+                    ),
+                  if (access.reportedName != null &&
+                      access.reportedName != access.name)
+                    AdminFactRow(
+                      label: 'Reported name',
+                      value: access.reportedName!,
+                    ),
                 ],
               ),
-            ] else if (!_isBusy)
-              StudioCheckAction(
-                key: const ValueKey('provider-detail-check-status'),
-                busy: _isChecking,
-                enabled: !_isBusy,
-                onCheck: _checkManually,
-                builder: (context, {required busy, required confirmed, required onPressed}) =>
-                    StudioButtonPress(
-                      child: TextButton(
-                        onPressed: onPressed,
-                        child: StudioActionLabel.check(
-                          'Check status',
-                          busy: busy,
-                          confirmed: confirmed,
-                        ),
+              if (hasRemovalRow) ...[
+                const SizedBox(height: WingSpacing.md),
+                AdminGroup(
+                  children: [
+                    if (access.canRemove)
+                      AdminActionRow(
+                        title: 'Remove saved sign-in',
+                        icon: Icons.delete_outline,
+                        destructive: true,
+                        onTap: _isBusy ? null : _remove,
+                      )
+                    else if (access.canReviewFile)
+                      AdminActionRow(
+                        title: 'Delete saved credentials',
+                        subtitle: 'Shared file on the server',
+                        icon: Icons.delete_outline,
+                        destructive: true,
+                        onTap: _isBusy ? null : _fileRemoval,
+                      )
+                    else if (access.hasRemovalInstructions)
+                      AdminActionRow(
+                        title: 'Removal options',
+                        icon: Icons.info_outline,
+                        onTap: _isBusy
+                            ? null
+                            : () => adminPush(
+                                context,
+                                (context) => AdminProviderInstructions(
+                                  instructions: _recovery.instructions(
+                                    removal: true,
+                                  ),
+                                ),
+                              ),
                       ),
-                    ),
+                  ],
+                ),
+              ],
+            ] else if (!_isBusy)
+              AdminStatusCard(
+                icon: Icons.cloud_off_outlined,
+                iconColor: tokens.muted,
+                title: 'Status unavailable',
+                detail: 'Check status to read credentials from the server.',
+                actions: [
+                  StudioCheckAction(
+                    key: const ValueKey('provider-detail-check-status'),
+                    busy: _isChecking,
+                    enabled: !_isBusy,
+                    onCheck: _checkManually,
+                    builder:
+                        (
+                          context, {
+                          required busy,
+                          required confirmed,
+                          required onPressed,
+                        }) => StudioButtonPress(
+                          child: TextButton(
+                            onPressed: onPressed,
+                            child: StudioActionLabel.check(
+                              'Check status',
+                              icon: Icons.refresh,
+                              busy: busy,
+                              confirmed: confirmed,
+                            ),
+                          ),
+                        ),
+                  ),
+                ],
               ),
           ],
         ),
@@ -353,6 +380,7 @@ class AdminProviderInstructions extends StatelessWidget {
   final ProviderRecoveryInstructions instructions;
   @override
   Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
     final claude = instructions.claude;
     final removal = instructions.removal;
     final command = instructions.command;
@@ -360,55 +388,73 @@ class AdminProviderInstructions extends StatelessWidget {
       title: removal ? 'Removal options' : 'Sign-in options',
       scope: instructions.scope,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(WingSpacing.lg),
         children: [
-          Text(
-            instructions.name,
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 12),
-          Text(instructions.description),
-          if (removal)
-            const Padding(
-              padding: EdgeInsets.only(top: 12),
-              child: Text(
-                'Removing an external sign-in can affect other profiles and tools using it.',
-              ),
+          AdminStatusCard(
+            icon: removal ? Icons.delete_outline : Icons.terminal_outlined,
+            iconColor: removal ? tokens.warning : tokens.accent,
+            title: instructions.name,
+            detail: instructions.description,
+            body: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (removal)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                    child: Text(
+                      'Removing an external sign-in can affect other profiles and tools using it.',
+                      style: tokens.typography.body.copyWith(
+                        fontSize: 13,
+                        height: 1.35,
+                        color: tokens.warning,
+                      ),
+                    ),
+                  ),
+                if (command != null) ...[
+                  Text(
+                    'Command supplied by Hermes',
+                    style: tokens.typography.label.copyWith(
+                      color: tokens.muted,
+                      letterSpacing: 0,
+                    ),
+                  ),
+                  const SizedBox(height: WingSpacing.xs),
+                  AdminCodeBlock(text: command, copyTooltip: 'Copy command'),
+                  if (claude && !removal)
+                    Padding(
+                      padding: const EdgeInsets.only(top: WingSpacing.sm),
+                      child: Text(
+                        'setup-token prints a token; it does not update the credential file shown in Wing. Use /login to replace the stored Claude Code sign-in.',
+                        style: tokens.typography.body.copyWith(
+                          fontSize: 13,
+                          height: 1.35,
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ),
+                ],
+                if (instructions.hint case final hint?)
+                  Padding(
+                    padding: const EdgeInsets.only(top: WingSpacing.sm),
+                    child: Text(
+                      hint,
+                      style: tokens.typography.body.copyWith(
+                        fontSize: 13,
+                        height: 1.35,
+                        color: tokens.muted,
+                      ),
+                    ),
+                  ),
+              ],
             ),
-          if (command != null) ...[
-            const SizedBox(height: 24),
-            const Text('Instructions supplied by Hermes'),
-            const SizedBox(height: 8),
-            viewportSelection(
-              SelectableText(
-                command,
-                style: WingTokens.of(context).typography.mono,
-                selectionWidthStyle: .tight,
-              ),
-            ),
-            if (claude && !removal)
-              const Padding(
-                padding: EdgeInsets.only(top: 12),
-                child: Text(
-                  'setup-token prints a token; it does not update the credential file shown in Wing. Use /login to replace the stored Claude Code sign-in.',
+            actions: [
+              StudioButtonPress(
+                child: FilledButton(
+                  onPressed: () => Navigator.pop(context),
+                  child: const Text('Return to check status'),
                 ),
               ),
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Copy command',
-                onPressed: () =>
-                    Clipboard.setData(ClipboardData(text: command)),
-                icon: const Icon(Icons.copy, size: 18),
-              ),
-            ),
-          ],
-          if (instructions.hint != null) Text(instructions.hint!),
-          const SizedBox(height: 24),
-          StudioButtonPress(
-            child: FilledButton(
-              onPressed: () => Navigator.pop(context),
-              child: const Text('Return to check status'),
-            ),
+            ],
           ),
         ],
       ),
@@ -468,100 +514,145 @@ class _AdminProviderFileRemovalState extends State<AdminProviderFileRemoval> {
   );
 
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_isBusy,
-    child: AdminPage(
-      title: 'Delete saved credentials',
-      scope: '${_recovery.connectionLabel} / Shared credential file',
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (_noticeError != null) AdminNotice.error(_noticeError!),
-          if (_outcomeNotice != null) AdminNotice(_outcomeNotice!),
-          if (!_isDeleted) ...[
-            const Text(
-              'Confirm where Claude Code stores this sign-in. Hermes reports a default path even when a custom location or system keychain is used.',
-            ),
-            const SizedBox(height: 16),
-            viewportSelection(
-              TextField(
-                controller: _path,
-                enabled: !_isBusy,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: const InputDecoration(
-                  labelText: 'Credential file on server',
-                ),
-                onChanged: _recovery.changeFilePath,
-                selectionWidthStyle: .tight,
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: !_isBusy,
+      child: AdminPage(
+        title: 'Delete saved credentials',
+        scope: '${_recovery.connectionLabel} / Shared credential file',
+        child: ListView(
+          padding: const EdgeInsets.all(WingSpacing.lg),
+          children: [
+            if (_noticeError != null) AdminNotice.error(_noticeError!),
+            if (_outcomeNotice != null) AdminNotice(_outcomeNotice!),
+            if (!_isDeleted) ...[
+              const AdminScopeNote(
+                'Confirm where Claude Code stores this sign-in. Hermes reports a default path even when a custom location or system keychain is used.',
               ),
-            ),
-            const SizedBox(height: 12),
-            CompactSwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              value: _locationConfirmed,
-              onChanged: _isBusy ? null : _recovery.confirmFileLocation,
-              title: const Text(
-                'This is the file used by this Claude Code sign-in',
-              ),
-            ),
-            const Text(
-              'If the sign-in uses a system keychain, remove it using Claude Code on the server instead.',
-            ),
-            const SizedBox(height: 16),
-            StudioCheckAction(
-              key: const ValueKey('provider-file-check'),
-              busy: _state.inspectingFile,
-              enabled: _state.canInspectFile,
-              onCheck: () async {
-                await _inspect();
-                return _recovery.state.error == null &&
-                    _recovery.state.file != null;
-              },
-              builder: (context, {required busy, required confirmed, required onPressed}) =>
-                  StudioButtonPress(
-                    child: OutlinedButton(
-                      onPressed: onPressed,
-                      child: StudioActionLabel.check(
-                        'Check file',
-                        busy: busy,
-                        confirmed: confirmed,
-                      ),
+              const SizedBox(height: WingSpacing.md),
+              AdminGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(WingSpacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        viewportSelection(
+                          TextField(
+                            controller: _path,
+                            enabled: !_isBusy,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            decoration: const InputDecoration(
+                              labelText: 'Credential file on server',
+                            ),
+                            onChanged: _recovery.changeFilePath,
+                            selectionWidthStyle: .tight,
+                          ),
+                        ),
+                        const SizedBox(height: WingSpacing.sm),
+                        CompactSwitchListTile(
+                          contentPadding: EdgeInsets.zero,
+                          value: _locationConfirmed,
+                          onChanged: _isBusy
+                              ? null
+                              : _recovery.confirmFileLocation,
+                          title: const Text(
+                            'This is the file used by this Claude Code sign-in',
+                          ),
+                        ),
+                        Text(
+                          'If the sign-in uses a system keychain, remove it using Claude Code on the server instead.',
+                          style: tokens.typography.body.copyWith(
+                            fontSize: 13,
+                            height: 1.35,
+                            color: tokens.muted,
+                          ),
+                        ),
+                      ],
                     ),
                   ),
-            ),
-            if (_reviewedFile != null) ...[
-              const SizedBox(height: 16),
-              viewportSelection(
-                SelectableText(
-                  _reviewedFile!.path,
-                  style: WingTokens.of(context).typography.mono,
-                  selectionWidthStyle: .tight,
+                  Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.md,
+                      vertical: WingSpacing.sm,
+                    ),
+                    child: Wrap(
+                      spacing: WingSpacing.sm,
+                      runSpacing: WingSpacing.xs,
+                      children: [
+                        StudioCheckAction(
+                          key: const ValueKey('provider-file-check'),
+                          busy: _state.inspectingFile,
+                          enabled: _state.canInspectFile,
+                          onCheck: () async {
+                            await _inspect();
+                            return _recovery.state.error == null &&
+                                _recovery.state.file != null;
+                          },
+                          builder:
+                              (
+                                context, {
+                                required busy,
+                                required confirmed,
+                                required onPressed,
+                              }) => StudioButtonPress(
+                                child: OutlinedButton(
+                                  onPressed: onPressed,
+                                  child: StudioActionLabel.check(
+                                    'Check file',
+                                    busy: busy,
+                                    confirmed: confirmed,
+                                  ),
+                                ),
+                              ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+              if (_reviewedFile != null) ...[
+                const SizedBox(height: WingSpacing.md),
+                AdminStatusCard(
+                  icon: Icons.warning_amber_outlined,
+                  iconColor: tokens.danger,
+                  title: 'File found',
+                  detail:
+                      'Deletion affects every profile and tool using this file.',
+                  body: AdminCodeBlock(text: _reviewedFile!.path),
+                  actions: [
+                    StudioButtonPress(
+                      child: FilledButton(
+                        style: FilledButton.styleFrom(
+                          backgroundColor: scheme.error,
+                          foregroundColor: scheme.onError,
+                        ),
+                        onPressed: !_state.canDeleteFile ? null : _delete,
+                        child: const Text('Delete credentials'),
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-              const SizedBox(height: 8),
-              const Text(
-                'File found. Deletion affects every profile and tool using this file.',
-              ),
-              const SizedBox(height: 16),
-              StudioButtonPress(
-                child: FilledButton(
-                  onPressed: !_state.canDeleteFile ? null : _delete,
-                  child: const Text('Delete credentials'),
-                ),
-              ),
+              ],
             ],
-          ],
-          StudioButtonPress(
-            child: TextButton(
-              onPressed: _isBusy ? null : () => Navigator.pop(context),
-              child: Text(_isDeleted ? 'Done' : 'Cancel'),
+            const SizedBox(height: WingSpacing.sm),
+            Align(
+              alignment: AlignmentDirectional.centerEnd,
+              child: StudioButtonPress(
+                child: TextButton(
+                  onPressed: _isBusy ? null : () => Navigator.pop(context),
+                  child: Text(_isDeleted ? 'Done' : 'Cancel'),
+                ),
+              ),
             ),
-          ),
-        ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 String _providerExpiryLabel(

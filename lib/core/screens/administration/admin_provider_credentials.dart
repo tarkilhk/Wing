@@ -5,7 +5,6 @@ import '../../widgets/studio_form_actions.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../models/provider_inventory.dart';
 import '../../models/provider_device_sign_in.dart';
@@ -53,46 +52,85 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
   }
 
   @override
-  Widget build(BuildContext context) => AdminPage(
-    title: 'Add service key',
-    scope: session.profile.label,
-    child: ProviderInventoryBody(
-      session: session,
-      builder: (data) => ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          viewportSelection(
-            TextField(
-              decoration: const InputDecoration(
-                labelText: 'Find a service',
-                prefixIcon: Icon(Icons.search),
-              ),
-              onChanged: session.search,
-              selectionWidthStyle: .tight,
-            ),
-          ),
-          const SizedBox(height: 16),
-          if (session.keys.isEmpty)
-            const AdminNotice('No services match this search.'),
-          AdminGroup(
-            children: [
-              for (final field in session.keys)
-                StudioButtonPress(
-                  child: ListTile(
-                    title: Text(field.label),
-                    subtitle: Text(
-                      '${field.key}${field.isSet ? ' · Key stored' : ''}',
-                    ),
-                    trailing: const Icon(Icons.chevron_right),
-                    onTap: () => _open(field),
-                  ),
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return AdminPage(
+      title: 'Add service key',
+      scope: session.profile.label,
+      child: ProviderInventoryBody(
+        session: session,
+        builder: (data) => ListView(
+          padding: const EdgeInsets.all(WingSpacing.lg),
+          children: [
+            viewportSelection(
+              TextField(
+                decoration: const InputDecoration(
+                  labelText: 'Find a service',
+                  prefixIcon: Icon(Icons.search),
                 ),
-            ],
-          ),
-        ],
+                onChanged: session.search,
+                selectionWidthStyle: .tight,
+              ),
+            ),
+            const SizedBox(height: WingSpacing.md),
+            if (session.keys.isEmpty)
+              const AdminNotice('No services match this search.')
+            else
+              AdminGroup(
+                children: [
+                  for (final field in session.keys)
+                    StudioButtonPress(
+                      child: ListTile(
+                        contentPadding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.md,
+                        ),
+                        minTileHeight: 56,
+                        minVerticalPadding: WingSpacing.sm,
+                        leading: Icon(
+                          Icons.key_outlined,
+                          size: 20,
+                          color: field.isSet ? tokens.success : tokens.muted,
+                        ),
+                        title: Wrap(
+                          spacing: WingSpacing.sm,
+                          runSpacing: 2,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(
+                              field.label,
+                              style: const TextStyle(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (field.isSet)
+                              AdminStatusPill(
+                                label: 'Key stored',
+                                color: tokens.success,
+                              ),
+                          ],
+                        ),
+                        subtitle: Text(
+                          field.key,
+                          style: tokens.typography.mono.copyWith(
+                            fontSize: 12,
+                            color: tokens.muted,
+                          ),
+                        ),
+                        trailing: Icon(
+                          Icons.chevron_right,
+                          size: 20,
+                          color: tokens.muted,
+                        ),
+                        onTap: () => _open(field),
+                      ),
+                    ),
+                ],
+              ),
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 /// Presents passive load/error facts; read ordering and retention belong to the owner.
@@ -315,70 +353,143 @@ class _CredentialEditorState extends State<_CredentialEditor> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
-    builder: (context, _) => PopScope(
-      canPop: _leave || (!session.busy && !session.dirty),
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          _close();
-        }
-      },
-      child: AdminPage(
-        title: session.key,
-        scope: session.profile.label,
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: Padding(
-            padding: const EdgeInsets.all(16),
-            child: StudioFormActions(
-              onCancel: session.busy ? null : _close,
-              onConfirm: session.canSave ? () => _save(remove: false) : null,
-              confirmLabel: 'Save credential',
-              busy: session.busy,
-              progressLabel: 'Saving credential',
+    builder: (context, _) {
+      final tokens = WingTokens.of(context);
+      return PopScope(
+        canPop: _leave || (!session.busy && !session.dirty),
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            _close();
+          }
+        },
+        child: AdminPage(
+          title: session.key,
+          scope: session.profile.label,
+          bottomNavigationBar: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.raised,
+              border: Border(top: BorderSide(color: tokens.border)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: WingSpacing.lg,
+                  vertical: WingSpacing.sm,
+                ),
+                child: StudioFormActions(
+                  onCancel: session.busy ? null : _close,
+                  onConfirm: session.canSave
+                      ? () => _save(remove: false)
+                      : null,
+                  confirmLabel: 'Save credential',
+                  busy: session.busy,
+                  progressLabel: 'Saving credential',
+                ),
+              ),
             ),
           ),
-        ),
-        child: ListView(
-          padding: const EdgeInsets.all(16),
-          children: [
-            const AdminNotice(
-              'Enter a new credential. Existing secret values are never loaded into this form.',
-            ),
-            if (session.error case final error?) AdminNotice.error(error),
-            if (session.reviewRequired)
-              StudioButtonPress(
-                child: TextButton(
-                  onPressed: session.busy ? null : session.review,
-                  child: const Text('Refresh and review'),
+          child: ListView(
+            padding: const EdgeInsets.all(WingSpacing.lg),
+            children: [
+              if (session.error case final error?) AdminNotice.error(error),
+              if (session.reviewRequired)
+                Align(
+                  alignment: AlignmentDirectional.centerStart,
+                  child: StudioButtonPress(
+                    child: TextButton(
+                      onPressed: session.busy ? null : session.review,
+                      child: const Text('Refresh and review'),
+                    ),
+                  ),
                 ),
+              AdminGroup(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(WingSpacing.md),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Row(
+                          children: [
+                            Icon(
+                              Icons.key_outlined,
+                              size: 18,
+                              color: session.isSet
+                                  ? tokens.success
+                                  : tokens.muted,
+                            ),
+                            const SizedBox(width: WingSpacing.sm),
+                            Expanded(
+                              child: Text(
+                                session.isSet
+                                    ? 'Stored on server'
+                                    : 'Not stored yet',
+                                style: tokens.typography.section.copyWith(
+                                  fontSize: 14,
+                                ),
+                              ),
+                            ),
+                            AdminStatusPill(
+                              label: session.isSet ? 'Set' : 'Not set',
+                              color: session.isSet
+                                  ? tokens.success
+                                  : tokens.muted,
+                              filled: session.isSet,
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: WingSpacing.xs),
+                        Text(
+                          'Enter a new credential. Existing secret values are never loaded into this form.',
+                          style: tokens.typography.body.copyWith(
+                            fontSize: 13,
+                            height: 1.35,
+                            color: tokens.muted,
+                          ),
+                        ),
+                        const SizedBox(height: WingSpacing.md),
+                        viewportSelection(
+                          TextField(
+                            controller: _input,
+                            obscureText: true,
+                            enabled: !session.busy,
+                            autocorrect: false,
+                            enableSuggestions: false,
+                            autofillHints: const [AutofillHints.password],
+                            decoration: const InputDecoration(
+                              labelText: 'New credential',
+                            ),
+                            onChanged: session.setDraft,
+                            selectionWidthStyle: .tight,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
               ),
-            viewportSelection(
-              TextField(
-                controller: _input,
-                obscureText: true,
-                enabled: !session.busy,
-                autocorrect: false,
-                enableSuggestions: false,
-                autofillHints: const [AutofillHints.password],
-                decoration: const InputDecoration(labelText: 'New credential'),
-                onChanged: session.setDraft,
-                selectionWidthStyle: .tight,
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (session.isSet)
-              StudioButtonPress(
-                child: TextButton(
-                  onPressed: session.canRemove
-                      ? () => _save(remove: true)
-                      : null,
-                  child: const Text('Remove stored credential'),
+              if (session.isSet) ...[
+                const SizedBox(height: WingSpacing.md),
+                AdminGroup(
+                  children: [
+                    AdminActionRow(
+                      title: 'Remove stored credential',
+                      icon: Icons.delete_outline,
+                      destructive: true,
+                      showChevron: false,
+                      onTap: session.canRemove
+                          ? () => _save(remove: true)
+                          : null,
+                    ),
+                  ],
                 ),
-              ),
-          ],
+              ],
+            ],
+          ),
         ),
-      ),
-    ),
+      );
+    },
   );
 }
 
@@ -484,206 +595,279 @@ class _AdminProviderSignInState extends State<AdminProviderSignIn> {
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: session,
-    builder: (context, _) => ReadRecovery(
-      shouldRetry: () => session.canRecover,
-      retry: session.poll,
-      child: PopScope(
-        canPop: _leave || (!session.pending && !session.busy),
-        onPopInvokedWithResult: (didPop, _) {
-          if (!didPop) {
-            _close();
-          }
+    builder: (context, _) {
+      final tokens = WingTokens.of(context);
+      final attempt = session.session;
+      final approved = session.status == ProviderDeviceStatus.approved;
+      final checkStatusButton = StudioCheckAction(
+        key: const ValueKey('provider-sign-in-check-status'),
+        busy: session.polling,
+        enabled: !session.busy,
+        onCheck: () async {
+          await session.poll();
+          return session.error == null;
         },
-        child: AdminPage(
-          title: 'Sign in to ${session.target.name}',
-          scope: session.profile.label,
-          child: ListView(
-            padding: const EdgeInsets.all(16),
-            children: [
-              AdminNotice(
-                'Save this sign-in for ${session.profile.name} on ${session.profile.server.connectionLabel}.',
-              ),
-              if (session.error case final error?) AdminNotice.error(error),
-              if (session.starting)
-                StudioPageLoading.waiting(label: 'Starting sign-in'),
-              if (session.showStart && !session.starting)
-                StudioButtonPress(
-                  child: FilledButton(
-                    onPressed: session.canStart ? _start : null,
-                    child: StudioActionLabel(
-                      session.session == null ? 'Try again' : 'Start again',
-                      busy: session.starting,
-                    ),
-                  ),
+        builder:
+            (
+              context, {
+              required busy,
+              required confirmed,
+              required onPressed,
+            }) => StudioButtonPress(
+              child: TextButton(
+                onPressed: onPressed,
+                child: StudioActionLabel.check(
+                  'Check status',
+                  icon: Icons.refresh,
+                  busy: busy,
+                  confirmed: confirmed,
                 ),
-              if (session.session case final attempt?) ...[
-                if (session.statusIsError)
-                  StudioError('Status: ${session.statusLabel}')
-                else if (session.status == ProviderDeviceStatus.approved)
-                  AdminNotice(
-                    session.accountEmail != null
-                        ? 'Sign-in saved for ${session.accountEmail}. Return to check credential status.'
-                        : 'Sign-in saved. Return to check credential status.',
-                  )
-                else
-                  Text('Status: ${session.statusLabel}'),
-                if (session.pending && attempt.isPkce) ...[
-                  const SizedBox(height: 16),
-                  if (!session.callbackAccepted) ...[
-                    if (session.target.id == 'google-ai-ultra')
-                      const AdminNotice(
-                        'If Google asks you to match a number, find it in the Google sign-in tab. Use Recent apps to switch between that tab and the Google prompt.',
-                      ),
-                    StudioButtonPress(
-                      child: FilledButton(
-                        onPressed:
-                            session.submitting ||
-                                session.cancelling ||
-                                _openingBrowser
-                            ? null
-                            : _openBrowser,
-                        child: StudioActionLabel(
-                          'Open sign-in page',
-                          busy: _openingBrowser,
+              ),
+            ),
+      );
+      return ReadRecovery(
+        shouldRetry: () => session.canRecover,
+        retry: session.poll,
+        child: PopScope(
+          canPop: _leave || (!session.pending && !session.busy),
+          onPopInvokedWithResult: (didPop, _) {
+            if (!didPop) {
+              _close();
+            }
+          },
+          child: AdminPage(
+            title: 'Sign in to ${session.target.name}',
+            scope: session.profile.label,
+            child: ListView(
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              children: [
+                AdminScopeNote(
+                  'Save this sign-in for ${session.profile.name} on ${session.profile.server.connectionLabel}.',
+                ),
+                const SizedBox(height: WingSpacing.md),
+                if (session.error case final error?) ...[
+                  AdminNotice.error(error),
+                  const SizedBox(height: WingSpacing.sm),
+                ],
+                if (session.starting)
+                  const StudioPageLoading.waiting(label: 'Starting sign-in'),
+                if (attempt == null && session.showStart && !session.starting)
+                  AdminStatusCard(
+                    icon: Icons.login_outlined,
+                    iconColor: tokens.accent,
+                    title: 'Sign-in ready',
+                    actions: [
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: session.canStart ? _start : null,
+                          child: StudioActionLabel(
+                            'Try again',
+                            busy: session.starting,
+                          ),
                         ),
-                      ),
-                    ),
-                    AdminNotice(
-                      session.manualOnly
-                          ? 'After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
-                          : 'Return to Wing after approval. If your browser stops on a localhost page, paste its full address below.',
-                    ),
-                    viewportSelection(
-                      TextField(
-                        controller: _callback,
-                        enabled: session.canSubmit,
-                        obscureText: true,
-                        autocorrect: false,
-                        enableSuggestions: false,
-                        keyboardType: TextInputType.url,
-                        textInputAction: TextInputAction.done,
-                        decoration: InputDecoration(
-                          labelText: attempt.callbackUri != null
-                              ? 'Callback URL'
-                              : 'Authorization code or callback URL',
-                        ),
-                        onSubmitted: (_) => _submit(),
-                        selectionWidthStyle: .tight,
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-                    StudioButtonPress(
-                      child: OutlinedButton(
-                        onPressed: session.canSubmit ? _submit : null,
-                        child: StudioActionLabel(
-                          'Complete sign-in',
-                          busy: session.submitting,
-                        ),
-                      ),
-                    ),
-                  ] else
-                    const AdminNotice(
-                      'Authorization received. Waiting for Hermes to finish sign-in.',
-                    ),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    children: [
-                      StudioCheckAction(
-                        key: const ValueKey('provider-sign-in-check-status'),
-                        busy: session.polling,
-                        enabled: !session.busy,
-                        onCheck: () async {
-                          await session.poll();
-                          return session.error == null;
-                        },
-                        builder: (context, {required busy, required confirmed, required onPressed}) =>
-                            StudioButtonPress(
-                              child: TextButton(
-                                onPressed: onPressed,
-                                child: StudioActionLabel.check(
-                                  'Check status',
-                                  busy: busy,
-                                  confirmed: confirmed,
-                                ),
-                              ),
-                            ),
                       ),
                       _closeButton(),
                     ],
                   ),
-                ] else if (session.pending) ...[
-                  const SizedBox(height: 16),
-                  viewportSelection(
-                    SelectableText(
-                      attempt.userCode!,
-                      style: Theme.of(context).textTheme.headlineMedium,
-                      selectionWidthStyle: .tight,
-                    ),
-                  ),
-                  StudioButtonPress(
-                    child: IconButton(
-                      tooltip: 'Copy code',
-                      onPressed: () => Clipboard.setData(
-                        ClipboardData(text: attempt.userCode!),
-                      ),
-                      icon: const Icon(Icons.copy, size: 18),
-                    ),
-                  ),
-                  if (session.error != null)
-                    viewportSelection(
-                      SelectableText(attempt.verificationUrl.toString(), selectionWidthStyle: .tight),
-                    ),
-                  StudioButtonPress(
-                    child: FilledButton(
-                      onPressed: _openingBrowser ? null : _openBrowser,
-                      child: StudioActionLabel(
-                        'Open sign-in page',
-                        busy: _openingBrowser,
-                      ),
-                    ),
-                  ),
-                  Wrap(
-                    alignment: WrapAlignment.center,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    spacing: 8,
-                    children: [
-                      StudioCheckAction(
-                        key: const ValueKey('provider-sign-in-check-status'),
-                        busy: session.polling,
-                        enabled: !session.busy,
-                        onCheck: () async {
-                          await session.poll();
-                          return session.error == null;
-                        },
-                        builder: (context, {required busy, required confirmed, required onPressed}) =>
-                            StudioButtonPress(
-                              child: TextButton(
-                                onPressed: onPressed,
-                                child: StudioActionLabel.check(
-                                  'Check status',
-                                  busy: busy,
-                                  confirmed: confirmed,
-                                ),
+                if (attempt != null) ...[
+                  if (session.statusIsError) ...[
+                    StudioError('Status: ${session.statusLabel}'),
+                    const SizedBox(height: WingSpacing.md),
+                    Wrap(
+                      spacing: WingSpacing.sm,
+                      runSpacing: WingSpacing.xs,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        if (session.showStart && !session.starting)
+                          StudioButtonPress(
+                            child: FilledButton(
+                              onPressed: session.canStart ? _start : null,
+                              child: StudioActionLabel(
+                                'Start again',
+                                busy: session.starting,
                               ),
                             ),
+                          ),
+                        _closeButton(),
+                      ],
+                    ),
+                  ] else if (approved)
+                    AdminStatusCard(
+                      icon: Icons.check_circle_outline,
+                      iconColor: tokens.success,
+                      title: 'Sign-in saved',
+                      detail: session.accountEmail != null
+                          ? 'Sign-in saved for ${session.accountEmail}. Return to check credential status.'
+                          : 'Sign-in saved. Return to check credential status.',
+                      actions: [_closeButton()],
+                    )
+                  else if (session.pending && attempt.isPkce) ...[
+                    AdminStatusCard(
+                      icon: Icons.open_in_browser_outlined,
+                      iconColor: tokens.accent,
+                      title: 'Status: ${session.statusLabel}',
+                      detail: session.callbackAccepted
+                          ? 'Authorization received. Waiting for Hermes to finish sign-in.'
+                          : session.target.id == 'google-ai-ultra'
+                          ? 'If Google asks you to match a number, find it in the Google sign-in tab. Use Recent apps to switch between that tab and the Google prompt.'
+                          : null,
+                      actions: [
+                        if (!session.callbackAccepted)
+                          StudioButtonPress(
+                            child: FilledButton(
+                              onPressed:
+                                  session.submitting ||
+                                      session.cancelling ||
+                                      _openingBrowser
+                                  ? null
+                                  : _openBrowser,
+                              child: StudioActionLabel(
+                                'Open sign-in page',
+                                busy: _openingBrowser,
+                              ),
+                            ),
+                          ),
+                        checkStatusButton,
+                        _closeButton(),
+                      ],
+                    ),
+                    if (!session.callbackAccepted) ...[
+                      const SizedBox(height: WingSpacing.md),
+                      AdminGroup(
+                        children: [
+                          Padding(
+                            padding: const EdgeInsets.all(WingSpacing.md),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                Text(
+                                  session.manualOnly
+                                      ? 'After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
+                                      : 'Return to Wing after approval. If your browser stops on a localhost page, paste its full address below.',
+                                  style: tokens.typography.body.copyWith(
+                                    fontSize: 13,
+                                    height: 1.35,
+                                    color: tokens.muted,
+                                  ),
+                                ),
+                                const SizedBox(height: WingSpacing.md),
+                                viewportSelection(
+                                  TextField(
+                                    controller: _callback,
+                                    enabled: session.canSubmit,
+                                    obscureText: true,
+                                    autocorrect: false,
+                                    enableSuggestions: false,
+                                    keyboardType: TextInputType.url,
+                                    textInputAction: TextInputAction.done,
+                                    decoration: InputDecoration(
+                                      labelText: attempt.callbackUri != null
+                                          ? 'Callback URL'
+                                          : 'Authorization code or callback URL',
+                                    ),
+                                    onSubmitted: (_) => _submit(),
+                                    selectionWidthStyle: .tight,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                          Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: WingSpacing.md,
+                              vertical: WingSpacing.sm,
+                            ),
+                            child: Wrap(
+                              spacing: WingSpacing.sm,
+                              children: [
+                                StudioButtonPress(
+                                  child: OutlinedButton(
+                                    onPressed: session.canSubmit
+                                        ? _submit
+                                        : null,
+                                    child: StudioActionLabel(
+                                      'Complete sign-in',
+                                      busy: session.submitting,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
-                      _closeButton(),
                     ],
-                  ),
+                  ] else if (session.pending) ...[
+                    AdminStatusCard(
+                      icon: Icons.key_outlined,
+                      iconColor: tokens.accent,
+                      title: 'Status: ${session.statusLabel}',
+                      detail: 'Enter this code on the sign-in page.',
+                      body: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          AdminCodeBlock(
+                            text: attempt.userCode!,
+                            style: Theme.of(context).textTheme.headlineMedium
+                                ?.copyWith(
+                                  fontFamily: 'monospace',
+                                  letterSpacing: 1.5,
+                                ),
+                            copyTooltip: 'Copy code',
+                          ),
+                          if (session.error != null) ...[
+                            const SizedBox(height: WingSpacing.sm),
+                            AdminCodeBlock(
+                              text: attempt.verificationUrl.toString(),
+                            ),
+                          ],
+                        ],
+                      ),
+                      actions: [
+                        StudioButtonPress(
+                          child: FilledButton(
+                            onPressed: _openingBrowser ? null : _openBrowser,
+                            child: StudioActionLabel(
+                              'Open sign-in page',
+                              busy: _openingBrowser,
+                            ),
+                          ),
+                        ),
+                        checkStatusButton,
+                        _closeButton(),
+                      ],
+                    ),
+                  ] else ...[
+                    AdminStatusCard(
+                      icon: Icons.info_outline,
+                      iconColor: tokens.muted,
+                      title: 'Status: ${session.statusLabel}',
+                      actions: [
+                        if (session.showStart && !session.starting)
+                          StudioButtonPress(
+                            child: FilledButton(
+                              onPressed: session.canStart ? _start : null,
+                              child: StudioActionLabel(
+                                'Start again',
+                                busy: session.starting,
+                              ),
+                            ),
+                          ),
+                        _closeButton(),
+                      ],
+                    ),
+                  ],
                 ],
               ],
-              if (!session.pending) _closeButton(),
-            ],
+            ),
           ),
         ),
-      ),
-    ),
+      );
+    },
   );
 
   Widget _closeButton() => StudioButtonPress(
-    child: IconButton(
+    child: IconButton.outlined(
       tooltip: session.pending ? 'Cancel sign-in' : 'Close',
       onPressed: session.canClose ? _close : null,
       icon: session.cancelling

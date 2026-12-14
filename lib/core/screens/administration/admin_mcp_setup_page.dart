@@ -209,19 +209,32 @@ class _AdminMcpSetupPageState extends State<AdminMcpSetupPage> {
         scope: _session.scopeLabel,
         bottomNavigationBar: _uncertain
             ? null
-            : SafeArea(
-                top: false,
-                child: Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: StudioFormActions(
-                    onCancel: _busy ? null : () => Navigator.maybePop(context),
-                    onConfirm: _busy ? null : _save,
-                    confirmLabel:
-                        !_subprocess && _auth == McpAuthentication.browser
-                        ? 'Add connector and sign in'
-                        : 'Add connector',
-                    busy: _busy,
-                    progressLabel: 'Adding connector',
+            : DecoratedBox(
+                decoration: BoxDecoration(
+                  color: WingTokens.of(context).raised,
+                  border: Border(
+                    top: BorderSide(color: WingTokens.of(context).border),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.lg,
+                      vertical: WingSpacing.sm,
+                    ),
+                    child: StudioFormActions(
+                      onCancel: _busy
+                          ? null
+                          : () => Navigator.maybePop(context),
+                      onConfirm: _busy ? null : _save,
+                      confirmLabel:
+                          !_subprocess && _auth == McpAuthentication.browser
+                          ? 'Add connector and sign in'
+                          : 'Add connector',
+                      busy: _busy,
+                      progressLabel: 'Adding connector',
+                    ),
                   ),
                 ),
               ),
@@ -373,15 +386,11 @@ class _AdminMcpSetupPageState extends State<AdminMcpSetupPage> {
               ),
             ],
             if (!_subprocess)
-              ExpansionTile(
-                title: const Text('Advanced'),
-                subtitle: Text(
-                  _auth == McpAuthentication.browser
-                      ? 'Optional OAuth and certificate settings'
-                      : 'Optional certificate settings',
-                ),
-                tilePadding: EdgeInsets.zero,
-                childrenPadding: EdgeInsets.zero,
+              AdminDisclosureCard(
+                title: 'Advanced',
+                subtitle: _auth == McpAuthentication.browser
+                    ? 'Optional OAuth and certificate settings'
+                    : 'Optional certificate settings',
                 children: [
                   if (_auth == McpAuthentication.browser) ...[
                     const AdminNotice(

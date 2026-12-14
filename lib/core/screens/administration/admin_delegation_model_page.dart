@@ -55,7 +55,9 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
     builder: (context, _) {
+      final tokens = WingTokens.of(context);
       final state = _session.edit;
+      final conflicted = state.fields.any((field) => field.conflicted);
       return PopScope(
         canPop: _leaving || (!state.saving && state.dirtyCount == 0),
         onPopInvokedWithResult: (didPop, _) {
@@ -64,20 +66,29 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
         child: AdminPage(
           title: 'Subagent model',
           scope: widget.profile.label,
-          bottomNavigationBar: SafeArea(
-            top: false,
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              child: StudioFormActions(
-                onCancel: state.saving ? null : _close,
-                onConfirm: state.canSave
-                    ? () async {
-                        await _session.save();
-                      }
-                    : null,
-                confirmLabel: 'Save subagent model',
-                busy: state.saving,
-                progressLabel: 'Saving subagent model',
+          bottomNavigationBar: DecoratedBox(
+            decoration: BoxDecoration(
+              color: tokens.raised,
+              border: Border(top: BorderSide(color: tokens.border)),
+            ),
+            child: SafeArea(
+              top: false,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: WingSpacing.lg,
+                  vertical: WingSpacing.sm,
+                ),
+                child: StudioFormActions(
+                  onCancel: state.saving ? null : _close,
+                  onConfirm: state.canSave
+                      ? () async {
+                          await _session.save();
+                        }
+                      : null,
+                  confirmLabel: 'Save subagent model',
+                  busy: state.saving,
+                  progressLabel: 'Saving subagent model',
+                ),
               ),
             ),
           ),
@@ -87,23 +98,51 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Flexible(
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.35,
+                  ),
                   child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.lg,
+                      WingSpacing.md,
+                      WingSpacing.lg,
+                      WingSpacing.sm,
+                    ),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
                       children: [
-                        Text(
-                          state.hasObservation ? _session.routeLabel : ' ',
-                          style: Theme.of(context).textTheme.titleMedium,
-                        ),
-                        if (_session.hasDirectEndpoint) ...[
-                          const SizedBox(height: 8),
-                          const Text(
-                            'A new route clears this direct endpoint, key and protocol when saved.',
+                        if (state.hasObservation)
+                          AdminStatusCard(
+                            icon: Icons.account_tree_outlined,
+                            iconColor: _session.hasDirectEndpoint
+                                ? tokens.warning
+                                : tokens.accent,
+                            title: _session.routeLabel,
+                            detail: _session.hasDirectEndpoint
+                                ? 'A new route clears this direct endpoint, key and protocol when saved.'
+                                : null,
+                            actions: [
+                              if (conflicted) ...[
+                                StudioButtonPress(
+                                  child: TextButton(
+                                    onPressed: () =>
+                                        _session.resolve(useServer: true),
+                                    child: const Text('Use current route'),
+                                  ),
+                                ),
+                                StudioButtonPress(
+                                  child: OutlinedButton(
+                                    onPressed: () =>
+                                        _session.resolve(useServer: false),
+                                    child: const Text('Keep my choice'),
+                                  ),
+                                ),
+                              ],
+                            ],
                           ),
-                        ],
-                        if (_session.error != null)
+                        if (_session.error != null) ...[
+                          const SizedBox(height: WingSpacing.sm),
                           AdminNotice.error(
                             _session.error!,
                             retry: state.saving
@@ -112,26 +151,7 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
                                 ? _session.reviewUncertain
                                 : _session.load,
                           ),
-                        if (state.fields.any((field) => field.conflicted))
-                          Wrap(
-                            spacing: 8,
-                            children: [
-                              StudioButtonPress(
-                                child: TextButton(
-                                  onPressed: () =>
-                                      _session.resolve(useServer: true),
-                                  child: const Text('Use current route'),
-                                ),
-                              ),
-                              StudioButtonPress(
-                                child: TextButton(
-                                  onPressed: () =>
-                                      _session.resolve(useServer: false),
-                                  child: const Text('Keep my choice'),
-                                ),
-                              ),
-                            ],
-                          ),
+                        ],
                       ],
                     ),
                   ),
@@ -141,7 +161,6 @@ class _AdminDelegationModelPageState extends State<AdminDelegationModelPage> {
                   const Expanded(child: SizedBox.shrink())
                 else
                   Expanded(
-                    flex: 3,
                     child: IgnorePointer(
                       ignoring: !_session.canChoose,
                       child: ModelChooser(

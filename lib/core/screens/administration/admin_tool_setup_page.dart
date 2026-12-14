@@ -114,22 +114,32 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
   }
 
   @override
-  Widget build(BuildContext context) => AdminPage(
-    title: '${_session.tool} setup',
-    scope: _session.scopeLabel,
-    child: ReadRecovery(
-      shouldRetry: () => _session.canRecoverReadiness,
-      retry: _session.refresh,
-      child: ListenableBuilder(
-        listenable: _session,
-        builder: (context, _) {
-          final state = _session.state;
-          final data = state.readiness;
-          final loadingActive =
-              state.saving ||
-              state.phase == ToolSetupPhase.loadingReadiness ||
-              state.phase == ToolSetupPhase.reviewingResult;
-          return StudioPageLoading(
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _session,
+    builder: (context, _) {
+      final tokens = WingTokens.of(context);
+      final state = _session.state;
+      final data = state.readiness;
+      final loadingActive =
+          state.saving ||
+          state.phase == ToolSetupPhase.loadingReadiness ||
+          state.phase == ToolSetupPhase.reviewingResult;
+      return AdminPage(
+        title: '${_session.tool} setup',
+        scope: _session.scopeLabel,
+        actions: [
+          StudioButtonPress(
+            child: IconButton(
+              tooltip: 'Refresh readiness',
+              onPressed: state.busy ? null : _session.refresh,
+              icon: const Icon(Icons.refresh),
+            ),
+          ),
+        ],
+        child: ReadRecovery(
+          shouldRetry: () => _session.canRecoverReadiness,
+          retry: _session.refresh,
+          child: StudioPageLoading(
             active: loadingActive,
             label: state.saving
                 ? 'Saving tool settings'
@@ -143,7 +153,9 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                 ),
                 if (data == null && state.error != null)
                   Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WingSpacing.lg,
+                    ),
                     child: AdminNotice.error(
                       state.error!,
                       retry: state.busy ? null : _session.refresh,
@@ -153,7 +165,7 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                   Expanded(
                     key: const ValueKey('content'),
                     child: ListView(
-                      padding: const EdgeInsets.all(16),
+                      padding: const EdgeInsets.all(WingSpacing.lg),
                       children: [
                         if (state.notice case final notice?
                             when state.acknowledgement?.kind !=
@@ -161,122 +173,162 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                           AdminNotice(notice),
                         if (state.error case final error?)
                           AdminNotice.error(error),
-                        StudioButtonPress(
-                          child: TextButton(
-                            onPressed: state.busy ? null : _session.refresh,
-                            child: const Text('Refresh readiness'),
-                          ),
-                        ),
                         if (data.providers.isEmpty)
                           const AdminNotice(
                             'No guided provider setup is reported for this toolset.',
                           ),
                         for (final row in data.providers)
                           Padding(
-                            padding: const EdgeInsets.only(bottom: 16),
+                            padding: const EdgeInsets.only(
+                              bottom: WingSpacing.md,
+                            ),
                             child: AdminGroup(
                               key: Key('tool-provider-${row.name}'),
                               selected: row.selected,
                               children: [
                                 Semantics(
                                   selected: row.selected,
-                                  child: ListTile(
-                                    selected: row.selected,
-                                    title: Text(row.name),
-                                    subtitle: Column(
+                                  child: Padding(
+                                    padding: const EdgeInsets.all(
+                                      WingSpacing.md,
+                                    ),
+                                    child: Column(
                                       crossAxisAlignment:
-                                          CrossAxisAlignment.start,
+                                          CrossAxisAlignment.stretch,
                                       children: [
-                                        if (row.selectedLabel
-                                            case final label?)
-                                          Text(
-                                            label,
-                                            style: TextStyle(
-                                              color: Theme.of(
-                                                context,
-                                              ).colorScheme.primary,
-                                              fontWeight: FontWeight.w600,
+                                        Wrap(
+                                          spacing: WingSpacing.sm,
+                                          runSpacing: WingSpacing.xs,
+                                          crossAxisAlignment:
+                                              WrapCrossAlignment.center,
+                                          children: [
+                                            Text(
+                                              row.name,
+                                              style: tokens.typography.section
+                                                  .copyWith(fontSize: 15),
                                             ),
-                                          ),
-                                        Text(row.status),
+                                            if (row.selectedLabel
+                                                case final label?)
+                                              AdminStatusPill(
+                                                label: label,
+                                                color: tokens.accent,
+                                              ),
+                                          ],
+                                        ),
+                                        const SizedBox(height: 2),
+                                        Text(
+                                          row.status,
+                                          style: Theme.of(
+                                            context,
+                                          ).textTheme.bodySmall,
+                                        ),
                                       ],
                                     ),
                                   ),
                                 ),
-                                Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 12,
-                                  ),
-                                  child: Wrap(
-                                    spacing: 8,
-                                    children: [
-                                      if (row.capabilities.isNotEmpty)
-                                        for (final capability
-                                            in row.capabilities)
+                                if (row.capabilities.isNotEmpty ||
+                                    data.offersProviderSelection ||
+                                    data.hasModelCatalog ||
+                                    row.setupKey != null)
+                                  Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: WingSpacing.md,
+                                      vertical: WingSpacing.xs,
+                                    ),
+                                    child: Wrap(
+                                      spacing: WingSpacing.sm,
+                                      runSpacing: WingSpacing.xs,
+                                      children: [
+                                        if (row.capabilities.isNotEmpty)
+                                          for (final capability
+                                              in row.capabilities)
+                                            StudioButtonPress(
+                                              child: OutlinedButton(
+                                                onPressed:
+                                                    state.canChooseProvider
+                                                    ? () => _selectProvider(
+                                                        row.name,
+                                                        capability: capability,
+                                                      )
+                                                    : null,
+                                                child: Text(
+                                                  'Use for ${capability.name}',
+                                                ),
+                                              ),
+                                            )
+                                        else if (data.offersProviderSelection)
                                           StudioButtonPress(
-                                            child: TextButton(
+                                            child: OutlinedButton(
                                               onPressed: state.canChooseProvider
                                                   ? () => _selectProvider(
                                                       row.name,
-                                                      capability: capability,
+                                                      capability: null,
                                                     )
                                                   : null,
-                                              child: Text(
-                                                'Use for ${capability.name}',
+                                              child: const Text('Use provider'),
+                                            ),
+                                          ),
+                                        if (data.hasModelCatalog)
+                                          StudioButtonPress(
+                                            child: TextButton(
+                                              onPressed: state.canOpenModels
+                                                  ? () => _models(row.name)
+                                                  : null,
+                                              child: const Text('Models'),
+                                            ),
+                                          ),
+                                        if (row.setupKey case final key?)
+                                          StudioButtonPress(
+                                            child: TextButton(
+                                              onPressed: state.canRunSetup
+                                                  ? () => _setup(key)
+                                                  : null,
+                                              child: const Text(
+                                                'Setup requirements',
                                               ),
                                             ),
-                                          )
-                                      else if (data.offersProviderSelection)
-                                        StudioButtonPress(
-                                          child: TextButton(
-                                            onPressed: state.canChooseProvider
-                                                ? () => _selectProvider(
-                                                    row.name,
-                                                    capability: null,
-                                                  )
-                                                : null,
-                                            child: const Text('Use provider'),
                                           ),
-                                        ),
-                                      if (data.hasModelCatalog)
-                                        StudioButtonPress(
-                                          child: TextButton(
-                                            onPressed: state.canOpenModels
-                                                ? () => _models(row.name)
-                                                : null,
-                                            child: const Text('Models'),
-                                          ),
-                                        ),
-                                      if (row.setupKey case final key?)
-                                        StudioButtonPress(
-                                          child: TextButton(
-                                            onPressed: state.canRunSetup
-                                                ? () => _setup(key)
-                                                : null,
-                                            child: const Text(
-                                              'Setup requirements',
-                                            ),
-                                          ),
-                                        ),
-                                    ],
+                                      ],
+                                    ),
                                   ),
-                                ),
                                 for (final field in row.credentials)
                                   StudioButtonPress(
                                     child: ListTile(
-                                      title: Text(field.prompt),
+                                      contentPadding:
+                                          const EdgeInsets.symmetric(
+                                            horizontal: WingSpacing.md,
+                                          ),
+                                      minTileHeight: 52,
+                                      leading: Icon(
+                                        Icons.key_outlined,
+                                        size: 20,
+                                        color: field.isSet
+                                            ? tokens.success
+                                            : tokens.muted,
+                                      ),
+                                      title: Text(
+                                        field.prompt,
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
                                       subtitle: Text(
                                         field.isSet
                                             ? 'Available to this profile'
                                             : 'Not available',
+                                        style: Theme.of(
+                                          context,
+                                        ).textTheme.bodySmall,
                                       ),
-                                      trailing: const Icon(Icons.key_outlined),
+                                      trailing: Icon(
+                                        Icons.chevron_right,
+                                        size: 20,
+                                        color: tokens.muted,
+                                      ),
                                       onTap: state.canReviewCredentials
                                           ? () => _session.reviewCredentials(
-                                              () => _onCredential(
-                                                context,
-                                                field,
-                                              ),
+                                              () =>
+                                                  _onCredential(context, field),
                                             )
                                           : null,
                                     ),
@@ -289,10 +341,10 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                   ),
               ],
             ),
-          );
-        },
-      ),
-    ),
+          ),
+        ),
+      );
+    },
   );
 }
 
@@ -387,20 +439,34 @@ class _AdminToolModelsPageState extends State<AdminToolModelsPage> {
                     ),
                   ),
                 if (models?.hasModels == true)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                    child: Align(
-                      alignment: Alignment.centerRight,
-                      child: StudioFormActions(
-                        onCancel: state.saving
-                            ? null
-                            : () => Navigator.maybePop(context),
-                        onConfirm: state.canSaveModel
-                            ? () => _session.saveModel(_editor)
-                            : null,
-                        confirmLabel: 'Save tool model',
-                        busy: state.saving,
-                        progressLabel: 'Saving tool model',
+                  DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: WingTokens.of(context).raised,
+                      border: Border(
+                        top: BorderSide(color: WingTokens.of(context).border),
+                      ),
+                    ),
+                    child: SafeArea(
+                      top: false,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.lg,
+                          vertical: WingSpacing.sm,
+                        ),
+                        child: Align(
+                          alignment: Alignment.centerRight,
+                          child: StudioFormActions(
+                            onCancel: state.saving
+                                ? null
+                                : () => Navigator.maybePop(context),
+                            onConfirm: state.canSaveModel
+                                ? () => _session.saveModel(_editor)
+                                : null,
+                            confirmLabel: 'Save tool model',
+                            busy: state.saving,
+                            progressLabel: 'Saving tool model',
+                          ),
+                        ),
                       ),
                     ),
                   ),

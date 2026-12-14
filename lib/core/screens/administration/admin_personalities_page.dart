@@ -93,9 +93,10 @@ class _AdminPersonalitiesPageState extends State<AdminPersonalitiesPage> {
               busy: state.loading,
               label: 'Loading conversation styles',
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(WingSpacing.lg),
                 children: [
-                  const AdminNotice(_scopeBanner),
+                  const AdminScopeNote(_scopeBanner),
+                  const SizedBox(height: WingSpacing.md),
                   if (state.error case final error?)
                     AdminNotice.error(
                       error,
@@ -119,14 +120,7 @@ class _AdminPersonalitiesPageState extends State<AdminPersonalitiesPage> {
                         ),
                       ],
                     ),
-                    const SizedBox(height: 16),
-                    Text(
-                      'Custom styles',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                    const SizedBox(height: 8),
+                    const AdminSectionHeader('Custom styles'),
                     if (snapshot.customStyles.isEmpty)
                       const AdminNotice(
                         'No custom conversation styles yet. Use + to save a reusable style for this profile.',
@@ -160,14 +154,9 @@ class _AdminPersonalitiesPageState extends State<AdminPersonalitiesPage> {
                             ),
                         ],
                       ),
-                    const SizedBox(height: 16),
-                    Text(
+                    AdminSectionHeader(
                       'Built-in styles (${snapshot.builtinStyles.length})',
-                      style: Theme.of(context).textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w600,
-                      ),
                     ),
-                    const SizedBox(height: 8),
                     AdminGroup(
                       children: [
                         for (final style in snapshot.builtinStyles)
@@ -213,50 +202,49 @@ class _StyleRadioTile extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    return StudioButtonPress(
-      child: ListTile(
-        contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 2),
-        minTileHeight: 56,
-        leading: Icon(
-          selected ? Icons.radio_button_checked : Icons.radio_button_unchecked,
-          color: selected ? scheme.primary : null,
-        ),
-        title: Row(
-          children: [
-            Flexible(
-              child: Text(
-                title,
-                style: const TextStyle(fontWeight: FontWeight.w600),
-                overflow: TextOverflow.ellipsis,
-              ),
+    final tokens = WingTokens.of(context);
+    return Semantics(
+      selected: selected,
+      child: Material(
+        color: selected ? scheme.primaryContainer : Colors.transparent,
+        child: StudioButtonPress(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: WingSpacing.md,
+              vertical: 2,
             ),
-            if (badge != null) ...[
-              const SizedBox(width: 8),
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                decoration: BoxDecoration(
-                  color: scheme.secondaryContainer,
-                  borderRadius: WingRadius.control,
+            minTileHeight: 52,
+            selected: selected,
+            selectedColor: tokens.onSurface,
+            selectedTileColor: scheme.primaryContainer,
+            title: Wrap(
+              spacing: WingSpacing.sm,
+              runSpacing: 2,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(fontWeight: FontWeight.w600),
                 ),
-                child: Text(
-                  badge!,
-                  style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                    color: scheme.onSecondaryContainer,
+                if (badge != null)
+                  AdminStatusPill(
+                    label: badge!,
+                    color: tokens.muted,
+                    filled: false,
                   ),
-                ),
-              ),
-            ],
-          ],
+              ],
+            ),
+            subtitle: Text(
+              subtitle,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            trailing: trailing,
+            enabled: enabled,
+            onTap: enabled ? onTap : null,
+          ),
         ),
-        subtitle: Text(
-          subtitle,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: Theme.of(context).textTheme.bodySmall,
-        ),
-        trailing: trailing,
-        enabled: enabled,
-        onTap: enabled ? onTap : null,
       ),
     );
   }

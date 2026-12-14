@@ -14,6 +14,7 @@ import 'package:url_launcher_platform_interface/url_launcher_platform_interface.
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_recovery.dart';
+import 'package:wing/core/services/profile_quota_session.dart';
 import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/screens/administration/admin_provider_detail.dart';
 import 'package:wing/core/screens/administration/provider_recovery_routes.dart';
@@ -741,6 +742,103 @@ void main() {
           );
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox());
+        },
+      );
+    }
+  }
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'connected provider with quota uses compact Studio framing ${brightness.name} $scale',
+        (tester) async {
+          observation = {
+            'id': 'openai-codex',
+            'name': 'ChatGPT / Codex',
+            'flow': 'device_code',
+            'disconnectable': true,
+            'status': {
+              'logged_in': true,
+              'source': 'hermes-auth-store',
+              'source_label': 'Hermes auth store',
+              'has_refresh_token': true,
+            },
+          };
+          final now = DateTime.now().toUtc();
+          final page = AdminProviderDetail(
+            createSession: () => ProviderRecovery(
+              fixture.server.profile('personal'),
+              providerId: 'openai-codex',
+            ),
+            onDeviceSignIn: (_, _) async {},
+            onKeys: (_) async {},
+            createQuotaSession: () => ProfileQuotaSession(
+              profiles: const ['personal'],
+              clock: () => now,
+              readModelOptions: (_, {required refresh}) async => {
+                'providers': [
+                  {
+                    'slug': 'openai-codex',
+                    'name': 'ChatGPT or Codex Subscription',
+                    'usage': {
+                      'windows': [
+                        {
+                          'label': 'Weekly',
+                          'used_percent': 82,
+                          'resets_at': now
+                              .add(const Duration(days: 4, hours: 12))
+                              .toIso8601String(),
+                          'scope': 'account',
+                        },
+                      ],
+                    },
+                  },
+                ],
+              },
+            ),
+          );
+          await show(tester, page, brightness: brightness, scale: scale);
+          expect(find.text('Credentials detected'), findsOneWidget);
+          expect(
+            find.text('Credentials detected by the server.'),
+            findsNothing,
+          );
+          if (scale == 1.0) {
+            final cardRect = tester.getRect(
+              find.byKey(const ValueKey('provider-detail-status-card')),
+            );
+            final renewRect = tester.getRect(
+              find.widgetWithText(FilledButton, 'Renew access'),
+            );
+            final checkRect = tester.getRect(
+              find.widgetWithText(TextButton, 'Check status'),
+            );
+            expect(
+              renewRect.width,
+              lessThan(cardRect.width - 32),
+              reason:
+                  'Primary action stays compact instead of stretching full width',
+            );
+            expect(
+              checkRect.center.dx,
+              greaterThan(cardRect.center.dx),
+              reason: 'Check status sits aligned to the right side of the card',
+            );
+          }
+          await shot(tester, 'codex-quota-${brightness.name}-${scale.toInt()}');
+          await reveal(tester, 'ChatGPT or Codex Subscription');
+          expect(find.text('ChatGPT or Codex Subscription'), findsOneWidget);
+          await reveal(tester, 'Credential details');
+          expect(find.text('Credential details'), findsOneWidget);
+          await tester.tap(find.text('Credential details'));
+          await tester.pumpAndSettle();
+          expect(find.text('Source'), findsOneWidget);
+          expect(find.text('Hermes auth store'), findsWidgets);
+          await shot(
+            tester,
+            'codex-quota-expanded-${brightness.name}-${scale.toInt()}',
+          );
+          expect(tester.takeException(), isNull);
         },
       );
     }

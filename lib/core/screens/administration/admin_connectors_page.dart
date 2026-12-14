@@ -196,22 +196,19 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                                 _connectorRow(row, state),
                             ],
                           ),
-                          const SizedBox(height: 24),
-                          const Divider(height: 1),
-                          const SizedBox(height: 16),
-                          Text(
-                            'Apply connector changes or retry connections for this profile.',
-                            style: Theme.of(context).textTheme.bodyMedium
-                                ?.copyWith(
-                                  color: Theme.of(
-                                    context,
-                                  ).colorScheme.onSurfaceVariant,
-                                ),
-                          ),
-                          const SizedBox(height: 12),
-                          AdminReloadConnectorsButton(
-                            session: _session,
-                            operation: _operation,
+                          const SizedBox(height: WingSpacing.lg),
+                          AdminStatusCard(
+                            icon: Icons.hub_outlined,
+                            iconColor: WingTokens.of(context).muted,
+                            title: 'MCP runtime',
+                            detail:
+                                'Apply connector changes or retry connections for this profile.',
+                            actions: [
+                              AdminReloadConnectorsButton(
+                                session: _session,
+                                operation: _operation,
+                              ),
+                            ],
                           ),
                         ],
                       ),
@@ -419,119 +416,115 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
             _ => 'Loading connectors',
           },
           child: ListView(
-            padding: const EdgeInsets.all(16),
+            padding: const EdgeInsets.all(WingSpacing.lg),
             children: [
               if (_configuration case final configuration?) ...[
-                if (state.runtime?.forConnector(configuration)
-                    case final runtime?)
-                  AdminNotice(
-                    'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}. This is separate from Test connection.',
-                  ),
                 if (state.runtimeError case final error?)
                   AdminNotice.error(error),
-              ],
-            if (_testFailure case final failure?)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 16),
-                child: StudioErrorFrame(
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: WingSpacing.md,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        const Padding(
-                          padding: EdgeInsets.only(top: WingSpacing.md),
-                          child: StudioError(
-                            'Connection failed',
-                            framed: false,
-                          ),
+                if (_testFailure case final failure?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                    child: StudioErrorFrame(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.md,
                         ),
-                        ExpansionTile(
-                          key: ValueKey(failure),
-                          tilePadding: EdgeInsets.zero,
-                          title: const Text('Failure details'),
-                          expandedCrossAxisAlignment: CrossAxisAlignment.start,
-                          childrenPadding: const EdgeInsets.only(
-                            bottom: WingSpacing.md,
-                          ),
-                          children: [Text(failure)],
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            const Padding(
+                              padding: EdgeInsets.only(top: WingSpacing.md),
+                              child: StudioError(
+                                'Connection failed',
+                                framed: false,
+                              ),
+                            ),
+                            Theme(
+                              data: Theme.of(
+                                context,
+                              ).copyWith(dividerColor: Colors.transparent),
+                              child: ExpansionTile(
+                                key: ValueKey(failure),
+                                tilePadding: EdgeInsets.zero,
+                                title: const Text('Failure details'),
+                                expandedCrossAxisAlignment:
+                                    CrossAxisAlignment.start,
+                                childrenPadding: const EdgeInsets.only(
+                                  bottom: WingSpacing.md,
+                                ),
+                                children: [Text(failure)],
+                              ),
+                            ),
+                          ],
                         ),
-                      ],
-                    ),
-                  ),
-                ),
-              )
-            else
-              Semantics(
-                liveRegion: true,
-                child: Padding(
-                  padding: const EdgeInsets.only(bottom: 16),
-                  child: Row(
-                    children: [
-                      if (_testing)
-                        const SizedBox(
-                          width: 16,
-                          height: 16,
-                          child: CircularProgressIndicator(
-                            strokeWidth: 2,
-                            semanticsLabel: 'Testing connection',
-                          ),
-                        )
-                      else
-                        Icon(
-                          connected ? Icons.check : Icons.horizontal_rule,
-                          size: 20,
-                          color: connected ? tokens.success : tokens.muted,
-                        ),
-                      if (!_testing) ...[
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(connected ? 'Connected' : 'Not tested'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              ),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                if (prioritizeSignIn) ...[
-                  StudioButtonPress(
-                    child: FilledButton(
-                      onPressed: _session.canSignIn(_route) ? _signIn : null,
-                      child: const Text('Sign in'),
-                    ),
-                  ),
-                  StudioButtonPress(
-                    child: OutlinedButton(
-                      onPressed: _session.state.canMutate ? _test : null,
-                      child: const Text('Test connection'),
-                    ),
-                  ),
-                ] else ...[
-                  StudioButtonPress(
-                    child: FilledButton(
-                      onPressed: _session.state.canMutate ? _test : null,
-                      child: const Text('Test connection'),
-                    ),
-                  ),
-                  if (_configuration?.canSignIn == true)
-                    StudioButtonPress(
-                      child: OutlinedButton(
-                        onPressed: _session.canSignIn(_route) ? _signIn : null,
-                        child: const Text('Sign in'),
                       ),
                     ),
-                ],
+                  ),
+                AdminStatusCard(
+                  icon: connected
+                      ? Icons.check_circle_outline
+                      : Icons.hub_outlined,
+                  iconColor: connected
+                      ? tokens.success
+                      : _testFailure != null
+                      ? tokens.danger
+                      : tokens.muted,
+                  busyIcon: _testing,
+                  busySemanticsLabel: 'Testing connection',
+                  liveRegion: true,
+                  title: _testing
+                      ? null
+                      : connected
+                      ? 'Connected'
+                      : 'Not tested',
+                  subtitle: switch (state.runtime?.forConnector(
+                    configuration,
+                  )) {
+                    final runtime? =>
+                      'Cached runtime: ${runtime.label}${runtime.tools > 0 ? ' · ${runtime.tools} tools' : ''}',
+                    null => null,
+                  },
+                  detail: state.runtime?.forConnector(configuration) != null
+                      ? 'This is separate from Test connection.'
+                      : null,
+                  actions: [
+                    if (prioritizeSignIn) ...[
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: _session.canSignIn(_route)
+                              ? _signIn
+                              : null,
+                          child: const Text('Sign in'),
+                        ),
+                      ),
+                      StudioButtonPress(
+                        child: OutlinedButton(
+                          onPressed: _session.state.canMutate ? _test : null,
+                          child: const Text('Test connection'),
+                        ),
+                      ),
+                    ] else ...[
+                      StudioButtonPress(
+                        child: FilledButton(
+                          onPressed: _session.state.canMutate ? _test : null,
+                          child: const Text('Test connection'),
+                        ),
+                      ),
+                      if (configuration.canSignIn)
+                        StudioButtonPress(
+                          child: OutlinedButton(
+                            onPressed: _session.canSignIn(_route)
+                                ? _signIn
+                                : null,
+                            child: const Text('Sign in'),
+                          ),
+                        ),
+                    ],
+                  ],
+                ),
               ],
-            ),
-            Padding(
-              padding: const EdgeInsets.only(top: WingSpacing.md),
-              child: AdminGroup(
+              const SizedBox(height: WingSpacing.md),
+              AdminGroup(
                 children: [
                   AdminRow(
                     title: 'Tool access',
@@ -543,20 +536,26 @@ class _AdminConnectorDetailState extends State<AdminConnectorDetail> {
                   ),
                 ],
               ),
-            ),
-            if (_error != null)
-              AdminNotice.error(_error!, retry: _busy ? null : _load),
-            const SizedBox(height: 16),
-            StudioButtonPress(
-              child: TextButton(
-                onPressed: _session.canConfigure(_route) ? _remove : null,
-                child: const Text('Remove connector'),
+              if (_error != null) ...[
+                const SizedBox(height: WingSpacing.sm),
+                AdminNotice.error(_error!, retry: _busy ? null : _load),
+              ],
+              const SizedBox(height: WingSpacing.md),
+              AdminGroup(
+                children: [
+                  AdminActionRow(
+                    title: 'Remove connector',
+                    icon: Icons.delete_outline,
+                    destructive: true,
+                    showChevron: false,
+                    onTap: _session.canConfigure(_route) ? _remove : null,
+                  ),
+                ],
               ),
-            ),
-          ],
+            ],
+          ),
         ),
-      ),
-    );
+      );
     },
   );
 }
@@ -649,124 +648,221 @@ class _AdminMcpSignInState extends State<AdminMcpSignIn> {
     child: _buildContent(context),
   );
 
-  Widget _buildContent(BuildContext context) => PopScope(
-    canPop: _leave || (!_flow.pending && !_flow.busy),
-    onPopInvokedWithResult: (didPop, _) {
-      if (!didPop) _close();
-    },
-    child: AdminPage(
-      title: 'Sign in to ${_flow.name}',
-      scope: _flow.scopeLabel,
-      child: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          if (!_flow.pending && _flow.status != 'approved') ...[
-            const AdminNotice(
-              'Sign in through your browser. Your account access is saved on Hermes for this profile.',
-            ),
-            StudioButtonPress(
-              child: FilledButton(
-                onPressed: _flow.busy ? null : _start,
-                child: StudioActionLabel('Start sign-in', busy: _flow.busy),
-              ),
-            ),
-          ],
-          if (_flow.error != null) AdminNotice.error(_flow.error!),
-          if (_browserError != null) AdminNotice.error(_browserError!),
-          if (_flow.status == 'approved')
-            const AdminNotice(
-              'Signed in. Close to reconnect MCP tools and refresh connector status.',
-            ),
-          if (_flow.pending) ...[
-            if (_flow.authUrl != null && !_flow.callbackAccepted) ...[
-              StudioButtonPress(
-                child: FilledButton(
-                  onPressed: _flow.busy ? null : _openBrowser,
-                  child: const Text('Open sign-in page'),
-                ),
-              ),
-              AdminNotice(
-                _flow.manualOnly
-                    ? 'This connector uses its registered callback address. After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
-                    : 'Return to Wing after approval. If your browser stops at a localhost page, paste its full address below.',
-              ),
-              viewportSelection(
-                TextField(
-                  controller: _callback,
-                  enabled: !_flow.busy,
-                  obscureText: true,
-                  autocorrect: false,
-                  enableSuggestions: false,
-                  keyboardType: TextInputType.url,
-                  textInputAction: TextInputAction.done,
-                  decoration: const InputDecoration(labelText: 'Callback URL'),
-                  onSubmitted: (_) => _submit(),
-                  selectionWidthStyle: .tight,
-                ),
-              ),
-              const SizedBox(height: 12),
-              StudioButtonPress(
-                child: OutlinedButton(
-                  onPressed: _flow.busy ? null : _submit,
-                  child: StudioActionLabel(
-                    'Complete sign-in',
-                    busy: _flow.busy,
-                  ),
-                ),
-              ),
+  Widget _buildContent(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return PopScope(
+      canPop: _leave || (!_flow.pending && !_flow.busy),
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _close();
+      },
+      child: AdminPage(
+        title: 'Sign in to ${_flow.name}',
+        scope: _flow.scopeLabel,
+        child: ListView(
+          padding: const EdgeInsets.all(WingSpacing.lg),
+          children: [
+            if (_flow.error != null) ...[
+              AdminNotice.error(_flow.error!),
+              const SizedBox(height: WingSpacing.sm),
             ],
-            if (_flow.callbackAccepted)
-              const AdminNotice(
-                'Authorization received. Waiting for Hermes to finish sign-in.',
-              ),
-            StudioCheckAction(
-              key: const ValueKey('mcp-oauth-check-status'),
-              enabled: !_flow.busy,
-              onCheck: () async {
-                await _flow.poll();
-                return _flow.error == null;
-              },
-              builder: (context, {required busy, required confirmed, required onPressed}) =>
+            if (_browserError != null) ...[
+              AdminNotice.error(_browserError!),
+              const SizedBox(height: WingSpacing.sm),
+            ],
+            if (_flow.status == 'approved')
+              AdminStatusCard(
+                icon: Icons.check_circle_outline,
+                iconColor: tokens.success,
+                title: 'Signed in',
+                detail:
+                    'Close to reconnect MCP tools and refresh connector status.',
+                actions: [
                   StudioButtonPress(
-                    child: TextButton(
-                      onPressed: onPressed,
-                      child: StudioActionLabel.check(
-                        'Check status',
-                        busy: busy,
-                        confirmed: confirmed,
+                    child: IconButton.outlined(
+                      tooltip: 'Close',
+                      onPressed: _flow.busy ? null : _close,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                ],
+              )
+            else if (!_flow.pending)
+              AdminStatusCard(
+                icon: Icons.open_in_browser_outlined,
+                iconColor: tokens.accent,
+                title: 'Browser sign-in',
+                detail: 'Saved on Hermes for this profile.',
+                actions: [
+                  StudioButtonPress(
+                    child: FilledButton(
+                      onPressed: _flow.busy ? null : _start,
+                      child: StudioActionLabel(
+                        'Start sign-in',
+                        busy: _flow.busy,
                       ),
                     ),
                   ),
-            ),
-          ],
-          if (!_flow.pending && _flow.status != 'approved')
-            ExpansionTile(
-              initiallyExpanded: _flow.terminalRequired,
-              key: ValueKey(_flow.terminalRequired),
-              tilePadding: EdgeInsets.zero,
-              title: const Text('Other sign-in methods'),
-              children: [
-                const AdminNotice(
-                  'Device-code sign-in and providers requiring a client metadata document need a terminal on your Hermes server. Run the command for this profile, then return here to test the connector.',
-                ),
-                viewportSelection(SelectableText(_flow.terminalCommand, selectionWidthStyle: .tight)),
-                const SizedBox(height: 12),
-                const AdminNotice(
-                  'For device-code sign-in, add --flow device. The provider must support it.',
+                  StudioButtonPress(
+                    child: IconButton.outlined(
+                      tooltip: 'Close',
+                      onPressed: _flow.busy ? null : _close,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                ],
+              )
+            else ...[
+              AdminStatusCard(
+                icon: Icons.open_in_browser_outlined,
+                iconColor: tokens.accent,
+                title: _flow.callbackAccepted
+                    ? 'Authorization received'
+                    : 'Waiting for sign-in',
+                detail: _flow.callbackAccepted
+                    ? 'Waiting for Hermes to finish sign-in.'
+                    : 'Approve access in your browser, then return to Wing.',
+                actions: [
+                  if (_flow.authUrl != null && !_flow.callbackAccepted)
+                    StudioButtonPress(
+                      child: FilledButton(
+                        onPressed: _flow.busy ? null : _openBrowser,
+                        child: const Text('Open sign-in page'),
+                      ),
+                    ),
+                  StudioCheckAction(
+                    key: const ValueKey('mcp-oauth-check-status'),
+                    enabled: !_flow.busy,
+                    onCheck: () async {
+                      await _flow.poll();
+                      return _flow.error == null;
+                    },
+                    builder:
+                        (
+                          context, {
+                          required busy,
+                          required confirmed,
+                          required onPressed,
+                        }) => StudioButtonPress(
+                          child: TextButton(
+                            onPressed: onPressed,
+                            child: StudioActionLabel.check(
+                              'Check status',
+                              icon: Icons.refresh,
+                              busy: busy,
+                              confirmed: confirmed,
+                            ),
+                          ),
+                        ),
+                  ),
+                  StudioButtonPress(
+                    child: IconButton.outlined(
+                      tooltip: 'Cancel sign-in',
+                      onPressed: _flow.busy ? null : _close,
+                      icon: const Icon(Icons.close),
+                    ),
+                  ),
+                ],
+              ),
+              if (_flow.authUrl != null && !_flow.callbackAccepted) ...[
+                const SizedBox(height: WingSpacing.md),
+                AdminGroup(
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.all(WingSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            _flow.manualOnly
+                                ? 'This connector uses its registered callback address. After approving access, copy the full address from your browser and paste it below, even if the page does not load.'
+                                : 'Return to Wing after approval. If your browser stops at a localhost page, paste its full address below.',
+                            style: tokens.typography.body.copyWith(
+                              fontSize: 13,
+                              height: 1.35,
+                              color: tokens.muted,
+                            ),
+                          ),
+                          const SizedBox(height: WingSpacing.md),
+                          viewportSelection(
+                            TextField(
+                              controller: _callback,
+                              enabled: !_flow.busy,
+                              obscureText: true,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              keyboardType: TextInputType.url,
+                              textInputAction: TextInputAction.done,
+                              decoration: const InputDecoration(
+                                labelText: 'Callback URL',
+                              ),
+                              onSubmitted: (_) => _submit(),
+                              selectionWidthStyle: .tight,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: WingSpacing.md,
+                        vertical: WingSpacing.sm,
+                      ),
+                      child: Wrap(
+                        spacing: WingSpacing.sm,
+                        children: [
+                          StudioButtonPress(
+                            child: OutlinedButton(
+                              onPressed: _flow.busy ? null : _submit,
+                              child: StudioActionLabel(
+                                'Complete sign-in',
+                                busy: _flow.busy,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
               ],
-            ),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: _flow.pending ? 'Cancel sign-in' : 'Close',
-              onPressed: _flow.busy ? null : _close,
-              icon: const Icon(Icons.close),
-            ),
-          ),
-        ],
+            ],
+            if (!_flow.pending && _flow.status != 'approved') ...[
+              const SizedBox(height: WingSpacing.md),
+              AdminDisclosureCard(
+                key: ValueKey(_flow.terminalRequired),
+                initiallyExpanded: _flow.terminalRequired,
+                title: 'Other sign-in methods',
+                children: [
+                  Text(
+                    'Device-code sign-in and providers requiring a client metadata document need a terminal on your Hermes server. Run the command for this profile, then return here to test the connector.',
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: tokens.muted,
+                    ),
+                  ),
+                  const SizedBox(height: WingSpacing.sm),
+                  AdminCodeBlock(
+                    text: _flow.terminalCommand,
+                    copyTooltip: 'Copy command',
+                  ),
+                  const SizedBox(height: WingSpacing.sm),
+                  Text(
+                    'For device-code sign-in, add --flow device. The provider must support it.',
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: tokens.muted,
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ],
+        ),
       ),
-    ),
-  );
+    );
+  }
 }
 
 class AdminReloadConnectorsButton extends StatelessWidget {

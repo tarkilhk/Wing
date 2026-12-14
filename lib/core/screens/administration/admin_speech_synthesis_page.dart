@@ -62,7 +62,10 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
     super.dispose();
   }
 
-  Future<void> _runVoiceSelect(String voice, {required bool clearCustom}) async {
+  Future<void> _runVoiceSelect(
+    String voice, {
+    required bool clearCustom,
+  }) async {
     final trimmed = voice.trim();
     final before = _session.state;
     if (clearCustom) _custom.clear();
@@ -153,6 +156,7 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
       _operation.clear();
     }
   }
+
   Future<void> _secret(ToolSetupCredential field) => _session.reviewCredentials(
     field,
     () => widget.onCredential(context, field),
@@ -293,113 +297,173 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
             ),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.all(WingSpacing.lg),
                 children: [
-            if (state.error != null)
-              AdminNotice.error(state.error!, retry: _refresh),
-            if (state.readiness?.providers.isNotEmpty == true) ...[
-              StudioSelect<String>(
-                label: 'Provider',
-                value: provider?.name,
-                options: [
-                  for (final row in state.readiness!.providers)
-                    (value: row.name, label: row.name),
-                ],
-                onChanged: state.enabled ? _selectProvider : null,
-              ),
-              const SizedBox(height: 20),
-            ] else if (!state.busy && state.error == null)
-              const AdminNotice('No speech providers are available.'),
-            if (provider != null && !ready) ...[
-              AdminNotice(state.readinessNotice!),
-              ..._credentials(provider),
-              if (provider.setupKey != null)
-                StudioButtonPress(
-                  child: TextButton(
-                    onPressed: !state.enabled
-                        ? null
-                        : () => _setup(provider.setupKey!),
-                    child: const Text('Setup requirements'),
-                  ),
-                ),
-            ],
-            if (ready && settings != null) ...[
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  if (MediaQuery.textScalerOf(context).scale(16) > 24) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                  if (state.error != null)
+                    AdminNotice.error(state.error!, retry: _refresh),
+                  if (state.readiness?.providers.isNotEmpty == true) ...[
+                    AdminGroup(
                       children: [
-                        voice,
-                        const SizedBox(height: 8),
-                        Align(alignment: Alignment.centerLeft, child: play),
-                      ],
-                    );
-                  }
-                  return Row(
-                    children: [
-                      Expanded(child: voice),
-                      const SizedBox(width: 8),
-                      play,
-                    ],
-                  );
-                },
-              ),
-              if (state.saving)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('Saving…'),
-                ),
-              if (state.preparing)
-                const Padding(
-                  padding: EdgeInsets.only(top: 8),
-                  child: Text('Preparing audio…'),
-                ),
-              if (state.playbackError != null)
-                AdminNotice.error(state.playbackError!),
-              if (state.catalogueError != null)
-                AdminNotice.error(state.catalogueError!, retry: _refresh),
-            ],
-            if (provider != null) ...[
-              const SizedBox(height: 16),
-              ExpansionTile(
-                title: const Text('Advanced'),
-                tilePadding: EdgeInsets.zero,
-                children: [
-                  if (ready && settings?.key != null)
-                    Focus(
-                      onFocusChange: (focused) {
-                        if (!focused && state.canEnterVoice) _customVoice();
-                      },
-                      child: viewportSelection(
-                        TextField(
-                          controller: _custom,
-                          enabled: state.canEnterVoice,
-                          maxLength: 256,
-                          decoration: const InputDecoration(
-                            labelText: 'Voice ID',
+                        Padding(
+                          padding: const EdgeInsets.all(WingSpacing.md),
+                          child: StudioSelect<String>(
+                            label: 'Provider',
+                            value: provider?.name,
+                            options: [
+                              for (final row in state.readiness!.providers)
+                                (value: row.name, label: row.name),
+                            ],
+                            onChanged: state.enabled ? _selectProvider : null,
                           ),
-                          textInputAction: TextInputAction.done,
-                          onSubmitted: (_) => _customVoice(),
-                          selectionWidthStyle: .tight,
                         ),
-                      ),
+                        if (ready && settings != null)
+                          Padding(
+                            padding: const EdgeInsets.all(WingSpacing.md),
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.stretch,
+                              children: [
+                                LayoutBuilder(
+                                  builder: (context, constraints) {
+                                    if (MediaQuery.textScalerOf(
+                                          context,
+                                        ).scale(16) >
+                                        24) {
+                                      return Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.stretch,
+                                        children: [
+                                          voice,
+                                          const SizedBox(
+                                            height: WingSpacing.sm,
+                                          ),
+                                          Align(
+                                            alignment: Alignment.centerLeft,
+                                            child: play,
+                                          ),
+                                        ],
+                                      );
+                                    }
+                                    return Row(
+                                      children: [
+                                        Expanded(child: voice),
+                                        const SizedBox(width: WingSpacing.sm),
+                                        play,
+                                      ],
+                                    );
+                                  },
+                                ),
+                                if (state.saving)
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      top: WingSpacing.sm,
+                                    ),
+                                    child: Text(
+                                      'Saving…',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ),
+                                if (state.preparing)
+                                  Padding(
+                                    padding: const EdgeInsets.only(
+                                      top: WingSpacing.sm,
+                                    ),
+                                    child: Text(
+                                      'Preparing audio…',
+                                      style: Theme.of(
+                                        context,
+                                      ).textTheme.bodySmall,
+                                    ),
+                                  ),
+                              ],
+                            ),
+                          ),
+                      ],
                     ),
-                  if (ready) ..._credentials(provider),
-                  if (ready && provider.setupKey != null)
-                    StudioButtonPress(
-                      child: TextButton(
-                        onPressed: !state.enabled
-                            ? null
-                            : () => _setup(provider.setupKey!),
-                        child: const Text('Setup requirements'),
-                      ),
+                    if (ready && state.playbackError != null) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      AdminNotice.error(state.playbackError!),
+                    ],
+                    if (ready && state.catalogueError != null) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      AdminNotice.error(state.catalogueError!, retry: _refresh),
+                    ],
+                  ] else if (!state.busy && state.error == null)
+                    const AdminNotice('No speech providers are available.'),
+                  if (provider != null && !ready) ...[
+                    const SizedBox(height: WingSpacing.md),
+                    AdminStatusCard(
+                      icon: Icons.build_outlined,
+                      iconColor: WingTokens.of(context).warning,
+                      title: 'Setup required',
+                      detail: state.readinessNotice,
+                      actions: [
+                        if (provider.setupKey != null)
+                          StudioButtonPress(
+                            child: OutlinedButton(
+                              onPressed: !state.enabled
+                                  ? null
+                                  : () => _setup(provider.setupKey!),
+                              child: const Text('Setup requirements'),
+                            ),
+                          ),
+                      ],
                     ),
+                    if (provider.credentials.isNotEmpty) ...[
+                      const SizedBox(height: WingSpacing.md),
+                      AdminGroup(children: _credentials(provider)),
+                    ],
+                  ],
+                  if (provider != null) ...[
+                    const SizedBox(height: WingSpacing.md),
+                    AdminDisclosureCard(
+                      title: 'Advanced',
+                      children: [
+                        if (ready && settings?.key != null)
+                          Focus(
+                            onFocusChange: (focused) {
+                              if (!focused && state.canEnterVoice) {
+                                _customVoice();
+                              }
+                            },
+                            child: viewportSelection(
+                              TextField(
+                                controller: _custom,
+                                enabled: state.canEnterVoice,
+                                maxLength: 256,
+                                decoration: const InputDecoration(
+                                  labelText: 'Voice ID',
+                                ),
+                                textInputAction: TextInputAction.done,
+                                onSubmitted: (_) => _customVoice(),
+                                selectionWidthStyle: .tight,
+                              ),
+                            ),
+                          ),
+                        if (ready && provider.credentials.isNotEmpty) ...[
+                          const SizedBox(height: WingSpacing.sm),
+                          AdminGroup(children: _credentials(provider)),
+                        ],
+                        if (ready && provider.setupKey != null) ...[
+                          const SizedBox(height: WingSpacing.sm),
+                          Align(
+                            alignment: AlignmentDirectional.centerStart,
+                            child: StudioButtonPress(
+                              child: OutlinedButton(
+                                onPressed: !state.enabled
+                                    ? null
+                                    : () => _setup(provider.setupKey!),
+                                child: const Text('Setup requirements'),
+                              ),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ],
                 ],
               ),
-            ],
-          ],
-        ),
             ),
           ],
         ),
@@ -407,18 +471,35 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
     );
   }
 
-  List<Widget> _credentials(ToolSetupProvider provider) => [
-    for (final field in provider.credentials)
-      StudioButtonPress(
-        child: ListTile(
-          contentPadding: EdgeInsets.zero,
-          title: Text(field.prompt),
-          subtitle: Text(field.isSet ? 'Configured' : 'Not configured'),
-          trailing: const Icon(Icons.key_outlined),
-          onTap: _session.state.canReviewCredentials
-              ? () => _secret(field)
-              : null,
+  List<Widget> _credentials(ToolSetupProvider provider) {
+    final tokens = WingTokens.of(context);
+    return [
+      for (final field in provider.credentials)
+        StudioButtonPress(
+          child: ListTile(
+            contentPadding: const EdgeInsets.symmetric(
+              horizontal: WingSpacing.md,
+            ),
+            minTileHeight: 52,
+            leading: Icon(
+              Icons.key_outlined,
+              size: 20,
+              color: field.isSet ? tokens.success : tokens.muted,
+            ),
+            title: Text(
+              field.prompt,
+              style: const TextStyle(fontWeight: FontWeight.w500),
+            ),
+            subtitle: Text(
+              field.isSet ? 'Configured' : 'Not configured',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            trailing: Icon(Icons.chevron_right, size: 20, color: tokens.muted),
+            onTap: _session.state.canReviewCredentials
+                ? () => _secret(field)
+                : null,
+          ),
         ),
-      ),
-  ];
+    ];
+  }
 }
