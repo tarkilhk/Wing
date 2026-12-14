@@ -983,7 +983,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final summary = _compactDescription(row.description);
-    final updateTarget = row.catalogVersion ?? row.updateTarget;
+    final updateTarget = row.displayUpdateTarget;
     final metaParts = <String>[
       if (row.version.isNotEmpty) 'v${row.version}',
       if (row.hasSettings)

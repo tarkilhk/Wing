@@ -386,6 +386,26 @@ final class ProfilePlugin {
   final List<PluginSettingField> settingsSchema;
   final List<String> tools;
 
+  static final RegExp _fullGitShaPattern = RegExp(r'^[0-9a-fA-F]{40}$');
+
+  /// Shortens a full 40-character Git SHA to 8 characters (matching Hermes
+  /// Desktop's `shortTarget`) while preserving semantic versions and shorter refs.
+  static String? formatUpdateTarget(String? raw) {
+    final trimmed = raw?.trim();
+    if (trimmed == null || trimmed.isEmpty) return null;
+    if (_fullGitShaPattern.hasMatch(trimmed)) {
+      return trimmed.substring(0, 8);
+    }
+    return trimmed;
+  }
+
+  /// Display label for an available update target: prefers [catalogVersion],
+  /// then [updateTarget], then [catalogSha], shortening full Git SHAs to 8 chars.
+  String? get displayUpdateTarget =>
+      formatUpdateTarget(catalogVersion) ??
+      formatUpdateTarget(updateTarget) ??
+      formatUpdateTarget(catalogSha);
+
   bool get enabled => status == ProfilePluginStatus.enabled;
   bool get isUserInstall => source == 'user' || source == 'git';
   bool get hasSettings => settingsSchema.isNotEmpty;
