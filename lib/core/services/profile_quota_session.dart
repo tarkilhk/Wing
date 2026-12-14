@@ -321,13 +321,7 @@ class ProfileQuotaSession extends ChangeNotifier {
       void publishIntermediateSnapshots() {
         if (!_accepts(generation) || collected.isEmpty) return;
         final sorted = [...collected]
-          ..sort((a, b) {
-            final pCmp = (a.profileName ?? '').compareTo(b.profileName ?? '');
-            if (pCmp != 0) return pCmp;
-            return a.providerName.toLowerCase().compareTo(
-              b.providerName.toLowerCase(),
-            );
-          });
+          ..sort(ProviderQuotaSnapshot.compareDisplayOrder);
         _snapshots = List.unmodifiable(sorted);
         _nonPostpaidProviderSlugs = Set.unmodifiable({
           ...collectedNonPostpaid,
@@ -500,13 +494,7 @@ class ProfileQuotaSession extends ChangeNotifier {
         _loadedOnce = true;
         ok = false;
       } else {
-        collected.sort((a, b) {
-          final pCmp = (a.profileName ?? '').compareTo(b.profileName ?? '');
-          if (pCmp != 0) return pCmp;
-          return a.providerName.toLowerCase().compareTo(
-            b.providerName.toLowerCase(),
-          );
-        });
+        collected.sort(ProviderQuotaSnapshot.compareDisplayOrder);
         _snapshots = List.unmodifiable(collected);
         _nonPostpaidProviderSlugs = Set.unmodifiable({
           ...collectedNonPostpaid,

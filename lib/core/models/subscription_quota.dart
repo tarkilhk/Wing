@@ -332,7 +332,10 @@ final class QuotaMeterObservation {
 
   String get shortLabel {
     final lower = label.trim().toLowerCase();
-    if (lower == 'session' || lower == 'current session' || lower.contains('5h')) {
+    if (lower == 'session' ||
+        lower == 'current session' ||
+        lower == '5h' ||
+        lower == '5-hour') {
       return '5h';
     }
     if (lower == 'weekly' || lower == 'current week' || lower == 'weekly limit') {
@@ -654,7 +657,8 @@ final class ProviderQuotaSnapshot {
       if (norm == 'openai-codex' ||
           norm == 'anthropic' ||
           norm == 'openrouter' ||
-          norm == 'nous') {
+          norm == 'nous' ||
+          norm == 'antigravity-oauth') {
         return true;
       }
     }
@@ -738,9 +742,34 @@ final class ProviderQuotaSnapshot {
         norm == 'openrouter' ||
         norm == 'nous' ||
         norm == 'antigravity' ||
+        norm == 'antigravity-oauth' ||
         norm == 'google-ai-ultra' ||
         norm == 'google-ultra' ||
         norm == 'gemini-cli';
+  }
+
+  /// Canonical display ordering for provider quota cards within a profile:
+  /// places the primary weekly Gemini quota (`antigravity-oauth`) first,
+  /// followed by the separate monthly allowance (`google-ai-ultra`), then
+  /// remaining providers alphabetically by display name.
+  static int compareDisplayOrder(
+    ProviderQuotaSnapshot a,
+    ProviderQuotaSnapshot b,
+  ) {
+    final pCmp = (a.profileName ?? '').compareTo(b.profileName ?? '');
+    if (pCmp != 0) return pCmp;
+    int rank(ProviderQuotaSnapshot s) {
+      final norm = _canonicalAlias(s.providerSlug.trim().toLowerCase());
+      return switch (norm) {
+        'antigravity-oauth' || 'antigravity' => 0,
+        'google-ai-ultra' || 'google-ultra' => 1,
+        _ => 2,
+      };
+    }
+
+    final rCmp = rank(a).compareTo(rank(b));
+    if (rCmp != 0) return rCmp;
+    return a.providerName.toLowerCase().compareTo(b.providerName.toLowerCase());
   }
 
   /// Canonical single decoder for stock `/api/model/options` payloads.
@@ -1166,6 +1195,9 @@ final class ProviderQuotaSnapshot {
   static String _canonicalAlias(String slug) => switch (slug) {
     'claude-code' || 'anthropic' || 'claude' => 'anthropic',
     'openai-codex' || 'codex' => 'openai-codex',
+    'antigravity-oauth' ||
+    'google-antigravity' ||
+    'agy-oauth' => 'antigravity-oauth',
     'google-ai-ultra' ||
     'google_ai_ultra' ||
     'google-account' ||
@@ -1505,10 +1537,20 @@ final class QuotaHistorySeries {
       final scopeBonus = s.scope.toLowerCase() == 'account' || s.scope == 'all'
           ? 20
           : 0;
-      if (dur == null) return multiPointBonus + 15 + scopeBonus;
-      if (dur.inDays >= 7) return multiPointBonus + 100 + scopeBonus;
-      if (dur.inHours >= 24) return multiPointBonus + 80 + scopeBonus;
-      return multiPointBonus + 50 + scopeBonus;
+      final last = s.points.last;
+      final activeBonus =
+          ((last.usedFraction ?? 0) > 0 || last.resetsAt != null) ? 10 : 0;
+      final geminiBonus = s.windowLabel.toLowerCase().contains('gemini')
+          ? 5
+          : 0;
+      final base = dur == null
+          ? 15
+          : dur.inDays >= 7
+          ? 100
+          : dur.inHours >= 24
+          ? 80
+          : 50;
+      return multiPointBonus + base + scopeBonus + activeBonus + geminiBonus;
     }
 
     matching.sort((a, b) {

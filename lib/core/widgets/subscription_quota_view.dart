@@ -301,10 +301,16 @@ class ProviderQuotaCard extends StatelessWidget {
       final scopeBonus = m.scope.toLowerCase() == 'account' || m.scope == 'all'
           ? 20
           : 0;
-      if (dur == null) return 15 + scopeBonus;
-      if (dur.inDays >= 7) return 100 + scopeBonus;
-      if (dur.inHours >= 24) return 80 + scopeBonus;
-      return 50 + scopeBonus;
+      final activeBonus = (m.usedFraction > 0 || m.resetsAt != null) ? 10 : 0;
+      final geminiBonus = m.label.toLowerCase().contains('gemini') ? 5 : 0;
+      final base = dur == null
+          ? 15
+          : dur.inDays >= 7
+          ? 100
+          : dur.inHours >= 24
+          ? 80
+          : 50;
+      return base + scopeBonus + activeBonus + geminiBonus;
     }
 
     candidates.sort((a, b) => score(b).compareTo(score(a)));

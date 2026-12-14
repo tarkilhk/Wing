@@ -578,8 +578,8 @@ void main() {
       expect(await session.load(), isTrue);
       expect(pickerUsageCalls, 1);
       expect(session.state.snapshots.map((s) => s.providerSlug), [
-        'openai-codex',
         'google-ai-ultra',
+        'openai-codex',
         'openrouter',
       ]);
       final google = session.state.forProvider('google-ai-ultra')!;
@@ -706,8 +706,8 @@ void main() {
       expect(await loadFuture, isTrue);
       expect(session.state.loading, isFalse);
       expect(session.state.snapshots.map((s) => s.providerSlug), [
-        'openai-codex',
         'google-ai-ultra',
+        'openai-codex',
       ]);
 
       // A newly created session with the same cacheKey paints warm data immediately on frame 0.
@@ -720,8 +720,8 @@ void main() {
       addTearDown(reopened.dispose);
       expect(reopened.state.loadedOnce, isTrue);
       expect(reopened.state.snapshots.map((s) => s.providerSlug), [
-        'openai-codex',
         'google-ai-ultra',
+        'openai-codex',
       ]);
     });
 
@@ -1085,6 +1085,152 @@ void main() {
         expect(await vanillaSession.load(), isTrue);
         expect(vanillaHistoryReads, 1);
         expect(vanillaSession.state.historyAvailable, isFalse);
+      },
+    );
+
+    test(
+      'orders weekly Gemini (antigravity-oauth) first, monthly (google-ai-ultra) second, and picks Gemini 7d trend',
+      () async {
+        ProfileQuotaSession.clearWarmCache();
+        final gemReset = now.add(const Duration(days: 4));
+        final gem5hReset = now.add(const Duration(hours: 1, minutes: 19));
+        final monthlyReset = now.add(const Duration(days: 17));
+
+        final session = ProfileQuotaSession(
+          profiles: const ['default'],
+          clock: () => now,
+          readModelOptions: (_, {required refresh}) async => {
+            'providers': [
+              {
+                'slug': 'openai-codex',
+                'name': 'ChatGPT or Codex Subscription',
+                'authenticated': true,
+                'usage': {
+                  'windows': [
+                    {
+                      'label': 'Weekly',
+                      'used_percent': 82.0,
+                      'resets_at': gemReset.toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+              {
+                'slug': 'google-ai-ultra',
+                'name': 'Google AI Ultra plan',
+                'authenticated': true,
+                'usage': {
+                  'display_mode': 'persistent',
+                  'precision': 1,
+                  'windows': [
+                    {
+                      'label': 'Monthly allowance',
+                      'used_percent': 45.0,
+                      'resets_at': monthlyReset.toIso8601String(),
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+              {
+                'slug': 'antigravity-oauth',
+                'name': 'Google Antigravity (OAuth)',
+                'authenticated': true,
+                'usage': {
+                  'windows': [
+                    {
+                      'label': 'Gemini 7d',
+                      'used_percent': 26.6,
+                      'resets_at': gemReset.toIso8601String(),
+                      'scope': 'account',
+                    },
+                    {
+                      'label': 'Gemini 5h',
+                      'used_percent': 20.3,
+                      'resets_at': gem5hReset.toIso8601String(),
+                      'scope': 'account',
+                    },
+                    {
+                      'label': 'Claude/GPT 7d',
+                      'used_percent': 0.0,
+                      'resets_at': null,
+                      'scope': 'account',
+                    },
+                    {
+                      'label': 'Claude/GPT 5h',
+                      'used_percent': 0.0,
+                      'resets_at': null,
+                      'scope': 'account',
+                    },
+                  ],
+                },
+              },
+            ],
+          },
+          readQuotaHistory: (_, {required days}) async => {
+            'contractVersion': 1,
+            'days': days,
+            'series': [
+              // Listed alphabetically before Gemini 7d, untouched at 0%.
+              {
+                'provider': 'antigravity-oauth',
+                'window_label': 'Claude/GPT 7d',
+                'scope': 'account',
+                'points': [
+                  {
+                    'ts_ms': now
+                        .subtract(const Duration(hours: 6))
+                        .millisecondsSinceEpoch,
+                    'used_fraction': 0.0,
+                  },
+                  {
+                    'ts_ms': now.millisecondsSinceEpoch,
+                    'used_fraction': 0.0,
+                  },
+                ],
+              },
+              {
+                'provider': 'antigravity-oauth',
+                'window_label': 'Gemini 7d',
+                'scope': 'account',
+                'points': [
+                  {
+                    'ts_ms': now
+                        .subtract(const Duration(hours: 6))
+                        .millisecondsSinceEpoch,
+                    'used_fraction': 0.18,
+                    'resets_at_ms': gemReset.millisecondsSinceEpoch,
+                  },
+                  {
+                    'ts_ms': now.millisecondsSinceEpoch,
+                    'used_fraction': 0.266,
+                    'resets_at_ms': gemReset.millisecondsSinceEpoch,
+                  },
+                ],
+              },
+            ],
+          },
+        );
+        addTearDown(session.dispose);
+
+        expect(await session.load(), isTrue);
+        expect(session.state.snapshots.map((s) => s.providerSlug), [
+          'antigravity-oauth',
+          'google-ai-ultra',
+          'openai-codex',
+        ]);
+        final agy = session.state.snapshots.first;
+        expect(agy.meters[0].shortLabel, 'Gemini 7d');
+        expect(agy.meters[1].shortLabel, 'Gemini 5h');
+        expect(agy.meters[2].shortLabel, 'Claude/GPT 7d');
+        expect(agy.meters[3].shortLabel, 'Claude/GPT 5h');
+        expect(
+          ProviderQuotaSnapshot.isKnownNonPostpaidProvider('antigravity-oauth'),
+          isTrue,
+        );
+        final primaryHistory = session.state.historyFor(agy);
+        expect(primaryHistory?.windowLabel, 'Gemini 7d');
       },
     );
   });
