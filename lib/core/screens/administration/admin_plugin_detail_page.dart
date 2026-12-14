@@ -567,6 +567,9 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     if (plugin.isWingCompanion) {
       unawaited(widget.session.loadWingCards(forceRefresh: forceWingCards));
       unawaited(widget.session.loadCatalog());
+      unawaited(
+        widget.session.loadWingGithubRelease(forceRefresh: forceWingCards),
+      );
     }
     final activation = widget.session.state.activationFor(widget.pluginKey);
     if (plugin.portable || (activation?.liveSkills.isNotEmpty ?? false)) {
@@ -832,7 +835,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     await widget.session.refresh();
     if (!mounted) return;
     if (_plugin?.isWingCompanion == true) {
-      await widget.session.loadWingCards(forceRefresh: true);
+      await Future.wait([
+        widget.session.loadWingCards(forceRefresh: true),
+        widget.session.loadWingGithubRelease(forceRefresh: true),
+      ]);
     }
   }
 
@@ -850,6 +856,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         .map((entry) => entry.version)
         .where((v) => v.isNotEmpty)
         .firstOrNull;
+    final githubVersion = widget.session.state.wingGithubVersion;
     final fromLabel = plugin.version.isNotEmpty
         ? '${plugin.wingChannel.label} (${plugin.version})'
         : plugin.wingChannel.label;
@@ -858,7 +865,10 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         catalogVersion != null
             ? 'Official Hermes catalog (v$catalogVersion)'
             : 'Official Hermes catalog',
-      WingPluginChannel.githubMain => 'GitHub main (tarkilhk)',
+      WingPluginChannel.githubMain =>
+        githubVersion != null
+            ? 'GitHub main (tarkilhk) (v$githubVersion)'
+            : 'GitHub main (tarkilhk)',
       WingPluginChannel.pinned => 'Pinned',
     };
     final detail = switch (target) {
@@ -1233,6 +1243,7 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             .map((entry) => entry.version)
                             .where((v) => v.isNotEmpty)
                             .firstOrNull,
+                        githubVersion: state.wingGithubVersion,
                         enabled: state.canToggle,
                         onSelectChannel: (target) =>
                             _switchWingChannel(plugin, target),
@@ -2470,14 +2481,36 @@ class _WingUpdateChannelSection extends StatelessWidget {
   const _WingUpdateChannelSection({
     required this.plugin,
     required this.catalogVersion,
+    required this.githubVersion,
     required this.enabled,
     required this.onSelectChannel,
   });
 
   final ProfilePlugin plugin;
   final String? catalogVersion;
+  final String? githubVersion;
   final bool enabled;
   final ValueChanged<WingPluginChannel> onSelectChannel;
+
+  String? _resolvedGithubBadge() {
+    final installed =
+        plugin.wingChannel == WingPluginChannel.githubMain &&
+            plugin.version.isNotEmpty
+        ? plugin.version
+        : null;
+    final release = githubVersion;
+    if (release == null || release.isEmpty) return installed;
+    if (installed != null) {
+      final installedVer = WingPluginVersion.parse(installed);
+      final releaseVer = WingPluginVersion.parse(release);
+      if (installedVer != null &&
+          releaseVer != null &&
+          installedVer.compareTo(releaseVer) > 0) {
+        return installed;
+      }
+    }
+    return release;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -2541,10 +2574,10 @@ class _WingUpdateChannelSection extends StatelessWidget {
             _WingChannelTile(
               key: const ValueKey('wing-channel-github'),
               title: 'GitHub main (tarkilhk)',
-              badge: current == WingPluginChannel.githubMain &&
-                      plugin.version.isNotEmpty
-                  ? 'v${plugin.version}'
-                  : null,
+              badge: switch (_resolvedGithubBadge()) {
+                final v? when v.isNotEmpty => 'v$v',
+                _ => null,
+              },
               subtitle:
                   'Unpinned tarkilhk/wing-hermes-plugin tracked natively by Hermes Update & Auto-update.',
               selected: current == WingPluginChannel.githubMain,

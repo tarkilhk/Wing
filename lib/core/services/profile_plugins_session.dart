@@ -11,16 +11,22 @@ import '../models/wing_plugin.dart';
 import 'administration_repository.dart';
 import 'mcp_error.dart';
 import 'skill_reader_session.dart';
+import 'wing_plugin_releases.dart';
 import 'workspace_connection_failure.dart';
 import 'ws_client.dart';
 
 /// One captured profile's plugin inventory, settings, maintenance, and market
 /// session; no background polling or journal.
 class ProfilePluginsSession extends ChangeNotifier {
-  ProfilePluginsSession(this._profile) {
+  ProfilePluginsSession(
+    this._profile, {
+    Future<WingPluginRelease> Function({bool forceRefresh})? readWingRelease,
+  }) : _readWingRelease = readWingRelease ?? readWingPluginRelease {
     _profile.server.retain();
   }
   final ProfileAdministration _profile;
+  final Future<WingPluginRelease> Function({bool forceRefresh})
+      _readWingRelease;
   String get scopeLabel => _profile.label;
   String get profileName => _profile.name;
   WorkspaceScope get profileScope => _profile.scope;
@@ -42,6 +48,8 @@ class ProfilePluginsSession extends ChangeNotifier {
   int _catalogGeneration = 0;
   int _autoUpdateGeneration = 0;
   int _wingCardsGeneration = 0;
+  int _wingGithubReleaseGeneration = 0;
+  bool _wingGithubReleaseLoading = false;
 
   bool get canRecover => !_disposed && !_state.busy && _state.retryable;
   bool _active(int generation) => !_disposed && generation == _generation;
@@ -93,6 +101,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     bool clearWingCardsError = false,
     String? busyWingToolset,
     bool clearBusyWingToolset = false,
+    String? wingGithubVersion,
   }) => ProfilePluginsState(
     hasObservation: hasObservation ?? _state.hasObservation,
     rows: rows ?? _state.rows,
@@ -125,6 +134,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     busyWingToolset: clearBusyWingToolset
         ? null
         : (busyWingToolset ?? _state.busyWingToolset),
+    wingGithubVersion: wingGithubVersion ?? _state.wingGithubVersion,
   );
 
   String _readError(Object error) {
@@ -1625,6 +1635,32 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
   }
 
+  /// Reads the latest published Wing GitHub release version without blocking
+  /// or disrupting plugin inventory. Failures stay silent and retain any
+  /// previously observed version.
+  Future<void> loadWingGithubRelease({bool forceRefresh = false}) async {
+    if (_disposed) return;
+    if (!forceRefresh &&
+        (_wingGithubReleaseLoading || _state.wingGithubVersion != null)) {
+      return;
+    }
+    final generation = ++_wingGithubReleaseGeneration;
+    _wingGithubReleaseLoading = true;
+    try {
+      final release = await _readWingRelease(forceRefresh: forceRefresh);
+      if (_disposed || generation != _wingGithubReleaseGeneration) return;
+      if (_state.wingGithubVersion != release.version.value) {
+        _publish(_copyState(wingGithubVersion: release.version.value));
+      }
+    } catch (_) {
+      // Optional GitHub metadata; keep inventory and channel switching usable.
+    } finally {
+      if (generation == _wingGithubReleaseGeneration) {
+        _wingGithubReleaseLoading = false;
+      }
+    }
+  }
+
   /// Switches the installed Wing plugin in place between Official Hermes
   /// catalog (`catalog_name: "wing"`) and unpinned GitHub `main`
   /// (`repo: tarkilhk/wing-hermes-plugin`, no `ref`). Both keep manifest name
@@ -1665,6 +1701,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     _catalogGeneration++;
     _autoUpdateGeneration++;
     _wingCardsGeneration++;
+    _wingGithubReleaseGeneration++;
     _profile.server.release();
     if (_notificationDepth == 0) {
       super.dispose();

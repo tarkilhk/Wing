@@ -1317,6 +1317,7 @@ final class ProfilePluginsState {
     this.wingCardsLoading = false,
     this.wingCardsError,
     this.busyWingToolset,
+    this.wingGithubVersion,
   }) : rows = List.unmodifiable(rows),
        catalog = List.unmodifiable(catalog),
        activations = Map.unmodifiable(activations),
@@ -1345,6 +1346,7 @@ final class ProfilePluginsState {
   final bool wingCardsLoading;
   final String? wingCardsError;
   final String? busyWingToolset;
+  final String? wingGithubVersion;
 
   bool get busy => phase != ProfilePluginsPhase.idle;
   bool get canToggle => verified && !busy;

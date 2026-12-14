@@ -2984,13 +2984,24 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
         return baseRpc(method, params);
       };
 
+      final releaseForceFlags = <bool>[];
+      var latestGithubVersion = '0.6.1';
+
       await tester.pumpWidget(
         MaterialApp(
           theme: wingTheme(Brightness.dark),
           home: Scaffold(
             body: WingPluginSettingsCard(
-              createPluginsSession: () =>
-                  ProfilePluginsSession(fixture.http.server.profile('work')),
+              createPluginsSession: () => ProfilePluginsSession(
+                fixture.http.server.profile('work'),
+                readWingRelease: ({bool forceRefresh = false}) async {
+                  releaseForceFlags.add(forceRefresh);
+                  return WingPluginRelease(
+                    WingPluginVersion.parse(latestGithubVersion)!,
+                    '0c1919b111111111111111111111111111111111',
+                  );
+                },
+              ),
               openCardsChat: (req) => askedChat = req,
             ),
           ),
@@ -3003,15 +3014,44 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       await tester.tap(find.byKey(const ValueKey('wing-plugin-settings-card')));
       await tester.pumpAndSettle();
 
-      // Legacy pinned warning + Update channel + Chat cards (wing_a2ui + wing_email).
+      // Legacy pinned warning + Update channel (both catalog v0.5.0 and GitHub v0.6.1) + Chat cards.
       expect(find.byKey(const ValueKey('wing-pinned-channel-notice')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-channel-catalog')),
+          matching: find.text('v0.5.0'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-channel-github')),
+          matching: find.text('v0.6.1'),
+        ),
+        findsOneWidget,
+      );
+      expect(releaseForceFlags, [false]);
       expect(find.text('wing_a2ui'), findsOneWidget);
       expect(find.text('wing_email'), findsOneWidget);
+
+      // Explicit refresh forces a fresh GitHub release check and updates the badge.
+      latestGithubVersion = '0.6.2';
+      await tester.tap(find.byTooltip('Refresh plugin'));
+      await tester.pumpAndSettle();
+      expect(releaseForceFlags, [false, true]);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-channel-github')),
+          matching: find.text('v0.6.2'),
+        ),
+        findsOneWidget,
+      );
 
       // Switch seamlessly from Pinned -> GitHub main (unpinned, force: true, no ref).
       await tester.tap(find.byKey(const ValueKey('wing-channel-github')));
       await tester.pumpAndSettle();
       expect(find.text('Switch Wing update channel?'), findsOneWidget);
+      expect(find.textContaining('GitHub main (tarkilhk) (v0.6.2)'), findsOneWidget);
       await tester.tap(find.byTooltip('Switch to GitHub main'));
       await tester.pumpAndSettle();
       expect(installCalls.single['repo'], WingPluginRelease.repository);
@@ -3047,6 +3087,90 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       expect(askedChat, isNotNull);
       expect(askedChat!.owner.profileName, 'work');
       expect(askedChat!.prompt, contains('conversation.cards'));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'Wing install channel dialog opens immediately and fills in the latest GitHub release badge on settlement',
+    (tester) async {
+      tester.view.physicalSize = const Size(390, 900);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final fixture = _FullPluginsFixture();
+      fixture.installed.clear();
+      fixture.catalogEntries = [
+        {
+          'name': 'wing',
+          'title': 'Wing',
+          'description': 'Extra features for Wing.',
+          'tier': 'community',
+          'version': '0.5.0',
+          'sha': '02c889d23afc33f7c24f5dad2ac42fe61c96ccb0',
+          'repo': WingPluginRelease.repository,
+          'installed': false,
+        },
+      ];
+      final releaseCompleter = Completer<WingPluginRelease>();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(1.8)),
+            child: AdminPluginsPage(
+              initialMarketTab: true,
+              createSession: () => ProfilePluginsSession(
+                fixture.http.server.profile('work'),
+                readWingRelease: ({bool forceRefresh = false}) =>
+                    releaseCompleter.future,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Wing'));
+      await tester.pump();
+      await tester.pump();
+
+      // Dialog renders immediately before GitHub release settles, with catalog v0.5.0 visible.
+      expect(find.text('Install Wing?'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-install-channel-catalog')),
+          matching: find.text('v0.5.0'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-install-channel-github')),
+          matching: find.text('v0.6.1'),
+        ),
+        findsNothing,
+      );
+
+      // GitHub release settles -> v0.6.1 chip appears without overflow.
+      releaseCompleter.complete(
+        WingPluginRelease(
+          WingPluginVersion.parse('0.6.1')!,
+          '0c1919b111111111111111111111111111111111',
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('wing-install-channel-github')),
+          matching: find.text('v0.6.1'),
+        ),
+        findsOneWidget,
+      );
+      expect(tester.takeException(), isNull);
 
       await tester.pumpWidget(const SizedBox.shrink());
       fixture.http.server.close();

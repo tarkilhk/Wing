@@ -159,9 +159,11 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         await _openDetail(existing);
         return;
       }
+      unawaited(_session.loadWingGithubRelease());
       final channel = await showDialog<WingPluginChannel>(
         context: context,
         builder: (context) => _WingInstallChannelDialog(
+          session: _session,
           profileName: _session.profileName,
           catalogVersion: entry.version,
         ),
@@ -2033,10 +2035,12 @@ class _InstallStepRow extends StatelessWidget {
 
 class _WingInstallChannelDialog extends StatefulWidget {
   const _WingInstallChannelDialog({
+    required this.session,
     required this.profileName,
     required this.catalogVersion,
   });
 
+  final ProfilePluginsSession session;
   final String profileName;
   final String catalogVersion;
 
@@ -2103,30 +2107,51 @@ class _WingInstallChannelDialogState extends State<_WingInstallChannelDialog> {
                 ),
               ),
               StudioButtonPress(
-                child: ListTile(
-                  key: const ValueKey('wing-install-channel-github'),
-                  tileColor: _selected == WingPluginChannel.githubMain
-                      ? theme.colorScheme.primaryContainer.withValues(
-                          alpha: 0.45,
-                        )
-                      : null,
-                  title: Text(
-                    'GitHub main (tarkilhk)',
-                    style: theme.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                      color: _selected == WingPluginChannel.githubMain
-                          ? tokens.accent
+                child: ListenableBuilder(
+                  listenable: widget.session,
+                  builder: (context, _) {
+                    final githubVersion =
+                        widget.session.state.wingGithubVersion;
+                    return ListTile(
+                      key: const ValueKey('wing-install-channel-github'),
+                      tileColor: _selected == WingPluginChannel.githubMain
+                          ? theme.colorScheme.primaryContainer.withValues(
+                              alpha: 0.45,
+                            )
                           : null,
-                    ),
-                  ),
-                  subtitle: const Padding(
-                    padding: EdgeInsets.only(top: 3),
-                    child: Text(
-                      'Unpinned tarkilhk/wing-hermes-plugin tracked natively by Hermes.',
-                    ),
-                  ),
-                  onTap: () =>
-                      setState(() => _selected = WingPluginChannel.githubMain),
+                      title: Wrap(
+                        spacing: WingSpacing.sm,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          Text(
+                            'GitHub main (tarkilhk)',
+                            style: theme.textTheme.titleSmall?.copyWith(
+                              fontWeight: FontWeight.w600,
+                              color: _selected == WingPluginChannel.githubMain
+                                  ? tokens.accent
+                                  : null,
+                            ),
+                          ),
+                          if (githubVersion != null && githubVersion.isNotEmpty)
+                            _CatalogChip(
+                              label: 'v$githubVersion',
+                              color: _selected == WingPluginChannel.githubMain
+                                  ? tokens.accent
+                                  : tokens.muted,
+                            ),
+                        ],
+                      ),
+                      subtitle: const Padding(
+                        padding: EdgeInsets.only(top: 3),
+                        child: Text(
+                          'Unpinned tarkilhk/wing-hermes-plugin tracked natively by Hermes.',
+                        ),
+                      ),
+                      onTap: () => setState(
+                        () => _selected = WingPluginChannel.githubMain,
+                      ),
+                    );
+                  },
                 ),
               ),
             ],
