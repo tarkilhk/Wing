@@ -254,7 +254,7 @@ class _FullPluginsFixture {
               {
                 'name': entry.key,
                 'path': '$prefix${entry.key}',
-                'is_dir': entry.value,
+                'isDirectory': entry.value,
               },
           ],
         };
