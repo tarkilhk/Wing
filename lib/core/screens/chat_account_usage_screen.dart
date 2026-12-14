@@ -221,18 +221,6 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
             appBar: WingAppBar(
               context: context,
               title: const Text('Account usage'),
-              actions: [
-                if (session.error == null)
-                  StudioButtonPress(
-                    child: IconButton(
-                      tooltip: 'Refresh account usage',
-                      onPressed: busy || session.retired ? null : _refreshAll,
-                      icon: const Icon(Icons.refresh),
-                    ),
-                  )
-                else
-                  const SizedBox(width: 48),
-              ],
             ),
             body: SafeArea(
               top: false,
@@ -240,18 +228,41 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
                 active: busy,
                 label: 'Loading account usage',
                 child: SingleChildScrollView(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
+                  padding: const EdgeInsets.fromLTRB(
+                    WingSpacing.lg,
+                    WingSpacing.sm,
+                    WingSpacing.lg,
+                    WingSpacing.lg,
+                  ),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      Text(
-                        chatTitle,
-                        style: tokens.typography.label.copyWith(
-                          color: tokens.muted,
-                          letterSpacing: 0,
-                        ),
+                      Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              chatTitle,
+                              style: tokens.typography.label.copyWith(
+                                color: tokens.muted,
+                                letterSpacing: 0,
+                              ),
+                            ),
+                          ),
+                          if (session.error == null)
+                            StudioButtonPress(
+                              child: IconButton(
+                                tooltip: 'Refresh account usage',
+                                onPressed: busy || session.retired
+                                    ? null
+                                    : _refreshAll,
+                                icon: const Icon(Icons.refresh, size: 20),
+                              ),
+                            )
+                          else
+                            const SizedBox(width: 48, height: 48),
+                        ],
                       ),
-                      const SizedBox(height: WingSpacing.lg),
+                      const SizedBox(height: WingSpacing.sm),
                       if (hasActiveCard) ...[
                         if (session.retired)
                           const StudioError(

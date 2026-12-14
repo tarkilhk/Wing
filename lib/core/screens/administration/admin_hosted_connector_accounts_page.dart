@@ -6,7 +6,6 @@ import '../../models/hosted_connector_accounts.dart';
 import '../../theme/wing_theme.dart';
 import '../../services/administration_repository.dart';
 import '../../services/hosted_connector_accounts_session.dart';
-import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/selection_viewport.dart';
 import '../../widgets/studio_loading.dart';
@@ -220,34 +219,17 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
               if (!operation.settled)
                 Align(
                   alignment: Alignment.centerRight,
-                  child: StudioCheckAction(
-                    key: const ValueKey('hosted-connector-check-authorization'),
-                    busy: _session.loading,
-                    enabled: !_session.loading && !_session.busy,
-                    onCheck: () async {
-                      await _session.checkAuthorization();
-                      return _session.error == null;
-                    },
-                    builder:
-                        (
-                          context, {
-                          required busy,
-                          required confirmed,
-                          required onPressed,
-                        }) => StudioButtonPress(
-                          child: IconButton(
-                            tooltip: 'Check authorization',
-                            onPressed: onPressed,
-                            icon: StudioCheckIcon(
-                              icon: Icons.refresh,
-                              size: 20,
-                              busy: busy,
-                              confirmed: confirmed,
-                              busySemanticsLabel: 'Checking authorization',
-                              confirmedSemanticsLabel: 'Authorization checked',
-                            ),
-                          ),
-                        ),
+                  child: StudioButtonPress(
+                    child: IconButton(
+                      key: const ValueKey(
+                        'hosted-connector-check-authorization',
+                      ),
+                      tooltip: 'Check authorization',
+                      onPressed: !_session.loading && !_session.busy
+                          ? _session.checkAuthorization
+                          : null,
+                      icon: const Icon(Icons.refresh, size: 20),
+                    ),
                   ),
                 ),
             ],

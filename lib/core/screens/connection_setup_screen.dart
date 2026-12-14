@@ -873,7 +873,7 @@ class _ConnectionSetupScreenState extends State<ConnectionSetupScreen> {
                     onPressed: onPressed,
                     child: StudioActionLabel.check(
                       'Check connection',
-                      busy: busy,
+                      busy: false,
                       confirmed: confirmed,
                     ),
                   ),

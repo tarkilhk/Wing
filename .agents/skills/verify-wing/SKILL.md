@@ -121,7 +121,10 @@ it as render evidence.
 For a held read, wait within a bound for the route to finish entering and the
 actual header cue to paint before capture. Wing's shared loading presentation
 publishes after a frame; one pump or body semantics alone may precede its visible
-header. Keep the request held throughout that check.
+header. Keep the request held throughout that check. When the header pulsating
+Wing (`StudioLoading` via `StudioPageLoading` / `StudioLoadingRegion`) owns that
+operation, assert `find.byType(CircularProgressIndicator)` is `findsNothing` so
+a duplicate spinner beside the Wing cannot slip through.
 
 The `scheduled-tasks` native family exports its declared Flutter frames from the
 owned Dev package before emulator teardown; find them in the step's `frames`

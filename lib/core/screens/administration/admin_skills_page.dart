@@ -1,5 +1,4 @@
 import '../../widgets/selection_viewport.dart';
-import '../../widgets/studio_action_label.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -622,38 +621,17 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                               style: Theme.of(context).textTheme.titleSmall,
                             ),
                           ),
-                          StudioCheckAction(
-                            key: const ValueKey('skills-hub-check-updates'),
-                            busy: updates.showingProgress,
-                            enabled: updates.canCheck,
-                            onCheck: () async {
-                              await _session.checkUpdates();
-                              return _session.state.hubUpdates.error == null;
-                            },
-                            builder:
-                                (
-                                  context, {
-                                  required busy,
-                                  required confirmed,
-                                  required onPressed,
-                                }) => StudioButtonPress(
-                                  child: IconButton(
-                                    tooltip: updates.error == null
-                                        ? 'Check Hub skill updates'
-                                        : 'Retry Hub update check',
-                                    onPressed: onPressed,
-                                    icon: StudioCheckIcon(
-                                      icon: Icons.refresh,
-                                      size: 20,
-                                      busy: busy,
-                                      confirmed: confirmed,
-                                      busySemanticsLabel:
-                                          'Checking Hub skill updates',
-                                      confirmedSemanticsLabel:
-                                          'Hub skill updates checked',
-                                    ),
-                                  ),
-                                ),
+                          StudioButtonPress(
+                            child: IconButton(
+                              key: const ValueKey('skills-hub-check-updates'),
+                              tooltip: updates.error == null
+                                  ? 'Check Hub skill updates'
+                                  : 'Retry Hub update check',
+                              onPressed: updates.canCheck
+                                  ? _session.checkUpdates
+                                  : null,
+                              icon: const Icon(Icons.refresh, size: 20),
+                            ),
                           ),
                           StudioButtonPress(
                             child: IconButton(

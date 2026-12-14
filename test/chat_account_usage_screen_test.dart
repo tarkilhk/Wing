@@ -90,11 +90,14 @@ void main() {
           expect(find.byType(LinearProgressIndicator), findsNothing);
           expect(find.byType(CircularProgressIndicator), findsNothing);
           // The header and report stay fixed while the button press animates.
+          // Refresh sits below the AppBar so it never crowds the header Wing.
           final header = find.descendant(
             of: page,
             matching: find.byType(AppBar),
           );
           final headerBounds = tester.getRect(header);
+          final refreshBounds = tester.getRect(refresh);
+          expect(refreshBounds.top, greaterThanOrEqualTo(headerBounds.bottom));
           final reportBounds = tester.getRect(find.text(lines));
           final held = harness.fixture.accountGate = Completer();
           await tester.tap(refresh);

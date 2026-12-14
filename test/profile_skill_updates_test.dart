@@ -437,6 +437,7 @@ void main() {
           await tester.pump();
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(session.state.canMutate, isTrue);
           expect(
             tester.getRect(find.byKey(const ValueKey('hub-update-status'))),
@@ -577,6 +578,7 @@ void main() {
           await tester.pump();
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
           await tester.pumpWidget(const SizedBox.shrink());
           gate.complete();
           await tester.pumpAndSettle();
