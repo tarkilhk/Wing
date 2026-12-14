@@ -4025,6 +4025,34 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
+  Widget _composerAttachmentTile(
+    ProfileChat chat,
+    ComposerAttachmentObservation file,
+  ) {
+    final preview = file.isImage ? chat.composer.preview(file.id) : null;
+    final videoPreview = file.isVideo
+        ? chat.composer.videoPreview(file.id)
+        : null;
+    return ComposerAttachmentTile(
+      key: ValueKey(file.id),
+      name: file.name,
+      kind: file.kind,
+      isVideo: file.isVideo,
+      videoThumbnailKey: videoPreview,
+      error: file.error,
+      previewImage: preview == null ? null : AttachmentPreviewImage(preview),
+      readPreview: preview?.readBytes,
+      initialVideoThumbnail: videoPreview?.peekThumbnail(),
+      readVideoThumbnail: videoPreview?.readThumbnail,
+      onPlayVideo: videoPreview == null
+          ? null
+          : (appearance) => videoPreview.openPlayback(appearance: appearance),
+      onRemove: !controller.canRemoveAttachment(chat, file.id)
+          ? null
+          : () => _run(() => controller.removeAttachment(chat, file.id)),
+    );
+  }
+
   int _composerSaveRevision = 0;
   ProfileSessionKey? _composerSaveFailedFor;
 
@@ -4177,51 +4205,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                         for (final (index, file) in composerAttachments.indexed)
                           ComposerAttachmentSlot(
                             key: ValueKey(('composer-attachment-slot', index)),
-                            child: Builder(
-                              key: ValueKey(file.id),
-                              builder: (_) {
-                                final videoPreview = file.isVideo
-                                    ? chat.composer.videoPreview(file.id)
-                                    : null;
-                                return ComposerAttachmentTile(
-                                  name: file.name,
-                                  kind: file.kind,
-                                  isVideo: file.isVideo,
-                                  videoThumbnailKey: videoPreview,
-                                  error: file.error,
-                                  previewImage: file.isImage
-                                      ? AttachmentPreviewImage(
-                                          chat.composer.preview(file.id),
-                                        )
-                                      : null,
-                                  readPreview: file.isImage
-                                      ? chat.composer.preview(file.id).readBytes
-                                      : null,
-                                  initialVideoThumbnail: videoPreview
-                                      ?.peekThumbnail(),
-                                  readVideoThumbnail:
-                                      videoPreview?.readThumbnail,
-                                  onPlayVideo: videoPreview == null
-                                      ? null
-                                      : (appearance) => videoPreview
-                                            .openPlayback(
-                                              appearance: appearance,
-                                            ),
-                                  onRemove:
-                                      !controller.canRemoveAttachment(
-                                        chat,
-                                        file.id,
-                                      )
-                                      ? null
-                                      : () => _run(
-                                          () => controller.removeAttachment(
-                                            chat,
-                                            file.id,
-                                          ),
-                                        ),
-                                );
-                              },
-                            ),
+                            child: _composerAttachmentTile(chat, file),
                           ),
                         if (attachmentPreparation != null)
                           ComposerAttachmentSlot(

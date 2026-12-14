@@ -1168,46 +1168,7 @@ class _BotGroupScreenState extends State<BotGroupScreen>
                       in _session.attachments.indexed)
                     ComposerAttachmentSlot(
                       key: ValueKey(('group-attachment-slot', index)),
-                      child: Builder(
-                        key: ValueKey(attachment.id),
-                        builder: (_) {
-                          final imagePreview = _session.attachmentPreview(
-                            attachment,
-                          );
-                          final videoPreview = _session.videoAttachmentPreview(
-                            attachment,
-                          );
-                          final isVideo =
-                              videoPreview != null ||
-                              isSupportedVideoMedia(
-                                attachment.name,
-                                mimeType: attachment.mime,
-                              );
-                          return ComposerAttachmentTile(
-                            name: attachment.name,
-                            kind: imagePreview == null
-                                ? AttachmentDraftKind.genericFile
-                                : AttachmentDraftKind.image,
-                            isVideo: isVideo,
-                            videoThumbnailKey: videoPreview,
-                            previewImage: imagePreview == null
-                                ? null
-                                : AttachmentPreviewImage(imagePreview),
-                            readPreview: imagePreview?.readBytes,
-                            initialVideoThumbnail: videoPreview
-                                ?.peekThumbnail(),
-                            readVideoThumbnail: videoPreview?.readThumbnail,
-                            onPlayVideo: videoPreview == null
-                                ? null
-                                : (appearance) => videoPreview.openPlayback(
-                                    appearance: appearance,
-                                  ),
-                            onRemove: !_session.canRemoveAttachments
-                                ? null
-                                : () => _session.removeAttachment(attachment),
-                          );
-                        },
-                      ),
+                      child: _composerAttachmentTile(attachment),
                     ),
                   if (_session.attachmentPreparation case final preparation?)
                     ComposerAttachmentSlot(
@@ -1320,6 +1281,35 @@ class _BotGroupScreenState extends State<BotGroupScreen>
       conversation: RecentConversationKey.group(_session.group.key),
       enabled: _visible,
       child: conversation,
+    );
+  }
+
+  Widget _composerAttachmentTile(BotGroupAttachment attachment) {
+    final imagePreview = _session.attachmentPreview(attachment);
+    final videoPreview = _session.videoAttachmentPreview(attachment);
+    final isVideo =
+        videoPreview != null ||
+        isSupportedVideoMedia(attachment.name, mimeType: attachment.mime);
+    return ComposerAttachmentTile(
+      key: ValueKey(attachment.id),
+      name: attachment.name,
+      kind: imagePreview == null
+          ? AttachmentDraftKind.genericFile
+          : AttachmentDraftKind.image,
+      isVideo: isVideo,
+      videoThumbnailKey: videoPreview,
+      previewImage: imagePreview == null
+          ? null
+          : AttachmentPreviewImage(imagePreview),
+      readPreview: imagePreview?.readBytes,
+      initialVideoThumbnail: videoPreview?.peekThumbnail(),
+      readVideoThumbnail: videoPreview?.readThumbnail,
+      onPlayVideo: videoPreview == null
+          ? null
+          : (appearance) => videoPreview.openPlayback(appearance: appearance),
+      onRemove: !_session.canRemoveAttachments
+          ? null
+          : () => _session.removeAttachment(attachment),
     );
   }
 }

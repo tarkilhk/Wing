@@ -371,8 +371,11 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                 if (_fields.where((item) => item.field.key == key).firstOrNull
                     case final item? when item.value is num) ...[
                   const SizedBox(height: WingSpacing.md),
-                  Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    spacing: WingSpacing.sm,
+                    runSpacing: 2,
                     children: [
                       Text(
                         label,
