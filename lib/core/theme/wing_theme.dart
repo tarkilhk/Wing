@@ -461,7 +461,7 @@ ThemeData wingTheme(Brightness brightness, {Color? accent}) {
       style: IconButton.styleFrom(
         minimumSize: const Size(48, 48),
         shape: actionShape,
-        disabledForegroundColor: tokens.muted,
+        disabledForegroundColor: tokens.muted.withValues(alpha: .38),
       ).copyWith(side: focusBorder, backgroundBuilder: _studioButtonLayer),
     ),
     menuButtonTheme: const MenuButtonThemeData(

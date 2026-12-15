@@ -14,6 +14,8 @@ import 'package:wing/core/screens/administration/admin_operations_page.dart';
 import 'package:wing/core/services/administration_health.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_error.dart';
+import 'package:wing/core/widgets/studio_loading.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
 
 import 'support/administration_fixture.dart';
 
@@ -276,4 +278,159 @@ void main() {
     await snapshot(tester, 'failed-start');
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  testWidgets(
+    'Server and Profile section refreshes morph into StudioLoadingSlot and keep header Wing pulsing until settled',
+    (tester) async {
+      final fixture = AdministrationFixture();
+      final health = AdministrationHealth(fixture.server);
+      final host = HostResourcesSession(fixture.server);
+      addTearDown(host.dispose);
+      addTearDown(health.dispose);
+      addTearDown(fixture.server.close);
+      var doctorRunning = true;
+      var auditRunning = true;
+      var checkingProfile = false;
+      late StateSetter updateHostState;
+      fixture.override = (method, path, query, body) async => switch (path) {
+        'system/stats' => hostStatsPayload(),
+        'status' => hostPressurePayload(),
+        'ops/doctor' => {'ok': true, 'name': 'doctor', 'pid': 11},
+        'ops/security-audit' => {
+          'ok': true,
+          'name': 'security-audit',
+          'pid': 12,
+        },
+        'actions/doctor/status' => {
+          'name': 'doctor',
+          'pid': 11,
+          'running': doctorRunning,
+          'exit_code': doctorRunning ? null : 0,
+          'lines': doctorRunning ? <String>[] : ['All checks passed! 🎉'],
+        },
+        'actions/security-audit/status' => {
+          'name': 'security-audit',
+          'pid': 12,
+          'running': auditRunning,
+          'exit_code': auditRunning ? null : 0,
+          'lines': auditRunning ? <String>[] : ['0 vulnerabilities found'],
+        },
+        _ => throw StateError('Unexpected $method $path'),
+      };
+
+      tester.view.physicalSize = const Size(412, 832);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              updateHostState = setState;
+              return Scaffold(
+                appBar: WingAppBar(
+                  context: context,
+                  title: const Text('Hermes health'),
+                  contextRow: const Text('Claw · default'),
+                ),
+                body: AdminHealthContent(
+                  health: health,
+                  hostResources: host,
+                  accessChecks: () => null,
+                  onReviewAccess: null,
+                  profile: fixture.server.profile('default'),
+                  checkingProfile: checkingProfile,
+                  onCheckProfile: () async {
+                    setState(() => checkingProfile = true);
+                  },
+                  onRefresh: () async {},
+                  onOpenDestination: (_) async {},
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final morphWing = find.byKey(const ValueKey('studio-refresh-morph-wing'));
+      final slotWing = find.descendant(
+        of: find.byType(StudioLoadingSlot),
+        matching: find.byType(StudioLoading),
+      );
+      expect(morphWing, findsNothing);
+      expect(slotWing, findsNothing);
+
+      final serverRefresh = find.byWidgetPredicate(
+        (w) => w is IconButton && w.tooltip == 'Run all diagnostics',
+      );
+      await tester.ensureVisible(serverRefresh);
+      await tester.pumpAndSettle();
+      await tester.tap(serverRefresh);
+      await tester.pump();
+      await tester.pump();
+
+      // Morph launches immediately while holding the header slot (single Wing).
+      expect(morphWing, findsOneWidget);
+      expect(slotWing, findsNothing);
+      expect(tester.widget<IconButton>(serverRefresh).onPressed, isNull);
+
+      // Past the flight settle window, the header Wing must stay pulsing while
+      // diagnostics continue running.
+      await tester.pump(const Duration(milliseconds: 1250));
+      await tester.pump();
+      expect(morphWing, findsNothing);
+      expect(slotWing, findsOneWidget);
+      expect(
+        tester.widget<StudioLoading>(slotWing).label,
+        'Running server diagnostics',
+      );
+
+      // One diagnostic finishing while the other still runs keeps the Wing active.
+      auditRunning = false;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      expect(slotWing, findsOneWidget);
+      expect(tester.widget<IconButton>(serverRefresh).onPressed, isNull);
+
+      // Both completing retires the header Wing and re-enables the button.
+      doctorRunning = false;
+      await tester.pump(const Duration(seconds: 3));
+      await tester.pump();
+      await tester.pumpAndSettle();
+      expect(slotWing, findsNothing);
+      expect(tester.widget<IconButton>(serverRefresh).onPressed, isNotNull);
+
+      // Profile section refresh follows the exact same morph + header Wing contract.
+      final profileRefresh = find.byWidgetPredicate(
+        (w) => w is IconButton && w.tooltip == 'Refresh profile status',
+      );
+      await tester.scrollUntilVisible(profileRefresh, 200);
+      await tester.pumpAndSettle();
+      await tester.tap(profileRefresh);
+      await tester.pump();
+      await tester.pump();
+
+      expect(morphWing, findsOneWidget);
+      expect(slotWing, findsNothing);
+      expect(tester.widget<IconButton>(profileRefresh).onPressed, isNull);
+
+      await tester.pump(const Duration(milliseconds: 1250));
+      await tester.pump();
+      expect(morphWing, findsNothing);
+      expect(slotWing, findsOneWidget);
+      expect(
+        tester.widget<StudioLoading>(slotWing).label,
+        'Checking profile health',
+      );
+
+      updateHostState(() => checkingProfile = false);
+      await tester.pumpAndSettle();
+      expect(slotWing, findsNothing);
+      expect(tester.widget<IconButton>(profileRefresh).onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }

@@ -96,6 +96,8 @@ class AdminHealthContent extends StatefulWidget {
 
 class _AdminHealthContentState extends State<AdminHealthContent> {
   bool _inspectorOpen = true;
+  Future<void>? _wideRefresh;
+  Future<void>? _inspectorHostRefresh;
 
   AdministrationHealth get health => widget.health;
   HostResourcesSession get hostResources => widget.hostResources;
@@ -119,8 +121,45 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
   Future<void> Function(ProfileSessionKey)? get onOpenSession =>
       widget.onOpenSession;
 
+  @override
+  void didUpdateWidget(AdminHealthContent oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.hostResources, widget.hostResources)) {
+      _inspectorHostRefresh = null;
+    }
+    if (!identical(oldWidget.health, widget.health)) {
+      _wideRefresh = null;
+    }
+  }
+
   void _toggleInspector() {
     setState(() => _inspectorOpen = !_inspectorOpen);
+  }
+
+  Future<void> _runWideRefresh() async {
+    if (_wideRefresh != null) return;
+    final pending = onRefresh();
+    setState(() => _wideRefresh = pending);
+    try {
+      await pending;
+    } finally {
+      if (mounted && identical(_wideRefresh, pending)) {
+        setState(() => _wideRefresh = null);
+      }
+    }
+  }
+
+  Future<void> _runInspectorHostRefresh() async {
+    if (_inspectorHostRefresh != null) return;
+    final pending = hostResources.refresh();
+    setState(() => _inspectorHostRefresh = pending);
+    try {
+      await pending;
+    } finally {
+      if (mounted && identical(_inspectorHostRefresh, pending)) {
+        setState(() => _inspectorHostRefresh = null);
+      }
+    }
   }
 
   @override
@@ -152,16 +191,20 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
               onOpenSession: onOpenSession,
             ),
             const SizedBox(height: 16),
-            AdminHealthSectionHeading(
-              title: 'Profile',
-              checkedAt: profileCheckedAt,
-              checking: checkingProfile,
-              incomplete: health.profileCheckIncomplete,
-              refresh: StudioRefreshMorphButton(
-                tooltip: 'Refresh profile status',
-                onPressed: profile == null || checkingProfile
-                    ? null
-                    : onCheckProfile,
+            StudioPageLoading(
+              active: checkingProfile,
+              label: 'Checking profile health',
+              child: AdminHealthSectionHeading(
+                title: 'Profile',
+                checkedAt: profileCheckedAt,
+                checking: checkingProfile,
+                incomplete: health.profileCheckIncomplete,
+                refresh: StudioRefreshMorphButton(
+                  tooltip: 'Refresh profile status',
+                  onPressed: profile == null || checkingProfile
+                      ? null
+                      : onCheckProfile,
+                ),
               ),
             ),
             if (profile == null)
@@ -265,11 +308,17 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
                             ),
                           ),
                         ),
-                        StudioRefreshMorphButton(
-                          key: const ValueKey('health-wide-refresh'),
-                          tooltip: 'Refresh health',
-                          iconSize: 20,
-                          onPressed: () => unawaited(onRefresh()),
+                        StudioPageLoading(
+                          active: _wideRefresh != null,
+                          label: 'Refreshing health',
+                          child: StudioRefreshMorphButton(
+                            key: const ValueKey('health-wide-refresh'),
+                            tooltip: 'Refresh health',
+                            iconSize: 20,
+                            onPressed: _wideRefresh != null
+                                ? null
+                                : () => unawaited(_runWideRefresh()),
+                          ),
                         ),
                         AdaptiveInspectorToggleButton(
                           open: _inspectorOpen,
@@ -291,12 +340,18 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
                 title: 'Telemetry & recovery',
                 width: windowLayout.inspectorPaneWidth,
                 onClose: _toggleInspector,
-                child: _HealthTelemetryInspector(
-                  health: health,
-                  hostResources: hostResources,
-                  operatorTools: operatorTools,
-                  onRefresh: onRefresh,
-                  onConnections: onConnections,
+                child: StudioPageLoading(
+                  active: _inspectorHostRefresh != null,
+                  label: 'Refreshing host resources',
+                  child: _HealthTelemetryInspector(
+                    health: health,
+                    hostResources: hostResources,
+                    operatorTools: operatorTools,
+                    onRefreshHost: _inspectorHostRefresh != null
+                        ? null
+                        : _runInspectorHostRefresh,
+                    onConnections: onConnections,
+                  ),
                 ),
               ),
           ],
@@ -535,14 +590,14 @@ class _HealthTelemetryInspector extends StatelessWidget {
     required this.health,
     required this.hostResources,
     required this.operatorTools,
-    required this.onRefresh,
+    required this.onRefreshHost,
     required this.onConnections,
   });
 
   final AdministrationHealth health;
   final HostResourcesSession hostResources;
   final HealthOperatorToolsSession? operatorTools;
-  final Future<void> Function() onRefresh;
+  final Future<void> Function()? onRefreshHost;
   final VoidCallback? onConnections;
 
   Future<void> _copySummary(
@@ -684,9 +739,9 @@ class _HealthTelemetryInspector extends StatelessWidget {
                   tooltip: 'Refresh host telemetry',
                   iconSize: 18,
                   visualDensity: VisualDensity.compact,
-                  onPressed: hostState.refreshing
+                  onPressed: hostState.refreshing || onRefreshHost == null
                       ? null
-                      : () => unawaited(hostResources.refresh()),
+                      : () => unawaited(onRefreshHost!()),
                 ),
                 child: AdaptiveInspectorCard(
                   child: Column(

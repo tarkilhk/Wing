@@ -506,5 +506,20 @@ void main() {
         );
       }
     });
+
+    test(
+      'disabled IconButton foreground is visibly dimmed below enabled foreground',
+      () {
+        for (final brightness in Brightness.values) {
+          final theme = wingTheme(brightness);
+          final enabled = theme.colorScheme.onSurfaceVariant;
+          final disabled = theme.iconButtonTheme.style!.foregroundColor!
+              .resolve(const {WidgetState.disabled});
+          expect(disabled, isNotNull);
+          expect(disabled, isNot(enabled));
+          expect(disabled!.a, lessThan(enabled.a));
+        }
+      },
+    );
   });
 }

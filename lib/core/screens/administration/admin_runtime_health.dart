@@ -181,48 +181,52 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
     final scope = health.server.connectionLabel;
     final canRunAll = health.canRunAllDiagnostics;
     final running = health.serverChecking;
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.stretch,
-      children: [
-        AdminHealthSectionHeading(
-          title: 'Server',
-          checkedAt: health.serverCheckIncomplete
-              ? health.serverAttemptedAt
-              : health.serverCheckedAt,
-          checking: running,
-          incomplete: health.serverCheckIncomplete,
-          attempted: health.serverAttemptedAt != null,
-          refresh: StudioRefreshMorphButton(
-            tooltip: 'Run all diagnostics',
-            onPressed: canRunAll ? _runAll : null,
-          ),
-        ),
-        AdminGroup(
-          children: [
-            _check(AdministrationDiagnostic.doctor, scope),
-            _check(AdministrationDiagnostic.securityAudit, scope),
-            AdminRow(
-              title: 'Logs',
-              subtitle: 'Recent server activity',
-              icon: Icons.subject,
-              onTap: () {
-                final server = health.server;
-                adminPush(
-                  context,
-                  (context) => AdminLogsPage(
-                    createSession: () => AdministrationLogsSession(server),
-                  ),
-                );
-              },
+    return StudioPageLoading(
+      active: running,
+      label: 'Running server diagnostics',
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          AdminHealthSectionHeading(
+            title: 'Server',
+            checkedAt: health.serverCheckIncomplete
+                ? health.serverAttemptedAt
+                : health.serverCheckedAt,
+            checking: running,
+            incomplete: health.serverCheckIncomplete,
+            attempted: health.serverAttemptedAt != null,
+            refresh: StudioRefreshMorphButton(
+              tooltip: 'Run all diagnostics',
+              onPressed: canRunAll ? _runAll : null,
             ),
-            if (widget.operatorTools case final tools?)
-              AdminGatewayControlsRow(
-                session: tools,
-                onOpenSession: widget.onOpenSession,
+          ),
+          AdminGroup(
+            children: [
+              _check(AdministrationDiagnostic.doctor, scope),
+              _check(AdministrationDiagnostic.securityAudit, scope),
+              AdminRow(
+                title: 'Logs',
+                subtitle: 'Recent server activity',
+                icon: Icons.subject,
+                onTap: () {
+                  final server = health.server;
+                  adminPush(
+                    context,
+                    (context) => AdminLogsPage(
+                      createSession: () => AdministrationLogsSession(server),
+                    ),
+                  );
+                },
               ),
-          ],
-        ),
-      ],
+              if (widget.operatorTools case final tools?)
+                AdminGatewayControlsRow(
+                  session: tools,
+                  onOpenSession: widget.onOpenSession,
+                ),
+            ],
+          ),
+        ],
+      ),
     );
   }
 }
