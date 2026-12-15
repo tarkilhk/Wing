@@ -2976,6 +2976,15 @@ class ProfileGateway {
     if (result['ok'] != true) {
       throw const FormatException('Session update not acknowledged');
     }
+    final canonicalId = result['session_id'] is String
+        ? result['session_id'] as String
+        : id;
+    if (result['revision'] is int && canonicalId.isNotEmpty) {
+      canonical.mutationResult(canonicalId, {
+        ...result,
+        'session_id': canonicalId,
+      });
+    }
     return result;
   }
 

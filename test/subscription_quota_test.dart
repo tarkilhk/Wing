@@ -510,6 +510,183 @@ void main() {
       expect(session.state.error, isNull);
     });
 
+    test(
+      'ignores post-reset 0% resetsAt drift so peakBeforeLastReset reports the real prior peak',
+      () {
+        final reset1 = now.subtract(const Duration(days: 1));
+        final reset2 = now.add(const Duration(days: 6));
+        final codex = QuotaHistorySeries(
+          providerSlug: 'openai-codex',
+          windowLabel: 'Weekly',
+          points: [
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 3)),
+              usedFraction: 0.45,
+              resetsAt: reset1,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 2)),
+              usedFraction: 0.82,
+              resetsAt: reset1,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(hours: 20)),
+              usedFraction: 0.0,
+              resetsAt: reset2,
+            ),
+            // Consecutive post-reset 0% samples shifting resetsAt forward and backward > 15m.
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(hours: 14)),
+              usedFraction: 0.0,
+              resetsAt: reset2.add(const Duration(minutes: 45)),
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(hours: 8)),
+              usedFraction: 0.0,
+              resetsAt: reset2.add(const Duration(hours: 2)),
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(hours: 2)),
+              usedFraction: 0.0,
+              resetsAt: reset2.add(const Duration(hours: 1)),
+            ),
+          ],
+        );
+
+        expect(codex.resetBoundaryIndices, [2]);
+        expect(codex.peakBeforeLastReset, closeTo(0.82, 0.001));
+      },
+    );
+
+    test(
+      'idle 0% series with shifting resetsAt records no reset boundaries or prev peak',
+      () {
+        final reset = now.add(const Duration(hours: 5));
+        final idle = QuotaHistorySeries(
+          providerSlug: 'openai-codex',
+          windowLabel: 'Session',
+          points: [
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(hours: 4)),
+              usedFraction: 0.0,
+              resetsAt: reset,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(hours: 2)),
+              usedFraction: 0.0,
+              resetsAt: reset.add(const Duration(hours: 2)),
+            ),
+            QuotaHistoryPoint(
+              timestamp: now,
+              usedFraction: 0.0,
+              resetsAt: reset.add(const Duration(hours: 4)),
+            ),
+          ],
+        );
+
+        expect(idle.resetBoundaryIndices, isEmpty);
+        expect(idle.peakBeforeLastReset, isNull);
+      },
+    );
+
+    test(
+      'preserves small-cycle resets (<20% peak), coalesces split resets, and tracks later cycles past idle drift',
+      () {
+        final r1 = now.subtract(const Duration(days: 4));
+        final r2 = now.subtract(const Duration(days: 2));
+        final r3 = now.add(const Duration(days: 5));
+
+        final smallCycle = QuotaHistorySeries(
+          providerSlug: 'openai-codex',
+          windowLabel: 'Weekly',
+          points: [
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 5)),
+              usedFraction: 0.12,
+              resetsAt: r1,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 3)),
+              usedFraction: 0.0,
+              resetsAt: r2,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 2, hours: 18)),
+              usedFraction: 0.0,
+              resetsAt: r2.add(const Duration(hours: 2)),
+            ),
+          ],
+        );
+        expect(smallCycle.resetBoundaryIndices, [1]);
+        expect(smallCycle.peakBeforeLastReset, closeTo(0.12, 0.001));
+
+        // resetsAt moves one sample before usedFraction drops -> coalesce into drop index.
+        final splitReset = QuotaHistorySeries(
+          providerSlug: 'openai-codex',
+          windowLabel: 'Weekly',
+          points: [
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 3)),
+              usedFraction: 0.82,
+              resetsAt: r1,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 2, hours: 1)),
+              usedFraction: 0.82,
+              resetsAt: r2,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 2)),
+              usedFraction: 0.0,
+              resetsAt: r2,
+            ),
+          ],
+        );
+        expect(splitReset.resetBoundaryIndices, [2]);
+        expect(splitReset.peakBeforeLastReset, closeTo(0.82, 0.001));
+
+        // Two active cycles with post-reset idle drift in between.
+        final multiCycle = QuotaHistorySeries(
+          providerSlug: 'openai-codex',
+          windowLabel: 'Weekly',
+          points: [
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 6)),
+              usedFraction: 0.82,
+              resetsAt: r1,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 4)),
+              usedFraction: 0.0,
+              resetsAt: r2,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 3, hours: 12)),
+              usedFraction: 0.0,
+              resetsAt: r2.add(const Duration(hours: 3)),
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 3)),
+              usedFraction: 0.55,
+              resetsAt: r2.add(const Duration(hours: 3)),
+            ),
+            QuotaHistoryPoint(
+              timestamp: now.subtract(const Duration(days: 1)),
+              usedFraction: 0.0,
+              resetsAt: r3,
+            ),
+            QuotaHistoryPoint(
+              timestamp: now,
+              usedFraction: 0.0,
+              resetsAt: r3.add(const Duration(hours: 1)),
+            ),
+          ],
+        );
+        expect(multiCycle.resetBoundaryIndices, [1, 4]);
+        expect(multiCycle.peakBeforeLastReset, closeTo(0.55, 0.001));
+      },
+    );
+
     test('fetches stock picker_usage=1 when model/options declares on_demand providers', () async {
       var pickerUsageCalls = 0;
       final session = ProfileQuotaSession(

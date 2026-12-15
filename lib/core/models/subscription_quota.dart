@@ -1368,26 +1368,55 @@ final class QuotaHistorySeries {
     };
   }
 
+  /// Minimum non-zero usage in a cycle before a `resetsAt` shift is treated as
+  /// a cycle reset rather than idle or post-reset window drift.
+  static const double _minCycleUsageForReset = 0.01;
+
   /// Indices into [points] where a new reset window began (either `resetsAt`
-  /// shifted forward by >15m or `usedFraction` dropped by >= 20 percentage points).
+  /// shifted forward by >15m after non-trivial usage in the cycle, or
+  /// `usedFraction` dropped by >= 20 percentage points).
   List<int> get resetBoundaryIndices {
     if (isCreditsSeries || points.length < 2) return const [];
     final boundaries = <int>[];
+    var cyclePeak = points[0].usedFraction ?? 0.0;
     for (var i = 1; i < points.length; i++) {
       final prev = points[i - 1];
       final curr = points[i];
       final prevReset = prev.resetsAt;
       final currReset = curr.resetsAt;
-      if (prevReset != null && currReset != null) {
-        if (currReset.difference(prevReset).inMinutes.abs() > 15) {
-          boundaries.add(i);
-          continue;
-        }
-      }
       final prevUsed = prev.usedFraction;
       final currUsed = curr.usedFraction;
-      if (prevUsed != null && currUsed != null && (prevUsed - currUsed) >= 0.20) {
+      final resetMovedForward =
+          prevReset != null &&
+          currReset != null &&
+          currReset.difference(prevReset).inMinutes > 15;
+      final largeDrop =
+          prevUsed != null &&
+          currUsed != null &&
+          (prevUsed - currUsed) >= 0.20;
+
+      if (largeDrop) {
+        if (boundaries.isNotEmpty &&
+            boundaries.last == i - 1 &&
+            prevUsed >= 0.20) {
+          // A `resetsAt` shift landed one sample before the usage counter
+          // dropped; coalesce them into the drop index.
+          boundaries[boundaries.length - 1] = i;
+        } else {
+          boundaries.add(i);
+        }
+        cyclePeak = currUsed;
+        continue;
+      }
+
+      if (resetMovedForward && cyclePeak >= _minCycleUsageForReset) {
         boundaries.add(i);
+        cyclePeak = currUsed ?? 0.0;
+        continue;
+      }
+
+      if (currUsed != null && currUsed > cyclePeak) {
+        cyclePeak = currUsed;
       }
     }
     return boundaries;

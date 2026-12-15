@@ -10639,17 +10639,37 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._runtime.reportCommandError(
         uncertain
             ? 'Command status is uncertain. It was not retried. Check the session before running it again.'
-            : e is FormatException
-            ? e.message.toString()
-            : e is StateError
-            ? e.message.toString()
-            : e.toString(),
+            : _formatCommandError(e),
       );
     } finally {
       chat._runtime.finishCommand();
       await chat.composer.saveWork();
       _changed();
     }
+  }
+
+  String _formatCommandError(Object error) {
+    if (error is FormatException) return error.message.toString();
+    if (error is StateError) return error.message.toString();
+    if (error is JsonRpcError) {
+      if (error.method == 'session.mutate') {
+        switch (error.reason) {
+          case 'revision_conflict':
+          case 'stale_generation':
+            return 'This chat changed while running the command. Try again.';
+          case 'session_busy':
+            return 'Wait for this chat to finish before running this command.';
+          case 'session_read_only':
+          case 'session_superseded':
+            return 'This conversation is read-only. Start a new chat to continue.';
+          case 'permission_denied':
+            return 'Hermes denied permission to run this command.';
+        }
+      }
+      final message = error.message.trim();
+      return message.isNotEmpty ? message : 'Command failed.';
+    }
+    return error.toString();
   }
 
   Future<bool> _reloadChatMcp(
@@ -10739,9 +10759,35 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._runtime.beginCommandDispatch();
     final Map<String, dynamic> result;
     try {
-      result = await resource.gateway.mutateSession(runtime, 'compress', {
-        'focus': argument,
-      });
+      final before = resource.gateway.canonical.session(runtime);
+      Map<String, dynamic> attempted;
+      try {
+        attempted = await resource.gateway.mutateSession(runtime, 'compress', {
+          'focus': argument,
+        });
+      } on JsonRpcError catch (error) {
+        final fenceRefusal =
+            error.method == 'session.mutate' &&
+            (error.reason == 'revision_conflict' ||
+                error.reason == 'stale_generation');
+        if (!fenceRefusal) rethrow;
+        requireCaptured();
+        if (chat.readOnlyReason != null ||
+            !chat._runtime.canContinueCommandPrompt) {
+          rethrow;
+        }
+        final after = resource.gateway.canonical.session(runtime);
+        final advanced =
+            before != null &&
+            after != null &&
+            (after.revision > before.revision ||
+                after.generation > before.generation);
+        if (!advanced) rethrow;
+        attempted = await resource.gateway.mutateSession(runtime, 'compress', {
+          'focus': argument,
+        });
+      }
+      result = attempted;
     } finally {
       chat._runtime.finishCommandDispatch();
     }

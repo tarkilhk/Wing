@@ -123,6 +123,58 @@ void main() {
     expect(patches.single['request_id'], isNotEmpty);
   });
 
+  test(
+    'updateSession advances canonical revision from acknowledged sidebar receipt',
+    () async {
+      final gateway = ProfileGateway(
+        scope: WorkspaceScope(connectionId: 'sidebar-rev', profileName: 'a'),
+        discover: () async => const ProfileDiscovery(
+          profiles: [HermesProfile(name: 'a')],
+          currentName: 'a',
+          activeName: 'a',
+        ),
+        get: (endpoint, query) async => {
+          'session_id': 'chat',
+          'exists': true,
+          'runtime_revision': 4,
+          'runtime_generation': 2,
+        },
+        ownedPatch: (endpoint, body, canDispatch, onDispatched) async => {
+          'ok': true,
+          'session_id': 'chat',
+          'operation': 'sidebar',
+          'revision': 5,
+          'execution_generation': 2,
+        },
+        rpc: (_, _) async => const {},
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      addTearDown(gateway.close);
+      gateway.canonical.snapshot({
+        'session_id': 'chat',
+        'revision': 4,
+        'execution_generation': 2,
+        'authority_epoch': 1,
+        'replay_epoch': 'epoch-1',
+        'last_sequence': 10,
+        'subscription_id': 'sub-1',
+        'pending': const [],
+      });
+
+      await gateway.updateSession('chat', {
+        'unread': false,
+      }, canDispatch: () => true);
+
+      expect(gateway.canonical.session('chat')!.revision, 5);
+      expect(
+        gateway.canonical.mutation('chat', 'compress', const {
+          'focus': '--preview',
+        })['expected_revision'],
+        5,
+      );
+    },
+  );
+
   Map<String, dynamic> mutationSnapshot() => {
     'session_id': 'chat',
     'exists': true,

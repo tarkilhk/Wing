@@ -4,6 +4,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/profile_connectors.dart';
+import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/screens/administration/admin_settings_page.dart';
@@ -34,8 +35,23 @@ void main() {
     tester,
   ) async {
     await _journey(tester, 'n18', (profile) async {
+      List<Map> profileOwnedUserPlugins(Map<String, dynamic> response) =>
+          (response['plugins'] as List? ?? const [])
+              .whereType<Map>()
+              .where((row) {
+                final dir = (row['install_dir'] ?? '').toString();
+                return row['source'] == 'user' &&
+                    dir.contains('/${profile.name}/');
+              })
+              .toList();
+
       final before = await profile.rpc('plugins.manage', {'action': 'list'});
-      expect(before['user_count'], 0, reason: 'Requires a blank QA profile');
+      final beforeUserCount = before['user_count'];
+      expect(
+        profileOwnedUserPlugins(before),
+        isEmpty,
+        reason: 'Requires a blank QA profile with no profile-local user plugins',
+      );
       await _tap(tester, find.text('Agent plugins'));
       await _until(
         tester,
@@ -73,13 +89,12 @@ void main() {
       );
       expect(receipt!.updated, 0);
       expect(find.textContaining('0 updated ·'), findsOneWidget);
-      expect(
-        (await profile.rpc('plugins.manage', {'action': 'list'}))['user_count'],
-        0,
-      );
+      final after = await profile.rpc('plugins.manage', {'action': 'list'});
+      expect(after['user_count'], beforeUserCount);
+      expect(profileOwnedUserPlugins(after), isEmpty);
       await captureJourney(tester, 'prod-n18-update-confirmed');
       debugPrint(
-        'PROD_N18: update_all receipt and refreshed empty user inventory confirmed',
+        'PROD_N18: update_all receipt and unchanged isolated plugin inventory confirmed',
       );
     });
   });
@@ -88,7 +103,12 @@ void main() {
     tester,
   ) async {
     await _journey(tester, 'n19', (profile) async {
-      await _tap(tester, find.text('Access and connectors'));
+      await _tap(tester, find.text('Connections'));
+      await _until(
+        tester,
+        () => find.byType(AdminAppConnectionsPage).evaluate().isNotEmpty,
+        'Connections page opens',
+      );
       await _tap(tester, find.text('MCP connectors'));
       await _until(
         tester,

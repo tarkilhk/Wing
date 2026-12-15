@@ -936,6 +936,7 @@ void main() {
           chat.runtime.error,
           contains(reason == 'request_timeout' ? 'uncertain' : reason),
         );
+        expect(chat.runtime.error, isNot(contains('JsonRpcError')));
         expect(
           host.commandCalls.where((c) => c.$1 == 'session.mutate').length,
           1,
@@ -949,6 +950,106 @@ void main() {
       },
     );
   }
+
+  test(
+    'compression retries once when revision_conflict supplies fresh fences',
+    () async {
+      var attempts = 0;
+      host.respond = (method, params) async {
+        expect(method, 'session.mutate');
+        expect(params['operation'], 'compress');
+        attempts++;
+        if (attempts == 1) {
+          throw JsonRpcError(
+            'session.mutate',
+            'revision_conflict',
+            code: 4001,
+            reason: 'revision_conflict',
+            data: {'revision': 15, 'execution_generation': 4},
+          );
+        }
+        expect(params['expected_revision'], 15);
+        expect(params['expected_generation'], 4);
+        return {
+          'session_id': params['session_id'],
+          'operation': 'compress',
+          'status': 'preview',
+          'lines': ['Preview — no changes made.'],
+          'head_count': 4,
+          'tail_count': 2,
+          'message_count': 6,
+        };
+      };
+      chat.composer.editText('/compress --preview');
+      await controller.send(chat);
+
+      expect(attempts, 2);
+      expect(chat.runtime.error, isNull);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(
+        chat.reading.messages.any(
+          (m) => m['content'] == 'Preview — no changes made.',
+        ),
+        isTrue,
+      );
+    },
+  );
+
+  test(
+    'compression revision_conflict without fresher fences formats user error without JsonRpcError',
+    () async {
+      host.respond = (method, params) async {
+        expect(method, 'session.mutate');
+        throw JsonRpcError(
+          'session.mutate',
+          'revision_conflict',
+          code: 4001,
+          reason: 'revision_conflict',
+        );
+      };
+      chat.composer.editText('/compress --preview');
+      await controller.send(chat);
+
+      expect(
+        host.commandCalls.where((c) => c.$1 == 'session.mutate'),
+        hasLength(1),
+      );
+      expect(chat.composer.observation.text, '/compress --preview');
+      expect(
+        chat.runtime.error,
+        'This chat changed while running the command. Try again.',
+      );
+      expect(chat.runtime.error, isNot(contains('JsonRpcError')));
+    },
+  );
+
+  test(
+    'compression stops after a single revision_conflict retry and formats cleanly',
+    () async {
+      var attempts = 0;
+      host.respond = (method, params) async {
+        expect(method, 'session.mutate');
+        attempts++;
+        throw JsonRpcError(
+          'session.mutate',
+          'revision_conflict',
+          code: 4001,
+          reason: 'revision_conflict',
+          data: {'revision': 14 + attempts, 'execution_generation': 2},
+        );
+      };
+      chat.composer.editText('/compress --preview');
+      await controller.send(chat);
+
+      expect(attempts, 2);
+      expect(chat.composer.observation.text, '/compress --preview');
+      expect(
+        chat.runtime.error,
+        'This chat changed while running the command. Try again.',
+      );
+      expect(chat.runtime.error, isNot(contains('JsonRpcError')));
+    },
+  );
 
   test(
     'compression cannot dispatch after profile departure during catalog read',

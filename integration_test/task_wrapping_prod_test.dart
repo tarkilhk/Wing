@@ -30,7 +30,19 @@ Future<void> _visible(WidgetTester tester, Finder control) async {
     // task native journey. A text field can own the last vertical scrollable.
     // Drag the page gutter through the shared helper so the focused native
     // input cannot consume lazy-list discovery gestures.
-    await dragViewportToControl(tester, find.byType(Scrollable).first, control);
+    final scrollable = find.byType(Scrollable).first;
+    try {
+      await dragViewportToControl(tester, scrollable, control);
+    } on TestFailure {
+      // Opening the keyboard hides the top routine banner, which can shift
+      // lower fields upward past the top of the lazy ListView. Search back up.
+      await tester.scrollUntilVisible(
+        control,
+        -180,
+        scrollable: scrollable,
+        maxScrolls: 30,
+      );
+    }
   }
   await revealJourneyControl(tester, control);
 }
@@ -51,8 +63,10 @@ Future<void> _enter(WidgetTester tester, String label, String value) async {
     seconds: 15,
   );
   await tester.pumpAndSettle();
+  await _visible(tester, field);
   await tester.enterText(field, value);
   await tester.pumpAndSettle();
+  await _visible(tester, field);
   expect(tester.widget<TextFormField>(field).controller!.text, value);
 }
 

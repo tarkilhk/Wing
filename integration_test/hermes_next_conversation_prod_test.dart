@@ -106,20 +106,24 @@ Future<void> _clean(
 ) async {
   receipt['cleanup'] = 'settling owned work';
   await checkpoint();
-  if (chat.runtime.blocksTurnAdmission) {
-    await owner.stop(chat).timeout(const Duration(seconds: 30));
+  Future<void> settleParentTurn() async {
+    if (chat.runtime.blocksTurnAdmission) {
+      await owner.stop(chat).timeout(const Duration(seconds: 30));
+    }
+    await waitForProductionState(
+      tester,
+      () => !chat.runtime.blocksTurnAdmission && !chat.runtime.commandRunning,
+      'Owned turn and command settle before cleanup',
+      seconds: 90,
+    );
   }
-  await waitForProductionState(
-    tester,
-    () => !chat.runtime.blocksTurnAdmission && !chat.runtime.commandRunning,
-    'Owned turn and command settle before cleanup',
-    seconds: 90,
-  );
+
   final gateway = owner.current!.gateway;
   final profile = chat.key.workspace.profileName;
   final deadline = DateTime.now().add(const Duration(seconds: 240));
   var running = true;
-  while (running && DateTime.now().isBefore(deadline)) {
+  while (DateTime.now().isBefore(deadline)) {
+    await settleParentTurn();
     final roster = DetachedWork.parseRoster(
       await gateway
           .detachedWorkRoster(profile)
@@ -130,13 +134,24 @@ Future<void> _clean(
     );
     receipt['owned_work_running'] = running;
     await checkpoint();
-    if (running) await tester.pump(const Duration(seconds: 1));
+    if (running) {
+      await tester.pump(const Duration(seconds: 1));
+      continue;
+    }
+    // A finishing delegated child can trigger a follow-up parent completion
+    // turn right as the detached roster clears. Give live events a beat to
+    // surface and settle any parent turn before requesting deletion.
+    await tester.pump(const Duration(milliseconds: 500));
+    if (!chat.runtime.blocksTurnAdmission && !chat.runtime.commandRunning) {
+      break;
+    }
   }
   expect(
     running,
     isFalse,
     reason: 'Retain ownership while background work is unfinished',
   );
+  await settleParentTurn();
   final metadata = await gateway.sessionMetadata(chat.key.sessionId);
   if (metadata != null) {
     expect(
@@ -148,6 +163,7 @@ Future<void> _clean(
     if (receipt['rename_confirmed'] == true) {
       expect(metadata['title'], title, reason: 'Cleanup exact QA title');
     }
+    await settleParentTurn();
     receipt['cleanup'] = 'delete requested; result unconfirmed';
     receipt['delete_requested_at'] = DateTime.now().toUtc().toIso8601String();
     await checkpoint();

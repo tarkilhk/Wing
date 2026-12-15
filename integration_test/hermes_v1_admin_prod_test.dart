@@ -5,22 +5,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:integration_test/integration_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/plugin_multi_profile_deploy.dart';
 import 'package:wing/core/models/profile_connectors.dart';
+import 'package:wing/core/screens/administration/admin_app_connections_page.dart';
 import 'package:wing/core/screens/administration/admin_connectors_page.dart';
 import 'package:wing/core/screens/administration/admin_mcp_tool_access_page.dart';
+import 'package:wing/core/screens/administration/admin_plugin_deploy_page.dart';
+import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/mcp_tool_access_session.dart';
+import 'package:wing/core/services/plugin_multi_profile_deploy_session.dart';
 import 'package:wing/core/services/profile_connectors_session.dart';
+import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
-import 'package:wing/core/services/wing_plugin_session.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/compact_switch.dart';
-import 'package:wing/core/widgets/wing_plugin_page.dart';
 import '../test/support/existing_backend_login.dart';
 import '../test/helpers/journey_controls.dart';
 import 'support/journey_capture.dart';
@@ -134,7 +138,12 @@ void main() {
         final connector = pluginServers.single;
         expect(connector.canConfigure, isFalse);
         expect(connector.enabled, isTrue);
-        await _tap(tester, find.text('Access and connectors'));
+        await _tap(tester, find.text('Connections'));
+        await _until(
+          tester,
+          () => find.byType(AdminAppConnectionsPage).evaluate().isNotEmpty,
+          'Connections page opens',
+        );
         await _tap(tester, find.text('MCP connectors'));
         await _until(
           tester,
@@ -236,67 +245,92 @@ void main() {
       final lease = _PluginLease(profile, 'wing', 'v1-plugin-activation');
       await lease.begin();
       try {
-        await _tap(tester, find.byTooltip('Open navigation menu'));
-        await _tap(tester, find.text('App settings'));
-        await _tap(tester, find.text('Wing plugin'));
+        await _tap(tester, find.text('Agent plugins'));
         await _until(
           tester,
-          () => find.byType(WingPluginPage).evaluate().isNotEmpty,
-          'Wing manager opens',
+          () => find.byType(AdminPluginsPage).evaluate().isNotEmpty,
+          'Agent plugins opens',
         );
-        final owner = _owner<WingPluginSession>(tester);
+        final plugins = _owner<ProfilePluginsSession>(tester);
         await _until(
           tester,
-          () => !owner.busy,
-          'Published release and profile inventory settle',
+          () => !plugins.state.busy && plugins.state.hasObservation,
+          'Profile plugin inventory settles',
         );
-        expect(owner.releaseError, isNull);
-        expect(owner.error, isNull);
-        final target = owner.profiles.singleWhere(
-          (row) => row.profile.name == profile.name,
+        expect(plugins.state.error, isNull);
+        expect(
+          plugins.state.rows.where((row) => row.isWingCompanion),
+          isEmpty,
         );
-        expect(target.plugin, isNull);
-        final release = owner.release!;
-        await _tap(tester, find.widgetWithText(ListTile, 'Profiles'));
+        await _tap(tester, find.byKey(const ValueKey('plugins-tab-market')));
+        await _until(
+          tester,
+          () => plugins.state.catalogLoaded && !plugins.state.catalogLoading,
+          'Plugin market catalog loads',
+        );
+        expect(plugins.state.catalogError, isNull);
+        final search = find.byKey(const ValueKey('plugin-market-search'));
+        await _tap(tester, search);
+        await tester.enterText(search, 'Wing companion');
+        await tester.pump();
+        await _tap(tester, find.text('Wing Companion'));
+        await _until(
+          tester,
+          () => find.text('Install Wing Companion?').evaluate().isNotEmpty,
+          'Wing Companion channel dialog opens',
+        );
         await _tap(
           tester,
-          find.byTooltip('Install or update Wing in ${target.profile.label}'),
+          find.byKey(const ValueKey('wing-install-channel-catalog')),
         );
+        await _tap(tester, find.byTooltip('Install Wing Companion'));
         await _until(
           tester,
-          () => !owner.busy,
-          'Actual immutable Wing installation settles',
+          () => find.byType(AdminPluginDeployPage).evaluate().isNotEmpty,
+          'Wing Companion deploy page opens',
         );
-        final row = owner.profiles.singleWhere(
+        final deploy = _owner<PluginMultiProfileDeploySession>(tester);
+        await _until(
+          tester,
+          () => !deploy.state.loadingInventory && deploy.state.hasProfiles,
+          'Multi-profile deploy inventory settles',
+        );
+        expect(deploy.state.inventoryError, isNull);
+        final target = deploy.state.profiles.singleWhere(
           (row) => row.profile.name == profile.name,
         );
-        expect(row.error, isNull);
-        expect(row.plugin?.enabled, isTrue);
-        expect(row.plugin?.pinnedSha, release.commitSha);
-        expect(row.plugin?.version, release.version.value);
-        expect(row.result, startsWith('Updated. '));
-        final activation = row.activation!;
-        expect(row.restartRequired, activation.gatewayRestartRequired);
-        expect(row.result, isNot(contains('verification failed')));
-        // Inspect the returned guidance, never approve a shared gateway restart.
-        if (row.restartRequired) {
-          expect(find.text('Restart Hermes gateway?'), findsOneWidget);
-          await _tap(tester, find.byTooltip('Cancel'));
-          expect(find.text('Gateway restart required'), findsOneWidget);
-        } else {
-          expect(find.text('Restart Hermes gateway?'), findsNothing);
-        }
+        expect(target.installed, isNull);
+        expect(
+          find.byTooltip('Deploy to 1 profile'),
+          findsOneWidget,
+          reason: 'Only the isolated QA profile must be selected',
+        );
+        await _tap(tester, find.byKey(const ValueKey('plugin-deploy-confirm')));
+        await _until(
+          tester,
+          () => !deploy.state.deploying && deploy.state.hasFinishedRun,
+          'Actual immutable Wing catalog installation settles',
+        );
+        final row = deploy.state.profiles.singleWhere(
+          (row) => row.profile.name == profile.name,
+        );
+        expect(row.phase, ProfileDeployPhase.succeeded);
+        expect(row.installed?.enabled, isTrue);
+        expect(row.installed?.version, isNotEmpty);
+        expect(row.outcomeSummary, isNotNull);
+        expect(row.outcomeSummary, isNot(contains('verification failed')));
+        final installedRow = (await lease._installed()).single;
+        expect(installedRow['status'], 'enabled');
         await captureJourney(tester, 'prod-v1-plugin-activation-confirmed');
         await lease.record('verified', {
-          'release': release.version.value,
-          'installed_sha': release.commitSha,
-          'gateway_restart_required': row.restartRequired,
-          'stock_restart_required': activation.stockRestartRequired,
-          'stock_gateway_reloaded': activation.gatewayReloaded,
-          'guidance': row.result,
+          'version': row.installed?.version,
+          'installed_sha':
+              row.installed?.pinnedSha ?? installedRow['pinned_sha'],
+          'gateway_restart_required': row.needsRestart,
+          'guidance': row.outcomeSummary,
         });
         debugPrint(
-          'HERMES_V1_PLUGIN_ACTIVATION: immutable published Wing installation and stock activation guidance confirmed',
+          'HERMES_V1_PLUGIN_ACTIVATION: immutable Wing Companion installation via Administration -> Agent plugins confirmed',
         );
       } finally {
         await lease.close();

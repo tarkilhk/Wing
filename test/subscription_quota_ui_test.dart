@@ -725,6 +725,89 @@ void main() {
   );
 
   testWidgets(
+    'ProviderQuotaCard shows real previous peak and single reset when post-reset 0% samples shift resetsAt',
+    (tester) async {
+      final now = DateTime.utc(2026, 12, 16, 2, 0);
+      final reset1 = now.subtract(const Duration(hours: 12));
+      final reset2 = now.add(const Duration(days: 6, hours: 12));
+      final codexSnap = ProviderQuotaSnapshot(
+        providerSlug: 'openai-codex',
+        providerName: 'ChatGPT or Codex Subscription',
+        pattern: SubscriptionQuotaPattern.rollingWindow,
+        meters: [
+          QuotaMeterObservation(
+            id: 'weekly',
+            label: 'Weekly',
+            usedFraction: 0.0,
+            resetsAt: reset2.add(const Duration(hours: 2)),
+            windowDuration: const Duration(days: 7),
+          ),
+        ],
+      );
+      final codexHistory = QuotaHistorySeries(
+        providerSlug: 'openai-codex',
+        windowLabel: 'Weekly',
+        points: [
+          QuotaHistoryPoint(
+            timestamp: now.subtract(const Duration(days: 3)),
+            usedFraction: 0.82,
+            resetsAt: reset1,
+          ),
+          QuotaHistoryPoint(
+            timestamp: now.subtract(const Duration(hours: 10)),
+            usedFraction: 0.0,
+            resetsAt: reset2,
+          ),
+          QuotaHistoryPoint(
+            timestamp: now.subtract(const Duration(hours: 5)),
+            usedFraction: 0.0,
+            resetsAt: reset2.add(const Duration(hours: 1)),
+          ),
+          QuotaHistoryPoint(
+            timestamp: now,
+            usedFraction: 0.0,
+            resetsAt: reset2.add(const Duration(hours: 2)),
+          ),
+        ],
+      );
+
+      for (final brightness in Brightness.values) {
+        await tester.pumpWidget(
+          MediaQuery(
+            data: const MediaQueryData(
+              size: Size(360, 800),
+              textScaler: TextScaler.linear(2.0),
+            ),
+            child: MaterialApp(
+              theme: wingTheme(brightness),
+              home: Scaffold(
+                body: SingleChildScrollView(
+                  child: ProviderQuotaCard(
+                    snapshot: codexSnap,
+                    now: now,
+                    historySeries: codexHistory,
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.text('Prev peak 82%'), findsOneWidget);
+        expect(find.text('Prev peak 0%'), findsNothing);
+        expect(
+          find.bySemanticsLabel(
+            RegExp(r'7-day trend for 7d weekly: Prev peak 82%, 1 reset\.'),
+          ),
+          findsOneWidget,
+        );
+        expect(tester.takeException(), isNull);
+      }
+    },
+  );
+
+  testWidgets(
     'ProviderQuotaCard renders model_shares breakdown and unavailable state across themes and 200% text',
     (tester) async {
       final now = DateTime.utc(2026, 12, 14, 12, 0);

@@ -9,9 +9,11 @@ import 'package:wing/core/models/answer_versions.dart';
 import 'package:wing/core/models/chat_runtime.dart';
 import 'package:wing/core/models/context_occupancy.dart';
 import 'package:wing/core/models/deleted_draft_cleanup.dart';
+import 'package:wing/core/models/subscription_quota.dart';
 import 'package:wing/core/screens/chat_account_usage_screen.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/widgets/subagent_timeline.dart';
+import 'package:wing/core/widgets/subscription_quota_view.dart';
 
 import '../test/helpers/journey_controls.dart';
 import 'hermes_next_conversation_prod_test.dart'
@@ -396,9 +398,10 @@ void main() {
             find.byType(ChatAccountUsageScreen),
           );
           final visit = page.session;
+          final quota = page.quotaSession;
           await waitForProductionState(
             tester,
-            () => !visit.loading,
+            () => !visit.loading && quota?.state.loading != true,
             'The real session account report settles',
           );
           expect(visit.error, isNull);
@@ -412,7 +415,32 @@ void main() {
           );
           void visibleReport() {
             final report = visit.report!;
-            if (report.lines.isNotEmpty) {
+            final activeCards = find.byWidgetPredicate(
+              (widget) =>
+                  widget is ProviderQuotaCard && widget.highlightAsCurrentChat,
+            );
+            if (activeCards.evaluate().isNotEmpty) {
+              expect(activeCards, findsOneWidget);
+              final card = tester.widget<ProviderQuotaCard>(activeCards);
+              final activeSlug =
+                  visit.activeProviderSlug ?? page.activeProviderSlug;
+              if (activeSlug != null && activeSlug.isNotEmpty) {
+                expect(
+                  ProviderQuotaSnapshot.matchesProviderSlug(
+                    card.snapshot.providerSlug,
+                    activeSlug,
+                  ),
+                  isTrue,
+                );
+              }
+              expect(
+                find.descendant(
+                  of: activeCards,
+                  matching: find.text('This chat'),
+                ),
+                findsOneWidget,
+              );
+            } else if (report.lines.isNotEmpty) {
               expect(find.text(report.lines.join('\n')), findsOneWidget);
             }
             if (report.nousLines.isNotEmpty) {
@@ -434,7 +462,10 @@ void main() {
           await tester.pump(const Duration(milliseconds: 220));
           await waitForProductionState(
             tester,
-            () => !visit.loading && !identical(visit.report, first),
+            () =>
+                !visit.loading &&
+                quota?.state.loading != true &&
+                !identical(visit.report, first),
             'Pull-to-refresh publishes a new provider report',
           );
           expect(visit.error, isNull);

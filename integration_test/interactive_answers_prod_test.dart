@@ -7,6 +7,7 @@ import 'package:integration_test/integration_test.dart';
 import 'package:wing/core/models/answer_versions.dart';
 import 'package:wing/core/models/chat_runtime.dart';
 import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/models/wing_plugin.dart';
 import 'package:wing/core/widgets/interactive_answer_card.dart';
 
 import '../test/helpers/journey_controls.dart';
@@ -78,13 +79,13 @@ void main() {
     expect(installed['ok'], isTrue);
     expect(installed['enabled'], isTrue);
     final toggled = await gateway.putOwned(
-      'tools/toolsets/wing_answers',
+      'tools/toolsets/${WingCardsSetup.toolset}',
       {'enabled': true},
       canDispatch: ownsProfile,
       onDispatched: () {},
     );
     expect(toggled['enabled'], isTrue);
-    expect(toggled['name'], 'wing_answers');
+    expect(toggled['name'], WingCardsSetup.toolset);
   });
   for (final sample in cases) {
     testJourney('Production A2UI ${sample.kind}', (tester) async {
