@@ -36,10 +36,10 @@ button). **Recents**, **Chats**, **Fleet**, **Administration**,
 **Library**, **Routines**, and **Bots** render two-pane layouts at `840..1199dp`,
 with compact selectable desktop Recents rows, centered quick-compose when no
 thread is open, and a `760dp` centered reading/composer measure. At `>= 1200dp`,
-every primary workspace adapts to a three-pane layout with a toggleable docked
-right inspector (`Ctrl+.` or the icon-only header toggle):
-- **Chats & Recents:** Chat-scoped **Chat Overview** (session, needs, items,
-  files, and screen—without unrelated agent routines).
+**Chats & Recents** remain a clean two-pane list-detail workspace (chat tools
+live in **Chat actions** `⋮` and the composer/live-work dock), while other
+primary workspaces adapt to a three-pane layout with a toggleable docked right
+inspector (`Ctrl+.` or the icon-only header toggle):
 - **Routines:** **Schedule & run** inspector with selected-run execution trace
   (agent session tool steps or script output preview) and quick actions.
 - **Library:** Collections/profile facets + docked **Item preview** for the

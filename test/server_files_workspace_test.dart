@@ -16,7 +16,6 @@ import 'package:wing/core/services/remote_files_client.dart';
 import 'package:wing/core/services/server_files_repository.dart';
 import 'package:wing/core/services/server_files_workspace_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
-import 'package:wing/core/widgets/chat_overview_sheet.dart';
 import 'package:wing/core/widgets/remote_file_preview_launcher.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'support/pull_refresh_helper.dart';
@@ -936,99 +935,6 @@ void main() {
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
       expect(find.text('Previous screen'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-    },
-  );
-
-  testWidgets(
-    'opening Files from ChatOverviewSheet keeps the bottom panel open when backing out of landing folder',
-    (tester) async {
-      final host = _FakeServerFilesHost();
-
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: wingTheme(Brightness.dark),
-          home: Builder(
-            builder: (context) => Scaffold(
-              body: Center(
-                child: ElevatedButton(
-                  onPressed: () {
-                    unawaited(
-                      showChatOverviewSheet(
-                        context,
-                        snapshot: ChatOverviewSnapshot(
-                          agentName: 'butler',
-                          profileName: 'work',
-                        ),
-                        filesSubtitle: '/srv/project',
-                        onOpenFiles: () {
-                          unawaited(
-                            Navigator.of(context).push<void>(
-                              MaterialPageRoute(
-                                builder: (_) => ServerFilesScreen(
-                                  initialPath: '/srv/project',
-                                  createSession: () =>
-                                      ServerFilesWorkspaceSession(
-                                        repository: host.createRepository(),
-                                        remoteFiles: OwnedRemoteFiles(
-                                          source: host
-                                              .createRemoteFilesSource(),
-                                          profileName: 'work',
-                                          storedSessionId: null,
-                                          release: () {},
-                                        ),
-                                        isCurrent: () => true,
-                                        rootPath: '/srv/project',
-                                      ),
-                                ),
-                              ),
-                            ),
-                          );
-                        },
-                      ),
-                    );
-                  },
-                  child: const Text('Chat screen'),
-                ),
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      // Open bottom overview panel, then open Files and enter a subfolder.
-      await tester.tap(find.text('Chat screen'));
-      await tester.pumpAndSettle();
-      expect(find.byType(ChatOverviewSheet), findsOneWidget);
-
-      await tester.tap(find.byKey(const ValueKey('chat-overview-files')));
-      await tester.pumpAndSettle();
-      expect(find.text('/srv/project'), findsOneWidget);
-
-      await tester.tap(
-        find.byKey(const ValueKey('server-file-entry-/srv/project/docs')),
-      );
-      await tester.pumpAndSettle();
-      expect(find.text('/srv/project/docs'), findsOneWidget);
-
-      // 1st Back returns to landing folder.
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.text('/srv/project'), findsOneWidget);
-
-      // 2nd Back closes Files and reveals the bottom panel still open.
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(ServerFilesScreen), findsNothing);
-      expect(find.byType(ChatOverviewSheet), findsOneWidget);
-      expect(find.byKey(const ValueKey('chat-overview-files')), findsOneWidget);
-
-      // 3rd Back dismisses the bottom panel back to Chat.
-      await tester.binding.handlePopRoute();
-      await tester.pumpAndSettle();
-      expect(find.byType(ChatOverviewSheet), findsNothing);
-      expect(find.text('Chat screen'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

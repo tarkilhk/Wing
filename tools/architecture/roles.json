@@ -2511,16 +2511,6 @@
       "feature": "conversation",
       "library": "lib/core/widgets/chat_notice_activity_scope.dart"
     },
-    "lib/core/widgets/chat_overview_inspector.dart": {
-      "role": "view",
-      "feature": "conversation",
-      "library": "lib/core/widgets/chat_overview_inspector.dart"
-    },
-    "lib/core/widgets/chat_overview_sheet.dart": {
-      "role": "view",
-      "feature": "conversation",
-      "library": "lib/core/widgets/chat_overview_sheet.dart"
-    },
     "lib/core/widgets/chat_profile_bar.dart": {
       "role": "view",
       "feature": "profiles",

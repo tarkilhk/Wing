@@ -4,7 +4,6 @@ import '../models/library_item.dart';
 import 'connection_scheduled_tasks_session.dart';
 import 'conversation_export_session.dart';
 import 'server_files_workspace_session.dart';
-import 'scheduled_tasks_controller.dart';
 import 'workspace_library_session.dart';
 import '../models/interactive_answer.dart';
 import '../models/chat_account_usage.dart';
@@ -5456,13 +5455,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
             ),
     );
   }
-
-  /// Leases the shared scheduled-task controller for one profile on this server.
-  ScheduledTasksController acquireScheduledTasks(String profileName) =>
-      ScheduledTasksController.acquire(
-        administration().profile(profileName),
-        preferences,
-      );
 
   /// Opens a connection-wide Routines session across all profiles on this server.
   ConnectionScheduledTasksSession openRoutinesSession({

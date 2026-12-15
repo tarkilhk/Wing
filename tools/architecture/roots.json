@@ -7642,16 +7642,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "lib/core/widgets/chat_overview_inspector.dart",
-      "area": "lib",
-      "provenance": "tracked"
-    },
-    {
-      "path": "lib/core/widgets/chat_overview_sheet.dart",
-      "area": "lib",
-      "provenance": "tracked"
-    },
-    {
       "path": "lib/core/widgets/chat_profile_bar.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -9250,11 +9240,6 @@
       "path": "test/chat_outputs_session_test.dart",
       "area": "test",
       "provenance": "intentional-untracked"
-    },
-    {
-      "path": "test/chat_overview_sheet_test.dart",
-      "area": "test",
-      "provenance": "tracked"
     },
     {
       "path": "test/chat_profile_bar_test.dart",

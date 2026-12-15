@@ -12,7 +12,7 @@ Feature ID: `administration`.
 
 ## How to get to it (user POV)
 
-Choose Hermes administration from the drawer or open Bot settings for a chosen bot. **Connections** is the first destination under search, above **Models and reasoning**. It opens apps, providers, MCP servers and messaging for the selected profile. The overview also surfaces an operational attention banner when diagnostics, provider access, tool setup or scheduled tasks need attention, above the configuration editors (**Identity**, **Memory**, **Behavior**, **Skills and tools**, **Agent plugins** and **Scheduled tasks**). Inside an active conversation, tap the header **Chat overview** icon (`view_sidebar_outlined`) to inspect the current chat's pending requests (**Needs you**), quick actions (**Chat items**, **View screen**, **Routines**), and inline pause/resume controls for the agent's scheduled routines. Select the intended profile and open an editor or diagnostic destination; return and retry a failed read.
+Choose Hermes administration from the drawer or open Bot settings for a chosen bot. **Connections** is the first destination under search, above **Models and reasoning**. It opens apps, providers, MCP servers and messaging for the selected profile. The overview also surfaces an operational attention banner when diagnostics, provider access, tool setup or scheduled tasks need attention, above the configuration editors (**Identity**, **Memory**, **Behavior**, **Skills and tools**, **Agent plugins** and **Scheduled tasks**). Select the intended profile and open an editor or diagnostic destination; return and retry a failed read.
 
 Read failures with an available retry place a single icon-only recovery action inside the notice. Fallback-model reloads show the header Wing until settlement and block repeat reads. The administration fallback suite holds the request through repeated failure and success.
 
@@ -32,7 +32,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
   ```sh
   flutter test --no-pub test/profile_overview_session_test.dart test/profile_overview_access_boundary_test.dart test/app_connections_test.dart
-  flutter test --no-pub test/administration_health_test.dart test/server_connection_label_test.dart test/administration_transport_test.dart test/administration_navigation_test.dart test/administration_recovery_test.dart test/chat_overview_sheet_test.dart
+  flutter test --no-pub test/administration_health_test.dart test/server_connection_label_test.dart test/administration_transport_test.dart test/administration_navigation_test.dart test/administration_recovery_test.dart
   ```
 
 - **Android `administration`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.
