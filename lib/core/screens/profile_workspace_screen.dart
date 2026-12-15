@@ -2196,6 +2196,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         !controller.switching &&
         !(controller.current?.mutatingSessions.contains(chat.key.sessionId) ??
             false);
+    final canDelete =
+        !chat.runtime.blocksTurnAdmission &&
+        !controller.switching &&
+        controller.current?.scope == chat.key.workspace &&
+        controller.owns(chat.key) &&
+        !(controller.current?.mutatingSessions.contains(chat.key.sessionId) ??
+            false);
     void openProjectPicker() => unawaited(
       _run(() async {
         final browser = ChatBrowserData(controller);
@@ -2226,6 +2233,27 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         }
       }),
     );
+    void deleteChat() => unawaited(
+      _run(() async {
+        _composerFocus.unfocus();
+        final isBorrowed = RecentConversationRouteScope.maybeOf(context) != null;
+        final browser = ChatBrowserData(controller);
+        try {
+          final issued = browser.chatActionsFor(chat.key);
+          try {
+            if (!mounted) return;
+            final deleted = await showChatDeleteDialog(this.context, issued);
+            if (deleted && mounted && (isBorrowed || !_isTwoPane)) {
+              _leaveChat();
+            }
+          } finally {
+            issued.dispose();
+          }
+        } finally {
+          browser.dispose();
+        }
+      }),
+    );
     final windowLayout = WingWindowLayout.of(context);
     final desktopShell = windowLayout.isTwoPane;
     final desktopInlineHeader = compactReading || desktopShell;
@@ -2242,6 +2270,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       reading,
       landscape,
       canMoveProject,
+      canDelete,
       chat.runtime.opening,
       chat.runtime.offline,
       controller.chatProjectLabel(chat),
@@ -2442,49 +2471,116 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 unawaited(_run(() => _openScreen(chat)));
               } else if (action == 'parent') {
                 unawaited(_run(() => controller.openParentChat(chat)));
+              } else if (action == 'delete') {
+                deleteChat();
               }
             },
-            itemBuilder: (_) => [
-              const StudioPopupMenuItem(
+            itemBuilder: (menuContext) => [
+              _chatActionMenuItem(
+                menuContext,
                 value: 'screen',
-                child: Text('View screen'),
+                icon: Icons.monitor_outlined,
+                label: 'View screen',
               ),
-              const StudioPopupMenuItem(
+              _chatActionMenuItem(
+                menuContext,
                 value: 'items',
-                child: Text('Chat items'),
+                icon: Icons.collections_bookmark_outlined,
+                label: 'Chat items',
               ),
-              const StudioPopupMenuItem(value: 'files', child: Text('Files')),
-              const StudioPopupMenuItem(
+              _chatActionMenuItem(
+                menuContext,
+                value: 'files',
+                icon: Icons.folder_open_outlined,
+                label: 'Files',
+              ),
+              _chatActionMenuItem(
+                menuContext,
                 value: 'find',
-                child: Text('Find in chat'),
+                icon: Icons.search,
+                label: 'Find in chat',
               ),
-              const StudioPopupMenuItem(
+              _chatActionMenuItem(
+                menuContext,
                 value: 'export',
-                child: Text('Export chat'),
+                icon: Icons.download_outlined,
+                label: 'Export chat',
               ),
-              const StudioPopupMenuItem(
+              _chatActionMenuItem(
+                menuContext,
                 value: 'git',
-                child: Text('Git review'),
+                icon: Icons.account_tree_outlined,
+                label: 'Git review',
               ),
-              const StudioPopupMenuItem(
+              _chatActionMenuItem(
+                menuContext,
                 value: 'account-usage',
-                child: Text('Account usage'),
+                icon: Icons.bar_chart_outlined,
+                label: 'Account usage',
               ),
               if (parentSessionId != null)
-                const StudioPopupMenuItem(
+                _chatActionMenuItem(
+                  menuContext,
                   value: 'parent',
-                  child: Text('Parent chat'),
+                  icon: Icons.subdirectory_arrow_left,
+                  label: 'Parent chat',
                 ),
               const PopupMenuDivider(),
-              StudioPopupMenuItem(
+              _chatActionMenuItem(
+                menuContext,
                 value: 'refresh',
+                icon: Icons.refresh,
+                label: 'Refresh workspace',
                 enabled: !controller.refreshingWorkspace,
-                child: const Text('Refresh workspace'),
+              ),
+              const PopupMenuDivider(),
+              _chatActionMenuItem(
+                menuContext,
+                value: 'delete',
+                icon: Icons.delete_outline,
+                label: 'Delete',
+                enabled: canDelete,
+                destructive: true,
               ),
             ],
           ),
         ),
       ],
+    );
+  }
+
+  StudioPopupMenuItem<String> _chatActionMenuItem(
+    BuildContext context, {
+    required String value,
+    required IconData icon,
+    required String label,
+    bool enabled = true,
+    bool destructive = false,
+  }) {
+    final theme = Theme.of(context);
+    final iconColor = !enabled
+        ? theme.disabledColor
+        : destructive
+        ? theme.colorScheme.error
+        : theme.colorScheme.onSurfaceVariant;
+    final textColor = !enabled
+        ? theme.disabledColor
+        : destructive
+        ? theme.colorScheme.error
+        : theme.colorScheme.onSurface;
+    return StudioPopupMenuItem<String>(
+      value: value,
+      enabled: enabled,
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 18, color: iconColor),
+          const SizedBox(width: WingSpacing.md),
+          Flexible(
+            child: Text(label, style: TextStyle(color: textColor)),
+          ),
+        ],
+      ),
     );
   }
 

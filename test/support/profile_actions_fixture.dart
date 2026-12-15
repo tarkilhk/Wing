@@ -276,6 +276,10 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
         onDispatched();
 
         deleteAttempts.add((endpoint, Map.unmodifiable(query)));
+        if (mutationStarted != null && !mutationStarted!.isCompleted) {
+          mutationStarted!.complete();
+        }
+        await mutationDelay?.future;
         if (failMutation) throw StateError('Delete rejected');
         if (parameters.keys.toSet().difference({
               'profile',

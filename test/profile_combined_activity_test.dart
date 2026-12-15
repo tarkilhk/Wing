@@ -643,31 +643,47 @@ void main() {
               'git',
               'account-usage',
               'refresh',
+              'delete',
             ]);
-            expect(find.byType(PopupMenuDivider), findsOneWidget);
-            for (final label in [
-              'View screen',
-              'Chat items',
-              'Git review',
-              'Find in chat',
-              'Export chat',
-              'Account usage',
-              'Refresh workspace',
+            expect(find.byType(PopupMenuDivider), findsNWidgets(2));
+            for (final (label, icon) in [
+              ('View screen', Icons.monitor_outlined),
+              ('Chat items', Icons.collections_bookmark_outlined),
+              ('Files', Icons.folder_open_outlined),
+              ('Find in chat', Icons.search),
+              ('Export chat', Icons.download_outlined),
+              ('Git review', Icons.account_tree_outlined),
+              ('Account usage', Icons.bar_chart_outlined),
+              ('Refresh workspace', Icons.refresh),
+              ('Delete', Icons.delete_outline),
             ]) {
-              final target = tester.getRect(
-                find.ancestor(
-                  of: find.text(label),
-                  matching: find.byWidgetPredicate(
-                    (widget) => widget is PopupMenuItem<String>,
-                  ),
+              final itemFinder = find.ancestor(
+                of: find.text(label),
+                matching: find.byWidgetPredicate(
+                  (widget) => widget is PopupMenuItem<String>,
                 ),
               );
+              final target = tester.getRect(itemFinder);
               expect(target.height, greaterThanOrEqualTo(48));
               expect(target.left, greaterThanOrEqualTo(0));
               expect(
                 target.right,
                 lessThanOrEqualTo(tester.view.physicalSize.width),
               );
+              final iconFinder = find.descendant(
+                of: itemFinder,
+                matching: find.byIcon(icon),
+              );
+              expect(iconFinder, findsOneWidget);
+              if (label == 'Delete') {
+                final theme = Theme.of(tester.element(itemFinder));
+                final renderedIcon = tester.widget<Icon>(iconFinder);
+                final renderedText = tester.widget<Text>(
+                  find.descendant(of: itemFinder, matching: find.text(label)),
+                );
+                expect(renderedIcon.color, theme.colorScheme.error);
+                expect(renderedText.style?.color, theme.colorScheme.error);
+              }
             }
             expect(find.text('Subagents'), findsNothing);
             expect(find.text('Goal'), findsNothing);

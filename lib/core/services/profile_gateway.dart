@@ -2960,7 +2960,7 @@ class ProfileGateway {
     final endpoint = 'sessions/${Uri.encodeComponent(id)}';
     // Stock Hermes fences sidebar writes with an owner-issued revision. A
     // plain flags PATCH is rejected with mutation_identity_required (HTTP 409).
-    final fence = await _rowMutationFence(id);
+    final fence = (await _rowMutationFence(id))!;
     requireCurrent();
     final result = await patch(
       endpoint,
@@ -2990,14 +2990,20 @@ class ProfileGateway {
 
   /// One captured profile's stored row fences every browser mutation. The owner
   /// arbitrates concurrent turns and writes; a global live list cannot do that.
-  Future<Map<String, int>> _rowMutationFence(String id) async {
+  Future<Map<String, int>?> _rowMutationFence(
+    String id, {
+    bool allowAbsent = false,
+  }) async {
     final snapshot = await read(
       'sessions/${Uri.encodeComponent(id)}/mutation-snapshot',
     );
+    if (snapshot['session_id'] != id) {
+      throw const FormatException('Invalid session mutation snapshot');
+    }
+    if (allowAbsent && snapshot['exists'] == false) return null;
     final revision = snapshot['runtime_revision'];
     final generation = snapshot['runtime_generation'];
-    if (snapshot['session_id'] != id ||
-        snapshot['exists'] != true ||
+    if (snapshot['exists'] != true ||
         revision is! int ||
         revision < 0 ||
         generation is! int ||
@@ -3033,7 +3039,7 @@ class ProfileGateway {
     final ownerId =
         _ownedSession(prepared, operation: 'session.resume')['session_id']
             as String;
-    final fence = await _rowMutationFence(ownerId);
+    final fence = (await _rowMutationFence(ownerId))!;
     final result = await _browserCommand('session.mutate', {
       'session_id': ownerId,
       'request_id': const Uuid().v4(),
@@ -3100,6 +3106,7 @@ class ProfileGateway {
 
   Future<void> deleteSession(
     String id, {
+    bool allowAbsent = false,
     required bool Function() canDispatch,
   }) async {
     if (id.isEmpty) throw ArgumentError('Missing session');
@@ -3108,7 +3115,15 @@ class ProfileGateway {
     if (remove == null) {
       throw StateError('Session mutation transport unavailable');
     }
-    final fence = await _rowMutationFence(id);
+    final fence = await _rowMutationFence(id, allowAbsent: allowAbsent);
+    if (fence == null) {
+      if (_closed || !canDispatch()) {
+        throw DashboardRequestNotSentException(
+          StateError('Profile changed. Open the menu again.'),
+        );
+      }
+      return;
+    }
     // The owner deletes and retires the runtime atomically. The stock REST
     // endpoint also removes the deleted conversations' on-disk artifacts.
     final result = await remove(

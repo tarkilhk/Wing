@@ -2536,6 +2536,275 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'conversation menu delete confirms, holds progress, locks dismissal and leaves chat ${brightness.name} $scale',
+        (tester) async {
+          tester.view
+            ..physicalSize = const Size(390, 844)
+            ..devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          await controller.openSession(key());
+          await showWorkspace(tester, brightness: brightness, scale: scale);
+
+          // Open overflow menu and verify separator + red bin Delete item.
+          await tester.tap(find.byTooltip('Chat actions'));
+          await tester.pumpAndSettle();
+          final deleteItem = find.ancestor(
+            of: find.text('Delete'),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is PopupMenuItem<String>,
+            ),
+          );
+          expect(deleteItem, findsOneWidget);
+          final refreshItem = find.ancestor(
+            of: find.text('Refresh workspace'),
+            matching: find.byWidgetPredicate(
+              (widget) => widget is PopupMenuItem<String>,
+            ),
+          );
+          final deleteRect = tester.getRect(deleteItem);
+          final refreshRect = tester.getRect(refreshItem);
+          expect(deleteRect.top, greaterThan(refreshRect.bottom));
+          expect(deleteRect.height, greaterThanOrEqualTo(48));
+          final theme = Theme.of(tester.element(deleteItem));
+          final binIcon = tester.widget<Icon>(
+            find.descendant(
+              of: deleteItem,
+              matching: find.byIcon(Icons.delete_outline),
+            ),
+          );
+          expect(binIcon.color, theme.colorScheme.error);
+          expect(
+            tester
+                .widget<Text>(
+                  find.descendant(of: deleteItem, matching: find.text('Delete')),
+                )
+                .style
+                ?.color,
+            theme.colorScheme.error,
+          );
+
+          // Cancel avoids accidental deletion and keeps the chat open.
+          await tester.tap(deleteItem);
+          await tester.pumpAndSettle();
+          expect(find.text('Delete chat?'), findsOneWidget);
+          await tester.tap(
+            find.descendant(
+              of: find.byType(AlertDialog),
+              matching: find.byTooltip('Cancel'),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Delete chat?'), findsNothing);
+          expect(host.deleteAttempts, isEmpty);
+          expect(controller.current?.chat?.key, key());
+
+          // Confirm keeps the dialog open with immediate pending progress,
+          // blocks Back/barrier/Cancel/repeat taps, and settles cleanly.
+          final deleteGate = host.mutationDelay = Completer<void>();
+          final started = host.mutationStarted = Completer<void>();
+          addTearDown(() {
+            if (!deleteGate.isCompleted) deleteGate.complete();
+          });
+          await tester.tap(find.byTooltip('Chat actions'));
+          await tester.pumpAndSettle();
+          await tester.tap(deleteItem);
+          await tester.pumpAndSettle();
+          expect(find.text('Delete chat?'), findsOneWidget);
+
+          final confirmButton = find.byKey(const ValueKey('chat-delete-confirm'));
+          await tester.tap(confirmButton);
+          await tester.pump();
+
+          expect(find.text('Delete chat?'), findsOneWidget);
+          final progress = find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.byType(CircularProgressIndicator),
+          );
+          expect(progress, findsOneWidget);
+          expect(
+            tester.widget<CircularProgressIndicator>(progress).semanticsLabel,
+            'Deleting chat',
+          );
+          expect(
+            tester
+                .widget<IconButton>(
+                  find.descendant(
+                    of: find.byType(AlertDialog),
+                    matching: find.byWidgetPredicate(
+                      (widget) =>
+                          widget is IconButton && widget.tooltip == 'Cancel',
+                    ),
+                  ),
+                )
+                .onPressed,
+            isNull,
+          );
+          expect(
+            tester.widget<IconButton>(confirmButton).onPressed,
+            isNull,
+          );
+
+          await started.future;
+          // Back, outside barrier tap, and repeat tap cannot dismiss or double-dispatch.
+          await tester.binding.handlePopRoute();
+          await tester.pump();
+          expect(find.text('Delete chat?'), findsOneWidget);
+          await tester.tapAt(const Offset(4, 4));
+          await tester.pump();
+          expect(find.text('Delete chat?'), findsOneWidget);
+          await tester.tap(confirmButton, warnIfMissed: false);
+          await tester.pump();
+          expect(host.deleteAttempts, hasLength(1));
+
+          deleteGate.complete();
+          await tester.pump();
+          await waitForChatDeletionCleanup(tester, controller, key());
+          await tester.pumpAndSettle();
+
+          expect(find.text('Delete chat?'), findsNothing);
+          expect(host.deletes, hasLength(1));
+          expect(controller.current?.chat, isNull);
+          expect(find.byKey(const ValueKey('workspace-new-chat')), findsOneWidget);
+          expect(tester.takeException(), isNull);
+          await tester.pumpWidget(const SizedBox.shrink());
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'conversation delete dialog respects reduced motion and recovers inline on failure',
+    (tester) async {
+      tester.view
+        ..physicalSize = const Size(390, 844)
+        ..devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await controller.openSession(key());
+      await showWorkspace(tester, capture: true);
+
+      // Fail before sending by marking the chat busy after menu opens, then
+      // also test reduced-motion progress on retry.
+      await tester.tap(find.byTooltip('Chat actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+
+      final openChat = controller.current!.chat!;
+      emitChatEvent(controller, openChat, 'message.start');
+      await tester.tap(find.byKey(const ValueKey('chat-delete-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete chat?'), findsOneWidget);
+      expect(
+        find.text(
+          'Wait for this chat to finish before archiving or deleting.',
+        ),
+        findsOneWidget,
+      );
+      expect(host.deleteAttempts, isEmpty);
+
+      // Finish turn and retry under reduced motion: static ring at 0.75.
+      emitChatEvent(controller, openChat, 'message.complete', {
+        'content': 'Done',
+      });
+      final gate = host.mutationDelay = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+      });
+      await tester.tap(find.byKey(const ValueKey('chat-delete-confirm')));
+      await tester.pump();
+
+      final progress = tester.widget<CircularProgressIndicator>(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.byType(CircularProgressIndicator),
+        ),
+      );
+      expect(progress.value, 0.75);
+
+      gate.complete();
+      await tester.pump();
+      await waitForChatDeletionCleanup(tester, controller, key());
+      await tester.pumpAndSettle();
+      expect(find.text('Delete chat?'), findsNothing);
+      expect(host.deletes, hasLength(1));
+      expect(controller.current?.chat, isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'conversation menu disables Delete while a turn is running',
+    (tester) async {
+      await controller.openSession(key());
+      await showWorkspace(tester);
+      emitChatEvent(controller, controller.current!.chat!, 'message.start');
+      await tester.pump();
+
+      await tester.tap(find.byTooltip('Chat actions'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      final deleteItem = find.ancestor(
+        of: find.text('Delete'),
+        matching: find.byWidgetPredicate(
+          (widget) => widget is PopupMenuItem<String>,
+        ),
+      );
+      expect(tester.widget<PopupMenuItem<String>>(deleteItem).enabled, isFalse);
+      final theme = Theme.of(tester.element(deleteItem));
+      expect(
+        tester
+            .widget<Icon>(
+              find.descendant(
+                of: deleteItem,
+                matching: find.byIcon(Icons.delete_outline),
+              ),
+            )
+            .color,
+        theme.disabledColor,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'deleting a fresh unsubmitted New chat succeeds when no durable row exists yet',
+    (tester) async {
+      final created = await controller.createChat(
+        canDispatch: () => true,
+      );
+      expect(created, isNotNull);
+      host.mutationSnapshotOverrides = {
+        'exists': false,
+        'runtime_generation': null,
+      };
+      await showWorkspace(tester);
+
+      await tester.tap(find.byTooltip('Chat actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete chat?'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('chat-delete-confirm')));
+      await tester.pump();
+      await waitForChatDeletionCleanup(tester, controller, created.key);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete chat?'), findsNothing);
+      expect(host.deleteAttempts, isEmpty);
+      expect(controller.current?.chat, isNull);
+      expect(find.byKey(const ValueKey('workspace-new-chat')), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
 }
 
 class _RenameActionsFixture extends ProfileActionsFixture {

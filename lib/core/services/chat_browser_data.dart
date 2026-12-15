@@ -2400,12 +2400,15 @@ final class BrowserActionSession extends ChangeNotifier {
       );
       return false;
     }
-    // Move eligibility is rechecked by the workspace owner at dispatch. A menu's
-    // captured busy flag must not silently swallow confirmation or later retry.
+    // Move and delete eligibility are rechecked by the workspace owner at
+    // dispatch. A menu's captured busy flag must not silently swallow
+    // confirmation or later retry.
     if (!choices.any(
       (choice) =>
           choice.action == action &&
-          (choice.enabled || action == BrowserAction.move),
+          (choice.enabled ||
+              action == BrowserAction.move ||
+              action == BrowserAction.delete),
     )) {
       return false;
     }

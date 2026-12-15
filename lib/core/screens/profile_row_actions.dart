@@ -104,30 +104,90 @@ Future<void> showChatActions(
   } else if (action == 'rename') {
     await showChatRenameDialog(context, session);
   } else if (action == 'delete') {
-    final confirmed = await showDialog<bool>(
+    await showChatDeleteDialog(context, session);
+  } else {
+    await _submit(session, BrowserAction.values.byName(action));
+  }
+}
+
+Future<bool> showChatDeleteDialog(
+  BuildContext context,
+  BrowserActionSession session,
+) async =>
+    await showDialog<bool>(
       context: context,
-      builder: (context) => StudioDialog(
+      builder: (_) => _ChatDeleteDialog(session: session),
+    ) ??
+    false;
+
+class _ChatDeleteDialog extends StatefulWidget {
+  const _ChatDeleteDialog({required this.session});
+  final BrowserActionSession session;
+
+  @override
+  State<_ChatDeleteDialog> createState() => _ChatDeleteDialogState();
+}
+
+class _ChatDeleteDialogState extends State<_ChatDeleteDialog> {
+  @override
+  void initState() {
+    super.initState();
+    widget.session.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.session.removeListener(_changed);
+    super.dispose();
+  }
+
+  Future<void> _delete() async {
+    final deleted = await widget.session.perform(BrowserAction.delete);
+    if (deleted && mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final state = widget.session.state;
+    final busy = state.submitting;
+    final title = widget.session.title;
+    final profileName = widget.session.scope.profileName;
+    return PopScope(
+      canPop: !busy,
+      child: StudioDialog(
         scrollable: true,
         title: const Text('Delete chat?'),
-        content: Text(
-          'Permanently delete "$title" from ${session.scope.profileName}? Its stored history cannot be recovered. Archive it instead to keep the conversation.',
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Text(
+              'Permanently delete "$title" from $profileName? Its stored history cannot be recovered. Archive it instead to keep the conversation.',
+            ),
+            if (state.error case final error?) ...[
+              const SizedBox(height: 12),
+              StudioError(error),
+            ],
+          ],
         ),
         actions: [
           StudioFormActions(
-            onCancel: () => Navigator.pop(context, false),
-            onConfirm: () => Navigator.pop(context, true),
+            onCancel: busy ? null : () => Navigator.pop(context, false),
+            onConfirm: busy || !widget.session.available ? null : _delete,
+            confirmKey: const ValueKey('chat-delete-confirm'),
             confirmLabel: 'Delete chat',
             confirmIcon: Icons.delete_outline,
             destructive: true,
+            busy: busy,
+            progressLabel: 'Deleting chat',
           ),
         ],
       ),
     );
-    if (confirmed == true && context.mounted) {
-      await _submit(session, BrowserAction.delete);
-    }
-  } else {
-    await _submit(session, BrowserAction.values.byName(action));
   }
 }
 

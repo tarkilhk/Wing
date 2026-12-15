@@ -7682,6 +7682,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
         await resource.gateway.deleteSession(
           id,
+          allowAbsent:
+              chat?._replaceableUnsubmittedRuntime == true &&
+              chat!.reading.messages.isEmpty,
           canDispatch: () =>
               !_closed && identical(current, resource) && canDispatch(),
         );
@@ -7789,6 +7792,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (resource._selectedSession == id &&
           (delete || changes['archived'] == true)) {
         resource._selectedSession = null;
+      }
+      if (delete && _notificationTarget == key) {
+        cancelNotificationOpen();
       }
       _browserMutated(
         SessionBrowserMutation(
