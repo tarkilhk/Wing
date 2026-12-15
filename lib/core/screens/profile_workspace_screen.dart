@@ -398,9 +398,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       (current) async {
         if (owner.connectionId != workspace.connection.id ||
             owner.connectionIdentity != workspace.connectionIdentity) {
-          throw StateError(
-            'The connection changed. Reopen Agent plugins.',
-          );
+          throw StateError('The connection changed. Reopen Agent plugins.');
         }
         if (prepared == null) {
           prepared = await workspace.createBrowserChat(
@@ -635,6 +633,64 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
   void _syncRouteVisibility() {
     controller.setRouteVisibility(this, _hasChatFocus);
     _syncDeliveriesVisibility();
+    _schedulePendingIntelligenceConfirmation();
+  }
+
+  PendingIntelligenceConfirmation? _presentingIntelligenceConfirmation;
+  bool _intelligenceConfirmationOpen = false;
+
+  void _schedulePendingIntelligenceConfirmation() {
+    if (!mounted || !_hasChatFocus || _intelligenceConfirmationOpen) return;
+    final chat = controller.current?.chat;
+    final confirmation = chat?.pendingIntelligenceConfirmation;
+    if (chat == null ||
+        confirmation == null ||
+        _presentingIntelligenceConfirmation == confirmation) {
+      return;
+    }
+    _presentingIntelligenceConfirmation = confirmation;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_presentPendingIntelligenceConfirmation(chat, confirmation));
+    });
+  }
+
+  Future<void> _presentPendingIntelligenceConfirmation(
+    ProfileChat chat,
+    PendingIntelligenceConfirmation confirmation,
+  ) async {
+    if (!mounted ||
+        !_hasChatFocus ||
+        _intelligenceConfirmationOpen ||
+        controller.current?.chat != chat ||
+        chat.pendingIntelligenceConfirmation != confirmation) {
+      if (_presentingIntelligenceConfirmation == confirmation) {
+        _presentingIntelligenceConfirmation = null;
+      }
+      return;
+    }
+    _intelligenceConfirmationOpen = true;
+    try {
+      final confirmed = await showChatModelConfirmation(
+        context,
+        message: confirmation.message,
+        onConfirm: () {
+          final active = chat.pendingIntelligenceConfirmation ?? confirmation;
+          return controller.confirmPendingIntelligence(chat, active);
+        },
+      );
+      if (!confirmed && mounted) {
+        final active = chat.pendingIntelligenceConfirmation;
+        if (active != null && active.runtimeId == confirmation.runtimeId) {
+          controller.dismissPendingIntelligenceConfirmation(chat, active);
+        }
+      }
+    } finally {
+      _intelligenceConfirmationOpen = false;
+      if (_presentingIntelligenceConfirmation == confirmation) {
+        _presentingIntelligenceConfirmation = null;
+      }
+      if (mounted) _schedulePendingIntelligenceConfirmation();
+    }
   }
 
   Future<void> _openTeammateChat(
@@ -1190,6 +1246,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     controller.addListener(_scheduleInventory);
     controller.addListener(_syncVoiceTarget);
     controller.addListener(_supervisionWorkspaceChanged);
+    controller.addListener(_schedulePendingIntelligenceConfirmation);
     WidgetsBinding.instance.addObserver(this);
     controller.setRouteMounted(this, true);
     _syncRouteVisibility();
@@ -1335,6 +1392,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     controller.removeListener(_scheduleInventory);
     controller.removeListener(_syncVoiceTarget);
     controller.removeListener(_supervisionWorkspaceChanged);
+    controller.removeListener(_schedulePendingIntelligenceConfirmation);
     _supervision?.dispose();
     _voiceInput.dispose();
     _voiceOutput.dispose();
@@ -1561,9 +1619,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final badges = _destinationBadges(context);
     final expanded = windowLayout.supportsExpandedRail && !_railCollapsed;
     return AdaptiveNavigationRail(
-      items: AdaptiveNavigationRail.defaultItems(
-        badgeCounts: badges,
-      ),
+      items: AdaptiveNavigationRail.defaultItems(badgeCounts: badges),
       selected: _destination,
       expanded: expanded,
       expandedWidth: windowLayout.expandedRailWidth,
@@ -1659,7 +1715,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       position: position,
       items: [
         if (item.chat != null)
-          const StudioPopupMenuItem(value: 'open', child: Text('Open in Chats')),
+          const StudioPopupMenuItem(
+            value: 'open',
+            child: Text('Open in Chats'),
+          ),
         const StudioPopupMenuItem(
           value: 'copy-title',
           child: Text('Copy title'),
@@ -2464,10 +2523,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 value: 'items',
                 child: Text('Chat items'),
               ),
-              const StudioPopupMenuItem(
-                value: 'files',
-                child: Text('Files'),
-              ),
+              const StudioPopupMenuItem(value: 'files', child: Text('Files')),
               const StudioPopupMenuItem(
                 value: 'find',
                 child: Text('Find in chat'),
@@ -2732,7 +2788,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             projectName: project.name,
           ),
           initialPath: dir.isEmpty ? null : dir,
-          title: project.name.trim().isEmpty ? 'Files' : '${project.name} files',
+          title: project.name.trim().isEmpty
+              ? 'Files'
+              : '${project.name} files',
           connectionLabel: controller.connection.label,
           connectionStatus: controller.connectionStatus,
         ),
@@ -3860,6 +3918,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       chat.fastMode,
       chat.reasoningEffort,
       chat.pendingIntelligence,
+      chat.pendingIntelligenceConfirmation,
       enabled,
     );
     if (_intelligenceButtonInputs == inputs) return _intelligenceButton!;
@@ -3890,17 +3949,40 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           : null,
     );
     final pending = chat.pendingIntelligence;
-    return _intelligenceButton = pending == null
+    final pendingConfirmation = chat.pendingIntelligenceConfirmation;
+    final pendingLabel = pending == null
+        ? null
+        : pendingConfirmation != null
+        ? 'Confirm next turn: ${pending.choice.model} · ${pending.reasoningEffort}'
+        : 'Next turn: ${pending.choice.model} · ${pending.reasoningEffort}';
+    return _intelligenceButton = pendingLabel == null
         ? controls
         : Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               controls,
-              Text(
-                'Next turn: ${pending.choice.model} · ${pending.reasoningEffort}',
-                style: Theme.of(context).textTheme.labelSmall,
-              ),
+              if (pendingConfirmation != null)
+                InkWell(
+                  borderRadius: WingRadius.control,
+                  onTap: () => unawaited(
+                    _presentPendingIntelligenceConfirmation(
+                      chat,
+                      pendingConfirmation,
+                    ),
+                  ),
+                  child: Text(
+                    pendingLabel,
+                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                      color: Theme.of(context).colorScheme.primary,
+                    ),
+                  ),
+                )
+              else
+                Text(
+                  pendingLabel,
+                  style: Theme.of(context).textTheme.labelSmall,
+                ),
             ],
           );
   }
@@ -4305,7 +4387,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     return TurnFailureView(
       key: ValueKey(('failure', chat.key, failure)),
       failure: failure,
-      onRetry: () => unawaited(_run(() => controller.retryFailedTurn(chat, failure))),
+      onRetry: () =>
+          unawaited(_run(() => controller.retryFailedTurn(chat, failure))),
       onContinue: () => controller.continueFailedTurn(chat, failure),
       onChooseModel: () => _chooseIntelligence(chat, context),
       onReviewProvider: () => openProfileProviderAccess(
@@ -4613,8 +4696,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         : actions.prefersRunningAction
         ? primary
         : ComposerAction.send;
-    final secondary =
-        actions.prefersRunningAction && !actions.prefersStopAction
+    final secondary = actions.prefersRunningAction && !actions.prefersStopAction
         ? secondaryRunningComposerAction(primary)
         : null;
     final unavailable = _composerActionLabels(chat);
@@ -4954,7 +5036,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                                 ),
                               if (selected.text.isNotEmpty)
                                 viewportSelection(
-                                  SelectableText(selected.text, selectionWidthStyle: .tight),
+                                  SelectableText(
+                                    selected.text,
+                                    selectionWidthStyle: .tight,
+                                  ),
                                 ),
                               if (selected.attachments.isNotEmpty)
                                 Text(
@@ -5342,248 +5427,254 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 context: context,
                 automaticallyImplyLeading: !desktopShell,
                 title: Text(_destination.label, maxLines: 6, softWrap: true),
-              contextRow: _destination == AppDestination.analytics
-                  ? (WingWindowLayout.of(context).supportsInspector
-                        ? _instanceHeader()
-                        : Row(
-                            children: [
-                              Flexible(child: _instanceHeader()),
-                              const SizedBox(width: 16),
-                              Flexible(
-                                child: WorkspaceProfilePicker(
-                                  label: _analyticsProfileName == null
-                                      ? 'All'
-                                      : controller.discovery
-                                                ?.named(_analyticsProfileName!)
-                                                ?.label ??
-                                            _analyticsProfileName!,
-                                  onPressed: (anchor) => unawaited(
-                                    _pickWorkspace(
-                                      anchor,
-                                      mode: WorkspacePickerMode.analytics,
+                contextRow: _destination == AppDestination.analytics
+                    ? (WingWindowLayout.of(context).supportsInspector
+                          ? _instanceHeader()
+                          : Row(
+                              children: [
+                                Flexible(child: _instanceHeader()),
+                                const SizedBox(width: 16),
+                                Flexible(
+                                  child: WorkspaceProfilePicker(
+                                    label: _analyticsProfileName == null
+                                        ? 'All'
+                                        : controller.discovery
+                                                  ?.named(
+                                                    _analyticsProfileName!,
+                                                  )
+                                                  ?.label ??
+                                              _analyticsProfileName!,
+                                    onPressed: (anchor) => unawaited(
+                                      _pickWorkspace(
+                                        anchor,
+                                        mode: WorkspacePickerMode.analytics,
+                                      ),
                                     ),
                                   ),
                                 ),
-                              ),
-                            ],
-                          ))
-                  : _destination == AppDestination.activity ||
-                        _destination == AppDestination.health
-                  ? ServerConnectionLabel(
-                      label: controller.connection.label,
-                      icon: controller.connection.icon,
-                      suffix: _destination == AppDestination.activity
-                          ? null
-                          : controller.current?.scope.profileName,
-                      status: controller.connectionStatus,
-                    )
-                  : null,
-              actions: [
-                if (_destination == AppDestination.health)
-                  const HealthAlertSettingsButton(),
-                if (_destination == AppDestination.settings &&
-                    widget.configurationActions != null)
-                  widget.configurationActions!(context, () {
-                    if (mounted) setState(() => _settingsRevision++);
-                  }),
-              ],
-            ),
-      body: StudioLoadingRegion(
-        available: true,
-        busy:
-            controller.switching &&
-            _destination != AppDestination.bots &&
-            _destination != AppDestination.library &&
-            _destination != AppDestination.routines &&
-            _destination != AppDestination.settings &&
-            _destination != AppDestination.administration,
-        label: 'Updating conversation',
-        child: Column(
-          children: [
-            if (_destination != AppDestination.bots &&
-                _destination != AppDestination.library &&
-                _destination != AppDestination.routines &&
-                _destination != AppDestination.settings &&
-                _destination != AppDestination.administration)
-              WorkspaceConnectionStatus(status: controller.connectionStatus),
-            if (controller.error != null &&
-                _destination != AppDestination.bots &&
-                _destination != AppDestination.library &&
-                _destination != AppDestination.routines &&
-                _destination != AppDestination.settings &&
-                _destination != AppDestination.administration)
-              ListTile(
-                title: StudioError(controller.error!),
-                trailing: StudioButtonPress(
-                  child: TextButton(
-                    onPressed: () => _run(controller.retry),
-                    child: const Text('Retry'),
-                  ),
-                ),
-              ),
-            Expanded(
-              child: switch (_destination) {
-                AppDestination.bots => BotsContent(
-                  onOpenConnectionDraft: _openConnectionDraft,
-                  session: _bots,
-                  instanceHeader: _instanceHeader(),
-                  viewState: _botsView,
-                  onViewChanged: (view) => setState(() => _botsView = view),
-                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-                  onOpenChat: _openBot,
-                  onOpenGroupMemberChat: _openGroupEditorBotChat,
-                  onOpenGroup: (group) =>
-                      _openRecentGroup(group, origin: AppDestination.bots),
-                  acquireRoutines: (profile) => ScheduledTasksController.acquire(
-                    profile,
-                    controller.preferences,
-                  ),
-                  onOpenRoutines: (profileName) =>
-                      _openRoutines(profileName: profileName),
-                  onOpenAdministration: (profileName) {
-                    unawaited(
-                      _run(() async {
-                        if (controller.current?.scope.profileName !=
-                            profileName) {
-                          await controller.switchProfile(profileName);
-                        }
-                        if (mounted) {
-                          _selectDestination(AppDestination.administration);
-                        }
-                      }),
-                    );
-                  },
-                ),
-                AppDestination.analytics => HermesAnalyticsContent(
-                  key: ValueKey(controller.connectionIdentity),
-                  controller: controller,
-                  profileName: _analyticsProfileName,
-                ),
-                AppDestination.settings => AppSettingsContent(
-                  pluginServer: controller.hasAdministrationTransport
-                      ? controller.administration()
-                      : null,
-                  activeProfileName: controller.current?.scope.profileName,
-                  openCardsChat: (scope) =>
-                      unawaited(_openCardsPermissionChat(scope)),
-                  onRunPluginCommand: (owner, prompt) =>
-                      unawaited(_openApprovedPluginCommandChat(owner, prompt)),
-                  key: ValueKey(_settingsRevision),
-                  preferences: controller.appPreferences,
-                  createVoiceSession: () => VoicePreferencesSession(
-                    preferences: controller.appPreferences,
-                    device: AndroidVoice.instance,
-                    hermesProfileLabel: controller.current?.scope.profileName,
-                    openHermesSettings: _hermesSpeechSettingsLink(context),
-                  ),
-                  enableNotifications: widget.enableNotifications,
-                  backgroundMonitoringState: widget.backgroundMonitoringState,
-                  retryBackgroundMonitoring: widget.retryBackgroundMonitoring,
-                  openMonitoringBatterySettings:
-                      widget.openMonitoringBatterySettings,
-                  onChanged: () {
-                    setState(() {});
-                    widget.onPreferencesChanged?.call();
-                  },
-                ),
-                AppDestination.activity => WorkspaceActivityContent(
-                  recents: _recents,
-                  visible: _appIsActive && _routeIsCurrent,
-                  onOpenGroup: _openRecentGroup,
-                  onOpen: (item, displayed) => unawaited(
-                    _run(() => _openRecentConversation(item, displayed)),
-                  ),
-                  onOpenRoutines: _openRoutines,
-                ),
-                AppDestination.library => WorkspaceLibraryScreen(
-                  key: ValueKey(controller.connectionIdentity),
-                  session: _ensureLibrarySession(),
-                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-                  connectionLabel: controller.connection.label,
-                  connectionStatus: controller.connectionStatus,
-                ),
-                AppDestination.routines => ConnectionScheduledTasksPage(
-                  key: ValueKey((
-                    controller.connectionIdentity,
-                    _routinesInitialProfile,
-                    _routinesRevision,
-                  )),
-                  createSession: () => controller.openRoutinesSession(
-                    initialProfile: _routinesInitialProfile,
-                  ),
-                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-                  connectionLabel: controller.connection.label,
-                  connectionStatus: controller.connectionStatus,
-                  onInvestigate: (request) =>
-                      unawaited(openTaskInvestigation(request)),
-                  onOpenSession: (key) async {
-                    await controller.openSession(
-                      key,
-                      propagateHistoryFailure: true,
-                    );
-                    if (mounted) _selectDestination(AppDestination.chats);
-                  },
-                ),
-                AppDestination.health => HermesHealthContent(
-                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-                  key: ValueKey(controller.connectionIdentity),
-                  controller: controller,
-                  onInvestigate: (request) =>
-                      unawaited(openTaskInvestigation(request)),
-                  onOpenSession: (key) async {
-                    await controller.openSession(
-                      key,
-                      propagateHistoryFailure: true,
-                    );
-                    if (mounted) _selectDestination(AppDestination.chats);
-                  },
-                  onConnections: () =>
-                      _selectDestination(AppDestination.connections),
-                ),
-                _ => HermesAdministrationContent(
-                  onOpenConnectionDraft: _openConnectionDraft,
-                  onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
-                  key: ValueKey(controller.connectionIdentity),
-                  controller: controller,
-                  onInvestigate: (request) =>
-                      unawaited(openTaskInvestigation(request)),
-                  onOpenBotChat: (profileName) => unawaited(
-                    _run(() async {
-                      final scope = WorkspaceScope(
-                        connectionId: controller.connection.id,
-                        connectionIdentity: controller.connectionIdentity,
-                        profileName: profileName,
-                      );
-                      await _openConversationDestination(
-                        (current) => _bots.openProfile(scope, canUse: current),
-                        title: 'Bot Chat',
-                        label: 'Opening bot chat',
-                        owner: scope,
-                        resumeStoredChat: true,
-                        origin: AppDestination.administration,
-                      );
+                              ],
+                            ))
+                    : _destination == AppDestination.activity ||
+                          _destination == AppDestination.health
+                    ? ServerConnectionLabel(
+                        label: controller.connection.label,
+                        icon: controller.connection.icon,
+                        suffix: _destination == AppDestination.activity
+                            ? null
+                            : controller.current?.scope.profileName,
+                        status: controller.connectionStatus,
+                      )
+                    : null,
+                actions: [
+                  if (_destination == AppDestination.health)
+                    const HealthAlertSettingsButton(),
+                  if (_destination == AppDestination.settings &&
+                      widget.configurationActions != null)
+                    widget.configurationActions!(context, () {
+                      if (mounted) setState(() => _settingsRevision++);
                     }),
+                ],
+              ),
+        body: StudioLoadingRegion(
+          available: true,
+          busy:
+              controller.switching &&
+              _destination != AppDestination.bots &&
+              _destination != AppDestination.library &&
+              _destination != AppDestination.routines &&
+              _destination != AppDestination.settings &&
+              _destination != AppDestination.administration,
+          label: 'Updating conversation',
+          child: Column(
+            children: [
+              if (_destination != AppDestination.bots &&
+                  _destination != AppDestination.library &&
+                  _destination != AppDestination.routines &&
+                  _destination != AppDestination.settings &&
+                  _destination != AppDestination.administration)
+                WorkspaceConnectionStatus(status: controller.connectionStatus),
+              if (controller.error != null &&
+                  _destination != AppDestination.bots &&
+                  _destination != AppDestination.library &&
+                  _destination != AppDestination.routines &&
+                  _destination != AppDestination.settings &&
+                  _destination != AppDestination.administration)
+                ListTile(
+                  title: StudioError(controller.error!),
+                  trailing: StudioButtonPress(
+                    child: TextButton(
+                      onPressed: () => _run(controller.retry),
+                      child: const Text('Retry'),
+                    ),
                   ),
-                  openCardsChat: (scope) =>
-                      unawaited(_openCardsPermissionChat(scope)),
-                  onRunPluginCommand: (owner, prompt) =>
-                      unawaited(_openApprovedPluginCommandChat(owner, prompt)),
-                  onOpenSession: (key) async {
-                    await controller.openSession(
-                      key,
-                      propagateHistoryFailure: true,
-                    );
-                    if (mounted) _selectDestination(AppDestination.chats);
-                  },
-                  onConnections: () =>
-                      _selectDestination(AppDestination.connections),
                 ),
-              },
-            ),
-          ],
+              Expanded(
+                child: switch (_destination) {
+                  AppDestination.bots => BotsContent(
+                    onOpenConnectionDraft: _openConnectionDraft,
+                    session: _bots,
+                    instanceHeader: _instanceHeader(),
+                    viewState: _botsView,
+                    onViewChanged: (view) => setState(() => _botsView = view),
+                    onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                    onOpenChat: _openBot,
+                    onOpenGroupMemberChat: _openGroupEditorBotChat,
+                    onOpenGroup: (group) =>
+                        _openRecentGroup(group, origin: AppDestination.bots),
+                    acquireRoutines: (profile) =>
+                        ScheduledTasksController.acquire(
+                          profile,
+                          controller.preferences,
+                        ),
+                    onOpenRoutines: (profileName) =>
+                        _openRoutines(profileName: profileName),
+                    onOpenAdministration: (profileName) {
+                      unawaited(
+                        _run(() async {
+                          if (controller.current?.scope.profileName !=
+                              profileName) {
+                            await controller.switchProfile(profileName);
+                          }
+                          if (mounted) {
+                            _selectDestination(AppDestination.administration);
+                          }
+                        }),
+                      );
+                    },
+                  ),
+                  AppDestination.analytics => HermesAnalyticsContent(
+                    key: ValueKey(controller.connectionIdentity),
+                    controller: controller,
+                    profileName: _analyticsProfileName,
+                  ),
+                  AppDestination.settings => AppSettingsContent(
+                    pluginServer: controller.hasAdministrationTransport
+                        ? controller.administration()
+                        : null,
+                    activeProfileName: controller.current?.scope.profileName,
+                    openCardsChat: (scope) =>
+                        unawaited(_openCardsPermissionChat(scope)),
+                    onRunPluginCommand: (owner, prompt) => unawaited(
+                      _openApprovedPluginCommandChat(owner, prompt),
+                    ),
+                    key: ValueKey(_settingsRevision),
+                    preferences: controller.appPreferences,
+                    createVoiceSession: () => VoicePreferencesSession(
+                      preferences: controller.appPreferences,
+                      device: AndroidVoice.instance,
+                      hermesProfileLabel: controller.current?.scope.profileName,
+                      openHermesSettings: _hermesSpeechSettingsLink(context),
+                    ),
+                    enableNotifications: widget.enableNotifications,
+                    backgroundMonitoringState: widget.backgroundMonitoringState,
+                    retryBackgroundMonitoring: widget.retryBackgroundMonitoring,
+                    openMonitoringBatterySettings:
+                        widget.openMonitoringBatterySettings,
+                    onChanged: () {
+                      setState(() {});
+                      widget.onPreferencesChanged?.call();
+                    },
+                  ),
+                  AppDestination.activity => WorkspaceActivityContent(
+                    recents: _recents,
+                    visible: _appIsActive && _routeIsCurrent,
+                    onOpenGroup: _openRecentGroup,
+                    onOpen: (item, displayed) => unawaited(
+                      _run(() => _openRecentConversation(item, displayed)),
+                    ),
+                    onOpenRoutines: _openRoutines,
+                  ),
+                  AppDestination.library => WorkspaceLibraryScreen(
+                    key: ValueKey(controller.connectionIdentity),
+                    session: _ensureLibrarySession(),
+                    onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                    connectionLabel: controller.connection.label,
+                    connectionStatus: controller.connectionStatus,
+                  ),
+                  AppDestination.routines => ConnectionScheduledTasksPage(
+                    key: ValueKey((
+                      controller.connectionIdentity,
+                      _routinesInitialProfile,
+                      _routinesRevision,
+                    )),
+                    createSession: () => controller.openRoutinesSession(
+                      initialProfile: _routinesInitialProfile,
+                    ),
+                    onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                    connectionLabel: controller.connection.label,
+                    connectionStatus: controller.connectionStatus,
+                    onInvestigate: (request) =>
+                        unawaited(openTaskInvestigation(request)),
+                    onOpenSession: (key) async {
+                      await controller.openSession(
+                        key,
+                        propagateHistoryFailure: true,
+                      );
+                      if (mounted) _selectDestination(AppDestination.chats);
+                    },
+                  ),
+                  AppDestination.health => HermesHealthContent(
+                    onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                    key: ValueKey(controller.connectionIdentity),
+                    controller: controller,
+                    onInvestigate: (request) =>
+                        unawaited(openTaskInvestigation(request)),
+                    onOpenSession: (key) async {
+                      await controller.openSession(
+                        key,
+                        propagateHistoryFailure: true,
+                      );
+                      if (mounted) _selectDestination(AppDestination.chats);
+                    },
+                    onConnections: () =>
+                        _selectDestination(AppDestination.connections),
+                  ),
+                  _ => HermesAdministrationContent(
+                    onOpenConnectionDraft: _openConnectionDraft,
+                    onOpenMenu: () => _scaffoldKey.currentState?.openDrawer(),
+                    key: ValueKey(controller.connectionIdentity),
+                    controller: controller,
+                    onInvestigate: (request) =>
+                        unawaited(openTaskInvestigation(request)),
+                    onOpenBotChat: (profileName) => unawaited(
+                      _run(() async {
+                        final scope = WorkspaceScope(
+                          connectionId: controller.connection.id,
+                          connectionIdentity: controller.connectionIdentity,
+                          profileName: profileName,
+                        );
+                        await _openConversationDestination(
+                          (current) =>
+                              _bots.openProfile(scope, canUse: current),
+                          title: 'Bot Chat',
+                          label: 'Opening bot chat',
+                          owner: scope,
+                          resumeStoredChat: true,
+                          origin: AppDestination.administration,
+                        );
+                      }),
+                    ),
+                    openCardsChat: (scope) =>
+                        unawaited(_openCardsPermissionChat(scope)),
+                    onRunPluginCommand: (owner, prompt) => unawaited(
+                      _openApprovedPluginCommandChat(owner, prompt),
+                    ),
+                    onOpenSession: (key) async {
+                      await controller.openSession(
+                        key,
+                        propagateHistoryFailure: true,
+                      );
+                      if (mounted) _selectDestination(AppDestination.chats);
+                    },
+                    onConnections: () =>
+                        _selectDestination(AppDestination.connections),
+                  ),
+                },
+              ),
+            ],
+          ),
         ),
       ),
-    ),
     );
   }
 

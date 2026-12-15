@@ -145,6 +145,7 @@ class ProfileChat {
   bool? _yolo;
   bool _changingIntelligence = false;
   ChatIntelligenceSelection? _pendingIntelligence;
+  PendingIntelligenceConfirmation? _pendingIntelligenceConfirmation;
   CurrentPlanGauge? _planGauge;
   CurrentPlanGauge? get planGauge => _planGauge;
   String? _readOnlyReason;
@@ -239,6 +240,8 @@ class ProfileChat {
   bool? get yolo => _yolo;
   bool get changingIntelligence => _changingIntelligence;
   ChatIntelligenceSelection? get pendingIntelligence => _pendingIntelligence;
+  PendingIntelligenceConfirmation? get pendingIntelligenceConfirmation =>
+      _pendingIntelligenceConfirmation;
   String? get readOnlyReason =>
       readingInboxResult ? 'cron_session_running' : _readOnlyReason;
   bool get readingInboxResult => _inboxReading && _inboxRunActive;
@@ -757,8 +760,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final pending = _discoveringProfiles;
     if (pending != null) return pending;
     late final Future<ProfileDiscovery> request;
-    request = _resource('default')
-        .gateway
+    request = _resource('default').gateway
         .discover()
         .then((discovered) {
           if (!_closed && _adoptDiscovery(discovered) && _initialized) {
@@ -3337,13 +3339,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     required int minSessionLimit,
   }) {
     if (_closed) return null;
-    final resource = _resources[
-      WorkspaceScope(
-        connectionId: connection.id,
-        connectionIdentity: connectionIdentity,
-        profileName: profile,
-      )
-    ];
+    final resource =
+        _resources[WorkspaceScope(
+          connectionId: connection.id,
+          connectionIdentity: connectionIdentity,
+          profileName: profile,
+        )];
     if (resource == null ||
         resource._projectsError != null ||
         resource._archivedOnly) {
@@ -3476,14 +3477,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 'primary_path': project['path'],
               };
             }).toList();
-            final savedList = projects
-                .where(ProfileGateway.isSavedProject)
-                .toList()
-              ..sort(
-                (a, b) => ((b['lastActive'] as num?) ?? 0).compareTo(
-                  (a['lastActive'] as num?) ?? 0,
-                ),
-              );
+            final savedList =
+                projects.where(ProfileGateway.isSavedProject).toList()..sort(
+                  (a, b) => ((b['lastActive'] as num?) ?? 0).compareTo(
+                    (a['lastActive'] as num?) ?? 0,
+                  ),
+                );
             final savedProjects = List<Map<String, dynamic>>.unmodifiable(
               savedList,
             );
@@ -5554,10 +5553,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       cacheKey: '${chat.key.workspace.connectionIdentity}:$profileName',
       readModelOptions: (_, {required refresh}) =>
           resource.gateway.read('model/options'),
-      readPickerUsage: (_) => resource.gateway.read(
-        'model/options',
-        const {'picker_usage': '1'},
-      ),
+      readPickerUsage: (_) =>
+          resource.gateway.read('model/options', const {'picker_usage': '1'}),
       readQuotaHistory: (_, {required days}) =>
           resource.gateway.optionalWingQuotaHistory(days: days),
     );
@@ -9136,7 +9133,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return null;
     }
     final messages = chat.reading.messages;
-    final selectedIndex = messages.indexWhere((row) => identical(row, selected));
+    final selectedIndex = messages.indexWhere(
+      (row) => identical(row, selected),
+    );
     if (selectedIndex < 0) return null;
     final lastSavedIndex = messages.lastIndexWhere(
       (row) => (answerMessageId(row) ?? 0) > 0,
@@ -9184,10 +9183,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
-  bool _matchesPromptTarget(
-    Map<String, dynamic> row,
-    PromptEditTarget target,
-  ) {
+  bool _matchesPromptTarget(Map<String, dynamic> row, PromptEditTarget target) {
     if (!isHumanAnswerPrompt(row)) return false;
     if (target.submissionId != null &&
         answerMessageDisplayMetadata(row)['submission_id'] ==
@@ -9209,7 +9205,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
       return index < 0 ? null : (index: index, row: messages[index]);
     }
-    final direct = messages.indexWhere((row) => identical(row, target.selected));
+    final direct = messages.indexWhere(
+      (row) => identical(row, target.selected),
+    );
     if (direct >= 0) return (index: direct, row: messages[direct]);
     final boundaryIndex = target.previousSavedRowId == null
         ? -1
@@ -9619,7 +9617,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return acknowledged;
   }
 
-  bool _hydrateIntelligence(ProfileChat chat, Map<String, dynamic> response) {
+  bool _hydrateIntelligence(
+    ProfileChat chat,
+    Map<String, dynamic> response, {
+    String? committedOperation,
+  }) {
     final info = response['info'];
     var routeChanged = false;
     if (info is Map) {
@@ -9644,15 +9646,83 @@ class ProfileWorkspaceController extends ChangeNotifier {
           info['reasoning_effort']?.toString() ?? chat._reasoningEffort;
       if (info['yolo'] is bool) chat._yolo = info['yolo'] as bool;
       final pending = chat._pendingIntelligence;
-      if (pending != null &&
+      final clearedByCommit =
+          committedOperation == 'model' ||
+          (committedOperation == 'reasoning' &&
+              pending != null &&
+              chat.model == pending.choice.model &&
+              (pending.useProfileDefault ||
+                  chat.provider == pending.choice.provider));
+      final matchesPending =
+          pending != null &&
           chat.model == pending.choice.model &&
           (pending.useProfileDefault ||
               chat.provider == pending.choice.provider) &&
-          chat.reasoningEffort == pending.reasoningEffort) {
+          chat.reasoningEffort == pending.reasoningEffort;
+      if (clearedByCommit || matchesPending) {
         chat._pendingIntelligence = null;
+        chat._pendingIntelligenceConfirmation = null;
       }
     }
     return routeChanged;
+  }
+
+  PendingIntelligenceConfirmation? _parsePendingIntelligenceConfirmation(
+    ProfileChat chat,
+    Map<String, dynamic> data, {
+    Map<String, dynamic>? fallbackPayload,
+  }) {
+    final token = data['confirm'];
+    if (token is! String || token.isEmpty) return null;
+    final rawPayload = data['payload'];
+    final payload = rawPayload is Map
+        ? Map<String, dynamic>.from(rawPayload)
+        : fallbackPayload != null
+        ? Map<String, dynamic>.from(fallbackPayload)
+        : <String, dynamic>{};
+    final targetModel =
+        (data['target_model'] ??
+                payload['model'] ??
+                chat.pendingIntelligence?.choice.model)
+            ?.toString()
+            .trim() ??
+        '';
+    final targetProvider =
+        (data['target_provider'] ??
+                payload['provider'] ??
+                chat.pendingIntelligence?.choice.provider)
+            ?.toString()
+            .trim() ??
+        '';
+    if (targetModel.isEmpty) return null;
+    payload.putIfAbsent('model', () => targetModel);
+    if (targetProvider.isNotEmpty) {
+      payload.putIfAbsent('provider', () => targetProvider);
+    }
+    final reasoning = payload['reasoning']?.toString().trim();
+    final rawMessage = data['confirm_message']?.toString().trim() ?? '';
+    final committedModel = data['committed_model']?.toString().trim();
+    final committedProvider = data['committed_provider']?.toString().trim();
+    return PendingIntelligenceConfirmation(
+      runtimeId: chat.runtime.runtimeId,
+      token: token,
+      message: rawMessage.isEmpty
+          ? 'Hermes requires confirmation before using this model.'
+          : rawMessage,
+      payload: payload,
+      targetModel: targetModel,
+      targetProvider: targetProvider,
+      reasoningEffort: reasoning != null && reasoning.isNotEmpty
+          ? reasoning
+          : chat.pendingIntelligence?.reasoningEffort,
+      committedModel: committedModel != null && committedModel.isNotEmpty
+          ? committedModel
+          : null,
+      committedProvider:
+          committedProvider != null && committedProvider.isNotEmpty
+          ? committedProvider
+          : null,
+    );
   }
 
   bool _updateEffectiveRoute(
@@ -9884,6 +9954,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (model is! String || model.isEmpty) {
           throw const FormatException('Missing deferred profile model');
         }
+        chat._pendingIntelligenceConfirmation = null;
         chat._pendingIntelligence = ChatIntelligenceSelection(
           choice: ModelChoice(provider: '', model: model),
           reasoningEffort: chat.reasoningEffort ?? selection.reasoningEffort,
@@ -9895,6 +9966,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         // or assume the profile catalog is still current.
         final observed = await gateway.resume(runtime);
         requireCurrent();
+        chat._pendingIntelligenceConfirmation = null;
         chat._pendingIntelligence = null;
         _hydrateIntelligence(chat, observed);
       }
@@ -9903,10 +9975,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return true;
     }
     final pending = chat.pendingIntelligence;
+    final pendingNeedsDispatch =
+        pending != null &&
+        (chat._pendingIntelligenceConfirmation != null ||
+            !chat.runtime.blocksTurnAdmission);
     final routeChanged =
         (pending?.choice.model ?? chat.model) != selection.choice.model ||
         (pending?.choice.provider ?? chat.provider) !=
-            selection.choice.provider;
+            selection.choice.provider ||
+        (pendingNeedsDispatch &&
+            (chat.model != selection.choice.model ||
+                chat.provider != selection.choice.provider));
     final targetControls =
         gateway.modelCatalog.snapshot
             ?.choice(selection.choice.provider, selection.choice.model)
@@ -9914,7 +9993,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         selection.choice.controls;
     final changedEffort =
         (pending?.reasoningEffort ?? chat.reasoningEffort) !=
-        selection.reasoningEffort;
+            selection.reasoningEffort ||
+        (pendingNeedsDispatch &&
+            chat.reasoningEffort != selection.reasoningEffort);
     final acceptsEffort =
         targetControls?.reasoningChoices.contains(selection.reasoningEffort) ??
         true;
@@ -9962,8 +10043,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       }
       if (result['status'] == 'deferred') {
+        chat._pendingIntelligenceConfirmation = null;
         chat._pendingIntelligence = selection;
       } else {
+        chat._pendingIntelligenceConfirmation = null;
         chat._pendingIntelligence = null;
         _updateEffectiveRoute(
           chat,
@@ -10069,6 +10152,147 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       _changed();
     }
+  }
+
+  Future<void> confirmPendingIntelligence(
+    ProfileChat chat,
+    PendingIntelligenceConfirmation confirmation,
+  ) async {
+    _commandOwner(chat);
+    final resource = _owned(chat);
+    final runtime = chat.runtime.runtimeId;
+    if (_closed ||
+        switching ||
+        _current?.chat != chat ||
+        chat._replacingExpiredRuntime ||
+        chat.runtime.opening ||
+        chat.runtime.commandRunning ||
+        chat.runtime.reconnecting ||
+        chat.readOnlyReason != null ||
+        chat.runtime.changingAnswer ||
+        chat._changingIntelligence ||
+        chat._pendingIntelligenceConfirmation != confirmation ||
+        confirmation.runtimeId != runtime) {
+      throw StateError('Chat changed. Choose the model again.');
+    }
+    void requireCurrent() {
+      _commandOwner(chat);
+      if (_closed ||
+          switching ||
+          _current?.chat != chat ||
+          chat.runtime.runtimeId != runtime ||
+          chat.runtime.opening ||
+          chat.runtime.reconnecting ||
+          chat.runtime.commandRunning ||
+          chat.runtime.changingAnswer) {
+        throw StateError('Chat changed. Choose the model again.');
+      }
+    }
+
+    chat._intelligenceRevision++;
+    chat._changingIntelligence = true;
+    final previousModel = chat.model;
+    final previousProvider = chat.provider;
+    _changed();
+    try {
+      await resource.gateway.requireProfile();
+      requireCurrent();
+      final result = await resource.gateway.mutateSession(runtime, 'model', {
+        ...confirmation.payload,
+        'confirm': confirmation.token,
+      });
+      requireCurrent();
+      if (result['status'] == 'confirmation_required') {
+        final refreshed = _parsePendingIntelligenceConfirmation(
+          chat,
+          result,
+          fallbackPayload: confirmation.payload,
+        );
+        if (refreshed != null) {
+          chat._pendingIntelligenceConfirmation = refreshed;
+        }
+        throw StateError(
+          'The model confirmation expired. Confirm again to switch.',
+        );
+      }
+      if (result['status'] == 'deferred') {
+        chat._pendingIntelligenceConfirmation = null;
+        chat._pendingIntelligence ??= ChatIntelligenceSelection(
+          choice: ModelChoice(
+            provider: confirmation.targetProvider,
+            model: confirmation.targetModel,
+          ),
+          reasoningEffort:
+              confirmation.reasoningEffort ?? chat.reasoningEffort ?? 'default',
+          fastMode: chat.fastMode ?? ChatFastMode.normal,
+        );
+      } else {
+        chat._pendingIntelligenceConfirmation = null;
+        chat._pendingIntelligence = null;
+        final rawModel = result['model']?.toString().trim();
+        final appliedModel = rawModel != null && rawModel.isNotEmpty
+            ? rawModel
+            : confirmation.targetModel;
+        final rawProvider = result['provider']?.toString().trim();
+        final appliedProvider = rawProvider != null && rawProvider.isNotEmpty
+            ? rawProvider
+            : confirmation.targetProvider;
+        _updateEffectiveRoute(
+          chat,
+          model: appliedModel,
+          provider: appliedProvider,
+        );
+        final effort = result['effort'];
+        if (effort is String && reasoningEffortLadder.contains(effort)) {
+          chat._reasoningEffort = effort;
+        } else if (confirmation.reasoningEffort != null &&
+            reasoningEffortLadder.contains(confirmation.reasoningEffort)) {
+          chat._reasoningEffort = confirmation.reasoningEffort;
+        }
+        if (appliedProvider.isNotEmpty &&
+            appliedModel.isNotEmpty &&
+            (appliedModel != previousModel ||
+                appliedProvider != previousProvider)) {
+          unawaited(
+            appPreferences.recordRecentModel(appliedProvider, appliedModel),
+          );
+        }
+      }
+      chat._intelligenceRevision++;
+      chat._intelligenceRuntime = runtime;
+    } on JsonRpcError catch (error) {
+      final refusal = SettingsWriteRejected.fromFailure(error);
+      if (refusal != null) throw StateError(refusal.message);
+      rethrow;
+    } finally {
+      _observeCanonicalPending(chat);
+      chat._changingIntelligence = false;
+      if (chat.model != previousModel || chat.provider != previousProvider) {
+        unawaited(refreshContext(chat));
+      }
+      _changed();
+    }
+  }
+
+  void dismissPendingIntelligenceConfirmation(
+    ProfileChat chat,
+    PendingIntelligenceConfirmation confirmation,
+  ) {
+    if (_closed || chat._pendingIntelligenceConfirmation != confirmation) {
+      return;
+    }
+    chat._pendingIntelligenceConfirmation = null;
+    chat._pendingIntelligence = null;
+    if (confirmation.committedModel != null &&
+        confirmation.committedModel!.isNotEmpty) {
+      _updateEffectiveRoute(
+        chat,
+        model: confirmation.committedModel,
+        provider: confirmation.committedProvider,
+      );
+    }
+    chat._intelligenceRevision++;
+    _changed();
   }
 
   SlashInput _composerInput(ProfileChat chat, String text) {
@@ -12365,24 +12589,67 @@ class ProfileWorkspaceController extends ChangeNotifier {
       case 'connection.update':
         _observeConnectionOperation(chat, event.data, update: true);
       case 'session.updated':
-        if (event.data['status'] == 'confirmation_required') {
-          chat._runtime.reportError(
-            'The next-turn model needs confirmation. Open Models to review the pending choice.',
+        final updateStatus = event.data['status'];
+        if (updateStatus == 'confirmation_required') {
+          final confirmation = _parsePendingIntelligenceConfirmation(
+            chat,
+            event.data,
           );
+          if (confirmation != null) {
+            chat._pendingIntelligenceConfirmation = confirmation;
+            chat._pendingIntelligence = ChatIntelligenceSelection(
+              choice: ModelChoice(
+                provider: confirmation.targetProvider,
+                model: confirmation.targetModel,
+              ),
+              reasoningEffort:
+                  confirmation.reasoningEffort ??
+                  chat.pendingIntelligence?.reasoningEffort ??
+                  chat.reasoningEffort ??
+                  'default',
+              fastMode:
+                  chat.pendingIntelligence?.fastMode ??
+                  chat.fastMode ??
+                  ChatFastMode.normal,
+            );
+            if (confirmation.committedModel != null) {
+              _updateEffectiveRoute(
+                chat,
+                model: confirmation.committedModel,
+                provider: confirmation.committedProvider,
+              );
+            }
+            chat._intelligenceRevision++;
+          } else {
+            chat._runtime.reportError(
+              'The next-turn model needs confirmation. Open Models to review the pending choice.',
+            );
+          }
+          break;
         }
-        if (event.data['status'] == 'refused') {
+        if (updateStatus == 'deferred') {
+          break;
+        }
+        if (updateStatus == 'refused') {
           chat._pendingIntelligence = null;
+          chat._pendingIntelligenceConfirmation = null;
           chat._runtime.reportError(
             'The next-turn model choice could not be applied: ${event.data['reason'] ?? 'choose another model'}.',
           );
         }
-        final routeChanged = _hydrateIntelligence(chat, {
-          'info': {
-            ...event.data,
-            if (event.data.containsKey('effort'))
-              'reasoning_effort': event.data['effort'],
+        final routeChanged = _hydrateIntelligence(
+          chat,
+          {
+            'info': {
+              ...event.data,
+              if (event.data.containsKey('effort'))
+                'reasoning_effort': event.data['effort'],
+            },
           },
-        });
+          committedOperation: updateStatus == 'refused'
+              ? null
+              : event.data['operation']?.toString(),
+        );
         if (routeChanged) unawaited(refreshContext(chat));
         unawaited(_observeModelControls(chat));
       case 'session.title':
@@ -14146,6 +14413,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._sessionControlEventRevision++;
       chat._sessionControlReadAttempted = false;
       chat._sideQuestionDeliveries.clear();
+      chat._pendingIntelligence = null;
+      chat._pendingIntelligenceConfirmation = null;
     }
     chat._runtime.installResume(result);
     // Publish notifications only after this complete snapshot has been installed.

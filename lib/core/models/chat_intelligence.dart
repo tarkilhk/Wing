@@ -41,3 +41,54 @@ class ChatIntelligenceSelection {
     this.useProfileDefault = false,
   });
 }
+
+/// A deferred model switch that tripped a server selection guard at the turn
+/// boundary and needs explicit user confirmation with its bound token.
+class PendingIntelligenceConfirmation {
+  final String runtimeId;
+  final String token;
+  final String message;
+  final Map<String, dynamic> payload;
+  final String targetModel;
+  final String targetProvider;
+  final String? reasoningEffort;
+  final String? committedModel;
+  final String? committedProvider;
+
+  PendingIntelligenceConfirmation({
+    required this.runtimeId,
+    required this.token,
+    required this.message,
+    required Map<String, dynamic> payload,
+    required this.targetModel,
+    required this.targetProvider,
+    this.reasoningEffort,
+    this.committedModel,
+    this.committedProvider,
+  }) : payload = Map<String, dynamic>.unmodifiable(payload);
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is PendingIntelligenceConfirmation &&
+          other.runtimeId == runtimeId &&
+          other.token == token &&
+          other.message == message &&
+          other.targetModel == targetModel &&
+          other.targetProvider == targetProvider &&
+          other.reasoningEffort == reasoningEffort &&
+          other.committedModel == committedModel &&
+          other.committedProvider == committedProvider;
+
+  @override
+  int get hashCode => Object.hash(
+    runtimeId,
+    token,
+    message,
+    targetModel,
+    targetProvider,
+    reasoningEffort,
+    committedModel,
+    committedProvider,
+  );
+}

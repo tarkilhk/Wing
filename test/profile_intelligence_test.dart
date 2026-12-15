@@ -795,6 +795,320 @@ void main() {
     },
   );
 
+  test(
+    'committed model session.updated clears pendingIntelligence even when provider normalizes or effort is omitted',
+    () async {
+      final chat = controller.current!.chat!;
+      await controller.loadIntelligence(chat);
+      host.deferMutation = true;
+      emitChatEvent(controller, chat, 'message.start');
+      await controller.setIntelligence(
+        chat,
+        selection,
+        confirmModelChange: (_) async => fail('Unexpected confirmation'),
+      );
+      expect(chat.pendingIntelligence, selection);
+      emitChatEvent(controller, chat, 'session.updated', {
+        'operation': 'model',
+        'model': selection.choice.model,
+        'provider': 'custom',
+      });
+      expect(chat.model, selection.choice.model);
+      expect(chat.provider, 'custom');
+      expect(chat.pendingIntelligence, isNull);
+    },
+  );
+
+  test(
+    're-applying a pending choice once idle dispatches the model mutation instead of no-oping',
+    () async {
+      final chat = controller.current!.chat!;
+      await controller.loadIntelligence(chat);
+      host.deferMutation = true;
+      emitChatEvent(controller, chat, 'message.start');
+      await controller.setIntelligence(
+        chat,
+        selection,
+        confirmModelChange: (_) async => fail('Unexpected confirmation'),
+      );
+      expect(chat.pendingIntelligence, selection);
+      emitChatEvent(controller, chat, 'message.complete');
+      host
+        ..deferMutation = false
+        ..confirmModel = true;
+      var confirmed = 0;
+      expect(
+        await controller.setIntelligence(
+          chat,
+          selection,
+          confirmModelChange: (message) async {
+            confirmed++;
+            expect(message, ProfileIntelligenceFixture.modelWarning);
+            return true;
+          },
+        ),
+        isTrue,
+      );
+      expect(confirmed, 1);
+      expect(host.writes, hasLength(3));
+      expect(chat.model, selection.choice.model);
+      expect(chat.pendingIntelligence, isNull);
+    },
+  );
+
+  testWidgets(
+    'deferred confirmation_required prompts in place, holds dialog busy, and applies on confirm',
+    (tester) async {
+      final chat = controller.current!.chat!;
+      await controller.loadIntelligence(chat);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => BotsSession((_) async => const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      host.deferMutation = true;
+      emitChatEvent(controller, chat, 'message.start');
+      await controller.setIntelligence(
+        chat,
+        selection,
+        confirmModelChange: (_) async => fail('Unexpected confirmation'),
+      );
+      await tester.pump();
+      expect(find.text('Next turn: gpt-5.6-sol · xhigh'), findsOneWidget);
+
+      emitChatEvent(controller, chat, 'message.complete');
+      emitChatEvent(controller, chat, 'session.updated', {
+        'operation': 'model',
+        'status': 'confirmation_required',
+        'confirm_required': true,
+        'confirm': 'deferred-confirm-token',
+        'confirm_message': ProfileIntelligenceFixture.modelWarning,
+        'target_model': selection.choice.model,
+        'target_provider': selection.choice.provider,
+        'committed_model': 'gpt-6-astra',
+        'committed_provider': 'openai-codex',
+        'payload': {
+          'model': selection.choice.model,
+          'provider': selection.choice.provider,
+          'reasoning': selection.reasoningEffort,
+        },
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm model change'), findsOneWidget);
+      expect(
+        find.text(ProfileIntelligenceFixture.modelWarning),
+        findsOneWidget,
+      );
+
+      final gate = host.configSetDelay = Completer<void>();
+      host.deferMutation = false;
+      await tester.tap(find.byTooltip('Switch model'));
+      await tester.pump();
+
+      expect(find.text('Confirm model change'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pump();
+      expect(find.text('Confirm model change'), findsOneWidget);
+      expect(host.writes, hasLength(2));
+
+      gate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm model change'), findsNothing);
+      expect(host.writes.last['operation'], 'model');
+      expect(host.writes.last['payload'], {
+        'model': selection.choice.model,
+        'provider': selection.choice.provider,
+        'reasoning': selection.reasoningEffort,
+        'confirm': 'deferred-confirm-token',
+      });
+      expect(chat.model, selection.choice.model);
+      expect(chat.reasoningEffort, selection.reasoningEffort);
+      expect(chat.pendingIntelligence, isNull);
+      expect(find.text('Next turn: gpt-5.6-sol · xhigh'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'deferred confirmation_required cancel clears Next turn and keeps committed model',
+    (tester) async {
+      final chat = controller.current!.chat!;
+      await controller.loadIntelligence(chat);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => BotsSession((_) async => const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      host.deferMutation = true;
+      emitChatEvent(controller, chat, 'message.start');
+      await controller.setIntelligence(
+        chat,
+        selection,
+        confirmModelChange: (_) async => fail('Unexpected confirmation'),
+      );
+      await tester.pump();
+      expect(find.text('Next turn: gpt-5.6-sol · xhigh'), findsOneWidget);
+
+      emitChatEvent(controller, chat, 'message.complete');
+      emitChatEvent(controller, chat, 'session.updated', {
+        'operation': 'model',
+        'status': 'confirmation_required',
+        'confirm_required': true,
+        'confirm': 'deferred-confirm-token',
+        'confirm_message': ProfileIntelligenceFixture.modelWarning,
+        'target_model': selection.choice.model,
+        'target_provider': selection.choice.provider,
+        'committed_model': 'gpt-6-astra',
+        'committed_provider': 'openai-codex',
+        'payload': {
+          'model': selection.choice.model,
+          'provider': selection.choice.provider,
+          'reasoning': selection.reasoningEffort,
+        },
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm model change'), findsOneWidget);
+      await tester.tap(find.byTooltip('Cancel'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm model change'), findsNothing);
+      expect(host.writes, hasLength(1));
+      expect(chat.model, 'gpt-6-astra');
+      expect(chat.pendingIntelligence, isNull);
+      expect(find.text('Next turn: gpt-5.6-sol · xhigh'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'deferred confirmation_required failure stays in dialog and retries with refreshed token',
+    (tester) async {
+      final chat = controller.current!.chat!;
+      await controller.loadIntelligence(chat);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            createBotsSession: () => BotsSession((_) async => const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Reask-on-attach style event with no prior local pendingIntelligence.
+      emitChatEvent(controller, chat, 'session.updated', {
+        'operation': 'model',
+        'status': 'confirmation_required',
+        'confirm_required': true,
+        'confirm': 'expired-token',
+        'confirm_message': ProfileIntelligenceFixture.modelWarning,
+        'target_model': selection.choice.model,
+        'target_provider': selection.choice.provider,
+        'committed_model': 'gpt-6-astra',
+        'committed_provider': 'openai-codex',
+        'payload': {
+          'model': selection.choice.model,
+          'provider': selection.choice.provider,
+          'reasoning': selection.reasoningEffort,
+        },
+      });
+      await tester.pumpAndSettle();
+
+      expect(chat.pendingIntelligence?.choice.model, selection.choice.model);
+      expect(find.text('Confirm model change'), findsOneWidget);
+
+      // First attempt hits an expired guard token: dialog stays open with error
+      // and stores the refreshed token for explicit retry (no silent retry).
+      host
+        ..confirmModel = true
+        ..repeatConfirmation = true;
+      await tester.tap(find.byTooltip('Switch model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm model change'), findsOneWidget);
+      expect(
+        find.text('The model confirmation expired. Confirm again to switch.'),
+        findsOneWidget,
+      );
+      expect(host.writes, hasLength(1));
+      expect(host.writes.single['payload']['confirm'], 'expired-token');
+      expect(
+        chat.pendingIntelligenceConfirmation?.token,
+        'fixture-model-confirmation',
+      );
+
+      // Explicit retry sends the refreshed token and commits cleanly.
+      host
+        ..confirmModel = false
+        ..repeatConfirmation = false;
+      await tester.tap(find.byTooltip('Switch model'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Confirm model change'), findsNothing);
+      expect(host.writes, hasLength(2));
+      expect(
+        host.writes.last['payload']['confirm'],
+        'fixture-model-confirmation',
+      );
+      expect(chat.model, selection.choice.model);
+      expect(chat.pendingIntelligence, isNull);
+      expect(chat.pendingIntelligenceConfirmation, isNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'committed reasoning session.updated clears reasoning-only pendingIntelligence',
+    () async {
+      final chat = controller.current!.chat!;
+      await controller.loadIntelligence(chat);
+      host.deferMutation = true;
+      emitChatEvent(controller, chat, 'message.start');
+      await controller.setIntelligence(
+        chat,
+        ChatIntelligenceSelection(
+          choice: ModelChoice(provider: chat.provider!, model: chat.model!),
+          reasoningEffort: 'low',
+          fastMode: chat.fastMode!,
+        ),
+        confirmModelChange: (_) async => false,
+      );
+      expect(chat.pendingIntelligence?.reasoningEffort, 'low');
+      emitChatEvent(controller, chat, 'session.updated', {
+        'operation': 'reasoning',
+        'effort': 'low',
+      });
+      expect(chat.reasoningEffort, 'low');
+      expect(chat.pendingIntelligence, isNull);
+    },
+  );
+
   for (final changeRoute in [false, true]) {
     test(
       'returning to the effective ${changeRoute ? 'model' : 'reasoning'} supersedes a deferred choice',

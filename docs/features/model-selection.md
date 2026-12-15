@@ -12,7 +12,7 @@ Feature ID: `model-selection`.
   leaves the list unset, Wing offers its full effort ladder. Off follows the
   model's separate thinking toggle capability. Server default remains
   available in profile settings.
-- `model-selection.apply` — Confirm the captured model and reasoning in one canonical mutation. While a turn is running, an accepted deferred choice appears as Next turn; the effective model remains unchanged until the server applies it. Reopening the picker starts from the pending choice.
+- `model-selection.apply` — Confirm the captured model and reasoning in one canonical mutation. While a turn is running, an accepted deferred choice appears as Next turn; the effective model remains unchanged until the server applies it. If a deferred switch triggers a server selection guard at the turn boundary (such as a large-context cache switch, cost, or data-policy warning), Wing presents the shared confirmation dialog in place (keeping it open with progress while confirming and showing failures inline for retry) and offers a tappable Confirm next turn cue; cancelling clears the pending choice and retains the committed model. Reopening the picker starts from the pending choice and dispatches the mutation if applied once idle or awaiting confirmation.
 - `model-selection.reject` — Retain the previous setting after cancellation or rejection,
   and show the supplied managed-policy field and explanation. If the model was
   accepted but the separate Fast change was refused, identify that partial result.

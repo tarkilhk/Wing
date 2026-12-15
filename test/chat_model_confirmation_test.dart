@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 
@@ -121,5 +122,89 @@ void main() {
         expect(tester.takeException(), isNull);
       });
     }
+  }
+
+  for (final reduceMotion in [false, true]) {
+    testWidgets(
+      'async onConfirm holds dialog busy, blocks dismissal, surfaces errors, and closes on retry (reduceMotion: $reduceMotion)',
+      (tester) async {
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        var attempts = 0;
+        Completer<void>? gate;
+        bool? result;
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: wingTheme(Brightness.dark),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(disableAnimations: reduceMotion),
+              child: child!,
+            ),
+            home: Scaffold(
+              body: Builder(
+                builder: (context) => Center(
+                  child: TextButton(
+                    onPressed: () async {
+                      result = await showChatModelConfirmation(
+                        context,
+                        message: ProfileIntelligenceFixture.modelWarning,
+                        onConfirm: () {
+                          attempts++;
+                          gate = Completer<void>();
+                          return gate!.future;
+                        },
+                      );
+                    },
+                    child: const Text('Change model'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Change model'));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm model change'), findsOneWidget);
+
+        await tester.tap(find.byTooltip('Switch model'));
+        await tester.pump();
+        expect(attempts, 1);
+        expect(find.text('Confirm model change'), findsOneWidget);
+        final indicator = tester.widget<CircularProgressIndicator>(
+          find.byType(CircularProgressIndicator),
+        );
+        expect(indicator.value, reduceMotion ? 0.75 : isNull);
+
+        // Repeat taps, Back, and outside taps are blocked while busy.
+        await tester.tap(find.byTooltip('Switch model'), warnIfMissed: false);
+        await tester.binding.handlePopRoute();
+        await tester.tapAt(const Offset(4, 4));
+        await tester.pump();
+        expect(attempts, 1);
+        expect(find.text('Confirm model change'), findsOneWidget);
+
+        // Failure settles busy and stays open with inline error.
+        gate!.completeError(StateError('Server rejected switch.'));
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm model change'), findsOneWidget);
+        expect(find.text('Server rejected switch.'), findsOneWidget);
+        expect(result, isNull);
+
+        // Retry succeeds and closes the dialog.
+        await tester.tap(find.byTooltip('Switch model'));
+        await tester.pump();
+        expect(attempts, 2);
+        gate!.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Confirm model change'), findsNothing);
+        expect(result, isTrue);
+        expect(tester.takeException(), isNull);
+      },
+    );
   }
 }
