@@ -3963,18 +3963,20 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             children: [
               controls,
               if (pendingConfirmation != null)
-                InkWell(
-                  borderRadius: WingRadius.control,
-                  onTap: () => unawaited(
-                    _presentPendingIntelligenceConfirmation(
-                      chat,
-                      pendingConfirmation,
+                StudioButtonPress(
+                  child: InkWell(
+                    borderRadius: WingRadius.control,
+                    onTap: () => unawaited(
+                      _presentPendingIntelligenceConfirmation(
+                        chat,
+                        pendingConfirmation,
+                      ),
                     ),
-                  ),
-                  child: Text(
-                    pendingLabel,
-                    style: Theme.of(context).textTheme.labelSmall?.copyWith(
-                      color: Theme.of(context).colorScheme.primary,
+                    child: Text(
+                      pendingLabel,
+                      style: Theme.of(context).textTheme.labelSmall?.copyWith(
+                        color: Theme.of(context).colorScheme.primary,
+                      ),
                     ),
                   ),
                 )
