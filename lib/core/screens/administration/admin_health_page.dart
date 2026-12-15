@@ -139,7 +139,9 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
   Future<void> _runWideRefresh() async {
     if (_wideRefresh != null) return;
     final pending = onRefresh();
-    setState(() => _wideRefresh = pending);
+    setState(() {
+      _wideRefresh = pending;
+    });
     try {
       await pending;
     } finally {
@@ -152,7 +154,9 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
   Future<void> _runInspectorHostRefresh() async {
     if (_inspectorHostRefresh != null) return;
     final pending = hostResources.refresh();
-    setState(() => _inspectorHostRefresh = pending);
+    setState(() {
+      _inspectorHostRefresh = pending;
+    });
     try {
       await pending;
     } finally {
