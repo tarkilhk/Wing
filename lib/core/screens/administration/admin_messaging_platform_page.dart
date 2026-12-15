@@ -171,15 +171,6 @@ class _AdminMessagingPlatformPageState
                         unawaited(widget.session.testPlatform(widget.platformId)),
             ),
           ),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh platform',
-              icon: const Icon(Icons.refresh),
-              onPressed: widget.session.busy
-                  ? null
-                  : () => unawaited(widget.session.refresh()),
-            ),
-          ),
         ],
         bottomNavigationBar: platform == null
             ? null
@@ -207,22 +198,29 @@ class _AdminMessagingPlatformPageState
               : testing
               ? 'Testing platform'
               : 'Loading platform',
-          child: platform == null
-              ? ListView(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
-                  children: [
-                    if (widget.session.error case final err?)
-                      StudioRetryNotice(
-                        message: err,
-                        busy: widget.session.loading,
-                        onRetry: () => unawaited(widget.session.refresh()),
-                      )
-                    else if (widget.session.hasObservation)
-                      const AdminNotice('Platform details are unavailable.'),
-                  ],
-                )
-              : ListView(
-                  padding: const EdgeInsets.all(WingSpacing.lg),
+          child: StudioRefresh(
+            available: platform != null,
+            enabled: !widget.session.busy,
+            label: 'Loading platform',
+            onRefresh: widget.session.refresh,
+            child: platform == null
+                ? ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(WingSpacing.lg),
+                    children: [
+                      if (widget.session.error case final err?)
+                        StudioRetryNotice(
+                          message: err,
+                          busy: widget.session.loading,
+                          onRetry: () => unawaited(widget.session.refresh()),
+                        )
+                      else if (widget.session.hasObservation)
+                        const AdminNotice('Platform details are unavailable.'),
+                    ],
+                  )
+                : ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.all(WingSpacing.lg),
                   children: [
                     if (widget.session.error case final err?) ...[
                       StudioError(err),
@@ -377,6 +375,7 @@ class _AdminMessagingPlatformPageState
                     ],
                   ],
                 ),
+          ),
         ),
       );
     },

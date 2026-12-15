@@ -7,6 +7,7 @@ import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'support/pull_refresh_helper.dart';
 
 import 'support/chat_account_usage_fixture.dart';
 import 'support/composer_fixture.dart';
@@ -71,12 +72,18 @@ void main() {
             find.text('No account limits were reported for this chat.'),
             findsNothing,
           );
-          final refresh = find.byWidgetPredicate(
-            (widget) =>
-                widget is IconButton &&
-                widget.tooltip == 'Refresh account usage',
+          expect(find.byTooltip('Refresh account usage'), findsNothing);
+          expect(
+            tester
+                .widget<StudioRefresh>(
+                  find.descendant(
+                    of: page,
+                    matching: find.byType(StudioRefresh),
+                  ),
+                )
+                .enabled,
+            isFalse,
           );
-          expect(tester.widget<IconButton>(refresh).onPressed, isNull);
           expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
           gate.complete(accountUsageReport);
           await tester.pump();
@@ -89,30 +96,35 @@ void main() {
           expect(find.text(lines), findsOneWidget);
           expect(find.byType(LinearProgressIndicator), findsNothing);
           expect(find.byType(CircularProgressIndicator), findsNothing);
-          // The header and report stay fixed while the button press animates.
-          // Refresh sits below the AppBar so it never crowds the header Wing.
           final header = find.descendant(
             of: page,
             matching: find.byType(AppBar),
           );
           final headerBounds = tester.getRect(header);
-          final refreshBounds = tester.getRect(refresh);
-          expect(refreshBounds.top, greaterThanOrEqualTo(headerBounds.bottom));
           final reportBounds = tester.getRect(find.text(lines));
           final held = harness.fixture.accountGate = Completer();
-          await tester.tap(refresh);
-          await tester.pump();
-          await tester.pump();
+          await pullToRefresh(tester);
           expect(progress(), findsOneWidget);
           expect(find.text(lines), findsOneWidget);
           expect(tester.getRect(header), headerBounds);
           expect(tester.getRect(find.text(lines)), reportBounds);
           final requests = harness.fixture.accountRequests.length;
-          await tester.tap(refresh);
-          await tester.pump();
+          expect(
+            tester
+                .widget<StudioRefresh>(
+                  find.descendant(
+                    of: page,
+                    matching: find.byType(StudioRefresh),
+                  ),
+                )
+                .enabled,
+            isFalse,
+          );
+          await pullToRefresh(tester);
           expect(harness.fixture.accountRequests, hasLength(requests));
           held.completeError(StateError('private account failure'));
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
           await tester.pump();
           expect(progress(), findsNothing);
           expect(
@@ -120,7 +132,7 @@ void main() {
             findsOneWidget,
           );
           expect(find.text(lines), findsOneWidget);
-          expect(refresh, findsNothing);
+          expect(find.byTooltip('Refresh account usage'), findsNothing);
           final retry = find.byWidgetPredicate(
             (widget) => widget is IconButton && widget.tooltip == 'Retry',
           );
@@ -143,6 +155,7 @@ void main() {
             'nous_route': true,
           });
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 250));
           await tester.pump();
           expect(
             find.textContaining('Showing the last received report.'),
@@ -153,8 +166,7 @@ void main() {
           expect(find.text('Nous credits\nDaily: 55% used'), findsOneWidget);
           expect(tester.takeException(), isNull);
           final departure = harness.fixture.accountGate = Completer();
-          await tester.tap(refresh);
-          await tester.pump();
+          await pullToRefresh(tester);
           await tester.pageBack();
           for (
             var frame = 0;
@@ -218,16 +230,8 @@ void main() {
       expect(find.text('Nous account'), findsOneWidget);
       expect(find.text('Nous credits\nDaily: 55% used'), findsOneWidget);
       expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is IconButton &&
-                    widget.tooltip == 'Refresh account usage',
-              ),
-            )
-            .onPressed,
-        isNotNull,
+        tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+        isTrue,
       );
       await harness.controller.switchProfile('work');
       await tester.pump();
@@ -235,16 +239,8 @@ void main() {
       expect(find.text('Go back to return to your workspace.'), findsOneWidget);
       expect(find.text('Nous credits\nDaily: 55% used'), findsNothing);
       expect(
-        tester
-            .widget<IconButton>(
-              find.byWidgetPredicate(
-                (widget) =>
-                    widget is IconButton &&
-                    widget.tooltip == 'Refresh account usage',
-              ),
-            )
-            .onPressed,
-        isNull,
+        tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+        isFalse,
       );
       await tester.pumpWidget(const SizedBox.shrink());
     },

@@ -95,13 +95,6 @@ class _AdminScheduledTasksPageState extends State<AdminScheduledTasksPage>
               padding: EdgeInsets.all(12),
               child: TaskStopProgress(),
             ),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh tasks',
-              onPressed: controller.loading ? null : controller.refresh,
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
         ],
         bottom: Row(
           mainAxisAlignment: MainAxisAlignment.end,
@@ -121,6 +114,7 @@ class _AdminScheduledTasksPageState extends State<AdminScheduledTasksPage>
         ),
         child: StudioRefresh(
           available: controller.tasks != null,
+          enabled: !controller.loading,
           label: 'Loading tasks',
           onRefresh: controller.refresh,
           child: StudioLoadingRegion(

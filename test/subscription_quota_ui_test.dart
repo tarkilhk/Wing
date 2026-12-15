@@ -27,6 +27,7 @@ import 'package:wing/core/widgets/quota_display_settings_card.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/subscription_quota_view.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 
 const _captureQuotaShares = bool.fromEnvironment('CAPTURE_QUOTA_SHARES');
@@ -485,18 +486,13 @@ void main() {
         await tester.pump();
         await tester.pump();
 
-        final refreshButton = find.byKey(const ValueKey('usage-live-refresh'));
-        expect(refreshButton, findsOneWidget);
+        expect(find.byKey(const ValueKey('usage-live-refresh')), findsNothing);
         expect(find.byType(StudioLoading), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(
-          find.descendant(
-            of: refreshButton,
-            matching: find.byIcon(Icons.refresh),
-          ),
-          findsOneWidget,
+          tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+          isFalse,
         );
-        expect(tester.widget<IconButton>(refreshButton).onPressed, isNull);
 
         // Switching back to Hermes while Providers load is held retires the
         // Providers header wait; switching back restores it until settled.
@@ -510,26 +506,30 @@ void main() {
         expect(find.byType(StudioLoading), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
 
-        // Complete initial load: header Wing settles and refresh re-enables.
+        // Complete initial load: header Wing settles and pull-to-refresh re-enables.
         gate.complete(quotaPayload());
         gate = null;
         await tester.pumpAndSettle();
         expect(find.byType(StudioLoading), findsNothing);
         expect(find.text('OpenAI subscription'), findsOneWidget);
         expect(find.text('Checked 12:00:05'), findsOneWidget);
-        expect(tester.widget<IconButton>(refreshButton).onPressed, isNotNull);
+        expect(
+          tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+          isTrue,
+        );
 
-        // Explicit refresh while held: header Wing pulses over retained cards,
-        // no duplicate CircularProgressIndicator, refresh disabled.
+        // Explicit pull-to-refresh while held: header Wing pulses over retained cards,
+        // no duplicate CircularProgressIndicator, repeat pull disabled.
         now = DateTime(2026, 12, 14, 12, 0, 19);
         gate = Completer<Map<String, dynamic>>();
-        await tester.tap(refreshButton);
-        await tester.pump();
-        await tester.pump();
+        await pullToRefresh(tester);
         expect(find.byType(StudioLoading), findsOneWidget);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.text('OpenAI subscription'), findsOneWidget);
-        expect(tester.widget<IconButton>(refreshButton).onPressed, isNull);
+        expect(
+          tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+          isFalse,
+        );
 
         // Complete refresh: Wing settles and timestamp updates.
         gate.complete(quotaPayload());
@@ -537,16 +537,21 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.byType(StudioLoading), findsNothing);
         expect(find.text('Checked 12:00:19'), findsOneWidget);
-        expect(tester.widget<IconButton>(refreshButton).onPressed, isNotNull);
+        expect(
+          tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+          isTrue,
+        );
 
         // Failed explicit refresh: Wing settles, cards stay visible with retry.
         failNext = true;
-        await tester.tap(refreshButton);
-        await tester.pumpAndSettle();
+        await pullToRefresh(tester, settle: true);
         expect(find.byType(StudioLoading), findsNothing);
         expect(find.byType(CircularProgressIndicator), findsNothing);
         expect(find.byType(StudioRetryNotice), findsOneWidget);
-        expect(tester.widget<IconButton>(refreshButton).onPressed, isNotNull);
+        expect(
+          tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+          isTrue,
+        );
         await tester.scrollUntilVisible(
           find.text('OpenAI subscription'),
           200,

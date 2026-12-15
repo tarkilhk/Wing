@@ -152,8 +152,16 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
       child: AdminPage(
         title: access?.name ?? 'Provider account',
         scope: _recovery.scopeLabel,
-        child: ListView(
-          padding: const EdgeInsets.all(WingSpacing.lg),
+        child: StudioRefresh(
+          available: false,
+          enabled: !_isBusy,
+          label: 'Checking provider',
+          onRefresh: () async {
+            await _checkManually();
+          },
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(WingSpacing.lg),
           children: [
             if (_noticeError != null) AdminNotice.error(_noticeError!),
             if (_notice != null)
@@ -370,6 +378,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                 ],
               ),
           ],
+          ),
         ),
       ),
     );

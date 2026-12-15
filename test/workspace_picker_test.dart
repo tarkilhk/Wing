@@ -36,6 +36,7 @@ import 'home_config_restore_test.dart'
     show createHomeFixture, homeEntryFactory, profileController;
 import 'support/profile_browser_fixture.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 
 void main() {
   const capture = bool.fromEnvironment('CAPTURE_WORKSPACE_PICKER');
@@ -552,10 +553,6 @@ void main() {
           await tester.tap(all);
           await tester.pumpAndSettle();
           expect(find.text('USD 10.00'), findsOneWidget);
-          final refresh = find.byWidgetPredicate(
-            (widget) =>
-                widget is IconButton && widget.tooltip == 'Refresh usage',
-          );
           Future<void> revealAnalytics(Finder target) async {
             final scrollable = find
                 .descendant(
@@ -583,11 +580,8 @@ void main() {
             await tester.pumpAndSettle();
           }
 
-          await revealAnalytics(refresh);
           held = Completer<void>();
-          await tester.tap(refresh);
-          await tester.pump();
-          await tester.pump();
+          await pullToRefresh(tester);
           expect(find.byType(StudioLoading), findsOneWidget);
           await screenshot(
             tester,
@@ -608,9 +602,7 @@ void main() {
             'analytics-failed-${brightness.name}-$scale',
           );
           fail = false;
-          await revealAnalytics(refresh);
-          await tester.tap(refresh);
-          await tester.pumpAndSettle();
+          await pullToRefresh(tester, settle: true);
           expect(
             find.textContaining('Could not load model totals.'),
             findsNothing,

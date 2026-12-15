@@ -965,13 +965,6 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                   : null,
             ),
           ],
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh plugin',
-              onPressed: state.canRefresh ? _refreshPlugin : null,
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
         ],
         child: StudioPageLoading(
           active: state.busy || state.busyWingToolset != null,
@@ -988,9 +981,15 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
           child: plugin == null
               ? isInitialLoad
                     ? const _PluginDetailSkeleton()
-                    : ListView(
-                        padding: const EdgeInsets.all(WingSpacing.lg),
-                        children: [
+                    : StudioRefresh(
+                        available: false,
+                        enabled: state.canRefresh,
+                        label: 'Refreshing plugin',
+                        onRefresh: _refreshPlugin,
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(WingSpacing.lg),
+                          children: [
                           if (state.error != null)
                             AdminNotice.error(
                               state.error!,
@@ -1027,7 +1026,8 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                             ],
                           ],
                         ],
-                      )
+                      ),
+                    )
               : Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -1043,8 +1043,14 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                       dismissTooltip: 'Dismiss update status',
                     ),
                     Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.all(WingSpacing.lg),
+                      child: StudioRefresh(
+                        available: true,
+                        enabled: state.canRefresh,
+                        label: 'Refreshing plugin',
+                        onRefresh: _refreshPlugin,
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(WingSpacing.lg),
                         children: [
                           if (state.error != null) AdminNotice.error(state.error!),
                           ListenableBuilder(
@@ -1357,12 +1363,13 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
                   ],
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
-      );
-    },
-  );
+      ),
+    );
+  },
+);
 
   Widget _buildSettingField(
     BuildContext context,

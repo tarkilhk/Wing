@@ -24,6 +24,7 @@ import 'package:wing/core/theme/profile_workspace_theme.dart';
 import 'package:wing/core/screens/administration/administration_content.dart';
 import 'package:wing/core/widgets/profile_selector.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/administration_design_fixture.dart';
 import 'support/backend_update_channel_fixture.dart';
 import 'support/scheduled_tasks_fixture.dart';
@@ -275,27 +276,29 @@ void main() {
   });
 
   testWidgets(
-    'header refresh reloads overview reads without duplicate action',
+    'pull refresh reloads overview reads without duplicate action',
     (tester) async {
       await show(tester, Brightness.dark);
       admin.requests.clear();
-      final refresh = find.byWidgetPredicate(
-        (widget) =>
-            widget is IconButton && widget.tooltip == 'Refresh administration',
-      );
-      await tester.tap(find.byTooltip('Refresh administration'));
-      await tester.pump();
+      expect(find.byTooltip('Refresh administration'), findsNothing);
+      await pullToRefresh(tester);
       // Reconnect joins journal work created by the async fixture setup. Let
       // its real event queue advance while observing the actual control state.
       for (
         var attempt = 0;
-        attempt < 40 && tester.widget<IconButton>(refresh).onPressed == null;
+        attempt < 40 &&
+            !tester
+                .widget<StudioRefresh>(find.byType(StudioRefresh).last)
+                .enabled;
         attempt++
       ) {
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pump(const Duration(milliseconds: 20));
       }
-      expect(tester.widget<IconButton>(refresh).onPressed, isNotNull);
+      expect(
+        tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+        isTrue,
+      );
       expect(tester.takeException(), isNull);
       for (final endpoint in [
         'config',
@@ -696,9 +699,7 @@ void main() {
       admin.override = (method, path, query, body) =>
           (refreshCompleters[path] = Completer<Map<String, dynamic>>()).future;
 
-      await tester.tap(find.byTooltip('Refresh administration'));
-      await tester.pump();
-      await tester.pump();
+      await pullToRefresh(tester);
       expect(find.text('Research model'), findsOneWidget);
       expect(
         find.descendant(
@@ -708,15 +709,8 @@ void main() {
         findsOneWidget,
       );
       expect(
-        tester
-            .widget<IconButton>(
-              find.ancestor(
-                of: find.byIcon(Icons.refresh),
-                matching: find.byType(IconButton),
-              ),
-            )
-            .onPressed,
-        isNull,
+        tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+        isFalse,
       );
       expect(
         tester
@@ -728,20 +722,22 @@ void main() {
       for (final completer in refreshCompleters.values) {
         completer.completeError(StateError('offline'));
       }
-      final refreshButton = find.ancestor(
-        of: find.byIcon(Icons.refresh),
-        matching: find.byType(IconButton),
-      );
       for (
         var attempt = 0;
         attempt < 40 &&
-            tester.widget<IconButton>(refreshButton).onPressed == null;
+            !tester
+                .widget<StudioRefresh>(find.byType(StudioRefresh).last)
+                .enabled;
         attempt++
       ) {
         await tester.runAsync(() => Future<void>.delayed(Duration.zero));
         await tester.pump(const Duration(milliseconds: 20));
       }
       await tester.pumpAndSettle();
+      expect(
+        tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+        isTrue,
+      );
       expect(
         find.descendant(
           of: find.byKey(const ValueKey('studio-loading-slot')),

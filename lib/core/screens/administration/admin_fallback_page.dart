@@ -94,8 +94,14 @@ class _AdminFallbackPageState extends State<AdminFallbackPage> {
       child: StudioPageLoading(
         active: _busy,
         label: 'Updating fallback models',
-        child: ListView(
-          padding: const EdgeInsets.all(WingSpacing.lg),
+        child: StudioRefresh(
+          available: false,
+          enabled: !_busy,
+          label: 'Refreshing fallback models',
+          onRefresh: _edit.load,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(WingSpacing.lg),
           children: [
             const AdminScopeNote(
               'Hermes tries these models in order. Changes are saved individually.',
@@ -237,6 +243,7 @@ class _AdminFallbackPageState extends State<AdminFallbackPage> {
               ),
             ],
           ],
+        ),
         ),
       ),
     );

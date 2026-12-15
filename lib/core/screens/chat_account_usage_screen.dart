@@ -227,41 +227,29 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
               child: StudioPageLoading(
                 active: busy,
                 label: 'Loading account usage',
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.fromLTRB(
-                    WingSpacing.lg,
-                    WingSpacing.sm,
-                    WingSpacing.lg,
-                    WingSpacing.lg,
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.stretch,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Text(
-                              chatTitle,
-                              style: tokens.typography.label.copyWith(
-                                color: tokens.muted,
-                                letterSpacing: 0,
-                              ),
-                            ),
+                child: StudioRefresh(
+                  available: true,
+                  enabled: !(busy || session.retired),
+                  label: 'Loading account usage',
+                  onRefresh: _refreshAll,
+                  child: SingleChildScrollView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.lg,
+                      WingSpacing.sm,
+                      WingSpacing.lg,
+                      WingSpacing.lg,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          chatTitle,
+                          style: tokens.typography.label.copyWith(
+                            color: tokens.muted,
+                            letterSpacing: 0,
                           ),
-                          if (session.error == null)
-                            StudioButtonPress(
-                              child: IconButton(
-                                tooltip: 'Refresh account usage',
-                                onPressed: busy || session.retired
-                                    ? null
-                                    : _refreshAll,
-                                icon: const Icon(Icons.refresh, size: 20),
-                              ),
-                            )
-                          else
-                            const SizedBox(width: 48, height: 48),
-                        ],
-                      ),
+                        ),
                       const SizedBox(height: WingSpacing.sm),
                       if (hasActiveCard) ...[
                         if (session.retired)
@@ -345,6 +333,7 @@ class _ChatAccountUsageScreenState extends State<ChatAccountUsageScreen> {
                         ],
                       ],
                     ],
+                  ),
                   ),
                 ),
               ),

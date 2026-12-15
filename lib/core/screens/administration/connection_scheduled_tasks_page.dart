@@ -339,13 +339,14 @@ class _ConnectionScheduledTasksPageState
                   padding: EdgeInsets.all(12),
                   child: TaskStopProgress(),
                 ),
-              StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Refresh routines',
-                  onPressed: _session.refreshing ? null : _session.refresh,
-                  icon: const Icon(Icons.refresh),
+              if (twoPane)
+                StudioButtonPress(
+                  child: IconButton(
+                    tooltip: 'Refresh routines',
+                    onPressed: _session.refreshing ? null : _session.refresh,
+                    icon: const Icon(Icons.refresh),
+                  ),
                 ),
-              ),
             ],
           ),
           floatingActionButton: _session.profiles.isEmpty
@@ -365,6 +366,7 @@ class _ConnectionScheduledTasksPageState
               builder: (context) {
                 final masterList = StudioRefresh(
                   available: _session.initialized,
+                  enabled: !_session.refreshing,
                   label: 'Refreshing routines',
                   onRefresh: _session.refresh,
                   child: ListView(

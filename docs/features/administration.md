@@ -21,7 +21,7 @@ results up to 30 minutes old when you open Administration or switch back to a
 cached profile. Selecting a profile chip in Administration switches the screen
 immediately without waiting on or changing the active chat workspace profile,
 showing the shared header Wing and pulsing skeleton placeholders while uncached sections
-load. **Refresh administration** (header button or pull-to-refresh) requests an
+load. Pull-to-refresh (or the wide-layout **Refresh administration** button) requests an
 update with the header Wing over retained content. Health checks remain separate.
 
 ## Driving it with Wing harnesses

@@ -25,6 +25,7 @@ import 'package:wing/core/services/server_connection_status.dart';
 
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 
 class _MultiProfilePluginsFixture {
   _MultiProfilePluginsFixture({
@@ -2248,7 +2249,7 @@ void main() {
     (false, 320.0, 2.0),
   ]) {
     testWidgets(
-      'Long plugin deploy title keeps Refresh inline with server context without extra header gap ($dark, $width, $scale)',
+      'Long plugin deploy title uses clean header and Wing pull-to-refresh ($dark, $width, $scale)',
       (tester) async {
         tester.view.physicalSize = Size(width, 844);
         tester.view.devicePixelRatio = 1;
@@ -2319,26 +2320,21 @@ void main() {
         await tester.pumpAndSettle();
 
         final appBarRect = tester.getRect(find.byType(WingAppBar));
-        final refreshRect = tester.getRect(find.byTooltip('Refresh profiles'));
         final contextRect = tester.getRect(find.byType(ServerConnectionLabel));
         final toggleRect = tester.getRect(
           find.byKey(const ValueKey('plugin-deploy-mode-toggle')),
         );
 
-        expect(find.byTooltip('Refresh profiles').hitTestable(), findsOneWidget);
+        // Page-level Refresh button is replaced by pull-to-refresh (StudioRefresh).
+        expect(find.byTooltip('Refresh profiles'), findsNothing);
+        expect(find.byType(StudioRefresh), findsOneWidget);
         if (scale == 1.0) {
-          // Displaced Refresh merges into the context row instead of adding a sparse third header row.
-          expect(
-            (refreshRect.center.dy - contextRect.center.dy).abs(),
-            lessThanOrEqualTo(4),
-          );
           expect(
             appBarRect.bottom - contextRect.bottom,
             lessThanOrEqualTo(18),
           );
           expect(toggleRect.top - appBarRect.bottom, lessThanOrEqualTo(16));
         }
-        expect(refreshRect.right, lessThanOrEqualTo(width));
         expect(tester.takeException(), isNull);
 
         if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true') {
@@ -2357,6 +2353,50 @@ void main() {
               '${dir.path}/long-title-header-$mode-$scaleLabel.png',
             ).writeAsBytesSync(data!.buffer.asUint8List());
           });
+          // Also capture mid-pull armed state showing the borderless Wing
+          // fading into the opened space above the shifted content.
+          final pull = await tester.startGesture(
+            tester.getCenter(find.byType(ListView)),
+          );
+          for (var step = 0; step < 6; step++) {
+            await pull.moveBy(const Offset(0, 48));
+            await tester.pump(const Duration(milliseconds: 16));
+          }
+          await tester.pump();
+          final indicator = find.byKey(
+            const ValueKey('studio-refresh-indicator'),
+          );
+          expect(indicator, findsOneWidget);
+          expect(
+            tester.getRect(indicator).bottom,
+            lessThanOrEqualTo(
+              tester
+                  .getRect(
+                    find.byKey(const ValueKey('plugin-deploy-mode-toggle')),
+                  )
+                  .top,
+            ),
+          );
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            final scaleLabel = scale == 2.0 ? '200' : '100';
+            File(
+              '${dir.path}/pull-gap-$mode-$scaleLabel.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+          await pull.up();
+          await tester.pumpAndSettle();
+        } else {
+          final beforeCalls = fixture.rpcCalls.length;
+          await pullToRefresh(tester, settle: true);
+          expect(fixture.rpcCalls.length, greaterThan(beforeCalls));
         }
       },
     );

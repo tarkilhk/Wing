@@ -10,6 +10,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'support/git_review_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 
 void main() {
   const root = GitReviewWorktree(
@@ -109,8 +110,7 @@ void main() {
     expect(session.workspace, child.path);
     reported = [root];
     final before = fixture.requests.length;
-    await tester.tap(find.byTooltip('Refresh changed files'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(fixture.requests.length, before);
     expect(session.files, isEmpty);
     expect(find.textContaining('no longer reported'), findsOneWidget);
@@ -340,8 +340,7 @@ void main() {
           'git-branch-failure-${brightness.name}-$scale',
         );
         fixture.fail = false;
-        await tester.tap(find.byTooltip('Refresh changed files'));
-        await tester.pumpAndSettle();
+        await pullToRefresh(tester, settle: true);
         expect(find.text('lib/phone.dart'), findsOneWidget);
         expect(fixture.requests.last.$3['path'], '/work/child');
         await captureFormFamily(
@@ -404,8 +403,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(find.textContaining('This diff could not load'), findsOneWidget);
         fixture.fail = false;
-        await tester.tap(find.byTooltip('Reload diff'));
-        await tester.pumpAndSettle();
+        await pullToRefresh(tester, settle: true);
         await tester.ensureVisible(find.text('Staged'));
         await tester.tap(find.text('Staged'));
         await tester.pumpAndSettle();

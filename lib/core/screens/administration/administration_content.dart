@@ -1292,13 +1292,16 @@ class _HermesAdministrationContentState
           status: widget.controller.connectionStatus,
         ),
         actions: [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh administration',
-              icon: const Icon(Icons.refresh),
-              onPressed: _overviewSession?.refreshing == true ? null : _refresh,
+          if (windowLayout.isTwoPane)
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Refresh administration',
+                icon: const Icon(Icons.refresh),
+                onPressed: _overviewSession?.refreshing == true
+                    ? null
+                    : _refresh,
+              ),
             ),
-          ),
           if (supportsInspector && profile != null)
             AdaptiveInspectorToggleButton(
               open: _guideOpen,

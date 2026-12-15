@@ -157,35 +157,32 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                     ),
                   if (state.checked)
                     Expanded(
-                      child: ListView(
-                        padding: const EdgeInsets.all(16),
-                        children: [
-                          const AdminNotice(
-                            'Manage the external tools available to this profile.',
-                          ),
-                          if (state.runtimeError case final error?)
-                            AdminNotice.error(error),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.end,
-                            children: [
-                              StudioButtonPress(
-                                child: IconButton.filled(
-                                  tooltip: 'Add connector',
-                                  onPressed: state.canMutate ? _add : null,
-                                  icon: const Icon(Icons.add),
+                      child: StudioRefresh(
+                        available: true,
+                        enabled: !state.busy,
+                        label: 'Loading connectors',
+                        onRefresh: _session.refresh,
+                        child: ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            const AdminNotice(
+                              'Manage the external tools available to this profile.',
+                            ),
+                            if (state.runtimeError case final error?)
+                              AdminNotice.error(error),
+                            Row(
+                              mainAxisAlignment: MainAxisAlignment.end,
+                              children: [
+                                StudioButtonPress(
+                                  child: IconButton.filled(
+                                    tooltip: 'Add connector',
+                                    onPressed: state.canMutate ? _add : null,
+                                    icon: const Icon(Icons.add),
+                                  ),
                                 ),
-                              ),
-                              StudioButtonPress(
-                                child: IconButton(
-                                  tooltip: 'Refresh connectors',
-                                  onPressed: state.busy
-                                      ? null
-                                      : _session.refresh,
-                                  icon: const Icon(Icons.refresh),
-                                ),
-                              ),
-                            ],
-                          ),
+                              ],
+                            ),
                           if (state.connectors.isEmpty)
                             const AdminNotice(
                               'No MCP connectors configured for this profile.',
@@ -211,6 +208,7 @@ class _AdminConnectorsPageState extends State<AdminConnectorsPage> {
                             ],
                           ),
                         ],
+                        ),
                       ),
                     ),
                 ],

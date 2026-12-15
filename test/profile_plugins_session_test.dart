@@ -13,6 +13,7 @@ import 'package:wing/core/services/ws_client.dart';
 import 'helpers/journey_controls.dart';
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 
 class _PluginsFixture {
   final http = AdministrationFixture();
@@ -234,8 +235,7 @@ void main() {
       await tester.tap(pluginSwitch);
       await tester.pumpAndSettle();
       expect(tester.widget<Switch>(pluginSwitch).value, isTrue);
-      await tester.tap(find.byTooltip('Refresh plugins'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       expect(
         fixture.calls.where((call) => call['action'] == 'toggle'),
         hasLength(1),
@@ -576,19 +576,7 @@ void main() {
         );
         fixture.loseReadback = false;
         fixture.readback = Completer<void>();
-        await tester.scrollUntilVisible(
-          find.byTooltip('Refresh plugins'),
-          -150,
-          scrollable: listScrollable,
-        );
-        await dragViewportToControl(
-          tester,
-          listScrollable,
-          find.byTooltip('Refresh plugins'),
-        );
-        await tester.tap(find.byTooltip('Refresh plugins'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await pullToRefresh(tester, target: listScrollable);
         expect(find.byType(StudioLoading), findsWidgets);
         fixture.readback!.complete();
         await tester.pumpAndSettle();

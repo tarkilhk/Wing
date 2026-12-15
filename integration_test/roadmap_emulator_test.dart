@@ -102,10 +102,22 @@ void main() {
       final page = find.byType(ChatAccountUsageScreen);
       Finder progress() =>
           find.descendant(of: page, matching: find.byType(StudioLoading));
-      final refresh = find.byWidgetPredicate(
-        (widget) =>
-            widget is IconButton && widget.tooltip == 'Refresh account usage',
-      );
+      Finder refreshScope() =>
+          find.descendant(of: page, matching: find.byType(StudioRefresh));
+      Future<void> pullRefreshUsage() async {
+        final scrollable = find
+            .descendant(of: refreshScope(), matching: find.byType(Scrollable))
+            .first;
+        final state = tester.state<ScrollableState>(scrollable);
+        if (state.position.pixels > state.position.minScrollExtent) {
+          state.position.jumpTo(state.position.minScrollExtent);
+          await tester.pump();
+        }
+        await tester.drag(scrollable, const Offset(0, 360));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 220));
+        await tester.pump();
+      }
       final retry = find.byWidgetPredicate(
         (widget) => widget is IconButton && widget.tooltip == 'Retry',
       );
@@ -129,7 +141,8 @@ void main() {
           expect(progress(), findsOneWidget);
           expect(tester.getSize(progress()).isEmpty, isFalse);
           expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
-          expect(tester.widget<IconButton>(refresh).onPressed, isNull);
+          expect(find.byTooltip('Refresh account usage'), findsNothing);
+          expect(tester.widget<StudioRefresh>(refreshScope()).enabled, isFalse);
           expect(fixture.accountUsageRequests.last, {
             'profile': 'personal',
             'session_id': chat.runtime.runtimeId,
@@ -152,16 +165,14 @@ void main() {
           final headerBounds = tester.getRect(header);
           final reportBounds = tester.getRect(find.text(reportText));
           final updating = fixture.accountUsageGate = Completer();
-          await tapJourneyControl(tester, refresh);
-          await tester.pump();
-          await tester.pump();
+          await pullRefreshUsage();
           expect(progress(), findsOneWidget);
           expect(find.text(reportText), findsOneWidget);
           expect(tester.getRect(header), headerBounds);
           expect(tester.getRect(find.text(reportText)), reportBounds);
           final requests = fixture.accountUsageRequests.length;
-          await tester.tap(refresh);
-          await tester.pump();
+          expect(tester.widget<StudioRefresh>(refreshScope()).enabled, isFalse);
+          await pullRefreshUsage();
           expect(fixture.accountUsageRequests, hasLength(requests));
           await captureJourney(tester, 'account-usage-refresh-held-$suffix');
           updating.complete({
@@ -180,15 +191,13 @@ void main() {
           await _settle(tester);
           expect(progress(), findsNothing);
           final failing = fixture.accountUsageGate = Completer();
-          await tapJourneyControl(tester, refresh);
-          await tester.pump();
-          await tester.pump();
+          await pullRefreshUsage();
           expect(progress(), findsOneWidget);
           failing.completeError(StateError('fixture account read failed'));
           await _pumpUntil(tester, () => retry.evaluate().isNotEmpty);
           await _settle(tester);
           expect(progress(), findsNothing);
-          expect(refresh, findsNothing);
+          expect(find.byTooltip('Refresh account usage'), findsNothing);
           expect(
             find.textContaining('Showing the last received report.'),
             findsOneWidget,
@@ -221,9 +230,7 @@ void main() {
           expect(progress(), findsNothing);
           await captureJourney(tester, 'account-usage-nous-$suffix');
           final departing = fixture.accountUsageGate = Completer();
-          await tapJourneyControl(tester, refresh);
-          await tester.pump();
-          await tester.pump();
+          await pullRefreshUsage();
           expect(progress(), findsOneWidget);
           await tapJourneyControl(tester, find.byTooltip('Back'));
           await _settle(tester);

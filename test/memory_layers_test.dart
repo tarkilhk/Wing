@@ -16,6 +16,7 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/retained_memory_fixture.dart';
 
 Map<String, dynamic> _hindsightMemoryStatus({
@@ -1005,33 +1006,24 @@ void main() {
         expect(find.byType(StudioLoading), findsNothing);
         expect(find.text('Built-in layer'), findsOneWidget);
 
-        // Explicit Refresh memories while held: header Wing pulses, geometry stays fixed.
+        // Explicit pull-to-refresh while held: header Wing pulses, geometry stays fixed.
         final settledCardRect = tester.getRect(find.byType(MemoryLayersCard));
         final settledSearchRect = tester.getRect(
           find.widgetWithText(TextField, 'Search memories'),
         );
-        await tester.scrollUntilVisible(
-          find.text('Refresh memories'),
-          200,
-          scrollable: find.byType(Scrollable).first,
-        );
+        expect(find.text('Refresh memories'), findsNothing);
         heldGraphRefresh = Completer<Map<String, dynamic>>();
-        await tester.tap(find.text('Refresh memories'));
-        await tester.pump();
-        await tester.pump();
+        await pullToRefresh(tester);
         expect(find.byType(StudioLoading), findsOneWidget);
-        // Repeat tap ignored while refreshing.
+        // Repeat pull ignored while refreshing.
         final readsBeforeRepeat = graphReads;
-        await tester.tap(find.text('Refresh memories'));
-        await tester.pump();
+        await pullToRefresh(tester);
         expect(graphReads, readsBeforeRepeat);
 
         heldGraphRefresh.complete(currentMemoryGraph());
         heldGraphRefresh = null;
         await tester.pumpAndSettle();
         expect(find.byType(StudioLoading), findsNothing);
-        await tester.drag(find.byType(ListView), const Offset(0, 600));
-        await tester.pumpAndSettle();
         expect(tester.getRect(find.byType(MemoryLayersCard)), settledCardRect);
         expect(
           tester.getRect(find.widgetWithText(TextField, 'Search memories')),

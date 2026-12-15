@@ -1,5 +1,6 @@
 import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'dart:convert';
 import 'dart:async';
@@ -1582,7 +1583,8 @@ void main() {
       ) async {
         await show(tester, list(), brightness: brightness, accent: accent);
         expect(find.text('Morning briefing').hitTestable(), findsOneWidget);
-        expect(find.byTooltip('Refresh tasks').hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Refresh tasks'), findsNothing);
+        expect(find.byType(StudioRefresh), findsOneWidget);
         expect(tester.takeException(), null);
         await screenshot(tester, 'list-${brightness.name}-${accent.name}');
       });
@@ -1779,8 +1781,7 @@ void main() {
     await show(tester, list());
     expect(find.text('Make room for what’s next.'), findsOneWidget);
     fixture.failList = true;
-    await tester.tap(find.byTooltip('Refresh tasks'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(find.textContaining('Could not reach the server'), findsOneWidget);
   });
 
@@ -2008,7 +2009,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), null);
     expect(find.text('Scheduled tasks').hitTestable(), findsOneWidget);
-    expect(find.byTooltip('Refresh tasks').hitTestable(), findsOneWidget);
+    expect(find.byTooltip('Refresh tasks'), findsNothing);
+    expect(find.byType(StudioRefresh), findsOneWidget);
     expect(find.byTooltip('Back').hitTestable(), findsOneWidget);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();

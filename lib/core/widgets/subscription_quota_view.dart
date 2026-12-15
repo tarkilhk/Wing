@@ -1025,6 +1025,7 @@ class LiveQuotasPanel extends StatelessWidget {
     }
 
     return ListView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: padding,
       children: [
         if (state.checkedAt case final checkedAt?)

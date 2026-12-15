@@ -18,6 +18,7 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/scheduled_tasks_fixture.dart';
 
 class _MultiProfileTasksFixture {
@@ -578,22 +579,14 @@ void main() {
         expect(find.byType(StudioLoading), findsNothing);
 
         fixture.listGate = Completer<void>();
-        await tester.tap(find.byTooltip('Refresh routines'));
-        await tester.pump();
-        await tester.pump();
+        await pullToRefresh(tester);
 
         // Shared header Wing is active while routines remain visible.
         expect(find.byType(StudioLoading), findsOneWidget);
         expect(find.text('Home status check'), findsOneWidget);
         expect(
-          tester
-              .widget<IconButton>(
-                find.byWidgetPredicate(
-                  (w) => w is IconButton && w.tooltip == 'Refresh routines',
-                ),
-              )
-              .onPressed,
-          isNull,
+          tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+          isFalse,
         );
 
         fixture.listGate!.complete();
@@ -791,7 +784,8 @@ void main() {
             );
 
             expect(find.text('Routines'), findsOneWidget);
-            expect(find.byTooltip('Refresh routines'), findsOneWidget);
+            expect(find.byTooltip('Refresh routines'), findsNothing);
+            expect(find.byType(StudioRefresh), findsOneWidget);
             expect(find.byTooltip('New routine'), findsOneWidget);
             expect(find.byTooltip('Retry'), findsOneWidget);
             expect(tester.takeException(), isNull);

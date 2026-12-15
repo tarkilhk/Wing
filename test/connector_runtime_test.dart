@@ -22,6 +22,7 @@ import 'support/administration_fixture.dart';
 import 'support/health_alerts_fixture.dart';
 import 'support/host_resources_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 
 Map<String, dynamic> _member(String name, {String? plugin}) => {
   'name': name,
@@ -638,9 +639,7 @@ void main() {
         );
         await captureFormFamily(tester, 'connector-cached-list-$dark-$scale');
         gate = Completer<void>();
-        await tester.tap(find.byTooltip('Refresh connectors'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await pullToRefresh(tester);
         expect(find.byType(StudioLoading), findsWidgets);
         expect(find.text('http · Cached: Sign in again'), findsOneWidget);
         await captureFormFamily(
@@ -670,18 +669,7 @@ void main() {
         await captureFormFamily(tester, 'connector-cached-failed-$dark-$scale');
         unavailable = false;
         gate = Completer<void>();
-        await tester.scrollUntilVisible(
-          find.byTooltip('Refresh connectors'),
-          -150,
-        );
-        await dragViewportToControl(
-          tester,
-          find.byType(Scrollable),
-          find.byTooltip('Refresh connectors'),
-        );
-        await tester.tap(find.byTooltip('Refresh connectors'));
-        await tester.pump();
-        await tester.pump(const Duration(milliseconds: 100));
+        await pullToRefresh(tester);
         expect(find.byType(StudioLoading), findsWidgets);
         gate.complete();
         await tester.pumpAndSettle();

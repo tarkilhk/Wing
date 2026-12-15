@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/screens/administration/admin_memory_page.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/retained_memory_fixture.dart';
 
 void main() {
@@ -65,8 +66,7 @@ void main() {
       await tester.enterText(find.byType(TextField), 'second');
       await tester.pump();
       malformed = true;
-      await tester.tap(find.text('Refresh memories'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       expect(find.text('Second memory'), findsOneWidget);
       expect(find.text('First memory'), findsNothing);
       expect(find.textContaining('Last checked'), findsOneWidget);

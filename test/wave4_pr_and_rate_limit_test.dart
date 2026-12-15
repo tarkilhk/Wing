@@ -11,6 +11,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/turn_failure_view.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/git_review_fixture.dart';
 
 class _QuotaConnectionsFixture {
@@ -308,8 +309,7 @@ void main() {
             'number': 413,
           },
         };
-        await tester.tap(find.byTooltip('Refresh changed files'));
-        await tester.pumpAndSettle();
+        await pullToRefresh(tester, settle: true);
         expect(find.text('PR #413 · Draft'), findsOneWidget);
 
         // Refresh into Merged PR state.
@@ -321,8 +321,7 @@ void main() {
             'number': 414,
           },
         };
-        await tester.tap(find.byTooltip('Refresh changed files'));
-        await tester.pumpAndSettle();
+        await pullToRefresh(tester, settle: true);
         expect(find.text('PR #414 · Merged'), findsOneWidget);
 
         expect(tester.takeException(), isNull);

@@ -1565,16 +1565,6 @@ class _WingPluginPageState extends State<WingPluginPage> {
         contextActions: [?_buildReleasePill(context)],
         actions: [
           StudioButtonPress(
-            child: IconButton(
-              key: const ValueKey('wing-plugin-refresh-button'),
-              tooltip: 'Refresh Wing plugin versions',
-              onPressed: session.busy || session.updating
-                  ? null
-                  : () => unawaited(session.refresh(explicit: true)),
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
-          StudioButtonPress(
             child: PopupMenuButton<_PluginOverflowAction>(
               key: const ValueKey('wing-plugin-overflow-button'),
               tooltip: 'More plugin options',
@@ -1640,6 +1630,7 @@ class _WingPluginPageState extends State<WingPluginPage> {
             Expanded(
               child: StudioRefresh(
                 available: !session.initialSkeleton,
+                enabled: !(session.busy || session.updating),
                 label: 'Checking Wing plugin versions',
                 onRefresh: () async {
                   await session.refresh(explicit: true);

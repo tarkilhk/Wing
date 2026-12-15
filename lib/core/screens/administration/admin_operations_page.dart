@@ -174,14 +174,6 @@ class _AdminActionPageState extends State<AdminActionPage> {
               icon: const Icon(Icons.play_arrow),
             ),
           ),
-        if (!isDiagnostic || !observation.terminal)
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh result',
-              onPressed: state.canRefresh ? widget.operation.refresh : null,
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
       ],
       child: StudioPageLoading(
         active: openingFinding || isRunning,
@@ -208,8 +200,16 @@ class _AdminActionPageState extends State<AdminActionPage> {
                     controller: _operationBanner,
                   ),
                   Expanded(
-                    child: ListView(
-                      padding: const EdgeInsets.all(16),
+                    child: StudioRefresh(
+                      available: hasSummary || checkedAt != null,
+                      enabled:
+                          state.canRefresh &&
+                          (!isDiagnostic || !observation.terminal),
+                      label: 'Checking operation',
+                      onRefresh: widget.operation.refresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
                       children: [
                         if (error != null) AdminNotice.error(error),
                         if (draftNotice != null &&
@@ -322,6 +322,7 @@ class _AdminActionPageState extends State<AdminActionPage> {
                           ),
                         ],
                       ],
+                      ),
                     ),
                   ),
                 ],

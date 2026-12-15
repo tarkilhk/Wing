@@ -24,6 +24,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/config_backup_card.dart';
 import 'package:wing/core/widgets/profile_default_model_sheet.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 
 const export = bool.fromEnvironment('STUDIO_AUDIT_REVIEW');
 final boundary = GlobalKey();
@@ -393,8 +394,7 @@ void main() {
         await tester.pumpAndSettle();
         expect(tester.takeException(), isNull);
         await capture(tester, 'logs-${brightness.name}-200-keyboard');
-        await tester.tap(find.byTooltip('Refresh logs'));
-        await tester.pumpAndSettle();
+        await pullToRefresh(tester, settle: true);
         expect(
           fixture.requests.where((request) => request.$2 == 'logs').length,
           2,

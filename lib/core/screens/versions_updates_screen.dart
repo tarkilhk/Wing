@@ -1,3 +1,4 @@
+import '../widgets/studio_loading.dart';
 import '../widgets/wing_app_bar.dart';
 import 'dart:async';
 
@@ -46,31 +47,38 @@ class _VersionsUpdatesScreenState extends State<VersionsUpdatesScreen> {
       listenable: _versions,
       builder: (context, _) {
         final server = _versions.server;
-        return SingleChildScrollView(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              if (server != null) ...[
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-                  child: Text(
-                    widget.access?.connection.label ?? 'Hermes server',
-                    style: Theme.of(context).textTheme.titleSmall,
+        return StudioRefresh(
+          available: false,
+          enabled: server != null,
+          label: 'Checking versions',
+          onRefresh: _versions.refresh,
+          child: SingleChildScrollView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (server != null) ...[
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
+                    child: Text(
+                      widget.access?.connection.label ?? 'Hermes server',
+                      style: Theme.of(context).textTheme.titleSmall,
+                    ),
                   ),
-                ),
-                BackendVersionCard(
-                  connectionLabel: widget.access?.connection.label,
-                  updateController: server,
-                ),
-              ] else
-                const Padding(
-                  padding: EdgeInsets.all(16),
-                  child: Text(
-                    'Select a connection to see its server version and updates.',
+                  BackendVersionCard(
+                    connectionLabel: widget.access?.connection.label,
+                    updateController: server,
                   ),
-                ),
-            ],
+                ] else
+                  const Padding(
+                    padding: EdgeInsets.all(16),
+                    child: Text(
+                      'Select a connection to see its server version and updates.',
+                    ),
+                  ),
+              ],
+            ),
           ),
         );
       },

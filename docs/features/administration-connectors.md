@@ -39,7 +39,7 @@ runtime error and its Health alert. Returning from an approved OAuth **Sign in**
 and explicit **Reconnect MCP tools** also reconcile that profile’s MCP runtime
 and refresh cached status. If Hermes still reports a failure after
 reconciliation, the runtime error and alert remain visible truthfully.
-Refresh connectors reads configuration and cached status with visible progress.
+Pull-to-refresh reads configuration and cached status with visible progress.
 A status-read failure keeps the last cached observation with an unavailable notice.
 An open connector list or detail follows shared status updates, including the
 existing automatic recovery checks. Recovery replaces the old failure in place;
@@ -70,7 +70,7 @@ Wing prepares connection counts for the active profile after the workspace
 appears. Reopening within 30 minutes uses the latest results from that server
 and profile. An ellipsis means the first count is pending, a plus after a count
 means some sources are still missing, and a dash means no count was available.
-Older results stay visible while Wing checks for changes. **Refresh connections**
+Older results stay visible while Wing checks for changes. Pull-to-refresh
 checks immediately. You can open a provider or an available app while other
 sources are loading.
 Tap a provider in **All** or **Providers** to open its account directly.

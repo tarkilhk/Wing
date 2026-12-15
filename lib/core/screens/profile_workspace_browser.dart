@@ -1358,7 +1358,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
                 if (!workspace.repairRequired) ...notices,
                 Expanded(
                   child: StudioRefresh(
-                    available: _data.state.available,
+                    available: false,
                     label: 'Refreshing chats',
                     onRefresh: _refresh,
                     child: Builder(

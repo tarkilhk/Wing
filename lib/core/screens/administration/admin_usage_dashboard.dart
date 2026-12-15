@@ -406,30 +406,23 @@ class _UsageDashboardState extends State<UsageDashboard> {
         if (showSwitcher)
           Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
-            child: Row(
-              children: [
-                Expanded(child: _buildTabSwitcher(context)),
-                const SizedBox(width: WingSpacing.xs),
-                StudioButtonPress(
-                  child: IconButton(
-                    key: const ValueKey('usage-live-refresh'),
-                    tooltip: 'Refresh provider quotas',
-                    onPressed: qState.loading
-                        ? null
-                        : () => unawaited(_refreshQuotasOnly()),
-                    icon: const Icon(Icons.refresh, size: 20),
-                  ),
-                ),
-              ],
-            ),
+            child: _buildTabSwitcher(context),
           ),
         Expanded(
-          child: LiveQuotasPanel(
-            state: qState,
-            now: _now(),
-            onRefresh: _refreshQuotasOnly,
-            options: widget.quotaOptions,
-            extraSnapshots: postpaid,
+          child: StudioRefresh(
+            available: qState.loadedOnce,
+            enabled: !qState.loading,
+            label: 'Refreshing provider quotas',
+            onRefresh: () async {
+              await _refreshQuotasOnly();
+            },
+            child: LiveQuotasPanel(
+              state: qState,
+              now: _now(),
+              onRefresh: _refreshQuotasOnly,
+              options: widget.quotaOptions,
+              extraSnapshots: postpaid,
+            ),
           ),
         ),
       ],
@@ -453,8 +446,14 @@ class _UsageDashboardState extends State<UsageDashboard> {
     if (_quotaSession != null && _tab == UsageDashboardTab.live) {
       return _buildLiveQuotasBody(context, observation, showSwitcher: true);
     }
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
+    return StudioRefresh(
+      available: true,
+      enabled: !(_opening || _refreshing),
+      label: 'Refreshing usage',
+      onRefresh: _refreshUsage,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 24),
       children: [
         if (_quotaSession != null) ...[
           _buildTabSwitcher(context),
@@ -587,26 +586,14 @@ class _UsageDashboardState extends State<UsageDashboard> {
         ),
       const SizedBox(height: 20),
       _about(models),
-      const SizedBox(height: 8),
-      Row(
-        children: [
-          Expanded(
-            child: updatedAt == null
-                ? const SizedBox.shrink()
-                : _quiet(
-                    'Updated ${MaterialLocalizations.of(context).formatShortDate(updatedAt)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
-                  ),
-          ),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh usage',
-              onPressed: _opening || _refreshing ? null : _refreshUsage,
-              icon: const Icon(Icons.refresh, size: 18),
-            ),
-          ),
-        ],
-      ),
+      if (updatedAt != null) ...[
+        const SizedBox(height: 8),
+        _quiet(
+          'Updated ${MaterialLocalizations.of(context).formatShortDate(updatedAt)} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(updatedAt))}',
+        ),
+      ],
     ],
+    ),
     );
   }
 

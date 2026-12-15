@@ -174,8 +174,19 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
                     curve: Curves.easeOutCubic,
                     builder: (context, opacity, child) =>
                         Opacity(opacity: opacity, child: child),
-                    child: ListView(
-                      padding: const EdgeInsets.all(16),
+                    child: StudioRefresh(
+                      available: data != null,
+                      enabled: !(_refreshing || reading.loading),
+                      label: loadingLabel,
+                      onRefresh: () => _runExplicitRefresh(() async {
+                        await Future.wait([
+                          session.refresh(),
+                          layersSession.refresh(),
+                        ]);
+                      }),
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(16),
                       children: [
                         if (!(data == null &&
                             reading.error != null &&
@@ -283,17 +294,6 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
                             spacing: 8,
                             children: [
                               StudioButtonPress(
-                                child: TextButton.icon(
-                                  onPressed: (_refreshing || reading.loading)
-                                      ? null
-                                      : () => _runExplicitRefresh(
-                                          session.refresh,
-                                        ),
-                                  icon: const Icon(Icons.refresh, size: 18),
-                                  label: const Text('Refresh memories'),
-                                ),
-                              ),
-                              StudioButtonPress(
                                 child: TextButton(
                                   onPressed: () => showDialog<void>(
                                     context: context,
@@ -321,6 +321,7 @@ class _AdminMemoryPageState extends State<AdminMemoryPage> {
                           ),
                         ],
                       ],
+                      ),
                     ),
                   ),
           ),

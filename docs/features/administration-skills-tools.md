@@ -68,8 +68,8 @@ also be managed from the **Wing companion plugin** row in **Agent plugins** or
 the [Wing plugin section in App settings](app-preferences-backup.md).
 
 **Agent plugins** switches between **Installed** and **Market** tabs, with
-icon-only **Install plugin from Git URL** (`+`), **Update installed plugins**
-and **Refresh plugins** actions in the top bar. Both tabs render their full
+icon-only **Install plugin from Git URL** (`+`) and **Update installed plugins**
+actions in the top bar and pull-to-refresh (`StudioRefresh`) on both tabs. Both tabs render their full
 layout from the first frame — keeping the tab bar, **Wing companion plugin**
 and **Auto-apply plugin updates** controls, search field, and single-row
 horizontal filter strip (**All**, **Custom**, **Enabled**, **Updates**,

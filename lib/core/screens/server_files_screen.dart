@@ -380,14 +380,6 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
                   ? () => unawaited(_openNewFolderDialog())
                   : null,
             ),
-            _iconAction(
-              key: const ValueKey('server-files-refresh'),
-              tooltip: 'Refresh files',
-              icon: Icons.refresh,
-              onPressed: _session.busy
-                  ? null
-                  : () => unawaited(_session.refresh()),
-            ),
           ],
         ),
         body: StudioPageLoading(
@@ -412,6 +404,7 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
               Expanded(
                 child: StudioRefresh(
                   available: directoryLoaded,
+                  enabled: !_session.busy,
                   onRefresh: () => _session.refresh(),
                   label: 'Refreshing files',
                   child: CustomScrollView(

@@ -463,12 +463,12 @@ void main() {
         'server-files-root',
         'server-files-upload',
         'server-files-new-folder',
-        'server-files-refresh',
       ]) {
         final size = tester.getSize(find.byKey(ValueKey(key)));
         expect(size.width, greaterThanOrEqualTo(48));
         expect(size.height, greaterThanOrEqualTo(48));
       }
+      expect(find.byKey(const ValueKey('server-files-refresh')), findsNothing);
 
       // External update + foreground resume triggers quiet refresh and Updated badge.
       host.mutateFileExternally(

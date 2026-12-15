@@ -14,6 +14,7 @@ import 'package:wing/core/services/usage_analytics_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/screens/administration/usage_charts.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 
 Map<String, dynamic> _astra() => {
@@ -402,10 +403,7 @@ void main() {
               path == 'analytics/usage' && query['days'] == '365'
               ? year.future
               : period.future;
-          await reveal(tester, find.byTooltip('Refresh usage'));
-          await tester.tap(find.byTooltip('Refresh usage'));
-          await tester.pump();
-          await tester.pump();
+          await pullToRefresh(tester);
           expect(find.byType(StudioLoading), findsOneWidget);
           expectSameGeometry(await sectionGeometry(tester), original);
           expect(find.text('USD 5.44'), findsOneWidget);
@@ -413,28 +411,10 @@ void main() {
           await reveal(tester, calendarSlot, settle: false);
           expect(calendarLoading, findsNothing);
           // Only repeated refresh is disabled; chart choices remain operable.
-          final position = usagePagePosition(tester);
-          for (
-            var attempt = 0;
-            find.byTooltip('Refresh usage').evaluate().isEmpty && attempt < 30;
-            attempt++
-          ) {
-            position.jumpTo(
-              (position.pixels + 200).clamp(0, position.maxScrollExtent),
-            );
-            await tester.pump();
-          }
+          expect(find.byTooltip('Refresh usage'), findsNothing);
           expect(
-            tester
-                .widget<IconButton>(
-                  find.byWidgetPredicate(
-                    (widget) =>
-                        widget is IconButton &&
-                        widget.tooltip == 'Refresh usage',
-                  ),
-                )
-                .onPressed,
-            isNull,
+            tester.widget<StudioRefresh>(find.byType(StudioRefresh).last).enabled,
+            isFalse,
           );
           period.completeError(StateError('Offline'));
           await tester.pump();
@@ -472,7 +452,7 @@ void main() {
           await snapshot(tester, 'refresh-error-${brightness.name}-$scale');
           fixture.override = (_, path, _, _) async =>
               path == 'analytics/models' ? {'models': []} : {'daily': []};
-          await tap(tester, find.byTooltip('Refresh usage'));
+          await pullToRefresh(tester, settle: true);
           expectSameGeometry(await sectionGeometry(tester), original);
           expect(find.byType(StudioLoading), findsNothing);
           expect(find.textContaining('Could not load'), findsNothing);
@@ -550,7 +530,7 @@ void main() {
       await show(tester);
       fixture.override = (_, _, _, _) async =>
           throw const SocketException('Offline');
-      await tap(tester, find.byTooltip('Refresh usage'));
+      await pullToRefresh(tester, settle: true);
       final notice = find.byKey(const ValueKey('usage-retained-year-error'));
       await reveal(tester, notice);
       final noticeHeight = tester.getSize(notice).height;
@@ -776,7 +756,7 @@ void main() {
   ) async {
     await show(tester);
     offline = true;
-    await tap(tester, find.byTooltip('Refresh usage'));
+    await pullToRefresh(tester, settle: true);
     await reveal(tester, find.text('USD 5.44'));
     await reveal(
       tester,
@@ -789,7 +769,7 @@ void main() {
     await snapshot(tester, 'refresh-error');
     offline = false;
     rows = [_astra()];
-    await tap(tester, find.byTooltip('Refresh usage'));
+    await pullToRefresh(tester, settle: true);
     await reveal(tester, find.text('USD 5.00'));
     expect(find.textContaining('Could not load'), findsNothing);
   });
@@ -822,16 +802,13 @@ void main() {
           expect(find.text('USD 7.00'), findsOneWidget);
           expect(find.byType(StudioLoading), findsNothing);
           expect(fixture.requests.length, 6);
-          final refresh = find.byTooltip('Refresh usage');
-          await reveal(tester, refresh);
+          await reveal(tester, find.textContaining('Updated '));
           final updated = tester
               .widget<Text>(find.textContaining('Updated '))
               .data;
           expect(updated, isNotNull);
           await snapshot(tester, 'stale-quiet-${brightness.name}-$scale');
-          await tester.tap(refresh);
-          await tester.pump();
-          await tester.pump();
+          await pullToRefresh(tester);
           expect(find.byType(StudioLoading), findsOneWidget);
           expect(fixture.requests.length, 6);
           await snapshot(tester, 'stale-refresh-${brightness.name}-$scale');
@@ -847,7 +824,7 @@ void main() {
                   'models': [_paid()..['estimated_cost'] = 5],
                 }
               : dailyData();
-          await tap(tester, refresh);
+          await pullToRefresh(tester, settle: true);
           await reveal(tester, find.text('USD 5.00'));
           expect(find.text('USD 5.00'), findsOneWidget);
           expect(fixture.requests.length, 9);
@@ -907,10 +884,7 @@ void main() {
               : query['days'] == '365'
               ? retryYear.future
               : {'daily': []};
-          final refresh = find.byTooltip('Refresh usage');
-          await reveal(tester, refresh);
-          await tester.tap(refresh);
-          await tester.pump();
+          await pullToRefresh(tester);
           await reveal(tester, calendarSlot, settle: false);
           expect(calendarLoading, findsOneWidget);
           retryYear.complete({'daily': []});
@@ -1130,8 +1104,8 @@ void main() {
         await tap(tester, find.text('gpt-6-astra'));
         await reveal(tester, find.text('gpt-6-astra'));
         await snapshot(tester, '${brightness.name}-$scale-breakdown');
-        await reveal(tester, find.byTooltip('Refresh usage'));
-        expect(find.byTooltip('Refresh usage').hitTestable(), findsOneWidget);
+        expect(find.byTooltip('Refresh usage'), findsNothing);
+        expect(find.byType(StudioRefresh), findsOneWidget);
         expect(tester.takeException(), isNull);
       });
     }

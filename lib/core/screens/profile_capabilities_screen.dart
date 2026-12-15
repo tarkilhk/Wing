@@ -220,16 +220,6 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
               ],
             ),
           ),
-          if (_state.error == null)
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Refresh capabilities',
-                onPressed: _state.loading || _state.busy
-                    ? null
-                    : () => _session.load(_kind),
-                icon: const Icon(Icons.refresh),
-              ),
-            ),
         ],
       ),
       body: StudioPageLoading(
@@ -252,8 +242,14 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
               dismissTooltip: 'Dismiss status',
             ),
             Expanded(
-              child: CustomScrollView(
-                slivers: [
+              child: StudioRefresh(
+                available: _state.error == null,
+                enabled: !(_state.loading || _state.busy),
+                label: 'Loading capabilities',
+                onRefresh: () => _session.load(_kind),
+                child: CustomScrollView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  slivers: [
                   SliverToBoxAdapter(
                     child: Column(
                       children: [
@@ -518,6 +514,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                       },
                     ),
                 ],
+                ),
               ),
             ),
           ],

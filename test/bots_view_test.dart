@@ -2049,7 +2049,7 @@ void main() {
             expect(find.byType(FloatingActionButton), findsOneWidget);
             expect(find.byTooltip('Create bot'), findsOneWidget);
             expect(find.byTooltip('Create bot').hitTestable(), findsOneWidget);
-            expect(find.byType(RefreshIndicator), findsNothing);
+            expect(find.byType(StudioRefresh), findsOneWidget);
             expect(find.text('Pinned'), findsNothing);
             expect(find.byTooltip('Pinned'), findsOneWidget);
             final previews = tester

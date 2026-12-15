@@ -652,15 +652,6 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
       child: AdminPage(
         title: pageTitle,
         scope: _session.connectionLabel,
-        actions: [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh profiles',
-              onPressed: state.canRefresh ? _refresh : null,
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
-        ],
         bottomNavigationBar: SafeArea(
           top: false,
           child: DecoratedBox(
@@ -769,10 +760,16 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                     ? 'Removing ${target.displayName}'
                     : 'Deploying ${target.displayName}')
               : 'Loading profiles',
-          child: ListView(
-            controller: _scrollController,
-            padding: const EdgeInsets.fromLTRB(
-              WingSpacing.lg,
+          child: StudioRefresh(
+            available: true,
+            enabled: state.canRefresh,
+            label: 'Loading profiles',
+            onRefresh: _refresh,
+            child: ListView(
+              controller: _scrollController,
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.fromLTRB(
+                WingSpacing.lg,
               WingSpacing.sm,
               WingSpacing.lg,
               WingSpacing.lg,
@@ -1082,6 +1079,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                 ),
               ],
             ],
+            ),
           ),
         ),
       ),

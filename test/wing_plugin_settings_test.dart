@@ -23,6 +23,7 @@ import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/web_link_scope.dart';
 import 'package:wing/core/widgets/wing_plugin_page.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 
 class _LegacyWingCardHost extends StatefulWidget {
   const _LegacyWingCardHost({
@@ -764,9 +765,9 @@ void main() {
         expect(session.profiles.first.cards!.granted, isFalse);
         expect(session.profiles.last.cards!.tool!.enabled, isFalse);
 
-        // Grant cards in personal -> refresh -> header shows 2s green check and row shows Ready.
+        // Grant cards in personal -> pull to refresh -> row shows Ready.
         fixture.cardGrants.add('personal');
-        await tester.tap(find.byKey(const ValueKey('wing-plugin-refresh-button')));
+        await pullToRefresh(tester);
         await flush(tester);
         expect(find.text('Allowed'), findsOneWidget);
         expect(find.text('0.5.0 · Ready'), findsOneWidget);
@@ -1631,43 +1632,22 @@ void main() {
       await tester.tap(find.text('Wing plugin'));
       await tester.pump();
       await tester.pump();
-      final refreshButton = find.byKey(
-        const ValueKey('wing-plugin-refresh-button'),
-      );
-      expect(find.byTooltip(refreshTip), findsOneWidget);
-      expect(find.byType(StudioLoading), findsOneWidget);
-      // No duplicate CircularProgressIndicator inside the refresh button.
+      expect(find.byTooltip(refreshTip), findsNothing);
       expect(
-        find.descendant(
-          of: refreshButton,
-          matching: find.byType(CircularProgressIndicator),
-        ),
+        find.byKey(const ValueKey('wing-plugin-refresh-button')),
         findsNothing,
       );
-      expect(
-        find.descendant(
-          of: refreshButton,
-          matching: find.byIcon(Icons.refresh),
-        ),
-        findsOneWidget,
-      );
+      expect(find.byType(StudioLoading), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       fixture.readGate!.complete();
       fixture.readGate = null;
       await flush(tester);
 
-      // Explicit refresh pulses the header Wing without replacing Icons.refresh with a spinner.
+      // Explicit pull-to-refresh pulses the header Wing without any circular spinner.
       fixture.releaseGate = Completer<void>();
-      await tester.tap(refreshButton);
-      await tester.pump();
-      await tester.pump();
+      await pullToRefresh(tester);
       expect(find.byType(StudioLoading), findsOneWidget);
-      expect(
-        find.descendant(
-          of: refreshButton,
-          matching: find.byType(CircularProgressIndicator),
-        ),
-        findsNothing,
-      );
+      expect(find.byType(CircularProgressIndicator), findsNothing);
       fixture.releaseGate!.complete();
       fixture.releaseGate = null;
       await flush(tester);

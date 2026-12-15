@@ -504,28 +504,25 @@ class _AdminMessagingPairingPageState extends State<AdminMessagingPairingPage> {
             tooltip: 'Approve by pairing code',
             onPressed: _session.mutating ? null : _openApproveByCodeDialog,
           ),
-          _OperatorIconButton(
-            key: const ValueKey('pairing-refresh-button'),
-            icon: Icons.refresh,
-            tooltip: 'Refresh pairing',
-            busy: _session.loading,
-            busyLabel: 'Refreshing pairing',
-            onPressed: _session.busy
-                ? null
-                : () => unawaited(_session.refresh()),
-          ),
         ],
         child: StudioPageLoading(
           active: _session.busy,
           label: _session.mutating ? 'Updating pairing' : 'Loading pairing',
-          child: ListView(
-            padding: const EdgeInsets.all(WingSpacing.lg),
-            children: [
-              AdminMessagingPairingSection(
-                session: _session,
-                showHeaderActions: false,
-              ),
-            ],
+          child: StudioRefresh(
+            available: true,
+            enabled: !_session.busy,
+            label: 'Loading pairing',
+            onRefresh: _session.refresh,
+            child: ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              padding: const EdgeInsets.all(WingSpacing.lg),
+              children: [
+                AdminMessagingPairingSection(
+                  session: _session,
+                  showHeaderActions: false,
+                ),
+              ],
+            ),
           ),
         ),
       );

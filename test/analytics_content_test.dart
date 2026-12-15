@@ -1,4 +1,5 @@
 import 'package:wing/core/widgets/wing_app_bar.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
@@ -299,11 +300,7 @@ void main() {
               find.textContaining('Could not load daily usage.'),
               findsOneWidget,
             );
-            await tester.scrollUntilVisible(
-              find.byTooltip('Refresh usage'),
-              300,
-            );
-            await tester.tap(find.byTooltip('Refresh usage'));
+            await pullToRefresh(tester);
             await finishReads();
             expect(find.textContaining('Could not load'), findsWidgets);
             debugPrint(

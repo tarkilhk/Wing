@@ -15,6 +15,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_image_preview.dart';
 import 'package:wing/core/widgets/markdown_code_block.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'support/pull_refresh_helper.dart';
 
 // 1x1 transparent PNG.
 final _samplePng = base64Decode(
@@ -572,9 +573,8 @@ void main() {
       await tester.tap(find.byTooltip('Clear search'));
       await tester.pumpAndSettle();
 
-      // Refresh triggers partial failure on s3, preserving existing items + showing Retry.
-      await tester.tap(find.byKey(const ValueKey('library-refresh-button')));
-      await tester.pumpAndSettle();
+      // Pull-to-refresh triggers partial failure on s3, preserving existing items + showing Retry.
+      await pullToRefresh(tester, settle: true);
       expect(find.byKey(const ValueKey('library-failure-notice')), findsOneWidget);
       final mainScroll = find
           .descendant(
@@ -655,9 +655,7 @@ void main() {
 
       expect(find.byType(StudioLoading), findsNothing);
 
-      await tester.tap(find.byKey(const ValueKey('library-refresh-button')));
-      await tester.pump();
-      await tester.pump();
+      await pullToRefresh(tester);
 
       // Header Wing pulses while content stays visible and usable.
       expect(find.byType(StudioLoading), findsOneWidget);

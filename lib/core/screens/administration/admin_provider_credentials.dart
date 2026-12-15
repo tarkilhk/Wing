@@ -59,8 +59,14 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
       scope: session.profile.label,
       child: ProviderInventoryBody(
         session: session,
-        builder: (data) => ListView(
-          padding: const EdgeInsets.all(WingSpacing.lg),
+        builder: (data) => StudioRefresh(
+          available: false,
+          enabled: !session.loading,
+          label: 'Refreshing credentials',
+          onRefresh: session.refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(WingSpacing.lg),
           children: [
             viewportSelection(
               TextField(
@@ -127,6 +133,7 @@ class _AdminServiceKeyCatalogState extends State<AdminServiceKeyCatalog> {
                 ],
               ),
           ],
+          ),
         ),
       ),
     );

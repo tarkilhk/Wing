@@ -148,17 +148,18 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
             Icons.account_circle_outlined,
             () => openSignIn(context),
           ),
-        _action(
-          'Refresh connected apps',
-          Icons.refresh,
-          _session.loading || _session.busy ? null : _session.refresh,
-        ),
       ],
       child: StudioPageLoading(
         active: _session.loading || _session.busy || _openingAuthorization,
         label: 'Updating connected apps',
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+        child: StudioRefresh(
+          available: _session.hasObservation,
+          enabled: !(_session.loading || _session.busy),
+          label: 'Updating connected apps',
+          onRefresh: _session.refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
           children: [
             if (widget.focusedSlug == null) ...[
               const Text(
@@ -312,6 +313,7 @@ class _HostedAccountsState extends State<AdminHostedConnectorAccountsPage>
                 !_session.catalog.any((row) => row.matches(_query)))
               const AdminNotice('No apps match this search.'),
           ],
+          ),
         ),
       ),
     ),

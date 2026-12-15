@@ -163,8 +163,14 @@ class AdminHostDetailsPage extends StatelessWidget {
           ),
           ('API process threads', '${stats?.process?.threads ?? '—'}'),
         ];
-        return ListView(
-          padding: const EdgeInsets.all(16),
+        return StudioRefresh(
+          available: false,
+          enabled: !state.refreshing,
+          label: 'Refreshing host resources',
+          onRefresh: resources.refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
           children: [
             _HostHeading(resources: resources, state: state),
             ..._notices(state),
@@ -214,6 +220,7 @@ class AdminHostDetailsPage extends StatelessWidget {
               style: Theme.of(context).textTheme.bodySmall,
             ),
           ],
+          ),
         );
       },
     ),

@@ -320,6 +320,7 @@ class _AdminProfileOverviewState extends State<AdminProfileOverview> {
             : 'Loading profile',
         child: StudioRefresh(
           available: false,
+          enabled: !session.refreshing,
           label: 'Refreshing profile',
           onRefresh: session.refresh,
           child: ListView(

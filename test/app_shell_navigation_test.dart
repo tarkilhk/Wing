@@ -40,6 +40,7 @@ import 'package:wing/main.dart';
 
 import 'support/profile_browser_fixture.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/loopback_http_fixtures.dart';
 import 'support/gateway_application_requests.dart';
 import 'home_config_restore_test.dart'
@@ -610,14 +611,14 @@ void main() {
     }
   }
 
-  testWidgets('administration header refresh reaches its current content', (
+  testWidgets('administration pull refresh reaches its current content', (
     tester,
   ) async {
     await show(tester);
     await navigate(tester, AppDestination.administration);
     final before =
         administration.requests.length + administration.rpcRequests.length;
-    await tester.tap(find.byTooltip('Refresh administration'));
+    await pullToRefresh(tester);
     for (
       var attempt = 0;
       attempt < 200 && controller.refreshingWorkspace;
@@ -779,7 +780,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(HermesAdministrationContent), findsOneWidget);
     expect(find.byType(HermesHealthContent), findsNothing);
-    expect(find.byTooltip('Refresh administration'), findsOneWidget);
+    expect(find.byTooltip('Refresh administration'), findsNothing);
     expect(find.byType(AppDrawer), findsNothing);
     expect(
       calls.where((call) => call.method == 'SystemNavigator.pop'),

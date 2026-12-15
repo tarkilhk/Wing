@@ -852,7 +852,7 @@ void main() {
       );
       await until(
         tester,
-        () => find.text('Refresh readiness').evaluate().isNotEmpty,
+        () => find.byKey(const ValueKey('content')).evaluate().isNotEmpty,
         '$tool setup loaded',
       );
       expect(rows, isNotEmpty, reason: '$tool returned no provider choices');

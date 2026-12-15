@@ -428,14 +428,14 @@ void main() {
 
           visibleReport();
           await captureJourney(tester, 'prod-account-usage-report');
-          await tapJourneyControl(
-            tester,
-            find.byTooltip('Refresh account usage'),
-          );
+          final usageScroll = find.byType(Scrollable).first;
+          await tester.drag(usageScroll, const Offset(0, 360));
+          await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
           await waitForProductionState(
             tester,
             () => !visit.loading && !identical(visit.report, first),
-            'The actual Refresh control publishes a new provider report',
+            'Pull-to-refresh publishes a new provider report',
           );
           expect(visit.error, isNull);
           expect(visit.retired, isFalse);

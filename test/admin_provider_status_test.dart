@@ -6,6 +6,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 
 Map<String, dynamic> provider(
   String id,
@@ -107,8 +108,7 @@ void main() {
         everyElement('default'),
       );
       fail = true;
-      await tester.tap(find.byTooltip('Refresh connections'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       expect(find.text('Providers (4)'), findsOneWidget);
       expect(find.byType(StudioError), findsWidgets);
       expect(fixture.requests.every((r) => r.$1 == 'GET'), isTrue);
@@ -186,8 +186,7 @@ void main() {
             'error-screen-provider-inventory-${brightness.name}-$scale',
           );
           failEnv = false;
-          await tester.tap(find.byTooltip('Refresh connections'));
-          await tester.pumpAndSettle();
+          await pullToRefresh(tester, settle: true);
           expect(find.byType(StudioError), findsNothing);
           await tester.scrollUntilVisible(
             find.text('OPENROUTER_API_KEY'),

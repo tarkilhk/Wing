@@ -1,4 +1,5 @@
 import 'package:wing/core/widgets/studio_loading.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/screens/html_preview_screen.dart';
 import 'package:wing/core/services/chat_outputs_session.dart';
 import 'package:wing/core/services/chat_reading_source.dart';
@@ -2132,9 +2133,7 @@ void main() {
       findsOneWidget,
     );
 
-    await tester.tap(find.byTooltip('Refresh chat items'));
-    await tester.pump();
-    await tester.pump();
+    await pullToRefresh(tester);
     expect(find.bySemanticsLabel('Loading chat items'), findsWidgets);
     failedRefresh.completeError(StateError('Profile unavailable.'));
     await tester.pumpAndSettle();

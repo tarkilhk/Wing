@@ -17,6 +17,7 @@ import 'package:wing/core/widgets/server_connection_label.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/widgets/wing_plugin_settings_card.dart';
 import 'package:wing/core/widgets/workspace_picker.dart';
 import 'package:wing/core/widgets/workspace_profile_navigation.dart';
@@ -780,8 +781,7 @@ void main() {
       fixture
         ..updateNeedsConsent = false
         ..scanBlockedVerdict = 'caution';
-      await tester.tap(find.byTooltip('Refresh plugin'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
       await tester.pumpAndSettle();
       expect(find.text('Security scan caution'), findsOneWidget);
@@ -3115,8 +3115,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
 
       // Explicit refresh forces a fresh GitHub release check and updates the badge.
       latestGithubVersion = '0.6.2';
-      await tester.tap(find.byTooltip('Refresh plugin'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       expect(releaseForceFlags, [false, true]);
       expect(
         find.descendant(
@@ -4033,8 +4032,7 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       expect(find.byKey(const ValueKey('studio-operation-banner')), findsNothing);
       expect(find.textContaining('could not be confirmed'), findsOneWidget);
       failUpdateAll = false;
-      await tester.tap(find.byTooltip('Refresh plugins'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
 
       // 4. Market catalog inspect: frame-0 pulsating banner clears before inspect dialog opens.
       await tester.tap(find.byKey(const ValueKey('plugins-tab-market')));

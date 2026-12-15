@@ -84,8 +84,14 @@ class _AdminSkillLibraryPageState extends State<AdminSkillLibraryPage> {
         final rows = [...state.installed];
         if (_usageOrder) rows.sort((a, b) => b.usage.compareTo(a.usage));
         final matches = rows.where((s) => s.matches(_query)).toList();
-        return ListView(
-          padding: const EdgeInsets.all(16),
+        return StudioRefresh(
+          available: false,
+          enabled: !state.busy,
+          label: 'Refreshing skills',
+          onRefresh: _session.refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
           children: [
             viewportSelection(
               TextField(
@@ -130,6 +136,7 @@ class _AdminSkillLibraryPageState extends State<AdminSkillLibraryPage> {
               ),
             ],
           ],
+          ),
         );
       },
     ),
@@ -309,11 +316,6 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
               icon: Icons.delete_outline,
               onPressed: _session.canUninstall(_route) ? _uninstall : null,
             ),
-          ActivityDetailAction(
-            label: 'Refresh skill',
-            icon: Icons.refresh,
-            onPressed: state.busy ? null : () => _session.loadDetail(_route),
-          ),
         ],
         bodyBuilder: (context, body) => StudioPageLoading(
           active:
@@ -351,7 +353,13 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
                   session: _session,
                   initialReadPending: _initialReadPending,
                   retry: () => _session.loadDetail(_route),
-                  builder: (_) => body,
+                  builder: (_) => StudioRefresh(
+                    available: true,
+                    enabled: !state.busy,
+                    label: 'Refreshing skill',
+                    onRefresh: () => _session.loadDetail(_route),
+                    child: body,
+                  ),
                 ),
               ),
             ],
@@ -592,8 +600,14 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
               children: [
                 StudioOperationBanner.controlled(controller: _operation),
                 Expanded(
-                  child: ListView(
-                    children: [
+                  child: StudioRefresh(
+                    available: false,
+                    enabled: !state.busy,
+                    label: 'Refreshing skills',
+                    onRefresh: _session.refresh,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: [
                 Padding(
                   padding: const EdgeInsets.all(16),
                   child: viewportSelection(
@@ -726,7 +740,8 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                       onTap: state.canMutate ? () => _open(skill) : null,
                     ),
                   ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
               ],

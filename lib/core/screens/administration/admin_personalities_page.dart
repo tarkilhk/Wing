@@ -92,8 +92,14 @@ class _AdminPersonalitiesPageState extends State<AdminPersonalitiesPage> {
               available: snapshot != null,
               busy: state.loading,
               label: 'Loading conversation styles',
-              child: ListView(
-                padding: const EdgeInsets.all(WingSpacing.lg),
+              child: StudioRefresh(
+                available: false,
+                enabled: !(state.loading || busy),
+                label: 'Refreshing conversation styles',
+                onRefresh: session.refresh,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(WingSpacing.lg),
                 children: [
                   const AdminScopeNote(_scopeBanner),
                   const SizedBox(height: WingSpacing.md),
@@ -171,6 +177,7 @@ class _AdminPersonalitiesPageState extends State<AdminPersonalitiesPage> {
                     ),
                   ],
                 ],
+              ),
               ),
             ),
           ),

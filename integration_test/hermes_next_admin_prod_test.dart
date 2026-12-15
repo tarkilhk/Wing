@@ -121,7 +121,10 @@ void main() {
       verify();
       final initial = session.state.runtime;
       await captureJourney(tester, 'prod-n19-disabled-cached');
-      await _tap(tester, find.byTooltip('Refresh connectors'));
+      final connectorScroll = find.byType(Scrollable).first;
+      await tester.drag(connectorScroll, const Offset(0, 360));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
       await captureJourney(tester, 'prod-n19-refresh-dispatched');
       await _until(
         tester,

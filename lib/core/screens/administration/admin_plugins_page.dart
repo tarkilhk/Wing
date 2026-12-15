@@ -718,34 +718,33 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
         : bundledRows.take(_bundledVisibleLimit).toList();
     final remainingBundled = bundledRows.length - visibleBundled.length;
 
-    return ListView(
-      padding: const EdgeInsets.all(16),
-      children: [
-        _buildTopBar(state, [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Install plugin from Git URL',
-              onPressed: state.busy ? null : _promptGitUrlInstall,
-              icon: const Icon(Icons.add),
+    return StudioRefresh(
+      available: state.hasObservation,
+      enabled: state.canRefresh,
+      label: 'Refreshing plugins',
+      onRefresh: _refreshAll,
+      child: ListView(
+        physics: const AlwaysScrollableScrollPhysics(),
+        padding: const EdgeInsets.all(16),
+        children: [
+          _buildTopBar(state, [
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Install plugin from Git URL',
+                onPressed: state.busy ? null : _promptGitUrlInstall,
+                icon: const Icon(Icons.add),
+              ),
             ),
-          ),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Update installed plugins',
-              onPressed: state.canUpdate && !_operation.isPending
-                  ? _updateInstalled
-                  : null,
-              icon: const Icon(Icons.system_update_alt),
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Update installed plugins',
+                onPressed: state.canUpdate && !_operation.isPending
+                    ? _updateInstalled
+                    : null,
+                icon: const Icon(Icons.system_update_alt),
+              ),
             ),
-          ),
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh plugins',
-              onPressed: state.canRefresh ? _refreshAll : null,
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
-        ]),
+          ]),
         const SizedBox(height: WingSpacing.sm),
         StudioOperationBanner.controlled(
           controller: _operation,
@@ -941,6 +940,7 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           ),
         ),
       ],
+      ),
     );
   }
 
@@ -1058,15 +1058,6 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
                     icon: const Icon(Icons.add),
                   ),
                 ),
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Refresh catalog',
-                    onPressed: state.catalogLoading
-                        ? null
-                        : () => _session.loadCatalog(forceRefresh: true),
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ),
               ]),
               const SizedBox(height: WingSpacing.sm),
               StudioOperationBanner.controlled(
@@ -1114,31 +1105,46 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
           key: const ValueKey('plugins-market-list-slot'),
           child: !state.catalogLoaded && state.catalogLoading
               ? const _MarketCatalogSkeleton()
-              : !state.catalogLoaded && state.catalogError != null
-              ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: AdminNotice.error(
-                    state.catalogError!,
-                    retry: () => _session.loadCatalog(forceRefresh: true),
-                  ),
-                )
-              : state.catalogLoaded && entries.isEmpty
-              ? Padding(
-                  padding: const EdgeInsets.all(16),
-                  child: AdminNotice(
-                    state.catalog.isEmpty
-                        ? 'No catalog plugins are available.'
-                        : 'No catalog plugins match this search.',
-                  ),
-                )
-              : ListView.builder(
-                  padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
-                  itemCount: entries.length,
-                  itemBuilder: (context, index) => _CatalogEntryCard(
-                    entry: entries[index],
-                    enabled: !state.busy,
-                    onTap: () => _inspectAndInstallCatalogEntry(entries[index]),
-                  ),
+              : StudioRefresh(
+                  available: state.catalogLoaded,
+                  enabled: !state.catalogLoading,
+                  label: 'Refreshing catalog',
+                  onRefresh: () => _session.loadCatalog(forceRefresh: true),
+                  child: !state.catalogLoaded && state.catalogError != null
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            AdminNotice.error(
+                              state.catalogError!,
+                              retry: () =>
+                                  _session.loadCatalog(forceRefresh: true),
+                            ),
+                          ],
+                        )
+                      : state.catalogLoaded && entries.isEmpty
+                      ? ListView(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.all(16),
+                          children: [
+                            AdminNotice(
+                              state.catalog.isEmpty
+                                  ? 'No catalog plugins are available.'
+                                  : 'No catalog plugins match this search.',
+                            ),
+                          ],
+                        )
+                      : ListView.builder(
+                          physics: const AlwaysScrollableScrollPhysics(),
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
+                          itemCount: entries.length,
+                          itemBuilder: (context, index) => _CatalogEntryCard(
+                            entry: entries[index],
+                            enabled: !state.busy,
+                            onTap: () =>
+                                _inspectAndInstallCatalogEntry(entries[index]),
+                          ),
+                        ),
                 ),
         ),
       ],

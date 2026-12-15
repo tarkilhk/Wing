@@ -124,8 +124,14 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
         available: state.hasObservation,
         busy: state.loading || state.busy,
         label: 'Loading profiles',
-        child: ListView(
-          padding: const EdgeInsets.all(16),
+        child: StudioRefresh(
+          available: false,
+          enabled: state.canRefresh,
+          label: 'Refreshing profiles',
+          onRefresh: _session.reload,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            padding: const EdgeInsets.all(16),
           children: [
             if (state.error != null) AdminNotice.error(state.error!),
             for (final settlement in state.settlements) ...[
@@ -216,19 +222,12 @@ class _AdminProfilesPageState extends State<AdminProfilesPage> {
                   ),
               ],
             ),
-            StudioButtonPress(
-              child: TextButton(
-                onPressed: state.canRefresh
-                    ? () => unawaited(_session.reload())
-                    : null,
-                child: const Text('Refresh'),
-              ),
-            ),
             if (widget.footer case final footer?) ...[
               const SizedBox(height: 16),
               footer,
             ],
           ],
+          ),
         ),
       ),
     );

@@ -216,20 +216,6 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                       ],
                     ),
                   ),
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: selected == null
-                        ? 'Refresh changed files'
-                        : 'Reload diff',
-                    onPressed: _session.loading
-                        ? null
-                        : selected == null
-                        ? _refresh
-                        : () =>
-                              _open(selected, comparison: _session.comparison),
-                    icon: const Icon(Icons.refresh),
-                  ),
-                ),
               ],
             ),
             body: SafeArea(
@@ -241,9 +227,19 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                     : selected == null
                     ? 'Loading changed files'
                     : 'Loading diff',
-                child: CustomScrollView(
-                  key: ValueKey((selected?.path, _session.comparison)),
-                  slivers: [
+                child: StudioRefresh(
+                  available: true,
+                  enabled: !_session.loading,
+                  label: selected == null
+                      ? 'Loading changed files'
+                      : 'Loading diff',
+                  onRefresh: selected == null
+                      ? _refresh
+                      : () => _open(selected, comparison: _session.comparison),
+                  child: CustomScrollView(
+                    key: ValueKey((selected?.path, _session.comparison)),
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    slivers: [
                     SliverToBoxAdapter(
                       child: Padding(
                         padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
@@ -364,6 +360,7 @@ class _GitReviewScreenState extends State<GitReviewScreen> {
                     const SliverToBoxAdapter(child: Divider(height: 1)),
                     selected == null ? _files() : _diff(selected),
                   ],
+                  ),
                 ),
               ),
             ),

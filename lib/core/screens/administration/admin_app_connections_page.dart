@@ -280,31 +280,6 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
       return AdminPage(
         title: 'Connections',
         scope: _session.scopeLabel,
-        actions: [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh connections',
-              onPressed: state.loading || keysLoading
-                  ? null
-                  : () {
-                      unawaited(_session.refresh());
-                      if (_pairingSession case final pairing?
-                          when state.filter == AppConnectionsFilter.messaging) {
-                        unawaited(pairing.refresh());
-                      }
-                      if (onProviders) {
-                        if (keysSession != null) {
-                          unawaited(keysSession.refresh());
-                        }
-                        if (_poolSession case final pool?) {
-                          unawaited(pool.refresh());
-                        }
-                      }
-                    },
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
-        ],
         child: ReadRecovery(
           shouldRetry: () =>
               _session.canRecover ||
@@ -319,8 +294,29 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
           child: StudioPageLoading(
             active: _session.showProgress || keysLoading,
             label: 'Refreshing connections',
-            child: ListView(
-              padding: const EdgeInsets.all(WingSpacing.lg),
+            child: StudioRefresh(
+              available: true,
+              enabled: !(state.loading || keysLoading),
+              label: 'Refreshing connections',
+              onRefresh: () async {
+                final futures = <Future<void>>[_session.refresh()];
+                if (_pairingSession case final pairing?
+                    when state.filter == AppConnectionsFilter.messaging) {
+                  futures.add(pairing.refresh());
+                }
+                if (onProviders) {
+                  if (keysSession != null) {
+                    futures.add(keysSession.refresh());
+                  }
+                  if (_poolSession case final pool?) {
+                    futures.add(pool.refresh());
+                  }
+                }
+                await Future.wait(futures);
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(WingSpacing.lg),
               children: [
                 viewportSelection(
                   TextField(
@@ -501,6 +497,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   ),
                 ],
               ],
+              ),
             ),
           ),
         ),

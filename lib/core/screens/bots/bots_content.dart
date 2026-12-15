@@ -445,8 +445,17 @@ class _BotsContentState extends State<BotsContent> {
                   !state.busy &&
                   (view.tab == 0 ? state.botsAvailable : state.groupsAvailable),
               label: 'Loading bots and groups',
-              child: ListView(
-                padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
+              child: StudioRefresh(
+                available: false,
+                enabled: !(state.loading || state.busy),
+                label: 'Refreshing bots and groups',
+                onRefresh: () => widget.session.refresh(
+                  explicit: true,
+                  retryFailures: true,
+                ),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.fromLTRB(16, 16, 16, 88),
                 children: [
                   viewportSelection(
                     TextField(
@@ -502,6 +511,7 @@ class _BotsContentState extends State<BotsContent> {
                         _groupRow(context, group, state.busy),
                     ]),
                 ],
+              ),
               ),
             ),
           ),

@@ -35,20 +35,16 @@ class _AdminLogsPageState extends State<AdminLogsPage> {
     builder: (context, _) => AdminPage(
       title: 'Logs',
       scope: _session.scopeLabel,
-      actions: [
-        StudioButtonPress(
-          child: IconButton(
-            tooltip: 'Refresh logs',
-            onPressed: _session.refresh,
-            icon: const Icon(Icons.refresh),
-          ),
-        ),
-      ],
       child: ReadRecovery(
         shouldRetry: () => _session.state.canRecoverRead,
         retry: _session.refresh,
-        child: ListView(
-          children: [
+        child: StudioRefresh(
+          available: _session.state.snapshot != null,
+          label: 'Loading logs',
+          onRefresh: _session.refresh,
+          child: ListView(
+            physics: const AlwaysScrollableScrollPhysics(),
+            children: [
             Padding(
               padding: const EdgeInsets.all(16),
               child: Column(
@@ -168,6 +164,7 @@ class _AdminLogsPageState extends State<AdminLogsPage> {
               ),
             ),
           ],
+          ),
         ),
       ),
     ),

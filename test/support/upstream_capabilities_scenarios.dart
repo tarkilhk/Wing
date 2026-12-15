@@ -11,6 +11,7 @@ import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'administration_fixture.dart';
 import 'form_family_capture.dart';
+import 'pull_refresh_helper.dart';
 import 'hosted_connector_fixture.dart';
 
 /// The same production controls are exercised on host and disposable Android.
@@ -94,9 +95,7 @@ void registerUpstreamCapabilitiesScenarios({
           );
           expect(find.text('work'), findsOneWidget);
           fixture.accountsGate = Completer<void>();
-          await tester.tap(find.byTooltip('Refresh connected apps'));
-          await tester.pump();
-          await tester.pump(const Duration(milliseconds: 100));
+          await pullToRefresh(tester);
           expect(find.byType(StudioLoading), findsOneWidget);
           expect(
             tester

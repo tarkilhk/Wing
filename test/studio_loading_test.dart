@@ -859,6 +859,278 @@ void main() {
   }
 
   testWidgets(
+    'StudioRefresh opens Airy rubber-band space with pulsing Wing, launches 1-DOF rubber-band flight with overshoot on release, and hands off to header Wing',
+    (tester) async {
+      final complete = Completer<void>();
+      var refreshes = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(
+              title: const Text('Deploy'),
+              actions: const [
+                StudioLoadingSlot(),
+                SizedBox(width: 16),
+              ],
+            ),
+            body: StudioRefresh(
+              available: false,
+              label: 'Refreshing items',
+              onRefresh: () {
+                refreshes++;
+                return complete.future;
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [SizedBox(height: 120, child: Text('Short list'))],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('studio-refresh-indicator')),
+        findsNothing,
+      );
+      expect(
+        find.byKey(const ValueKey('studio-refresh-flight-wing')),
+        findsNothing,
+      );
+      expect(tester.binding.transientCallbackCount, 0);
+
+      // Drag down gently first: borderless Wing fades in smoothly while the
+      // top-right header Wing stays quiet until finger release.
+      final beforeTop = tester.getTopLeft(find.text('Short list')).dy;
+      final slotCenter = tester.getCenter(
+        find.byKey(const ValueKey('studio-loading-slot')),
+      );
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await gesture.moveBy(const Offset(0, 48));
+      await tester.pump();
+      final indicator = find.byKey(const ValueKey('studio-refresh-indicator'));
+      expect(indicator, findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      // Hold-pulse ticker is active while dragging.
+      expect(tester.binding.transientCallbackCount, greaterThan(0));
+
+      // Even an exaggerated drag caps the Airy rubber-band gap smoothly (<= 92 dp)
+      // and keeps the top-right header Wing quiet while the finger is still down.
+      await gesture.moveBy(const Offset(0, 600));
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+      final pulledTop = tester.getTopLeft(find.text('Short list')).dy;
+      expect(pulledTop - beforeTop, greaterThan(60));
+      expect(pulledTop - beforeTop, lessThanOrEqualTo(92.5));
+      expect(tester.getRect(indicator).bottom, lessThanOrEqualTo(pulledTop));
+      final startCenter = tester.getCenter(indicator);
+
+      // Release finger: pull Wing detaches into 1-DOF rubber-band flight toward
+      // the top-right slot while the header slot stays held (never two Wings).
+      await gesture.up();
+      await tester.pump();
+      final flightWing = find.byKey(const ValueKey('studio-refresh-flight-wing'));
+      expect(flightWing, findsOneWidget);
+      expect(indicator, findsNothing);
+      expect(find.byType(StudioLoading), findsNothing);
+
+      // Sample mid-flight frames to verify pure 1-DOF straight axis motion,
+      // visible overshoot past the slot, and back-and-forth oscillation.
+      final axisDelta = slotCenter - startCenter;
+      final axisLength = axisDelta.distance;
+      final unit = axisDelta / axisLength;
+      final projections = <double>[];
+      var maxPerpendicularError = 0.0;
+      for (var ms = 20; ms <= 460; ms += 20) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (flightWing.evaluate().isEmpty) break;
+        final pos = tester.getCenter(flightWing);
+        final rel = pos - slotCenter;
+        final along = rel.dx * unit.dx + rel.dy * unit.dy;
+        final perp = (rel.dx * -unit.dy + rel.dy * unit.dx).abs();
+        projections.add(along);
+        if (perp > maxPerpendicularError) {
+          maxPerpendicularError = perp;
+        }
+      }
+      // Strictly 1-DOF along the movement axis (zero perpendicular wiggle).
+      expect(maxPerpendicularError, lessThan(0.5));
+      // First visibly overshoots past the slot (> +8 dp), then pulls back (< -3 dp).
+      final maxOvershoot = projections.reduce((a, b) => a > b ? a : b);
+      final firstOvershootIdx = projections.indexWhere((p) => p > 8.0);
+      expect(maxOvershoot, greaterThan(8.0));
+      expect(maxOvershoot, lessThanOrEqualTo(18.0));
+      expect(firstOvershootIdx, greaterThanOrEqualTo(0));
+      final reboundAfterOvershoot = projections
+          .sublist(firstOvershootIdx + 1)
+          .reduce((a, b) => a < b ? a : b);
+      expect(reboundAfterOvershoot, lessThan(-3.0));
+
+      // After flight settles, overlay is removed and StudioLoading takes over
+      // seamlessly inside StudioLoadingSlot.
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(refreshes, 1);
+      expect(flightWing, findsNothing);
+      expect(indicator, findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+
+      complete.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.getTopLeft(find.text('Short list')).dy, beforeTop);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
+    'StudioRefresh cleans up active flight overlay on mid-flight dispose',
+    (tester) async {
+      final complete = Completer<void>();
+      var mountedRefresh = true;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(actions: const [StudioLoadingSlot()]),
+            body: StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                if (!mountedRefresh) {
+                  return const Center(child: Text('Replaced'));
+                }
+                return StudioRefresh(
+                  available: false,
+                  onRefresh: () => complete.future,
+                  child: ListView(
+                    physics: const AlwaysScrollableScrollPhysics(),
+                    children: const [SizedBox(height: 120, child: Text('Item'))],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await gesture.moveBy(const Offset(0, 360));
+      await tester.pump();
+      await gesture.up();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(
+        find.byKey(const ValueKey('studio-refresh-flight-wing')),
+        findsOneWidget,
+      );
+
+      // Unmount mid-flight: overlay must be removed cleanly with zero errors.
+      update(() => mountedRefresh = false);
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('studio-refresh-flight-wing')),
+        findsNothing,
+      );
+      expect(find.text('Replaced'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
+    'StudioRefresh respects enabled=false and reduced motion without stray tickers',
+    (tester) async {
+      var refreshes = 0;
+      var enabled = false;
+      var reduced = false;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: StatefulBuilder(
+            builder: (context, setState) {
+              update = setState;
+              return MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(disableAnimations: reduced),
+                child: Scaffold(
+                  appBar: AppBar(actions: const [StudioLoadingSlot()]),
+                  body: StudioRefresh(
+                    available: true,
+                    enabled: enabled,
+                    onRefresh: () async {
+                      refreshes++;
+                    },
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [SizedBox(height: 120, child: Text('Item'))],
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+
+      // Disabled pull does not reveal Wing or call onRefresh.
+      final disabledGesture = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await disabledGesture.moveBy(const Offset(0, 320));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('studio-refresh-indicator')),
+        findsNothing,
+      );
+      await disabledGesture.up();
+      await tester.pumpAndSettle();
+      expect(refreshes, 0);
+
+      // Reduced motion reveals static Wing inside opened gap with zero tickers.
+      update(() {
+        enabled = true;
+        reduced = true;
+      });
+      await tester.pump();
+      final reducedGesture = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await reducedGesture.moveBy(const Offset(0, 260));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('studio-refresh-indicator')),
+        findsOneWidget,
+      );
+      expect(tester.binding.transientCallbackCount, 0);
+      await reducedGesture.up();
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('studio-refresh-indicator')),
+        findsNothing,
+      );
+      await tester.pump(const Duration(milliseconds: 220));
+      await tester.pump();
+      expect(refreshes, 1);
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
     'StudioSkeletonBar shares one synchronized pulse per page, stops on unmount, and respects reduced motion',
     (tester) async {
       var showSkeletons = true;

@@ -642,42 +642,38 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
         ),
         contextHeight: 36,
         shape: Border(bottom: BorderSide(color: tokens.border)),
-        contextActions: [
-          if (!observation.retired)
-            ResourceViewerAction(
-              label: 'Refresh chat items',
-              icon: Icons.refresh,
-              onPressed: readBlocked
-                  ? null
-                  : () => _load(refresh: true, acknowledge: true),
-            ),
-        ],
       ),
       body: StudioPageLoading(
         active: _working || _explicitRead && !observation.retired || firstRead,
         label: _workingLabel ?? 'Loading chat items',
         child: firstRead
             ? const SizedBox.expand()
-            : _items(
-                outputs,
-                emptyMessage: outputs.isNotEmpty || notice != null
-                    ? null
-                    : observation.hasMore
-                    ? 'No items in the loaded messages.'
-                    : 'No images, files, or links in this chat.',
-                footer:
-                    notice ??
-                    (observation.hasObservation && observation.hasMore
-                        ? Center(
-                            child: ResourceViewerAction(
-                              label: 'Load older items',
-                              icon: Icons.history,
-                              onPressed: readBlocked
-                                  ? null
-                                  : () => _load(acknowledge: true),
-                            ),
-                          )
-                        : null),
+            : StudioRefresh(
+                available: true,
+                enabled: !(observation.retired || readBlocked),
+                label: 'Loading chat items',
+                onRefresh: () => _load(refresh: true, acknowledge: true),
+                child: _items(
+                  outputs,
+                  emptyMessage: outputs.isNotEmpty || notice != null
+                      ? null
+                      : observation.hasMore
+                      ? 'No items in the loaded messages.'
+                      : 'No images, files, or links in this chat.',
+                  footer:
+                      notice ??
+                      (observation.hasObservation && observation.hasMore
+                          ? Center(
+                              child: ResourceViewerAction(
+                                label: 'Load older items',
+                                icon: Icons.history,
+                                onPressed: readBlocked
+                                    ? null
+                                    : () => _load(acknowledge: true),
+                              ),
+                            )
+                          : null),
+                ),
               ),
       ),
     );
@@ -695,6 +691,7 @@ class _ChatOutputsScreenState extends State<ChatOutputsScreen> {
     final tokens = WingTokens.of(context);
     const gutters = EdgeInsets.symmetric(horizontal: WingSpacing.lg);
     return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       slivers: [
         if (emptyMessage != null)
           SliverPadding(

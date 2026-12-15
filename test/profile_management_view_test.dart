@@ -10,6 +10,7 @@ import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profiles_management_session.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 
 Map<String, dynamic> _roster(Iterable<String> names) => {
   'profiles': [
@@ -136,8 +137,7 @@ void main() {
     expect(find.text('Profile deleted.'), findsNothing);
     expect(find.textContaining('identity cleanup'), findsOneWidget);
     expect(find.byTooltip('Manage work'), findsNothing);
-    await tester.tap(find.text('Refresh'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(
       fixture.requests.where((request) => request.$1 == 'DELETE'),
       hasLength(1),
@@ -167,8 +167,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.textContaining('Profile created.'), findsOneWidget);
     expect(find.textContaining('could not be confirmed'), findsNothing);
-    await tester.tap(find.text('Refresh'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(
       fixture.requests.where((request) => request.$1 == 'POST'),
       hasLength(1),

@@ -221,6 +221,7 @@ class _SkillDocumentViewerState extends State<SkillDocumentViewer> {
       behavior: ScrollConfiguration.of(context).copyWith(scrollbars: false),
       child: SingleChildScrollView(
         controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
         padding: const EdgeInsets.fromLTRB(8, 12, 8, 108),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,

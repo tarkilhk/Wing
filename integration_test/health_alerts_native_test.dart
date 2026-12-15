@@ -798,17 +798,15 @@ void main() {
       await _capture('$label-analytics-unavailable');
 
       observations.analyticsUnavailable = false;
-      final refresh = find.byWidgetPredicate(
-        (widget) => widget is IconButton && widget.tooltip == 'Refresh usage',
-      );
-      await tester.scrollUntilVisible(
-        refresh,
-        250,
-        scrollable: analyticsScroll,
-      );
-      await _settleScreen(tester);
       final readsBeforeRefresh = observations.analyticsReads.length;
-      await tester.tap(refresh);
+      final state = tester.state<ScrollableState>(analyticsScroll);
+      if (state.position.pixels > state.position.minScrollExtent) {
+        state.position.jumpTo(state.position.minScrollExtent);
+        await tester.pump();
+      }
+      await tester.drag(analyticsScroll, const Offset(0, 360));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 220));
       await _waitUntil(
         tester,
         () =>

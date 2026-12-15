@@ -727,16 +727,17 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
                 status: widget.connectionStatus,
               ),
         actions: [
-          StudioButtonPress(
-            child: IconButton(
-              key: const ValueKey('library-refresh-button'),
-              tooltip: 'Refresh library',
-              icon: const Icon(Icons.refresh),
-              onPressed: observation.refreshing || _working
-                  ? null
-                  : () => unawaited(widget.session.refresh()),
+          if (twoPane)
+            StudioButtonPress(
+              child: IconButton(
+                key: const ValueKey('library-refresh-button'),
+                tooltip: 'Refresh library',
+                icon: const Icon(Icons.refresh),
+                onPressed: observation.refreshing || _working
+                    ? null
+                    : () => unawaited(widget.session.refresh()),
+              ),
             ),
-          ),
         ],
       ),
       body: StudioPageLoading(
@@ -744,9 +745,15 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
         label: _workingLabel ?? 'Refreshing library',
         child: Builder(
           builder: (context) {
-            final masterList = CustomScrollView(
-              key: const ValueKey('library-scroll'),
-          slivers: [
+            final masterList = StudioRefresh(
+              available: true,
+              enabled: !(observation.refreshing || _working),
+              label: 'Refreshing library',
+              onRefresh: widget.session.refresh,
+              child: CustomScrollView(
+                key: const ValueKey('library-scroll'),
+                physics: const AlwaysScrollableScrollPhysics(),
+                slivers: [
             SliverPadding(
               padding: const EdgeInsets.fromLTRB(
                 WingSpacing.lg,
@@ -1016,6 +1023,7 @@ class _WorkspaceLibraryScreenState extends State<WorkspaceLibraryScreen> {
               ),
             ),
           ],
+        ),
         );
         if (windowLayout.supportsInspector) {
           return _buildThreePaneWorkspace(

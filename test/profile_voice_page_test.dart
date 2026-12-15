@@ -16,6 +16,7 @@ import 'package:wing/core/screens/administration/admin_voice_routes.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'support/profile_voice_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/voice_fixture.dart';
 
 void main() {
@@ -223,8 +224,7 @@ void main() {
       'en-US-AriaNeural',
     );
     f.reject = false;
-    await tester.tap(find.byTooltip('Refresh speech settings'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(
       tester
           .widget<TextButton>(find.widgetWithText(TextButton, 'Play'))
@@ -389,8 +389,7 @@ void main() {
       } else {
         expect(find.text('alloy'), findsOneWidget);
       }
-      await tester.tap(find.byTooltip('Refresh speech settings'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       expect(
         tester
             .widget<StudioSelect<String>>(find.byType(StudioSelect<String>))
@@ -444,8 +443,7 @@ void main() {
     expect(find.text('API key'), findsOneWidget);
     expect(find.text('Play'), findsNothing);
     f.elevenLabsReady = true;
-    await tester.tap(find.byTooltip('Refresh speech settings'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(find.text('Play'), findsOneWidget);
   });
 
@@ -503,8 +501,7 @@ void main() {
           .onPressed,
       isNull,
     );
-    await tester.tap(find.byTooltip('Refresh speech settings'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(
       tester
           .widget<TextButton>(find.widgetWithText(TextButton, 'Play'))
@@ -653,8 +650,7 @@ void main() {
 
       // 4. Setup requirements: frame-0 Starting speech setup… banner + header Wing, clears on push.
       f.reject = false;
-      await tester.tap(find.byTooltip('Refresh speech settings'));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       await reveal(tester, find.text('Advanced'));
       await tester.tap(find.text('Advanced'));
       await tester.pumpAndSettle();

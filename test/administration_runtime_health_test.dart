@@ -10,6 +10,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/services/administration_health.dart';
 import 'package:wing/core/models/administration_operation.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'support/administration_operation_fixture.dart';
 
 void main() {
@@ -396,8 +397,7 @@ void main() {
         await tester.tap(find.text('Doctor'));
         await tester.pumpAndSettle();
         if (exitCode == null) {
-          await tester.tap(find.byTooltip('Refresh result'));
-          await tester.pumpAndSettle();
+          await pullToRefresh(tester, settle: true);
         }
         expect(find.text(outcome), findsOneWidget);
         expect(find.text('Fixture diagnostic output'), findsOneWidget);

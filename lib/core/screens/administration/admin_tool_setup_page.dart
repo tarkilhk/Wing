@@ -127,15 +127,6 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
       return AdminPage(
         title: '${_session.tool} setup',
         scope: _session.scopeLabel,
-        actions: [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh readiness',
-              onPressed: state.busy ? null : _session.refresh,
-              icon: const Icon(Icons.refresh),
-            ),
-          ),
-        ],
         child: ReadRecovery(
           shouldRetry: () => _session.canRecoverReadiness,
           retry: _session.refresh,
@@ -152,20 +143,37 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                   dismissTooltip: 'Dismiss tool setup status',
                 ),
                 if (data == null && state.error != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: WingSpacing.lg,
-                    ),
-                    child: AdminNotice.error(
-                      state.error!,
-                      retry: state.busy ? null : _session.refresh,
+                  Expanded(
+                    child: StudioRefresh(
+                      available: false,
+                      enabled: !state.busy,
+                      label: 'Loading tool settings',
+                      onRefresh: _session.refresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: WingSpacing.lg,
+                        ),
+                        children: [
+                          AdminNotice.error(
+                            state.error!,
+                            retry: state.busy ? null : _session.refresh,
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 if (data != null)
                   Expanded(
                     key: const ValueKey('content'),
-                    child: ListView(
-                      padding: const EdgeInsets.all(WingSpacing.lg),
+                    child: StudioRefresh(
+                      available: true,
+                      enabled: !state.busy,
+                      label: 'Loading tool settings',
+                      onRefresh: _session.refresh,
+                      child: ListView(
+                        physics: const AlwaysScrollableScrollPhysics(),
+                        padding: const EdgeInsets.all(WingSpacing.lg),
                       children: [
                         if (state.notice case final notice?
                             when state.acknowledgement?.kind !=
@@ -337,6 +345,7 @@ class _AdminToolSetupPageState extends State<AdminToolSetupPage> {
                             ),
                           ),
                       ],
+                      ),
                     ),
                   ),
               ],

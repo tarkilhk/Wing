@@ -271,15 +271,6 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
     return AdminPage(
       title: 'Speech synthesis',
       scope: _session.scopeLabel,
-      actions: [
-        StudioButtonPress(
-          child: IconButton(
-            tooltip: 'Refresh speech settings',
-            onPressed: state.canRefresh ? _refresh : null,
-            icon: const Icon(Icons.refresh),
-          ),
-        ),
-      ],
       child: StudioPageLoading(
         active: state.showProgress || state.saving,
         label: switch (state.phase) {
@@ -296,8 +287,14 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
               dismissTooltip: 'Dismiss speech status',
             ),
             Expanded(
-              child: ListView(
-                padding: const EdgeInsets.all(WingSpacing.lg),
+              child: StudioRefresh(
+                available: state.readiness != null,
+                enabled: state.canRefresh,
+                label: 'Loading speech settings',
+                onRefresh: _refresh,
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(WingSpacing.lg),
                 children: [
                   if (state.error != null)
                     AdminNotice.error(state.error!, retry: _refresh),
@@ -463,6 +460,7 @@ class _AdminSpeechSynthesisPageState extends State<AdminSpeechSynthesisPage>
                     ),
                   ],
                 ],
+                ),
               ),
             ),
           ],
