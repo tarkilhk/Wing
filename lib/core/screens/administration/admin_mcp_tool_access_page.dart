@@ -54,12 +54,9 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
       error,
       stacked: MediaQuery.textScalerOf(context).scale(14) > 21,
       action: _session.canReview
-          ? StudioButtonPress(
-              child: IconButton(
-                tooltip: _session.ready ? 'Review latest settings' : 'Retry',
-                onPressed: _session.load,
-                icon: const Icon(Icons.refresh),
-              ),
+          ? StudioRefreshMorphButton(
+              tooltip: _session.ready ? 'Review latest settings' : 'Retry',
+              onPressed: _session.load,
             )
           : null,
     ),
@@ -155,58 +152,65 @@ class _AdminMcpToolAccessPageState extends State<AdminMcpToolAccessPage> {
               tool.description.toLowerCase().contains(query));
     }).toList();
     final theme = Theme.of(context);
-    return CustomScrollView(
-      controller: _scroll,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
-          sliver: SliverList.list(
-            children: [
-              if (_session.error case final error?) _recovery(error),
-              Text(_session.name, style: theme.textTheme.titleMedium),
-              if (_session.ready) ...[
-                const SizedBox(height: WingSpacing.md),
-                if (_session.readOnly)
-                  const AdminNotice('Tool access is managed on Hermes.')
-                else ...[
-                  if (_session.reviewed)
-                    AdminNotice(
-                      _session.savedAllTools
-                          ? 'Latest settings allow all tools. Review your selection below.'
-                          : 'Latest settings loaded. Review your selection below.',
-                    ),
-                  _modes(),
-                ],
-                if (_session.replacesPatterns)
-                  const AdminNotice(
-                    'Saving Selected tools replaces the existing filter with this list.',
-                  ),
-                const SizedBox(height: WingSpacing.md),
-                _searchTools(),
-                const SizedBox(height: WingSpacing.sm),
-                Text(
-                  '${tools.length} ${tools.length == 1 ? 'tool' : 'tools'} shown',
-                  style: theme.textTheme.bodySmall,
-                ),
-                if (tools.isEmpty)
-                  AdminNotice(
-                    query.isNotEmpty || _allowedOnly
-                        ? 'No tools match this view.'
-                        : 'The connector returned no tools.',
-                  ),
-              ],
-            ],
-          ),
-        ),
-        if (_session.ready)
+    return StudioRefresh(
+      available: true,
+      enabled: _session.phase == McpToolAccessPhase.idle && !_session.canSave,
+      label: 'Loading MCP tools',
+      onRefresh: _session.load,
+      child: CustomScrollView(
+        controller: _scroll,
+        physics: const AlwaysScrollableScrollPhysics(),
+        slivers: [
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-            sliver: SliverList.builder(
-              itemCount: tools.length,
-              itemBuilder: (_, index) => _toolTile(tools[index]),
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+            sliver: SliverList.list(
+              children: [
+                if (_session.error case final error?) _recovery(error),
+                Text(_session.name, style: theme.textTheme.titleMedium),
+                if (_session.ready) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  if (_session.readOnly)
+                    const AdminNotice('Tool access is managed on Hermes.')
+                  else ...[
+                    if (_session.reviewed)
+                      AdminNotice(
+                        _session.savedAllTools
+                            ? 'Latest settings allow all tools. Review your selection below.'
+                            : 'Latest settings loaded. Review your selection below.',
+                      ),
+                    _modes(),
+                  ],
+                  if (_session.replacesPatterns)
+                    const AdminNotice(
+                      'Saving Selected tools replaces the existing filter with this list.',
+                    ),
+                  const SizedBox(height: WingSpacing.md),
+                  _searchTools(),
+                  const SizedBox(height: WingSpacing.sm),
+                  Text(
+                    '${tools.length} ${tools.length == 1 ? 'tool' : 'tools'} shown',
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  if (tools.isEmpty)
+                    AdminNotice(
+                      query.isNotEmpty || _allowedOnly
+                          ? 'No tools match this view.'
+                          : 'The connector returned no tools.',
+                    ),
+                ],
+              ],
             ),
           ),
-      ],
+          if (_session.ready)
+            SliverPadding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+              sliver: SliverList.builder(
+                itemCount: tools.length,
+                itemBuilder: (_, index) => _toolTile(tools[index]),
+              ),
+            ),
+        ],
+      ),
     );
   }
 

@@ -1,4 +1,5 @@
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_operation_banner.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
@@ -602,9 +603,12 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                 Expanded(
                   child: StudioRefresh(
                     available: false,
-                    enabled: !state.busy,
+                    enabled: !state.busy && !updates.showingProgress,
                     label: 'Refreshing skills',
-                    onRefresh: _session.refresh,
+                    onRefresh: () => Future.wait([
+                      _session.refresh(),
+                      if (updates.canCheck) _session.checkUpdates(),
+                    ]),
                     child: ListView(
                       physics: const AlwaysScrollableScrollPhysics(),
                       children: [
@@ -637,18 +641,6 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                           ),
                           StudioButtonPress(
                             child: IconButton(
-                              key: const ValueKey('skills-hub-check-updates'),
-                              tooltip: updates.error == null
-                                  ? 'Check Hub skill updates'
-                                  : 'Retry Hub update check',
-                              onPressed: updates.canCheck
-                                  ? _session.checkUpdates
-                                  : null,
-                              icon: const Icon(Icons.refresh, size: 20),
-                            ),
-                          ),
-                          StudioButtonPress(
-                            child: IconButton(
                               tooltip: 'Update installed Hub skills',
                               onPressed: state.canMutate ? _update : null,
                               icon: const Icon(Icons.system_update_alt),
@@ -662,7 +654,18 @@ class _AdminSkillHubPageState extends State<AdminSkillHubPage> {
                           minHeight: MediaQuery.textScalerOf(context).scale(72),
                         ),
                         child: updates.error != null
-                            ? AdminNotice.error(updates.error!)
+                            ? Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  vertical: WingSpacing.sm,
+                                ),
+                                child: StudioRetryNotice(
+                                  message: updates.error!,
+                                  tooltip: 'Retry Hub update check',
+                                  onRetry: updates.canCheck
+                                      ? _session.checkUpdates
+                                      : null,
+                                ),
+                              )
                             : updates.updates == null
                             ? const AdminNotice('Updates not checked')
                             : updates.updates!.isEmpty
@@ -894,7 +897,13 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
                   session: _session,
                   initialReadPending: _initialReadPending,
                   retry: () => _session.loadPreview(_route),
-                  builder: (_) => body,
+                  builder: (_) => StudioRefresh(
+                    available: false,
+                    enabled: !state.busy,
+                    label: 'Refreshing skill preview',
+                    onRefresh: () => _session.loadPreview(_route),
+                    child: body,
+                  ),
                 ),
               ),
             ],

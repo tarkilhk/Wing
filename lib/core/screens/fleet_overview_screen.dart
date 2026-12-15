@@ -2117,21 +2117,19 @@ class _FleetResourcesInspectorPane extends StatelessWidget {
         children: [
           AdaptiveInspectorSection(
             title: 'Host telemetry',
-            trailing: StudioButtonPress(
-              child: IconButton(
-                key: const ValueKey('fleet-inspector-refresh-telemetry'),
-                tooltip: 'Refresh telemetry',
-                icon: const Icon(Icons.refresh, size: 18),
-                visualDensity: VisualDensity.compact,
-                onPressed: telemetryRefreshing
-                    ? null
-                    : () {
-                        onRefreshMachine();
-                        if (hostResources case final hr?) {
-                          unawaited(hr.refresh());
-                        }
-                      },
-              ),
+            trailing: StudioRefreshMorphButton(
+              key: const ValueKey('fleet-inspector-refresh-telemetry'),
+              tooltip: 'Refresh telemetry',
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              onPressed: telemetryRefreshing
+                  ? null
+                  : () {
+                      onRefreshMachine();
+                      if (hostResources case final hr?) {
+                        unawaited(hr.refresh());
+                      }
+                    },
             ),
             child: AdaptiveInspectorCard(
               child: Column(
@@ -2159,14 +2157,12 @@ class _FleetResourcesInspectorPane extends StatelessWidget {
           const SizedBox(height: WingSpacing.md),
           AdaptiveInspectorSection(
             title: 'Versions & updates',
-            trailing: StudioButtonPress(
-              child: IconButton(
-                key: const ValueKey('fleet-inspector-check-updates'),
-                tooltip: 'Check versions & updates',
-                icon: const Icon(Icons.refresh, size: 18),
-                visualDensity: VisualDensity.compact,
-                onPressed: refreshing ? null : onRefreshMachine,
-              ),
+            trailing: StudioRefreshMorphButton(
+              key: const ValueKey('fleet-inspector-check-updates'),
+              tooltip: 'Check versions & updates',
+              iconSize: 18,
+              visualDensity: VisualDensity.compact,
+              onPressed: refreshing ? null : onRefreshMachine,
             ),
             child: AdaptiveInspectorCard(
               child: Column(
@@ -2312,6 +2308,16 @@ class _FleetIconAction extends StatelessWidget {
       backgroundColor: filled ? scheme.primary : null,
       foregroundColor: filled ? scheme.onPrimary : color,
     );
+
+    if (!busy && icon == Icons.refresh) {
+      return StudioRefreshMorphButton(
+        tooltip: tooltip,
+        icon: icon,
+        iconSize: 20,
+        style: style,
+        onPressed: onPressed,
+      );
+    }
 
     final iconWidget = busy
         ? SizedBox.square(

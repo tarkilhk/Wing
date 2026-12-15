@@ -55,6 +55,15 @@ class _OperatorIconButton extends StatelessWidget {
       foregroundColor: color,
       shape: const RoundedRectangleBorder(borderRadius: WingRadius.control),
     );
+    if (!busy && !filled && icon == Icons.refresh) {
+      return StudioRefreshMorphButton(
+        tooltip: tooltip,
+        icon: icon,
+        iconSize: 20,
+        style: style,
+        onPressed: onPressed,
+      );
+    }
     final child = busy
         ? _buttonProgress(
             context,

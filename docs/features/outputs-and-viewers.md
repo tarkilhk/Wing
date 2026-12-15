@@ -13,7 +13,7 @@ Feature ID: `outputs-and-viewers`.
 
 ## How to get to it (user POV)
 
-Choose **Library** in the navigation drawer to browse images, files and links across recent chats on the connected server. Filter by type (**All**, **Images**, **Files**, **Links**), by agent profile, or search by filename, path, chat title or agent. Tap any item to open its action sheet with icon-only **Preview**, **Go to source message**, **Share** (for remote files), and **Copy** controls. Pull to refresh or tap the header refresh icon to scan up to 24 recent chats with visible header Wing progress; partial chat read failures retain indexed items and offer Retry.
+Choose **Library** in the navigation drawer to browse images, files and links across recent chats on the connected server. Filter by type (**All**, **Images**, **Files**, **Links**), by agent profile, or search by filename, path, chat title or agent. Tap any item to open its action sheet with icon-only **Preview**, **Go to source message**, **Share** (for remote files), and **Copy** controls. Pull to refresh (or tap the wide-layout header refresh icon) to scan up to 24 recent chats with visible header Wing progress; partial chat read failures retain indexed items and offer Retry.
 
 Choose **Chat items** in the conversation menu to browse **Images**, **Files** and
 **Links**. Use the eye icon to open an item, tap its name for the full path or

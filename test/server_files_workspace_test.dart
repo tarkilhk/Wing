@@ -19,6 +19,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/chat_overview_sheet.dart';
 import 'package:wing/core/widgets/remote_file_preview_launcher.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
+import 'support/pull_refresh_helper.dart';
 
 class _FakeServerFilesHost {
   final directories = <String, List<Map<String, dynamic>>>{
@@ -599,10 +600,12 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('# Hello Project'), findsOneWidget);
 
-      // Server updates the file -> manual refresh shows changed-file banner.
+      // Mobile/single-pane hides header refresh icon in favor of pull-to-refresh.
+      expect(find.byKey(const ValueKey('remote-file-refresh')), findsNothing);
+
+      // Server updates the file -> pull-to-refresh shows changed-file banner.
       host.mutateFileExternally('/srv/project/README.md', '# Server V2', 400.0);
-      await tester.tap(find.byKey(const ValueKey('remote-file-refresh')));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       expect(
         find.byKey(const ValueKey('remote-file-changed-banner')),
         findsOneWidget,
@@ -649,11 +652,10 @@ void main() {
         '# Concurrent Server Edit',
       );
 
-      // Cancel editor, reload fresh version, then edit and save cleanly.
+      // Cancel editor, pull-to-refresh and reload fresh version, then edit and save cleanly.
       await tester.tap(find.byKey(const ValueKey('remote-file-editor-cancel')));
       await tester.pumpAndSettle();
-      await tester.tap(find.byKey(const ValueKey('remote-file-refresh')));
-      await tester.pumpAndSettle();
+      await pullToRefresh(tester, settle: true);
       await tester.tap(
         find.byKey(const ValueKey('remote-file-reload-changed')),
       );
@@ -684,6 +686,55 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('# Clean Save'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'RemoteFileViewerScreen keeps header refresh icon on two-pane desktop widths',
+    (tester) async {
+      tester.view.physicalSize = const Size(1024, 768);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final host = _FakeServerFilesHost();
+      final session = ServerFilesWorkspaceSession(
+        repository: host.createRepository(),
+        remoteFiles: OwnedRemoteFiles(
+          source: host.createRemoteFilesSource(),
+          profileName: 'work',
+          storedSessionId: null,
+          release: () {},
+        ),
+        isCurrent: () => true,
+        rootPath: '/srv/project',
+      );
+      addTearDown(session.dispose);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: RemoteFileViewerScreen(
+            session: session,
+            path: '/srv/project/README.md',
+            title: 'README.md',
+            initialFingerprint: const RemoteFileFingerprint(
+              size: 15,
+              mtime: 100.0,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('remote-file-refresh')), findsOneWidget);
+      host.mutateFileExternally('/srv/project/README.md', '# Server V2', 400.0);
+      await tester.tap(find.byKey(const ValueKey('remote-file-refresh')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('remote-file-changed-banner')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

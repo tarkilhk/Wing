@@ -320,6 +320,14 @@ void main() {
             await tester.pump();
             // The shared header publishes its sibling presentation after build.
             await tester.pump();
+            if (!enlarged) {
+              expect(
+                find.byKey(const ValueKey('studio-refresh-morph-wing')),
+                findsOneWidget,
+              );
+              await tester.pump(const Duration(milliseconds: 1250));
+              await tester.pump();
+            }
             final progress = find.byType(StudioLoading);
             expect(progress, findsOneWidget);
             expect(
@@ -454,6 +462,12 @@ void main() {
     });
     await tester.tap(find.byTooltip('Refresh host resources'));
     await tester.pump();
+    await tester.pump();
+    expect(
+      find.byKey(const ValueKey('studio-refresh-morph-wing')),
+      findsOneWidget,
+    );
+    await tester.pump(const Duration(milliseconds: 1250));
     await tester.pump();
     expect(find.byType(StudioLoading), findsOneWidget);
     await tester.pageBack();

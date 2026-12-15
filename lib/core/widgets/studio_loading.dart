@@ -320,6 +320,8 @@ class _LoadingPresentation extends ValueNotifier<_LoadingState> {
   final _slotCenters = <Object, Offset? Function()>{};
   final _flightHolds = <Object>{};
   final _works = <Object, bool>{};
+  Object? _activeFlightId;
+  VoidCallback? _activeFlightCancel;
   double? _handoffPhase;
   bool _queued = false, _disposed = false;
 
@@ -341,6 +343,30 @@ class _LoadingPresentation extends ValueNotifier<_LoadingState> {
   }
 
   bool get hasActiveOperation => _operations.isNotEmpty;
+
+  bool get hasActiveSlot => !_disposed && _slots.isNotEmpty;
+
+  bool get isSlotCurrentlyShowing =>
+      value.headerLabel != null && value.slot != null && !value.slotHeld;
+
+  void claimFlight(Object identity, VoidCallback cancel) {
+    if (_disposed) return;
+    if (!identical(_activeFlightId, identity)) {
+      final previousCancel = _activeFlightCancel;
+      _activeFlightId = identity;
+      _activeFlightCancel = cancel;
+      previousCancel?.call();
+    } else {
+      _activeFlightCancel = cancel;
+    }
+  }
+
+  void releaseFlight(Object identity) {
+    if (identical(_activeFlightId, identity)) {
+      _activeFlightId = null;
+      _activeFlightCancel = null;
+    }
+  }
 
   double? takeHandoffPhase() {
     final phase = _handoffPhase;
@@ -431,11 +457,15 @@ class _LoadingPresentation extends ValueNotifier<_LoadingState> {
   @override
   void dispose() {
     _disposed = true;
+    final activeCancel = _activeFlightCancel;
+    _activeFlightId = null;
+    _activeFlightCancel = null;
     _operations.clear();
     _slots.clear();
     _slotCenters.clear();
     _flightHolds.clear();
     _works.clear();
+    activeCancel?.call();
     super.dispose();
   }
 }
@@ -976,6 +1006,629 @@ class _RubberBandFlightSim {
   }
 }
 
+/// Shared resolved geometry and paint inputs for a 1-DOF rubber-band flight
+/// into the active header [StudioLoadingSlot].
+class _WingFlightPlan {
+  const _WingFlightPlan({
+    required this.overlay,
+    required this.endLocal,
+    required this.unitAxis,
+    required this.distance,
+    required this.c2,
+    required this.accent,
+  });
+
+  final OverlayState overlay;
+  final Offset endLocal;
+  final Offset unitAxis;
+  final double distance;
+  final double c2;
+  final Color accent;
+}
+
+typedef _WingFlightGlyphBuilder =
+    Widget Function(
+      BuildContext context, {
+      required Offset position,
+      required double elapsedSec,
+      required double pulsePhase,
+      required double opacity,
+      required Color accent,
+    });
+
+/// Handle returned by [_launchWingFlight] so widget owners (such as
+/// [StudioRefresh]) can cancel an in-flight overlay cleanly on dispose.
+class _WingFlightHandle {
+  _WingFlightHandle(this._cancel);
+
+  final void Function({bool releaseHold, double? handoffPhase}) _cancel;
+  bool _active = true;
+
+  bool get isActive => _active;
+
+  void _markClosed() {
+    _active = false;
+  }
+
+  void cancel({bool releaseHold = true, double? handoffPhase}) {
+    if (!_active) return;
+    _active = false;
+    _cancel(releaseHold: releaseHold, handoffPhase: handoffPhase);
+  }
+}
+
+Offset? _globalCenterOfKey(GlobalKey key) {
+  final render = key.currentContext?.findRenderObject();
+  if (render is! RenderBox || !render.hasSize || !render.attached) {
+    return null;
+  }
+  return render.localToGlobal(render.size.center(Offset.zero));
+}
+
+Offset? _globalCenterOfContext(BuildContext context) {
+  final render = context.findRenderObject();
+  if (render is! RenderBox || !render.hasSize || !render.attached) {
+    return null;
+  }
+  return render.localToGlobal(render.size.center(Offset.zero));
+}
+
+_WingFlightPlan? _resolveWingFlightPlan(
+  BuildContext context, {
+  required Offset? startGlobal,
+  required _LoadingPresentation? presentation,
+}) {
+  if (MediaQuery.disableAnimationsOf(context) ||
+      !TickerMode.valuesOf(context).enabled) {
+    return null;
+  }
+  final endGlobal = presentation?.activeSlotCenter();
+  final overlay = Overlay.maybeOf(context);
+  if (startGlobal == null || endGlobal == null || overlay == null) {
+    return null;
+  }
+  final overlayRender = overlay.context.findRenderObject();
+  if (overlayRender is! RenderBox || !overlayRender.hasSize) {
+    return null;
+  }
+  final startLocal = overlayRender.globalToLocal(startGlobal);
+  final endLocal = overlayRender.globalToLocal(endGlobal);
+  final delta = endLocal - startLocal;
+  final distance = delta.distance;
+  if (distance < 8.0) return null;
+
+  final unit = delta / distance;
+  // Keep the natural +16 dp overshoot whenever clearance allows; on tighter
+  // AppBars, smoothly raise quadratic drag c2 so the Wing stays inside the
+  // viewport without ever touching the screen edge.
+  var c2 = _RubberBandFlightSim.baseC2;
+  if (unit.dx > 0.05) {
+    final rightClearance =
+        (overlayRender.size.width - 11.0 - endLocal.dx) / unit.dx;
+    if (rightClearance < _RubberBandFlightSim.nominalOvershoot) {
+      c2 =
+          _RubberBandFlightSim.baseC2 *
+          (_RubberBandFlightSim.nominalOvershoot /
+              rightClearance.clamp(
+                6.0,
+                _RubberBandFlightSim.nominalOvershoot,
+              ));
+    }
+  }
+
+  final theme = Theme.of(context);
+  final tokens = theme.extension<WingTokens>();
+  final accent = tokens?.accent ?? theme.colorScheme.primary;
+  return _WingFlightPlan(
+    overlay: overlay,
+    endLocal: endLocal,
+    unitAxis: unit,
+    distance: distance,
+    c2: c2,
+    accent: accent,
+  );
+}
+
+Widget? _buildWingFlightHalo({
+  required Offset center,
+  required Color accent,
+  required double elapsedSec,
+  required double? firstCrossSec,
+}) {
+  if (firstCrossSec == null) return null;
+  final haloU = ((elapsedSec - firstCrossSec) / 0.42).clamp(0.0, 1.0);
+  if (haloU >= 1.0) return null;
+  final eased = Curves.easeOutCubic.transform(haloU);
+  final haloScale = ui.lerpDouble(0.55, 1.5, eased)!;
+  final haloOpacity = haloU < 0.45
+      ? ui.lerpDouble(0.85, 0.40, haloU / 0.45)!
+      : ui.lerpDouble(0.40, 0.0, (haloU - 0.45) / 0.55)!;
+  if (haloOpacity <= 0.005) return null;
+  return Positioned(
+    left: center.dx - 18.0,
+    top: center.dy - 18.0,
+    width: 36.0,
+    height: 36.0,
+    child: Transform.scale(
+      scale: haloScale,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          shape: BoxShape.circle,
+          gradient: RadialGradient(
+            colors: [
+              accent.withValues(alpha: 0.30 * haloOpacity),
+              accent.withValues(alpha: 0.0),
+            ],
+            stops: const [0.0, 0.75],
+          ),
+        ),
+      ),
+    ),
+  );
+}
+
+_WingFlightHandle? _launchWingFlight(
+  BuildContext context, {
+  required Offset? startGlobal,
+  required _LoadingPresentation? presentation,
+  required double initialPulsePhase,
+  required bool Function(_LoadingPresentation presentation) isWaitingInSlot,
+  required _WingFlightGlyphBuilder glyphBuilder,
+}) {
+  if (presentation == null) return null;
+  final plan = _resolveWingFlightPlan(
+    context,
+    startGlobal: startGlobal,
+    presentation: presentation,
+  );
+  if (plan == null) return null;
+
+  final identity = Object();
+  // If the top-right header Wing is already pulsing for an ongoing refresh,
+  // keep it visible until the incoming Wing arrives at the slot so it never
+  // blinks out prematurely; otherwise hold the slot from launch so two Wings
+  // never appear simultaneously.
+  var slotHeld = !presentation.isSlotCurrentlyShowing;
+  var closed = false;
+  late final OverlayEntry entry;
+  late final _WingFlightHandle handle;
+  VoidCallback? stopController;
+
+  void finish({bool releaseHold = true, double? handoffPhase}) {
+    if (closed) return;
+    closed = true;
+    handle._markClosed();
+    stopController?.call();
+    presentation.releaseFlight(identity);
+    if (entry.mounted) {
+      entry.remove();
+    }
+    if (releaseHold && (slotHeld || handoffPhase != null)) {
+      slotHeld = false;
+      presentation.holdSlotForFlight(
+        identity,
+        false,
+        handoffPhase: handoffPhase,
+      );
+    }
+  }
+
+  handle = _WingFlightHandle(finish);
+
+  // Claim exclusive flight ownership on this presentation, cancelling any
+  // previous pull or morph flight before holding the slot.
+  presentation.claimFlight(identity, () => finish(releaseHold: true));
+
+  if (slotHeld) {
+    presentation.holdSlotForFlight(identity, true);
+  }
+
+  entry = OverlayEntry(
+    builder: (context) => _StudioWingFlightOverlay(
+      presentation: presentation,
+      plan: plan,
+      initialPulsePhase: initialPulsePhase,
+      isSlotHeld: () => slotHeld,
+      markSlotHeld: () {
+        if (closed || slotHeld) return;
+        slotHeld = true;
+        presentation.holdSlotForFlight(identity, true);
+      },
+      isWaitingInSlot: () => isWaitingInSlot(presentation),
+      registerStop: (stop) => stopController = stop,
+      onFinish: ({double? handoffPhase}) =>
+          finish(releaseHold: true, handoffPhase: handoffPhase),
+      onOverlayDisposed: () {
+        if (closed) return;
+        closed = true;
+        handle._markClosed();
+        presentation.releaseFlight(identity);
+        if (slotHeld) {
+          slotHeld = false;
+          presentation.holdSlotForFlight(identity, false);
+        }
+      },
+      glyphBuilder: glyphBuilder,
+    ),
+  );
+
+  plan.overlay.insert(entry);
+  return handle;
+}
+
+class _StudioWingFlightOverlay extends StatefulWidget {
+  const _StudioWingFlightOverlay({
+    required this.presentation,
+    required this.plan,
+    required this.initialPulsePhase,
+    required this.isSlotHeld,
+    required this.markSlotHeld,
+    required this.isWaitingInSlot,
+    required this.registerStop,
+    required this.onFinish,
+    required this.onOverlayDisposed,
+    required this.glyphBuilder,
+  });
+
+  final _LoadingPresentation presentation;
+  final _WingFlightPlan plan;
+  final double initialPulsePhase;
+  final bool Function() isSlotHeld;
+  final VoidCallback markSlotHeld;
+  final bool Function() isWaitingInSlot;
+  final void Function(VoidCallback stop) registerStop;
+  final void Function({double? handoffPhase}) onFinish;
+  final VoidCallback onOverlayDisposed;
+  final _WingFlightGlyphBuilder glyphBuilder;
+
+  @override
+  State<_StudioWingFlightOverlay> createState() =>
+      _StudioWingFlightOverlayState();
+}
+
+class _StudioWingFlightOverlayState extends State<_StudioWingFlightOverlay>
+    with SingleTickerProviderStateMixin {
+  static const Duration _pulseCycle = Duration(milliseconds: 1100);
+  static const Duration _flightCapDuration = Duration(milliseconds: 1200);
+
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: _flightCapDuration,
+  )..addListener(_onTick);
+
+  late final _RubberBandFlightSim _sim = _RubberBandFlightSim(
+    distance: widget.plan.distance,
+    c2: widget.plan.c2,
+  );
+
+  double? _fadeStartSec;
+  bool _cancelling = false;
+
+  @override
+  void initState() {
+    super.initState();
+    widget.registerStop(_stopController);
+    widget.presentation.addListener(_onPresentationChanged);
+    _controller.forward(from: 0.0);
+  }
+
+  void _stopController() {
+    if (_controller.isAnimating) {
+      _controller.stop();
+    }
+  }
+
+  void _onPresentationChanged() {
+    if (!mounted || _cancelling) return;
+    if (!widget.presentation.hasActiveSlot) {
+      _cancelling = true;
+      _stopController();
+      widget.onFinish();
+    }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (_cancelling) return;
+    if (MediaQuery.disableAnimationsOf(context) ||
+        !TickerMode.valuesOf(context).enabled) {
+      _cancelling = true;
+      _stopController();
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        widget.onFinish();
+      });
+    }
+  }
+
+  void _onTick() {
+    if (!mounted || _cancelling) return;
+    if (!widget.presentation.hasActiveSlot) {
+      _cancelling = true;
+      _stopController();
+      widget.onFinish();
+      return;
+    }
+
+    final tSec = _controller.value * _RubberBandFlightSim.maxDurationSec;
+    _sim.stepTo(tSec);
+
+    if (!widget.isSlotHeld() && (_sim.position >= -14.0 || _sim.crossed)) {
+      widget.markSlotHeld();
+    }
+
+    final waitingInSlot = widget.isWaitingInSlot();
+    if (!waitingInSlot && _sim.crossed && tSec >= 0.42) {
+      _fadeStartSec ??= tSec;
+    } else if (waitingInSlot) {
+      _fadeStartSec = null;
+    }
+
+    final fadeDone = _fadeStartSec != null && (tSec - _fadeStartSec!) >= 0.18;
+    if (_sim.done || fadeDone || _controller.isCompleted) {
+      _cancelling = true;
+      final endPhase =
+          (widget.initialPulsePhase +
+              (tSec * 1000.0) / _pulseCycle.inMilliseconds) %
+          1.0;
+      _stopController();
+      widget.onFinish(handoffPhase: endPhase);
+      return;
+    }
+
+    setState(() {});
+  }
+
+  @override
+  void dispose() {
+    widget.presentation.removeListener(_onPresentationChanged);
+    _controller.removeListener(_onTick);
+    _controller.dispose();
+    widget.onOverlayDisposed();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tSec = _sim.elapsed;
+    final pos = widget.plan.endLocal + widget.plan.unitAxis * _sim.position;
+    final pulsePhase =
+        (widget.initialPulsePhase +
+            (tSec * 1000.0) / _pulseCycle.inMilliseconds) %
+        1.0;
+    final opacity = _fadeStartSec == null
+        ? 1.0
+        : (1.0 - ((tSec - _fadeStartSec!) / 0.18).clamp(0.0, 1.0));
+    final halo = _buildWingFlightHalo(
+      center: widget.plan.endLocal,
+      accent: widget.plan.accent,
+      elapsedSec: tSec,
+      firstCrossSec: _sim.firstCrossSec,
+    );
+
+    return IgnorePointer(
+      child: ExcludeSemantics(
+        child: Stack(
+          children: [
+            ?halo,
+            widget.glyphBuilder(
+              context,
+              position: pos,
+              elapsedSec: tSec,
+              pulsePhase: pulsePhase,
+              opacity: opacity,
+              accent: widget.plan.accent,
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// Launches Wing's 1-DOF rubber-band refresh morph flight from an icon button
+/// into the active header [StudioLoadingSlot].
+///
+/// Use [StudioRefreshMorphButton] for standard icon-only refresh/retry actions,
+/// or call [StudioRefreshMorph.launch] inside custom icon button wrappers on
+/// tap right before invoking the refresh callback.
+abstract final class StudioRefreshMorph {
+  /// Captures the source icon's global center (from [sourceKey], or from
+  /// [context]'s own render object when [sourceKey] is omitted) and launches
+  /// the morph-to-Wing flight along the 1-DOF rubber-band axis into the page's
+  /// active [StudioLoadingSlot].
+  ///
+  /// Returns `true` if the flight started, or `false` when reduced motion is
+  /// enabled, tickers are disabled, no active [StudioLoadingSlot] or [Overlay]
+  /// is present, or the source is already within 8 dp of the slot.
+  static bool launch(
+    BuildContext context, {
+    GlobalKey? sourceKey,
+    IconData icon = Icons.refresh,
+    double iconSize = 20,
+    Color? color,
+  }) {
+    if (!context.mounted) return false;
+    final startGlobal =
+        (sourceKey != null ? _globalCenterOfKey(sourceKey) : null) ??
+        _globalCenterOfContext(context);
+    final presentation = _LoadingPresentation.maybeOf(context);
+    final theme = Theme.of(context);
+    final iconColor =
+        color ??
+        IconTheme.of(context).color ??
+        theme.colorScheme.onSurfaceVariant;
+
+    final handle = _launchWingFlight(
+      context,
+      startGlobal: startGlobal,
+      presentation: presentation,
+      initialPulsePhase: 0.0,
+      isWaitingInSlot: (p) => p.hasActiveOperation,
+      glyphBuilder: (
+        context, {
+        required position,
+        required elapsedSec,
+        required pulsePhase,
+        required opacity,
+        required accent,
+      }) {
+        final u = (elapsedSec / 0.14).clamp(0.0, 1.0);
+        final iconOpacity = (1.0 - u / 0.65).clamp(0.0, 1.0);
+        final iconScale = ui.lerpDouble(1.0, 0.72, u)!;
+        final iconAngle = 0.35 * math.pi * u;
+
+        final wingOpacity = ((u - 0.25) / 0.65).clamp(0.0, 1.0);
+        final wingScaleU = ((u - 0.25) / 0.75).clamp(0.0, 1.0);
+        final wingScale = ui.lerpDouble(
+          0.78,
+          1.0,
+          Curves.easeOutCubic.transform(wingScaleU),
+        )!;
+        final wingSize = ui.lerpDouble(
+          iconSize,
+          18.0,
+          Curves.easeOutCubic.transform(u),
+        )!;
+        final boxSize = iconOpacity > 0.001
+            ? math.max(iconSize, wingSize)
+            : wingSize;
+
+        return Positioned(
+          left: position.dx - boxSize / 2.0,
+          top: position.dy - boxSize / 2.0,
+          width: boxSize,
+          height: boxSize,
+          child: Opacity(
+            opacity: opacity,
+            child: RepaintBoundary(
+              key: const ValueKey('studio-refresh-morph-wing'),
+              child: Stack(
+                alignment: Alignment.center,
+                children: [
+                  if (iconOpacity > 0.001)
+                    Opacity(
+                      opacity: iconOpacity,
+                      child: Transform.rotate(
+                        angle: iconAngle,
+                        child: Transform.scale(
+                          scale: iconScale,
+                          child: Icon(icon, size: iconSize, color: iconColor),
+                        ),
+                      ),
+                    ),
+                  if (wingOpacity > 0.001)
+                    Opacity(
+                      opacity: wingOpacity,
+                      child: Transform.scale(
+                        scale: wingScale,
+                        child: CustomPaint(
+                          size: Size.square(wingSize),
+                          painter: _Feathers(
+                            color: accent,
+                            pulse: AlwaysStoppedAnimation<double>(pulsePhase),
+                            animate: true,
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+    return handle != null;
+  }
+}
+
+/// Icon-only refresh/retry button that morphs its icon into Wing's canonical
+/// three-feather mark and flies it along the shared 1-DOF rubber-band
+/// trajectory into the top-right header [StudioLoadingSlot] on tap.
+///
+/// Wrapped in [StudioButtonPress] by default. Under reduced motion, or when no
+/// active [StudioLoadingSlot] is mounted, tapping runs [onPressed] immediately
+/// with zero tickers.
+class StudioRefreshMorphButton extends StatefulWidget {
+  const StudioRefreshMorphButton({
+    super.key,
+    required this.onPressed,
+    this.tooltip = 'Refresh',
+    this.icon = Icons.refresh,
+    this.iconSize,
+    this.color,
+    this.padding,
+    this.constraints,
+    this.visualDensity,
+    this.style,
+    this.autofocus = false,
+    this.focusNode,
+    this.wrapWithButtonPress = true,
+  });
+
+  final VoidCallback? onPressed;
+  final String? tooltip;
+  final IconData icon;
+  final double? iconSize;
+  final Color? color;
+  final EdgeInsetsGeometry? padding;
+  final BoxConstraints? constraints;
+  final VisualDensity? visualDensity;
+  final ButtonStyle? style;
+  final bool autofocus;
+  final FocusNode? focusNode;
+  final bool wrapWithButtonPress;
+
+  @override
+  State<StudioRefreshMorphButton> createState() =>
+      _StudioRefreshMorphButtonState();
+}
+
+class _StudioRefreshMorphButtonState extends State<StudioRefreshMorphButton> {
+  final _iconKey = GlobalKey();
+
+  void _handlePressed() {
+    final callback = widget.onPressed;
+    if (callback == null) return;
+    final effectiveIconSize =
+        widget.iconSize ?? IconTheme.of(context).size ?? 24.0;
+    final effectiveColor =
+        widget.color ??
+        widget.style?.foregroundColor?.resolve(const <WidgetState>{}) ??
+        IconTheme.of(context).color ??
+        Theme.of(context).colorScheme.onSurfaceVariant;
+    StudioRefreshMorph.launch(
+      context,
+      sourceKey: _iconKey,
+      icon: widget.icon,
+      iconSize: effectiveIconSize,
+      color: effectiveColor,
+    );
+    callback();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final button = IconButton(
+      tooltip: widget.tooltip,
+      onPressed: widget.onPressed == null ? null : _handlePressed,
+      iconSize: widget.iconSize,
+      color: widget.color,
+      padding: widget.padding,
+      constraints: widget.constraints,
+      visualDensity: widget.visualDensity,
+      style: widget.style,
+      autofocus: widget.autofocus,
+      focusNode: widget.focusNode,
+      icon: Icon(widget.icon, key: _iconKey),
+    );
+    return widget.wrapWithButtonPress
+        ? StudioButtonPress(child: button)
+        : button;
+  }
+}
+
 class _StudioRefreshState extends State<StudioRefresh>
     with TickerProviderStateMixin {
   // Approved "Airy" rubber-band pull curve: generous pull feel, smoothly capped.
@@ -985,16 +1638,16 @@ class _StudioRefreshState extends State<StudioRefresh>
   static const double _maxRawDrag = 480.0;
   static const Duration _pulseCycle = Duration(milliseconds: 1100);
   static const Duration _retractDuration = Duration(milliseconds: 250);
-  static const Duration _flightCapDuration = Duration(milliseconds: 1200);
 
   final _pullWingKey = GlobalKey();
-  final _flightIdentity = Object();
   _LoadingPresentation? _presentation;
+  _WingFlightHandle? _flightHandle;
 
   RefreshIndicatorStatus? _status;
   double _dragOffset = 0;
   double _viewportExtent = 640;
   bool _dragging = false;
+  bool _gestureOnlyPullActive = false;
   bool _armedHapticFired = false;
 
   late final AnimationController _retract = AnimationController(
@@ -1010,28 +1663,13 @@ class _StudioRefreshState extends State<StudioRefresh>
     duration: _pulseCycle,
   );
 
-  late final AnimationController _flightController = AnimationController(
-    vsync: this,
-    duration: _flightCapDuration,
-  )..addListener(_onFlightTick);
-
-  OverlayEntry? _flightOverlay;
-  _RubberBandFlightSim? _flightSim;
-  Offset _flightEndLocal = Offset.zero;
-  Offset _flightUnitAxis = Offset.zero;
-  double _flightPulseStartPhase = 0.0;
-  double? _flightFadeStartSec;
-  Color _flightAccent = Colors.teal;
-
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
     final next = _LoadingPresentation.maybeOf(context);
     if (!identical(next, _presentation)) {
-      if (_flightOverlay != null) {
-        _presentation?.holdSlotForFlight(_flightIdentity, false);
-        next?.holdSlotForFlight(_flightIdentity, true);
-      }
+      _flightHandle?.cancel(releaseHold: true);
+      _flightHandle = null;
       _presentation = next;
     }
     _syncPullPulse();
@@ -1039,8 +1677,8 @@ class _StudioRefreshState extends State<StudioRefresh>
 
   @override
   void dispose() {
-    _cancelFlight(releaseHold: true);
-    _flightController.dispose();
+    _flightHandle?.cancel(releaseHold: true);
+    _flightHandle = null;
     _pullPulse.dispose();
     _retract.dispose();
     super.dispose();
@@ -1050,24 +1688,53 @@ class _StudioRefreshState extends State<StudioRefresh>
   void didUpdateWidget(StudioRefresh oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (!widget.enabled && oldWidget.enabled) {
-      // Stop accepting further pulls, but let any active gap close or Wing
-      // flight finish cleanly (pages often disable pull-to-refresh as soon as
-      // onRefresh sets busy=true).
-      _dragging = false;
-      _dragOffset = 0;
-      _armedHapticFired = false;
-      _pullPulse.stop();
+      if (_hasOngoingOperation) {
+        // An operation is already ongoing: preserve an active pull as a
+        // gesture-only launch so the Wing can still fly to the header slot
+        // without triggering a duplicate refresh.
+        if (_dragging || _dragOffset > 0) {
+          _gestureOnlyPullActive = true;
+        }
+      } else {
+        // Stop accepting further pulls, but let any active gap close or Wing
+        // flight finish cleanly (pages often disable pull-to-refresh as soon as
+        // onRefresh sets busy=true).
+        _dragging = false;
+        _gestureOnlyPullActive = false;
+        _dragOffset = 0;
+        _armedHapticFired = false;
+        _pullPulse.stop();
+      }
     }
   }
 
   double get _armThreshold => (_viewportExtent * 0.20).clamp(72.0, 150.0);
 
+  bool get _isIndicatorRefreshing =>
+      _status == RefreshIndicatorStatus.snap ||
+      _status == RefreshIndicatorStatus.refresh;
+
+  bool get _hasOngoingOperation =>
+      _isIndicatorRefreshing || (_presentation?.hasActiveOperation ?? false);
+
+  bool get _canPull => widget.enabled || _hasOngoingOperation;
+
+  /// True when pull-to-refresh should open the gap and send the Wing up into
+  /// the header slot on release without triggering a duplicate [onRefresh].
+  bool get _isGestureOnlyPull =>
+      _isIndicatorRefreshing || (!widget.enabled && _hasOngoingOperation);
+
+  bool get _isPullArmed =>
+      _status == RefreshIndicatorStatus.armed ||
+      (_gestureOnlyPullActive && _dragOffset >= _armThreshold);
+
   bool get _isActivelyPulling =>
       _status == RefreshIndicatorStatus.drag ||
-      _status == RefreshIndicatorStatus.armed;
+      _status == RefreshIndicatorStatus.armed ||
+      (_gestureOnlyPullActive && _dragging);
 
   double get _effectiveDragOffset {
-    if (!widget.enabled) return 0;
+    if (!_canPull && !_gestureOnlyPullActive) return 0;
     if (_status == RefreshIndicatorStatus.armed) {
       return math.max(_dragOffset, _armThreshold);
     }
@@ -1075,8 +1742,8 @@ class _StudioRefreshState extends State<StudioRefresh>
   }
 
   double get _liveProgress {
-    if (!widget.enabled) return 0;
-    if (_status == RefreshIndicatorStatus.armed) return 1.0;
+    if (!_canPull && !_gestureOnlyPullActive) return 0;
+    if (_isPullArmed) return 1.0;
     if (_dragOffset <= 0) {
       return _status == RefreshIndicatorStatus.drag ? 0.10 : 0.0;
     }
@@ -1097,7 +1764,7 @@ class _StudioRefreshState extends State<StudioRefresh>
     final reducedMotion = MediaQuery.disableAnimationsOf(context);
     final tickerEnabled = TickerMode.valuesOf(context).enabled;
     final shouldPulse =
-        widget.enabled &&
+        (_canPull || _gestureOnlyPullActive) &&
         !reducedMotion &&
         tickerEnabled &&
         (_isActivelyPulling || (_dragging && _dragOffset > 0.5));
@@ -1124,6 +1791,7 @@ class _StudioRefreshState extends State<StudioRefresh>
     required bool showWing,
   }) {
     _dragging = false;
+    _gestureOnlyPullActive = false;
     _dragOffset = 0;
     _armedHapticFired = false;
     _pullPulse.stop();
@@ -1142,206 +1810,94 @@ class _StudioRefreshState extends State<StudioRefresh>
     _retract.reverse();
   }
 
+  void _updateGestureArmedHaptic(bool reducedMotion) {
+    if (!_gestureOnlyPullActive) return;
+    if (_dragOffset >= _armThreshold) {
+      if (!_armedHapticFired) {
+        _armedHapticFired = true;
+        if (!reducedMotion) {
+          HapticFeedback.selectionClick();
+        }
+      }
+    } else {
+      _armedHapticFired = false;
+    }
+  }
+
+  void _finishGestureOnlyPull() {
+    final reducedMotion = mounted && MediaQuery.disableAnimationsOf(context);
+    final fromGap = _computeGapHeight(_effectiveDragOffset, reducedMotion);
+    final fromProgress = _liveProgress;
+    final armed = _dragOffset >= _armThreshold;
+    var launchedFlight = false;
+    if (armed) {
+      launchedFlight = _tryStartFlight();
+    }
+    setState(() {
+      _beginRetract(
+        fromGap: fromGap,
+        fromProgress: armed ? 1.0 : fromProgress,
+        showWing: !launchedFlight,
+      );
+    });
+  }
+
   bool _tryStartFlight() {
     if (!mounted) return false;
-    if (MediaQuery.disableAnimationsOf(context) ||
-        !TickerMode.valuesOf(context).enabled) {
-      return false;
-    }
-    final startGlobal = _pullWingGlobalCenter();
-    final endGlobal = _presentation?.activeSlotCenter();
-    final overlay = Overlay.maybeOf(context);
-    if (startGlobal == null || endGlobal == null || overlay == null) {
-      return false;
-    }
-    final overlayRender = overlay.context.findRenderObject();
-    if (overlayRender is! RenderBox || !overlayRender.hasSize) {
-      return false;
-    }
-    final startLocal = overlayRender.globalToLocal(startGlobal);
-    final endLocal = overlayRender.globalToLocal(endGlobal);
-    final delta = endLocal - startLocal;
-    final distance = delta.distance;
-    if (distance < 8.0) return false;
-
-    final unit = delta / distance;
-    // Keep the natural +16 dp overshoot whenever clearance allows; on tighter
-    // AppBars, smoothly raise quadratic drag c2 so the Wing stays inside the
-    // viewport without ever touching the screen edge.
-    var c2 = _RubberBandFlightSim.baseC2;
-    if (unit.dx > 0.05) {
-      final rightClearance =
-          (overlayRender.size.width - 11.0 - endLocal.dx) / unit.dx;
-      if (rightClearance < _RubberBandFlightSim.nominalOvershoot) {
-        c2 =
-            _RubberBandFlightSim.baseC2 *
-            (_RubberBandFlightSim.nominalOvershoot /
-                rightClearance.clamp(6.0, _RubberBandFlightSim.nominalOvershoot));
-      }
-    }
-
-    _cancelFlight(releaseHold: false);
-
-    final theme = Theme.of(context);
-    final tokens = theme.extension<WingTokens>();
-    _flightAccent = tokens?.accent ?? theme.colorScheme.primary;
-    _flightEndLocal = endLocal;
-    _flightUnitAxis = unit;
-    _flightPulseStartPhase = _pullPulse.value;
-    _flightFadeStartSec = null;
-    _flightSim = _RubberBandFlightSim(distance: distance, c2: c2);
-
-    _presentation?.holdSlotForFlight(_flightIdentity, true);
-
-    final entry = OverlayEntry(builder: _buildFlightOverlay);
-    _flightOverlay = entry;
-    overlay.insert(entry);
-    _flightController.forward(from: 0.0);
-    return true;
-  }
-
-  void _onFlightTick() {
-    final sim = _flightSim;
-    if (sim == null) return;
-    final tSec =
-        _flightController.value * _RubberBandFlightSim.maxDurationSec;
-    sim.stepTo(tSec);
-
-    final waitingInSlot =
-        (_presentation?.hasActiveOperation ?? false) ||
-        (_status == RefreshIndicatorStatus.snap ||
-            _status == RefreshIndicatorStatus.refresh) &&
-            !widget.available;
-    if (!waitingInSlot && sim.crossed && tSec >= 0.42) {
-      _flightFadeStartSec ??= tSec;
-    } else if (waitingInSlot) {
-      _flightFadeStartSec = null;
-    }
-
-    _flightOverlay?.markNeedsBuild();
-
-    final fadeDone =
-        _flightFadeStartSec != null && (tSec - _flightFadeStartSec!) >= 0.18;
-    if (sim.done || fadeDone || _flightController.isCompleted) {
-      final endPhase =
-          (_flightPulseStartPhase +
-              (tSec * 1000.0) / _pulseCycle.inMilliseconds) %
-          1.0;
-      _cancelFlight(releaseHold: true, handoffPhase: endPhase);
-    }
-  }
-
-  void _cancelFlight({required bool releaseHold, double? handoffPhase}) {
-    if (_flightController.isAnimating) {
-      _flightController.stop();
-    }
-    final entry = _flightOverlay;
-    _flightOverlay = null;
-    _flightSim = null;
-    _flightFadeStartSec = null;
-    entry?.remove();
-    if (releaseHold) {
-      _presentation?.holdSlotForFlight(
-        _flightIdentity,
-        false,
-        handoffPhase: handoffPhase,
-      );
-    }
-  }
-
-  Widget _buildFlightOverlay(BuildContext context) {
-    final sim = _flightSim;
-    if (sim == null) return const SizedBox.shrink();
-    final tSec = sim.elapsed;
-    final pos = _flightEndLocal + _flightUnitAxis * sim.position;
-
-    // Ease Wing size smoothly from pull mark (22 dp) to header slot mark (18 dp).
-    final approachU = (tSec / 0.16).clamp(0.0, 1.0);
-    final size = ui.lerpDouble(
-      22.0,
-      18.0,
-      Curves.easeOutCubic.transform(approachU),
-    )!;
-
-    // Continue the canonical 1100 ms three-feather highlight wave in phase.
-    final pulsePhase =
-        (_flightPulseStartPhase +
-            (tSec * 1000.0) / _pulseCycle.inMilliseconds) %
-        1.0;
-
-    final opacity = _flightFadeStartSec == null
-        ? 1.0
-        : (1.0 - ((tSec - _flightFadeStartSec!) / 0.18).clamp(0.0, 1.0));
-
-    // Subtle radial halo bloom when the Wing first reaches the top-right slot.
-    double haloOpacity = 0.0;
-    double haloScale = 0.55;
-    final crossSec = sim.firstCrossSec;
-    if (crossSec != null) {
-      final haloU = ((tSec - crossSec) / 0.42).clamp(0.0, 1.0);
-      if (haloU < 1.0) {
-        final eased = Curves.easeOutCubic.transform(haloU);
-        haloScale = ui.lerpDouble(0.55, 1.5, eased)!;
-        haloOpacity = haloU < 0.45
-            ? ui.lerpDouble(0.85, 0.40, haloU / 0.45)!
-            : ui.lerpDouble(0.40, 0.0, (haloU - 0.45) / 0.55)!;
-      }
-    }
-
-    return IgnorePointer(
-      child: ExcludeSemantics(
-        child: Stack(
-          children: [
-            if (haloOpacity > 0.005)
-              Positioned(
-                left: _flightEndLocal.dx - 18.0,
-                top: _flightEndLocal.dy - 18.0,
-                width: 36.0,
-                height: 36.0,
-                child: Transform.scale(
-                  scale: haloScale,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      gradient: RadialGradient(
-                        colors: [
-                          _flightAccent.withValues(alpha: 0.30 * haloOpacity),
-                          _flightAccent.withValues(alpha: 0.0),
-                        ],
-                        stops: const [0.0, 0.75],
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            Positioned(
-              left: pos.dx - size / 2.0,
-              top: pos.dy - size / 2.0,
-              width: size,
-              height: size,
-              child: Opacity(
-                opacity: opacity,
-                child: RepaintBoundary(
-                  key: const ValueKey('studio-refresh-flight-wing'),
-                  child: CustomPaint(
-                    size: Size.square(size),
-                    painter: _Feathers(
-                      color: _flightAccent,
-                      pulse: AlwaysStoppedAnimation<double>(pulsePhase),
-                      animate: true,
-                    ),
-                  ),
+    final handle = _launchWingFlight(
+      context,
+      startGlobal: _pullWingGlobalCenter(),
+      presentation: _presentation,
+      initialPulsePhase: _pullPulse.value,
+      isWaitingInSlot: (presentation) =>
+          presentation.hasActiveOperation ||
+          (_status == RefreshIndicatorStatus.snap ||
+                  _status == RefreshIndicatorStatus.refresh) &&
+              !widget.available,
+      glyphBuilder: (
+        context, {
+        required position,
+        required elapsedSec,
+        required pulsePhase,
+        required opacity,
+        required accent,
+      }) {
+        // Ease Wing size smoothly from pull mark (22 dp) to header slot mark (18 dp).
+        final approachU = (elapsedSec / 0.16).clamp(0.0, 1.0);
+        final size = ui.lerpDouble(
+          22.0,
+          18.0,
+          Curves.easeOutCubic.transform(approachU),
+        )!;
+        return Positioned(
+          left: position.dx - size / 2.0,
+          top: position.dy - size / 2.0,
+          width: size,
+          height: size,
+          child: Opacity(
+            opacity: opacity,
+            child: RepaintBoundary(
+              key: const ValueKey('studio-refresh-flight-wing'),
+              child: CustomPaint(
+                size: Size.square(size),
+                painter: _Feathers(
+                  color: accent,
+                  pulse: AlwaysStoppedAnimation<double>(pulsePhase),
+                  animate: true,
                 ),
               ),
             ),
-          ],
-        ),
-      ),
+          ),
+        );
+      },
     );
+    if (handle == null) return false;
+    _flightHandle = handle;
+    return true;
   }
 
   bool _handleScrollNotification(ScrollNotification notification) {
-    if (!widget.enabled) return false;
+    if (!_canPull && !_gestureOnlyPullActive) return false;
     if (notification.depth != 0 || notification.metrics.axis != Axis.vertical) {
       return false;
     }
@@ -1352,16 +1908,19 @@ class _StudioRefreshState extends State<StudioRefresh>
 
     if (notification is ScrollStartNotification) {
       if (notification.dragDetails != null && metrics.extentBefore <= 0.5) {
+        final gestureOnly = _isGestureOnlyPull;
         if (_retract.isAnimating || _dragOffset != 0) {
           setState(() {
             _retract.stop();
             _retract.value = 0;
             _dragOffset = 0;
             _dragging = true;
+            _gestureOnlyPullActive = gestureOnly;
             _armedHapticFired = false;
           });
         } else {
           _dragging = true;
+          _gestureOnlyPullActive = gestureOnly;
           _armedHapticFired = false;
         }
         _syncPullPulse();
@@ -1373,7 +1932,11 @@ class _StudioRefreshState extends State<StudioRefresh>
       if (notification.dragDetails != null &&
           notification.overscroll < 0 &&
           metrics.extentBefore <= 0.5) {
+        final reducedMotion = mounted && MediaQuery.disableAnimationsOf(context);
         setState(() {
+          if (!_dragging && _isGestureOnlyPull) {
+            _gestureOnlyPullActive = true;
+          }
           _dragging = true;
           _retract.stop();
           _retract.value = 0;
@@ -1381,6 +1944,16 @@ class _StudioRefreshState extends State<StudioRefresh>
             0.0,
             _maxRawDrag,
           );
+          _updateGestureArmedHaptic(reducedMotion);
+        });
+        _syncPullPulse();
+      } else if (_dragOffset > 0 &&
+          notification.dragDetails != null &&
+          notification.overscroll > 0) {
+        final reducedMotion = mounted && MediaQuery.disableAnimationsOf(context);
+        setState(() {
+          _dragOffset = math.max(0.0, _dragOffset - notification.overscroll);
+          _updateGestureArmedHaptic(reducedMotion);
         });
         _syncPullPulse();
       }
@@ -1389,24 +1962,40 @@ class _StudioRefreshState extends State<StudioRefresh>
 
     if (notification is ScrollUpdateNotification) {
       if (metrics.pixels < metrics.minScrollExtent) {
+        if (_gestureOnlyPullActive &&
+            _dragging &&
+            notification.dragDetails == null) {
+          _finishGestureOnlyPull();
+          return false;
+        }
         final next = (metrics.minScrollExtent - metrics.pixels).clamp(
           0.0,
           _maxRawDrag,
         );
         if ((next - _dragOffset).abs() > 0.25) {
+          final reducedMotion =
+              mounted && MediaQuery.disableAnimationsOf(context);
           setState(() {
+            if (!_dragging &&
+                notification.dragDetails != null &&
+                _isGestureOnlyPull) {
+              _gestureOnlyPullActive = true;
+            }
             _dragging = notification.dragDetails != null;
             _retract.stop();
             _retract.value = 0;
             _dragOffset = next;
+            _updateGestureArmedHaptic(reducedMotion);
           });
           _syncPullPulse();
         }
       } else if (_dragOffset > 0 &&
           notification.dragDetails != null &&
           (notification.scrollDelta ?? 0) > 0) {
+        final reducedMotion = mounted && MediaQuery.disableAnimationsOf(context);
         setState(() {
           _dragOffset = math.max(0.0, _dragOffset - notification.scrollDelta!);
+          _updateGestureArmedHaptic(reducedMotion);
         });
         _syncPullPulse();
       }
@@ -1415,23 +2004,21 @@ class _StudioRefreshState extends State<StudioRefresh>
 
     if (notification is ScrollEndNotification) {
       if (_dragging || _dragOffset > 0) {
-        final reducedMotion = mounted && MediaQuery.disableAnimationsOf(context);
-        final fromGap = _computeGapHeight(_effectiveDragOffset, reducedMotion);
-        final fromProgress = _liveProgress;
-        setState(() {
-          if (_status != RefreshIndicatorStatus.snap &&
-              _status != RefreshIndicatorStatus.refresh) {
+        if (_gestureOnlyPullActive || _isGestureOnlyPull) {
+          _finishGestureOnlyPull();
+        } else {
+          final reducedMotion =
+              mounted && MediaQuery.disableAnimationsOf(context);
+          final fromGap = _computeGapHeight(_effectiveDragOffset, reducedMotion);
+          final fromProgress = _liveProgress;
+          setState(() {
             _beginRetract(
               fromGap: fromGap,
               fromProgress: fromProgress,
               showWing: true,
             );
-          } else {
-            _dragging = false;
-            _dragOffset = 0;
-            _pullPulse.stop();
-          }
-        });
+          });
+        }
       }
     }
     return false;
@@ -1451,7 +2038,7 @@ class _StudioRefreshState extends State<StudioRefresh>
         (previous == RefreshIndicatorStatus.drag ||
             previous == RefreshIndicatorStatus.armed);
     var launchedFlight = false;
-    if (launching && _flightOverlay == null) {
+    if (launching && !(_flightHandle?.isActive ?? false)) {
       launchedFlight = _tryStartFlight();
     }
 
@@ -1480,7 +2067,7 @@ class _StudioRefreshState extends State<StudioRefresh>
             fromProgress: prevArmed ? 1.0 : prevProgress,
             showWing: !launchedFlight,
           );
-        } else {
+        } else if (!_gestureOnlyPullActive) {
           _dragging = false;
           _dragOffset = 0;
           _armedHapticFired = false;
@@ -1502,7 +2089,7 @@ class _StudioRefreshState extends State<StudioRefresh>
       onStatusChange: _handleStatusChange,
       child: NotificationListener<OverscrollIndicatorNotification>(
         onNotification: (notification) {
-          if (widget.enabled &&
+          if ((_canPull || _gestureOnlyPullActive) &&
               notification.depth == 0 &&
               notification.leading) {
             notification.disallowIndicator();
@@ -1530,7 +2117,8 @@ class _StudioRefreshState extends State<StudioRefresh>
         builder: (context, child) {
           final retracting = _retract.isAnimating || _retract.value > 0;
           final active =
-              widget.enabled && (_isActivelyPulling || _dragOffset > 0.5);
+              (_canPull || _gestureOnlyPullActive) &&
+              (_isActivelyPulling || _dragOffset > 0.5);
           double progress = 0;
           double gapHeight = 0;
           bool armed = false;
@@ -1540,7 +2128,7 @@ class _StudioRefreshState extends State<StudioRefresh>
           if (active) {
             progress = _liveProgress;
             gapHeight = _computeGapHeight(_effectiveDragOffset, reducedMotion);
-            armed = _status == RefreshIndicatorStatus.armed;
+            armed = _isPullArmed;
             opacityMultiplier = 1.0;
             showWing = progress > 0.005;
           } else if (retracting) {

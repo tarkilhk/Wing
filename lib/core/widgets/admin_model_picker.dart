@@ -1,4 +1,5 @@
 import 'studio_form_actions.dart';
+import 'studio_loading.dart';
 import 'package:flutter/material.dart';
 import '../models/model_choice.dart';
 import 'model_chooser.dart';
@@ -23,44 +24,50 @@ Future<ModelSelection?> chooseAdminModel(
         final keyboard = MediaQuery.viewInsetsOf(context).bottom;
         final height = (MediaQuery.sizeOf(context).height - keyboard - 24)
             .clamp(0.0, MediaQuery.sizeOf(context).height * .82);
-        return Padding(
-          padding: EdgeInsets.only(bottom: keyboard),
-          child: SizedBox(
-            height: height,
-            child: Column(
-              children: [
-                ListTile(title: const Text('Choose model')),
-                Expanded(
-                  child: ModelChooser(
-                    choices: choices,
-                    selected: selected,
-                    onSelected: (value) => update(() => selected = value),
-                    onRefresh: onRefresh,
-                    specialOptions: allowAuto
-                        ? const [
-                            ModelSpecialOption(
-                              ModelSpecialChoice.automatic,
-                              'Automatic',
-                              description:
-                                  'Hermes chooses for this helper task',
-                            ),
-                          ]
-                        : const [],
-                    scopeLabel: scopeLabel,
-                    keyPrefix: 'admin-model',
+        return StudioLoadingFrame(
+          child: Padding(
+            padding: EdgeInsets.only(bottom: keyboard),
+            child: SizedBox(
+              height: height,
+              child: Column(
+                children: [
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 4, 8, 0),
+                    child: StudioFormHeader(title: Text('Choose model')),
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
-                  child: StudioFormActions(
-                    onCancel: () => Navigator.pop(sheetContext),
-                    onConfirm: selected == null || selected == initialSelection
-                        ? null
-                        : () => Navigator.pop(sheetContext, selected),
-                    confirmLabel: actionLabel,
+                  Expanded(
+                    child: ModelChooser(
+                      choices: choices,
+                      selected: selected,
+                      onSelected: (value) => update(() => selected = value),
+                      onRefresh: onRefresh,
+                      specialOptions: allowAuto
+                          ? const [
+                              ModelSpecialOption(
+                                ModelSpecialChoice.automatic,
+                                'Automatic',
+                                description:
+                                    'Hermes chooses for this helper task',
+                              ),
+                            ]
+                          : const [],
+                      scopeLabel: scopeLabel,
+                      keyPrefix: 'admin-model',
+                    ),
                   ),
-                ),
-              ],
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 16),
+                    child: StudioFormActions(
+                      onCancel: () => Navigator.pop(sheetContext),
+                      onConfirm:
+                          selected == null || selected == initialSelection
+                          ? null
+                          : () => Navigator.pop(sheetContext, selected),
+                      confirmLabel: actionLabel,
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         );

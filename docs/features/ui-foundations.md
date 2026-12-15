@@ -6,7 +6,7 @@ Feature ID: `ui-foundations`.
 
 ## Sub-features
 
-- `ui-foundations.feedback` — Show immediate visible action progress through settlement. Slow in-place operations (installs, updates, channel switches, setup, reconnects, uploads, and backups) use the shared `StudioOperationBanner` pulsating card (no progress ring or duplicate Wing alongside the top-right header Wing), settling to a 5-second auto-dismissing green confirmation on success or clearing cleanly to error recovery on failure. Transient failures use tinted, actionless capsules beside their source controls; persistent repair uses the same error family.
+- `ui-foundations.feedback` — Show immediate visible action progress through settlement. Browse/read scrollable screens default to pull-to-refresh (`StudioRefresh` with `AlwaysScrollableScrollPhysics()`), launching a borderless Wing mark along a 1-DOF rubber-band trajectory into the top-right `StudioLoadingSlot`; retained manual refresh/retry icon controls (modal pickers/sheets, error/retry notices, per-section refresh buttons, explicit form reloads, and wide headers) use `StudioRefreshMorphButton` for the exact same morph flight into `StudioLoadingSlot` without spinning in place or adding duplicate spinners. Slow in-place operations (installs, updates, channel switches, setup, reconnects, uploads, and backups) use the shared `StudioOperationBanner` pulsating card (no progress ring or duplicate Wing alongside the top-right header Wing), settling to a 5-second auto-dismissing green confirmation on success or clearing cleanly to error recovery on failure. Transient failures use tinted, actionless capsules beside their source controls; persistent repair uses the same error family.
 - `ui-foundations.access` — Keep selection focus and controls usable.
 - `ui-foundations.phone-reading` — Open wide tables as horizontally scrolling grids, with stacked rows available from the toolbar; compact conversation controls on landscape phones. Table full screen enters reading mode directly, with no duplicate header action.
 - `ui-foundations.retain` — Preserve reader and recovery state.
@@ -15,7 +15,7 @@ Feature ID: `ui-foundations`.
 
 Use a shared selection control, form, dialog or reader in light/dark themes and enlarged text. Start and fail a refresh or save while keeping the rest of its page usable.
 
-Persistent read failures use one contained icon-only Retry with a 48 dp target and accessible label. The action becomes a progress ring when it owns feedback; pages with header feedback keep that single cue. Enlarged text places the status icon and action above full-width error copy. Retry instructions are omitted when the control already supplies the action.
+Persistent read failures use one contained icon-only Retry with a 48 dp target and accessible label. The action becomes a progress ring only when it owns standalone local feedback; pages and modals with header Wing feedback use `StudioRefreshMorphButton` (disabled while busy, never spinning in place) so the header Wing remains the single cue. Enlarged text places the status icon and action above full-width error copy. Retry instructions are omitted when the control already supplies the action.
 
 ## Driving it with Wing harnesses
 

@@ -8,6 +8,7 @@ import '../../widgets/selection_viewport.dart';
 import '../../widgets/server_connection_label.dart';
 import '../../widgets/studio_error.dart';
 import '../../widgets/studio_form_actions.dart';
+import '../../widgets/studio_loading.dart';
 import '../../widgets/wing_app_bar.dart';
 import '../../widgets/workspace_picker.dart';
 
@@ -862,12 +863,9 @@ class AdminNotice extends StatelessWidget {
                     ),
                   ),
                 if (retry != null)
-                  StudioButtonPress(
-                    child: IconButton(
-                      onPressed: retry,
-                      tooltip: 'Retry',
-                      icon: const Icon(Icons.refresh),
-                    ),
+                  StudioRefreshMorphButton(
+                    onPressed: retry,
+                    tooltip: 'Retry',
                   ),
               ],
             ),

@@ -6,6 +6,7 @@ import '../presentation/chat_model_labels.dart';
 import '../theme/wing_theme.dart';
 import 'model_card.dart';
 import 'studio_error.dart';
+import 'studio_loading.dart';
 import 'studio_selection_tile.dart';
 
 class ModelSpecialOption {
@@ -281,10 +282,7 @@ class _ModelChooserState extends State<ModelChooser> {
             ),
           ),
           if (!enlarged) ...[
-            for (final price in [
-              if (showInput) input,
-              if (showOutput) output,
-            ])
+            for (final price in [if (showInput) input, if (showOutput) output])
               SizedBox(
                 width: 48,
                 child: Text(
@@ -483,83 +481,92 @@ class _ModelChooserState extends State<ModelChooser> {
     if (openingProvider > 0) {
       providerEntries.insert(0, providerEntries.removeAt(openingProvider));
     }
-    return Semantics(
-      label: widget.scopeLabel,
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Row(
-              children: [
-                Expanded(
-                  child: viewportSelection(
-                    TextField(
-                      key: Key('${widget.keyPrefix}-search'),
-                      enabled: widget.enabled,
-                      controller: _search,
-                      style: tokens.typography.body.copyWith(
-                        fontSize: 13,
-                        height: 1.25,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: 'Search models or providers',
-                        hintStyle: tokens.typography.body.copyWith(
+    final hasLoadingHost =
+        context.findAncestorWidgetOfExactType<StudioLoadingFrame>() != null ||
+        Scaffold.maybeOf(context) != null;
+    return StudioPageLoading(
+      active: hasLoadingHost && _refreshing,
+      label: 'Refreshing models',
+      child: Semantics(
+        label: widget.scopeLabel,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              child: Row(
+                children: [
+                  Expanded(
+                    child: viewportSelection(
+                      TextField(
+                        key: Key('${widget.keyPrefix}-search'),
+                        enabled: widget.enabled,
+                        controller: _search,
+                        style: tokens.typography.body.copyWith(
                           fontSize: 13,
                           height: 1.25,
-                          color: tokens.muted,
                         ),
-                        constraints: const BoxConstraints(minHeight: 36),
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 8,
-                          vertical: 4,
-                        ),
-                        prefixIconConstraints: const BoxConstraints(
-                          minWidth: 32,
-                          minHeight: 36,
-                        ),
-                        suffixIconConstraints: const BoxConstraints(
-                          minWidth: 36,
-                          minHeight: 36,
-                        ),
-                        prefixIcon: const Icon(Icons.search_rounded, size: 18),
-                        suffixIcon: _query.isEmpty
-                            ? null
-                            : StudioButtonPress(
-                                child: IconButton(
-                                  style: IconButton.styleFrom(
-                                    minimumSize: const Size(36, 36),
-                                    padding: EdgeInsets.zero,
-                                    tapTargetSize:
-                                        MaterialTapTargetSize.shrinkWrap,
-                                    visualDensity: VisualDensity.standard,
+                        decoration: InputDecoration(
+                          hintText: 'Search models or providers',
+                          hintStyle: tokens.typography.body.copyWith(
+                            fontSize: 13,
+                            height: 1.25,
+                            color: tokens.muted,
+                          ),
+                          constraints: const BoxConstraints(minHeight: 36),
+                          contentPadding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          prefixIconConstraints: const BoxConstraints(
+                            minWidth: 32,
+                            minHeight: 36,
+                          ),
+                          suffixIconConstraints: const BoxConstraints(
+                            minWidth: 36,
+                            minHeight: 36,
+                          ),
+                          prefixIcon: const Icon(
+                            Icons.search_rounded,
+                            size: 18,
+                          ),
+                          suffixIcon: _query.isEmpty
+                              ? null
+                              : StudioButtonPress(
+                                  child: IconButton(
+                                    style: IconButton.styleFrom(
+                                      minimumSize: const Size(36, 36),
+                                      padding: EdgeInsets.zero,
+                                      tapTargetSize:
+                                          MaterialTapTargetSize.shrinkWrap,
+                                      visualDensity: VisualDensity.standard,
+                                    ),
+                                    tooltip: 'Clear model search',
+                                    onPressed: () {
+                                      _search.clear();
+                                      setState(() {
+                                        _query = '';
+                                        _provider = _selectedProvider();
+                                      });
+                                    },
+                                    icon: const Icon(Icons.close_rounded),
                                   ),
-                                  tooltip: 'Clear model search',
-                                  onPressed: () {
-                                    _search.clear();
-                                    setState(() {
-                                      _query = '';
-                                      _provider = _selectedProvider();
-                                    });
-                                  },
-                                  icon: const Icon(Icons.close_rounded),
                                 ),
-                              ),
-                        isDense: true,
+                          isDense: true,
+                        ),
+                        onChanged: (value) => setState(() {
+                          if (_query.trim().isEmpty &&
+                              value.trim().isNotEmpty) {
+                            _provider = null;
+                          }
+                          _query = value;
+                        }),
+                        selectionWidthStyle: .tight,
                       ),
-                      onChanged: (value) => setState(() {
-                        if (_query.trim().isEmpty && value.trim().isNotEmpty) {
-                          _provider = null;
-                        }
-                        _query = value;
-                      }),
-                      selectionWidthStyle: .tight,
                     ),
                   ),
-                ),
-                if (widget.onRefresh != null)
-                  StudioButtonPress(
-                    child: IconButton(
+                  if (widget.onRefresh != null)
+                    StudioRefreshMorphButton(
                       key:
                           widget.refreshKey ??
                           Key('refresh-${widget.keyPrefix}s'),
@@ -573,61 +580,64 @@ class _ModelChooserState extends State<ModelChooser> {
                       onPressed: widget.enabled && !_refreshing
                           ? _refresh
                           : null,
-                      icon: const Icon(Icons.refresh_rounded, size: 20),
+                      icon: Icons.refresh_rounded,
+                      iconSize: 20,
                     ),
-                  ),
-              ],
+                ],
+              ),
             ),
-          ),
-          if (widget.groupByProvider && providers.length > 1)
-            SizedBox(
-              height: mathFilterHeight(context),
-              child: ListView(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                children: [
-                  for (final entry in [
-                    const MapEntry<String?, String>(null, 'All'),
-                    ...providerEntries,
-                  ])
-                    Padding(
-                      padding: const EdgeInsets.only(right: 4),
-                      child: MergeSemantics(
-                        key: Key(
-                          '${widget.keyPrefix}-filter-${entry.key ?? 'all'}',
-                        ),
-                        child: Semantics(
-                          selected: _provider == entry.key,
-                          child: StudioButtonPress(
-                            child: TextButton(
-                              style: TextButton.styleFrom(
-                                minimumSize: const Size(36, 32),
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                visualDensity: VisualDensity.standard,
-                                padding: const EdgeInsets.symmetric(
-                                  horizontal: 8,
-                                ),
-                                foregroundColor: _provider == entry.key
-                                    ? tokens.accent
-                                    : tokens.muted,
-                                backgroundColor: _provider == entry.key
-                                    ? tokens.accent.withValues(alpha: .12)
-                                    : Colors.transparent,
-                                textStyle: tokens.typography.label,
-                              ),
-                              onPressed: widget.enabled
-                                  ? () => setState(() => _provider = entry.key)
-                                  : null,
-                              child: Tooltip(
-                                message: entry.value,
-                                child: ConstrainedBox(
-                                  constraints: BoxConstraints(
-                                    maxWidth: enlarged ? 230 : 180,
+            if (widget.groupByProvider && providers.length > 1)
+              SizedBox(
+                height: mathFilterHeight(context),
+                child: ListView(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  children: [
+                    for (final entry in [
+                      const MapEntry<String?, String>(null, 'All'),
+                      ...providerEntries,
+                    ])
+                      Padding(
+                        padding: const EdgeInsets.only(right: 4),
+                        child: MergeSemantics(
+                          key: Key(
+                            '${widget.keyPrefix}-filter-${entry.key ?? 'all'}',
+                          ),
+                          child: Semantics(
+                            selected: _provider == entry.key,
+                            child: StudioButtonPress(
+                              child: TextButton(
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(36, 32),
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.standard,
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: 8,
                                   ),
-                                  child: Text(
-                                    entry.value,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
+                                  foregroundColor: _provider == entry.key
+                                      ? tokens.accent
+                                      : tokens.muted,
+                                  backgroundColor: _provider == entry.key
+                                      ? tokens.accent.withValues(alpha: .12)
+                                      : Colors.transparent,
+                                  textStyle: tokens.typography.label,
+                                ),
+                                onPressed: widget.enabled
+                                    ? () =>
+                                          setState(() => _provider = entry.key)
+                                    : null,
+                                child: Tooltip(
+                                  message: entry.value,
+                                  child: ConstrainedBox(
+                                    constraints: BoxConstraints(
+                                      maxWidth: enlarged ? 230 : 180,
+                                    ),
+                                    child: Text(
+                                      entry.value,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
                                   ),
                                 ),
                               ),
@@ -635,232 +645,235 @@ class _ModelChooserState extends State<ModelChooser> {
                           ),
                         ),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
-          if (_refreshError != null)
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 16),
-              child: StudioError(_refreshError!),
-            ),
-          if (_refreshed && widget.onReviewProviderAccess != null)
-            Align(
-              alignment: Alignment.centerLeft,
-              child: StudioButtonPress(
-                child: TextButton(
-                  key: const Key('review-model-provider-access'),
-                  onPressed: widget.enabled
-                      ? widget.onReviewProviderAccess
-                      : null,
-                  child: const Text('Review provider access'),
+            if (_refreshError != null)
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                child: StudioError(_refreshError!),
+              ),
+            if (_refreshed && widget.onReviewProviderAccess != null)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: StudioButtonPress(
+                  child: TextButton(
+                    key: const Key('review-model-provider-access'),
+                    onPressed: widget.enabled
+                        ? widget.onReviewProviderAccess
+                        : null,
+                    child: const Text('Review provider access'),
+                  ),
+                ),
+              ),
+            Flexible(
+              child: RadioGroup<ModelSelection>(
+                groupValue: widget.selected,
+                onChanged: widget.enabled
+                    ? (value) {
+                        if (value != null) widget.onSelected(value);
+                      }
+                    : (_) {},
+                child: ListView(
+                  shrinkWrap: true,
+                  padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
+                  children: [
+                    for (final option in specials)
+                      StudioRadioTile<ModelSelection>(
+                        key: Key('${widget.keyPrefix}-${option.value.name}'),
+                        value: ModelSelection.special(option.value),
+                        enabled: widget.enabled,
+                        title: Text(option.title),
+                        subtitle: option.description == null
+                            ? null
+                            : Text(option.description!),
+                      ),
+                    if (showMissing) _choice(selected, missing: true),
+                    if (favoriteChoices.isNotEmpty) ...[
+                      _sectionHeader(
+                        'Favorites',
+                        favoriteChoices,
+                        key: Key('${widget.keyPrefix}-section-favorites'),
+                        enlarged: enlarged,
+                        trailingSpacerWidth: trailingSpacerWidth,
+                      ),
+                      for (final choice in favoriteChoices)
+                        _choice(
+                          choice,
+                          section: 'favorite',
+                          showInput: _hasInput(favoriteChoices),
+                          showOutput: _hasOutput(favoriteChoices),
+                        ),
+                    ],
+                    if (recentChoices.isNotEmpty) ...[
+                      _sectionHeader(
+                        'Recent',
+                        recentChoices,
+                        key: Key('${widget.keyPrefix}-section-recent'),
+                        enlarged: enlarged,
+                        trailingSpacerWidth: trailingSpacerWidth,
+                      ),
+                      for (final choice in recentChoices)
+                        _choice(
+                          choice,
+                          section: 'recent',
+                          showInput: _hasInput(recentChoices),
+                          showOutput: _hasOutput(recentChoices),
+                        ),
+                    ],
+                    if (!widget.groupByProvider &&
+                        filtered.any(
+                          (choice) => choice.prices?.apiEquivalent == true,
+                        ))
+                      Padding(
+                        padding: const EdgeInsets.only(
+                          left: 8,
+                          top: 8,
+                          bottom: 4,
+                        ),
+                        child: Text(
+                          _priceUnits(filtered),
+                          style: tokens.typography.label.copyWith(
+                            color: tokens.muted,
+                          ),
+                        ),
+                      ),
+                    if (widget.groupByProvider)
+                      for (final entry in groups.entries) ...[
+                        if (_provider == null ||
+                            entry.value.any(
+                              (c) =>
+                                  c.prices?.input != null ||
+                                  c.prices?.output != null ||
+                                  c.prices?.free == true,
+                            ))
+                          Padding(
+                            key: Key(
+                              '${widget.keyPrefix}-provider-${entry.key}',
+                            ),
+                            padding: const EdgeInsets.only(
+                              left: 8,
+                              top: 8,
+                              bottom: 4,
+                            ),
+                            child: Row(
+                              children: [
+                                Expanded(
+                                  child: Text(
+                                    _provider == null
+                                        ? entry.value.first.routeLabel
+                                        : _priceUnits(entry.value),
+                                    style: tokens.typography.label.copyWith(
+                                      color: tokens.muted,
+                                    ),
+                                  ),
+                                ),
+                                if (!enlarged &&
+                                    entry.value.any(
+                                      (c) =>
+                                          c.prices?.input != null ||
+                                          c.prices?.output != null ||
+                                          c.prices?.free == true,
+                                    )) ...[
+                                  for (final column in [
+                                    if (entry.value.any(
+                                      (c) =>
+                                          c.prices?.input != null ||
+                                          c.prices?.free == true,
+                                    ))
+                                      'In',
+                                    if (entry.value.any(
+                                      (c) =>
+                                          c.prices?.output != null ||
+                                          c.prices?.free == true,
+                                    ))
+                                      'Out',
+                                  ])
+                                    SizedBox(
+                                      width: 48,
+                                      child: Text(
+                                        column,
+                                        textAlign: TextAlign.right,
+                                        style: tokens.typography.label.copyWith(
+                                          color: tokens.muted,
+                                        ),
+                                      ),
+                                    ),
+                                ],
+                                SizedBox(width: trailingSpacerWidth),
+                              ],
+                            ),
+                          ),
+                        if (_provider == null &&
+                            entry.value.any(
+                              (c) =>
+                                  c.prices?.input != null ||
+                                  c.prices?.output != null ||
+                                  c.prices?.free == true,
+                            ))
+                          Padding(
+                            padding: const EdgeInsets.only(left: 8, bottom: 4),
+                            child: Text(
+                              _priceUnits(entry.value),
+                              style: tokens.typography.label.copyWith(
+                                fontSize: 10,
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ),
+                        for (final choice in entry.value)
+                          _choice(
+                            choice,
+                            showInput: entry.value.any(
+                              (c) =>
+                                  c.prices?.input != null ||
+                                  c.prices?.free == true,
+                            ),
+                            showOutput: entry.value.any(
+                              (c) =>
+                                  c.prices?.output != null ||
+                                  c.prices?.free == true,
+                            ),
+                          ),
+                      ]
+                    else
+                      for (final choice in filtered)
+                        _choice(
+                          choice,
+                          showInput: filtered.any(
+                            (c) =>
+                                c.prices?.input != null ||
+                                c.prices?.free == true,
+                          ),
+                          showOutput: filtered.any(
+                            (c) =>
+                                c.prices?.output != null ||
+                                c.prices?.free == true,
+                          ),
+                        ),
+                    if (filtered.isEmpty &&
+                        favoriteChoices.isEmpty &&
+                        recentChoices.isEmpty &&
+                        specials.isEmpty &&
+                        !showMissing)
+                      Padding(
+                        padding: const EdgeInsets.all(16),
+                        child: Text(
+                          query.isEmpty
+                              ? 'No models available for this profile'
+                              : 'No matching models',
+                          style: tokens.typography.body.copyWith(
+                            color: tokens.muted,
+                          ),
+                          textAlign: TextAlign.center,
+                        ),
+                      ),
+                  ],
                 ),
               ),
             ),
-          Flexible(
-            child: RadioGroup<ModelSelection>(
-              groupValue: widget.selected,
-              onChanged: widget.enabled
-                  ? (value) {
-                      if (value != null) widget.onSelected(value);
-                    }
-                  : (_) {},
-              child: ListView(
-                shrinkWrap: true,
-                padding: const EdgeInsets.fromLTRB(8, 0, 8, 8),
-                children: [
-                  for (final option in specials)
-                    StudioRadioTile<ModelSelection>(
-                      key: Key('${widget.keyPrefix}-${option.value.name}'),
-                      value: ModelSelection.special(option.value),
-                      enabled: widget.enabled,
-                      title: Text(option.title),
-                      subtitle: option.description == null
-                          ? null
-                          : Text(option.description!),
-                    ),
-                  if (showMissing) _choice(selected, missing: true),
-                  if (favoriteChoices.isNotEmpty) ...[
-                    _sectionHeader(
-                      'Favorites',
-                      favoriteChoices,
-                      key: Key('${widget.keyPrefix}-section-favorites'),
-                      enlarged: enlarged,
-                      trailingSpacerWidth: trailingSpacerWidth,
-                    ),
-                    for (final choice in favoriteChoices)
-                      _choice(
-                        choice,
-                        section: 'favorite',
-                        showInput: _hasInput(favoriteChoices),
-                        showOutput: _hasOutput(favoriteChoices),
-                      ),
-                  ],
-                  if (recentChoices.isNotEmpty) ...[
-                    _sectionHeader(
-                      'Recent',
-                      recentChoices,
-                      key: Key('${widget.keyPrefix}-section-recent'),
-                      enlarged: enlarged,
-                      trailingSpacerWidth: trailingSpacerWidth,
-                    ),
-                    for (final choice in recentChoices)
-                      _choice(
-                        choice,
-                        section: 'recent',
-                        showInput: _hasInput(recentChoices),
-                        showOutput: _hasOutput(recentChoices),
-                      ),
-                  ],
-                  if (!widget.groupByProvider &&
-                      filtered.any(
-                        (choice) => choice.prices?.apiEquivalent == true,
-                      ))
-                    Padding(
-                      padding: const EdgeInsets.only(
-                        left: 8,
-                        top: 8,
-                        bottom: 4,
-                      ),
-                      child: Text(
-                        _priceUnits(filtered),
-                        style: tokens.typography.label.copyWith(
-                          color: tokens.muted,
-                        ),
-                      ),
-                    ),
-                  if (widget.groupByProvider)
-                    for (final entry in groups.entries) ...[
-                      if (_provider == null ||
-                          entry.value.any(
-                            (c) =>
-                                c.prices?.input != null ||
-                                c.prices?.output != null ||
-                                c.prices?.free == true,
-                          ))
-                        Padding(
-                          key: Key('${widget.keyPrefix}-provider-${entry.key}'),
-                          padding: const EdgeInsets.only(
-                            left: 8,
-                            top: 8,
-                            bottom: 4,
-                          ),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  _provider == null
-                                      ? entry.value.first.routeLabel
-                                      : _priceUnits(entry.value),
-                                  style: tokens.typography.label.copyWith(
-                                    color: tokens.muted,
-                                  ),
-                                ),
-                              ),
-                              if (!enlarged &&
-                                  entry.value.any(
-                                    (c) =>
-                                        c.prices?.input != null ||
-                                        c.prices?.output != null ||
-                                        c.prices?.free == true,
-                                  )) ...[
-                                for (final column in [
-                                  if (entry.value.any(
-                                    (c) =>
-                                        c.prices?.input != null ||
-                                        c.prices?.free == true,
-                                  ))
-                                    'In',
-                                  if (entry.value.any(
-                                    (c) =>
-                                        c.prices?.output != null ||
-                                        c.prices?.free == true,
-                                  ))
-                                    'Out',
-                                ])
-                                  SizedBox(
-                                    width: 48,
-                                    child: Text(
-                                      column,
-                                      textAlign: TextAlign.right,
-                                      style: tokens.typography.label.copyWith(
-                                        color: tokens.muted,
-                                      ),
-                                    ),
-                                  ),
-                              ],
-                              SizedBox(width: trailingSpacerWidth),
-                            ],
-                          ),
-                        ),
-                      if (_provider == null &&
-                          entry.value.any(
-                            (c) =>
-                                c.prices?.input != null ||
-                                c.prices?.output != null ||
-                                c.prices?.free == true,
-                          ))
-                        Padding(
-                          padding: const EdgeInsets.only(left: 8, bottom: 4),
-                          child: Text(
-                            _priceUnits(entry.value),
-                            style: tokens.typography.label.copyWith(
-                              fontSize: 10,
-                              color: tokens.muted,
-                            ),
-                          ),
-                        ),
-                      for (final choice in entry.value)
-                        _choice(
-                          choice,
-                          showInput: entry.value.any(
-                            (c) =>
-                                c.prices?.input != null ||
-                                c.prices?.free == true,
-                          ),
-                          showOutput: entry.value.any(
-                            (c) =>
-                                c.prices?.output != null ||
-                                c.prices?.free == true,
-                          ),
-                        ),
-                    ]
-                  else
-                    for (final choice in filtered)
-                      _choice(
-                        choice,
-                        showInput: filtered.any(
-                          (c) =>
-                              c.prices?.input != null || c.prices?.free == true,
-                        ),
-                        showOutput: filtered.any(
-                          (c) =>
-                              c.prices?.output != null ||
-                              c.prices?.free == true,
-                        ),
-                      ),
-                  if (filtered.isEmpty &&
-                      favoriteChoices.isEmpty &&
-                      recentChoices.isEmpty &&
-                      specials.isEmpty &&
-                      !showMissing)
-                    Padding(
-                      padding: const EdgeInsets.all(16),
-                      child: Text(
-                        query.isEmpty
-                            ? 'No models available for this profile'
-                            : 'No matching models',
-                        style: tokens.typography.body.copyWith(
-                          color: tokens.muted,
-                        ),
-                        textAlign: TextAlign.center,
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ),
-        ],
+          ],
+        ),
       ),
     );
   }

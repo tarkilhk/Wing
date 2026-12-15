@@ -17,6 +17,7 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/theme/profile_workspace_theme.dart';
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'helpers/pump_markdown_widget.dart';
 
@@ -276,6 +277,59 @@ void main() {
     expect(find.byTooltip('Install skill'), findsOneWidget);
     expect(find.byTooltip('Edit instructions'), findsNothing);
     expect(fixture.requests.every((request) => request.$1 == 'GET'), isTrue);
+    expect(tester.takeException(), isNull);
+  });
+  testWidgets('Hub preview pull-to-refresh reloads skills/hub/preview', (
+    tester,
+  ) async {
+    var previewCount = 0;
+    final fixture = AdministrationFixture();
+    fixture.override = (_, path, _, _) async => switch (path) {
+      'skills/hub/official' => {
+        'skills': [
+          {
+            'name': 'review',
+            'description': 'Review supplied sources.',
+            'source': 'Example',
+            'identifier': 'example/review',
+          },
+        ],
+      },
+      'skills/hub/preview' => () {
+        previewCount += 1;
+        return {
+          'identifier': 'example/review',
+          'name': 'review',
+          'source': 'Example',
+          'trust_level': 'community',
+          'skill_md': previewCount == 1
+              ? '# Review\n\nInitial preview copy.'
+              : '# Review\n\nUpdated preview copy.',
+        };
+      }(),
+      _ => throw StateError('Unexpected request $path'),
+    };
+    final session = ProfileSkillsSession.hub(
+      fixture.server.profile('personal'),
+    );
+    addTearDown(session.dispose);
+    await session.refresh();
+    final route = session.openPreview(session.state.catalog.single);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: wingTheme(Brightness.dark),
+        home: AdminSkillPreview(session: session, route: route),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.settleMarkdown();
+    expect(previewCount, 1);
+    expect(find.text('Initial preview copy.'), findsOneWidget);
+
+    await pullToRefresh(tester, settle: true);
+    await tester.settleMarkdown();
+    expect(previewCount, 2);
+    expect(find.text('Updated preview copy.'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
   for (final brightness in Brightness.values) {

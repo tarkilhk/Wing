@@ -11,6 +11,7 @@ import '../theme/wing_theme.dart';
 import 'chat_model_controls.dart';
 import 'model_chooser.dart';
 import 'studio_error.dart';
+import 'studio_loading.dart';
 
 /// Small inline model, tap/held reasoning selector and fast toggle for the chat.
 class ChatIntelligenceButton extends StatelessWidget {
@@ -396,48 +397,51 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
         : matchesDefault
         ? 'This chat only · Using ${widget.profileName} default'
         : 'This chat only · Overrides ${widget.profileName} default (${compactChatModelLabel(widget.defaultModel)})';
-    return PopScope(
-      canPop: !_applying,
-      child: Padding(
-        padding: EdgeInsets.only(bottom: keyboard),
-        child: SafeArea(
-          top: false,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(
-              maxHeight: (MediaQuery.sizeOf(context).height * .86 - keyboard)
-                  .clamp(0, 720),
-            ),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 16),
-                  child: Stack(
-                    alignment: Alignment.topCenter,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: Row(
-                              children: [
-                                Flexible(
-                                  child: Text(
-                                    'Models',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: tokens.typography.section,
-                                  ),
+    return StudioLoadingFrame(
+      child: PopScope(
+        canPop: !_applying,
+        child: Padding(
+          padding: EdgeInsets.only(bottom: keyboard),
+          child: SafeArea(
+            top: false,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxHeight: (MediaQuery.sizeOf(context).height * .86 - keyboard)
+                    .clamp(0, 720),
+              ),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Stack(
+                      alignment: Alignment.topCenter,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: StudioFormHeader(
+                                title: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        'Models',
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: tokens.typography.section,
+                                      ),
+                                    ),
+                                    const SizedBox(width: 8),
+                                    Text(
+                                      '${_choices.length}',
+                                      style: tokens.typography.label.copyWith(
+                                        color: tokens.muted,
+                                      ),
+                                    ),
+                                  ],
                                 ),
-                                const SizedBox(width: 8),
-                                Text(
-                                  '${_choices.length}',
-                                  style: tokens.typography.label.copyWith(
-                                    color: tokens.muted,
-                                  ),
-                                ),
-                              ],
+                              ),
                             ),
-                          ),
                           const SizedBox(width: 4),
                           if (widget.onOpenQuotas != null)
                             StudioButtonPress(
@@ -667,6 +671,7 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
             ),
           ),
         ),
+      ),
       ),
     );
   }

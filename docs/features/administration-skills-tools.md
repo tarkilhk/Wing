@@ -31,11 +31,13 @@ linked screen refreshes the selected inventory.
 The tool row's icon-only setup action opens its owning editor.
 
 Tap **Skill Hub** in **Skills and tools** (or search **Skill Hub** in Administration) to browse and install skills. Its installed-Hub
-section shows reported update names beside icon-only Check Hub skill updates and
-Update installed Hub skills actions. Checks leave catalog browsing and search
-usable. Automatic availability checks stay quiet; an explicit check or retry
-shows the header Wing until success or failure. Failed checks have their own
-retry and do not replace the catalog. “No Hub skill updates reported” does not
+section shows reported update names beside the icon-only Update installed Hub
+skills action; pulling down to refresh reloads both the Skill Hub catalog and
+installed Hub skill updates. Checks leave catalog browsing and search
+usable. Automatic availability checks stay quiet; an explicit pull-to-refresh
+or retry morphs into the header Wing until success or failure. Failed checks
+have their own morphing retry control inside the error notice and do not
+replace the catalog. “No Hub skill updates reported” does not
 claim every install is current: Hermes omits unavailable or invalid installs.
 Long reported-name lists scroll within a bounded frame with a visible scrollbar.
 Error and empty messages take their natural height in the page scroll.

@@ -40,7 +40,6 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
   ProviderRecoveryObservation? get _observation => _recovery.state.observation;
   bool get _isBusy => _recovery.state.busy;
   bool get _isRenewing => _recovery.state.renewing;
-  bool get _isChecking => _recovery.state.checking;
   String? get _noticeError => _recovery.state.error;
   String? get _notice => _recovery.state.message;
   @override
@@ -231,34 +230,6 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                     fontFeatures: const [FontFeature.tabularFigures()],
                   ),
                 ),
-                trailingAction: StudioCheckAction(
-                  key: const ValueKey('provider-detail-check-status'),
-                  busy: _isChecking,
-                  enabled: !_isBusy,
-                  onCheck: _checkManually,
-                  builder:
-                      (
-                        context, {
-                        required busy,
-                        required confirmed,
-                        required onPressed,
-                      }) => StudioButtonPress(
-                        child: TextButton(
-                          style: TextButton.styleFrom(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: WingSpacing.sm,
-                            ),
-                          ),
-                          onPressed: onPressed,
-                          child: StudioActionLabel.check(
-                            'Check status',
-                            icon: Icons.refresh,
-                            busy: busy,
-                            confirmed: confirmed,
-                          ),
-                        ),
-                      ),
-                ),
               ),
               if (_quotaSession?.state case final quotaState?
                   when quotaState.snapshots.isNotEmpty) ...[
@@ -350,32 +321,7 @@ class _AdminProviderDetailState extends State<AdminProviderDetail> {
                 icon: Icons.cloud_off_outlined,
                 iconColor: tokens.muted,
                 title: 'Status unavailable',
-                detail: 'Check status to read credentials from the server.',
-                actions: [
-                  StudioCheckAction(
-                    key: const ValueKey('provider-detail-check-status'),
-                    busy: _isChecking,
-                    enabled: !_isBusy,
-                    onCheck: _checkManually,
-                    builder:
-                        (
-                          context, {
-                          required busy,
-                          required confirmed,
-                          required onPressed,
-                        }) => StudioButtonPress(
-                          child: TextButton(
-                            onPressed: onPressed,
-                            child: StudioActionLabel.check(
-                              'Check status',
-                              icon: Icons.refresh,
-                              busy: busy,
-                              confirmed: confirmed,
-                            ),
-                          ),
-                        ),
-                  ),
-                ],
+                detail: 'Pull down to check credentials from the server.',
               ),
           ],
           ),

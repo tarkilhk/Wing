@@ -20,6 +20,7 @@ import 'package:wing/core/screens/administration/admin_provider_detail.dart';
 import 'package:wing/core/screens/administration/provider_recovery_routes.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 import 'provider_recovery_test.dart' show claude, pool;
 
 class _ProviderBrowser extends UrlLauncherPlatform {
@@ -256,19 +257,12 @@ void main() {
   ) async {
     await show(tester, detail());
     expect(find.textContaining('Checked '), findsOneWidget);
+    expect(find.text('Check status'), findsNothing);
     offline = true;
-    await tester.tap(find.text('Check status'));
-    await tester.pumpAndSettle();
+    await pullToRefresh(tester, settle: true);
     expect(
       find.textContaining('The last observation is shown.'),
       findsOneWidget,
-    );
-    expect(
-      find.descendant(
-        of: find.widgetWithText(TextButton, 'Check status'),
-        matching: find.byIcon(Icons.check),
-      ),
-      findsNothing,
     );
     expect(find.text('Access token expired'), findsOneWidget);
     await shot(tester, 'status-failed');
@@ -283,41 +277,13 @@ void main() {
       }
       return original(method, path, query, body);
     };
-    await tester.tap(find.text('Check status'));
-    await tester.pump();
-    expect(
-      find.descendant(
-        of: find.widgetWithText(TextButton, 'Check status'),
-        matching: find.byType(CircularProgressIndicator),
-      ),
-      findsOneWidget,
-    );
+    await pullToRefresh(tester);
+    expect(find.byType(StudioLoading), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
     checkGate.complete();
     await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.widgetWithText(TextButton, 'Check status'),
-        matching: find.byType(CircularProgressIndicator),
-      ),
-      findsNothing,
-    );
-    expect(
-      find.descendant(
-        of: find.widgetWithText(TextButton, 'Check status'),
-        matching: find.byIcon(Icons.check),
-      ),
-      findsOneWidget,
-    );
+    expect(find.byType(StudioLoading), findsNothing);
     expect(find.textContaining('The last observation is shown.'), findsNothing);
-    await tester.pump(const Duration(seconds: 2));
-    await tester.pumpAndSettle();
-    expect(
-      find.descendant(
-        of: find.widgetWithText(TextButton, 'Check status'),
-        matching: find.byIcon(Icons.check),
-      ),
-      findsNothing,
-    );
   });
   testWidgets(
     'renewal loading disables other actions without duplicate submission',
@@ -810,20 +776,13 @@ void main() {
             final renewRect = tester.getRect(
               find.widgetWithText(FilledButton, 'Renew access'),
             );
-            final checkRect = tester.getRect(
-              find.widgetWithText(TextButton, 'Check status'),
-            );
             expect(
               renewRect.width,
               lessThan(cardRect.width - 32),
               reason:
                   'Primary action stays compact instead of stretching full width',
             );
-            expect(
-              checkRect.center.dx,
-              greaterThan(cardRect.center.dx),
-              reason: 'Check status sits aligned to the right side of the card',
-            );
+            expect(find.text('Check status'), findsNothing);
           }
           await shot(tester, 'codex-quota-${brightness.name}-${scale.toInt()}');
           await reveal(tester, 'ChatGPT or Codex Subscription');

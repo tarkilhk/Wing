@@ -635,6 +635,7 @@ class _AdminMemoryProviderConfigPageState
     final state = _session.state;
     final loading = state.loadingConfig && _config == null;
     final saving = state.savingConfig;
+    final busy = state.loadingConfig || state.busy;
     final error = _localError ?? state.actionError ?? state.configError;
     final visible = _visibleEntries();
     final sections = _partitionSections(visible);
@@ -651,12 +652,9 @@ class _AdminMemoryProviderConfigPageState
         title: '$_title configuration',
         scope: widget.profile.label,
         actions: [
-          StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Reload provider configuration',
-              icon: const Icon(Icons.refresh),
-              onPressed: saving ? null : _loadConfig,
-            ),
+          StudioRefreshMorphButton(
+            tooltip: 'Reload provider configuration',
+            onPressed: saving ? null : _loadConfig,
           ),
         ],
         bottomNavigationBar: _config == null
@@ -677,65 +675,72 @@ class _AdminMemoryProviderConfigPageState
                 : 'Loading $_title configuration',
             child: loading
                 ? const SizedBox.expand()
-                : ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
-                      if (error != null)
-                        KeyedSubtree(
-                          key: _noticeAnchor,
-                          child: AdminNotice.error(
-                            error,
-                            retry: _config == null ? _loadConfig : null,
+                : StudioRefresh(
+                    available: true,
+                    enabled: dirtyCount == 0 && !busy,
+                    label: 'Loading $_title configuration',
+                    onRefresh: _loadConfig,
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        if (error != null)
+                          KeyedSubtree(
+                            key: _noticeAnchor,
+                            child: AdminNotice.error(
+                              error,
+                              retry: _config == null ? _loadConfig : null,
+                            ),
                           ),
-                        ),
-                      if (_config != null && visible.isEmpty)
-                        const AdminNotice(
-                          'This memory provider has no configurable fields.',
-                        ),
-                      if (_config != null && visible.isNotEmpty) ...[
-                        _buildSection('Connection', sections.connection),
-                        _buildSection('Memory bank', sections.bank),
-                        _buildSection('Recall & retain', sections.recall),
-                        _buildSection('General', sections.general),
-                        if (sections.advanced.isNotEmpty)
-                          AdminGroup(
-                            children: [
-                              StudioButtonPress(
-                                child: ListTile(
-                                  contentPadding: const EdgeInsets.symmetric(
-                                    horizontal: 14,
-                                    vertical: 4,
-                                  ),
-                                  title: Text(
-                                    'Advanced fields (${sections.advanced.length})',
-                                    style: const TextStyle(
-                                      fontWeight: FontWeight.w600,
+                        if (_config != null && visible.isEmpty)
+                          const AdminNotice(
+                            'This memory provider has no configurable fields.',
+                          ),
+                        if (_config != null && visible.isNotEmpty) ...[
+                          _buildSection('Connection', sections.connection),
+                          _buildSection('Memory bank', sections.bank),
+                          _buildSection('Recall & retain', sections.recall),
+                          _buildSection('General', sections.general),
+                          if (sections.advanced.isNotEmpty)
+                            AdminGroup(
+                              children: [
+                                StudioButtonPress(
+                                  child: ListTile(
+                                    contentPadding: const EdgeInsets.symmetric(
+                                      horizontal: 14,
+                                      vertical: 4,
                                     ),
-                                  ),
-                                  trailing: Icon(
-                                    _advancedExpanded
-                                        ? Icons.expand_less
-                                        : Icons.expand_more,
-                                  ),
-                                  onTap: () => setState(
-                                    () =>
-                                        _advancedExpanded = !_advancedExpanded,
+                                    title: Text(
+                                      'Advanced fields (${sections.advanced.length})',
+                                      style: const TextStyle(
+                                        fontWeight: FontWeight.w600,
+                                      ),
+                                    ),
+                                    trailing: Icon(
+                                      _advancedExpanded
+                                          ? Icons.expand_less
+                                          : Icons.expand_more,
+                                    ),
+                                    onTap: () => setState(
+                                      () => _advancedExpanded =
+                                          !_advancedExpanded,
+                                    ),
                                   ),
                                 ),
-                              ),
-                              if (_advancedExpanded)
-                                for (final entry in sections.advanced)
-                                  Padding(
-                                    padding: const EdgeInsets.all(14),
-                                    child: _buildField(
-                                      entry.field,
-                                      entry.index,
+                                if (_advancedExpanded)
+                                  for (final entry in sections.advanced)
+                                    Padding(
+                                      padding: const EdgeInsets.all(14),
+                                      child: _buildField(
+                                        entry.field,
+                                        entry.index,
+                                      ),
                                     ),
-                                  ),
-                            ],
-                          ),
+                              ],
+                            ),
+                        ],
                       ],
-                    ],
+                    ),
                   ),
           ),
         ),

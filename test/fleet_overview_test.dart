@@ -473,6 +473,12 @@ void main() {
       await tester.pump();
 
       expect(find.byType(LinearProgressIndicator), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('studio-refresh-morph-wing')),
+        findsOneWidget,
+      );
+      await tester.pump(const Duration(milliseconds: 1250));
+      await tester.pump();
       expect(find.byType(StudioLoading), findsOneWidget);
 
       refreshGate.complete();

@@ -319,13 +319,12 @@ class _SlashCommandSuggestionsState extends State<SlashCommandSuggestions> {
           ),
         ),
         TextFieldTapRegion(
-          child: StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Refresh skills',
-              constraints: const BoxConstraints.tightFor(width: 48, height: 48),
-              onPressed: _refreshing ? null : _refresh,
-              icon: const Icon(Icons.refresh, size: 20),
-            ),
+          child: StudioRefreshMorphButton(
+            tooltip: 'Refresh skills',
+            constraints: const BoxConstraints.tightFor(width: 48, height: 48),
+            onPressed: _refreshing ? null : _refresh,
+            icon: Icons.refresh,
+            iconSize: 20,
           ),
         ),
       ],

@@ -469,12 +469,9 @@ class MemoryLayersCard extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
                 style: Theme.of(context).textTheme.bodySmall,
               ),
-              trailing: StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Retry memory layers',
-                  icon: const Icon(Icons.refresh),
-                  onPressed: state.busy ? null : onRefresh,
-                ),
+              trailing: StudioRefreshMorphButton(
+                tooltip: 'Retry memory layers',
+                onPressed: state.busy ? null : onRefresh,
               ),
             ),
           ],
@@ -572,12 +569,9 @@ class MemoryLayersCard extends StatelessWidget {
             mainAxisSize: MainAxisSize.min,
             children: [
               if (state.error != null)
-                StudioButtonPress(
-                  child: IconButton(
-                    tooltip: 'Retry memory layers',
-                    icon: const Icon(Icons.refresh),
-                    onPressed: state.busy ? null : onRefresh,
-                  ),
+                StudioRefreshMorphButton(
+                  tooltip: 'Retry memory layers',
+                  onPressed: state.busy ? null : onRefresh,
                 ),
               if (snapshot.memoryStatusVerified)
                 StudioButtonPress(

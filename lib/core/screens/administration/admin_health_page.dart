@@ -157,14 +157,11 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
               checkedAt: profileCheckedAt,
               checking: checkingProfile,
               incomplete: health.profileCheckIncomplete,
-              refresh: StudioButtonPress(
-                child: IconButton(
-                  tooltip: 'Refresh profile status',
-                  onPressed: profile == null || checkingProfile
-                      ? null
-                      : onCheckProfile,
-                  icon: const Icon(Icons.refresh),
-                ),
+              refresh: StudioRefreshMorphButton(
+                tooltip: 'Refresh profile status',
+                onPressed: profile == null || checkingProfile
+                    ? null
+                    : onCheckProfile,
               ),
             ),
             if (profile == null)
@@ -268,13 +265,11 @@ class _AdminHealthContentState extends State<AdminHealthContent> {
                             ),
                           ),
                         ),
-                        StudioButtonPress(
-                          child: IconButton(
-                            key: const ValueKey('health-wide-refresh'),
-                            tooltip: 'Refresh health',
-                            icon: const Icon(Icons.refresh, size: 20),
-                            onPressed: () => unawaited(onRefresh()),
-                          ),
+                        StudioRefreshMorphButton(
+                          key: const ValueKey('health-wide-refresh'),
+                          tooltip: 'Refresh health',
+                          iconSize: 20,
+                          onPressed: () => unawaited(onRefresh()),
                         ),
                         AdaptiveInspectorToggleButton(
                           open: _inspectorOpen,
@@ -684,16 +679,14 @@ class _HealthTelemetryInspector extends StatelessWidget {
             children: [
               AdaptiveInspectorSection(
                 title: 'Host telemetry',
-                trailing: StudioButtonPress(
-                  child: IconButton(
-                    key: const ValueKey('health-inspector-refresh-host'),
-                    tooltip: 'Refresh host telemetry',
-                    icon: const Icon(Icons.refresh, size: 18),
-                    visualDensity: VisualDensity.compact,
-                    onPressed: hostState.refreshing
-                        ? null
-                        : () => unawaited(hostResources.refresh()),
-                  ),
+                trailing: StudioRefreshMorphButton(
+                  key: const ValueKey('health-inspector-refresh-host'),
+                  tooltip: 'Refresh host telemetry',
+                  iconSize: 18,
+                  visualDensity: VisualDensity.compact,
+                  onPressed: hostState.refreshing
+                      ? null
+                      : () => unawaited(hostResources.refresh()),
                 ),
                 child: AdaptiveInspectorCard(
                   child: Column(

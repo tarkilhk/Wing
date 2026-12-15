@@ -98,12 +98,9 @@ class _ProjectFolderPickerDialogState extends State<ProjectFolderPickerDialog> {
           ),
         ),
       ),
-      StudioButtonPress(
-        child: IconButton(
-          tooltip: 'Refresh folders',
-          onPressed: _browser.busy ? null : () => unawaited(_browser.refresh()),
-          icon: const Icon(Icons.refresh),
-        ),
+      StudioRefreshMorphButton(
+        tooltip: 'Refresh folders',
+        onPressed: _browser.busy ? null : () => unawaited(_browser.refresh()),
       ),
     ],
   );
@@ -197,14 +194,11 @@ class _ProjectFolderPickerDialogState extends State<ProjectFolderPickerDialog> {
                         child: StudioError(error),
                       ),
                     ),
-                    StudioButtonPress(
-                      child: IconButton(
-                        tooltip: 'Retry folder loading',
-                        onPressed: _browser.busy
-                            ? null
-                            : () => unawaited(_browser.retry()),
-                        icon: const Icon(Icons.refresh),
-                      ),
+                    StudioRefreshMorphButton(
+                      tooltip: 'Retry folder loading',
+                      onPressed: _browser.busy
+                          ? null
+                          : () => unawaited(_browser.retry()),
                     ),
                   ],
                 ),

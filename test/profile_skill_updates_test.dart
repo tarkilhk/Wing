@@ -15,6 +15,7 @@ import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
 
 import 'support/administration_fixture.dart';
+import 'support/pull_refresh_helper.dart';
 
 const _update = {
   'name': 'Research notes',
@@ -433,9 +434,8 @@ void main() {
                 .onTap,
             isNotNull,
           );
-          await tester.tap(find.byTooltip('Check Hub skill updates'));
-          await tester.pump();
-          await tester.pump();
+          expect(find.byTooltip('Check Hub skill updates'), findsNothing);
+          await pullToRefresh(tester);
           expect(find.byType(StudioLoading), findsOneWidget);
           expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(session.state.canMutate, isTrue);
@@ -488,8 +488,10 @@ void main() {
           fixture.failHubUpdates = false;
           await tester.tap(find.byTooltip('Retry Hub update check'));
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 950));
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
+          expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(
             tester.getRect(find.byKey(const ValueKey('hub-update-status'))),
             errorFrame,
@@ -502,8 +504,7 @@ void main() {
             for (var index = 0; index < 20; index++)
               {..._update, 'name': 'Reported update $index'},
           ];
-          await tester.tap(find.byTooltip('Check Hub skill updates'));
-          await tester.pumpAndSettle();
+          await pullToRefresh(tester, settle: true);
           final nameList = find.descendant(
             of: find.byKey(const ValueKey('hub-update-status')),
             matching: find.byType(Scrollable),
@@ -522,8 +523,7 @@ void main() {
           );
           expect(find.text('Reported update 19').hitTestable(), findsOneWidget);
           fixture.hubUpdates = [];
-          await tester.tap(find.byTooltip('Check Hub skill updates'));
-          await tester.pumpAndSettle();
+          await pullToRefresh(tester, settle: true);
           expect(find.text('No Hub skill updates reported'), findsOneWidget);
           expect(find.textContaining('up to date'), findsNothing);
           await tester.tap(find.byTooltip('Update installed Hub skills'));
@@ -574,9 +574,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(StudioLoading), findsNothing);
           gate = fixture.hubUpdatesGate = Completer<void>();
-          await tester.tap(find.byTooltip('Check Hub skill updates'));
-          await tester.pump();
-          await tester.pump();
+          await pullToRefresh(tester);
           expect(find.byType(StudioLoading), findsOneWidget);
           expect(find.byType(CircularProgressIndicator), findsNothing);
           await tester.pumpWidget(const SizedBox.shrink());

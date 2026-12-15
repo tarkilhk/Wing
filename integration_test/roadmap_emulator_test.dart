@@ -285,11 +285,27 @@ void main() {
           await harness.appPreferences.setTextSize(size);
           await _settle(tester);
           final suffix = '${theme.name}-${size.name}';
-          await tapJourneyControl(
-            tester,
-            find.byTooltip('Check Hub skill updates'),
-          );
+          final hubScrollable = find
+              .descendant(
+                of: find.descendant(
+                  of: find.byType(AdminSkillHubPage),
+                  matching: find.byType(StudioRefresh),
+                ),
+                matching: find.byType(Scrollable),
+              )
+              .first;
+          final hubScrollState = tester.state<ScrollableState>(hubScrollable);
+          if (hubScrollState.position.pixels >
+              hubScrollState.position.minScrollExtent) {
+            hubScrollState.position.jumpTo(
+              hubScrollState.position.minScrollExtent,
+            );
+            await tester.pump();
+          }
+          await tester.drag(hubScrollable, const Offset(0, 360));
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 220));
+          await tester.pump(const Duration(milliseconds: 950));
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
           expect(find.text('Research catalog skill'), findsOneWidget);
@@ -330,6 +346,7 @@ void main() {
             find.byTooltip('Retry Hub update check'),
           );
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 950));
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
           expect(find.byTooltip('Retry Hub update check'), findsOneWidget);

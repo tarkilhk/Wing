@@ -13,6 +13,7 @@ import '../services/pdf_preview_service.dart';
 import '../services/remote_files_client.dart';
 import '../services/server_files_workspace_session.dart';
 import '../theme/wing_theme.dart';
+import '../theme/wing_window_class.dart';
 import 'chat_image_preview.dart';
 import 'markdown_code_block.dart';
 import 'markdown_message_content.dart';
@@ -652,6 +653,7 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
         !preview.binary &&
         !preview.truncated;
 
+    final isTwoPane = WingWindowLayout.of(context).isTwoPane;
     final actions = <Widget>[
       if (isMarkdown)
         _iconAction(
@@ -694,14 +696,15 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
             ? null
             : () => unawaited(_deliver(_RemoteDeliveryAction.save)),
       ),
-      _iconAction(
-        key: const ValueKey('remote-file-refresh'),
-        tooltip: 'Refresh file',
-        icon: Icons.refresh,
-        onPressed: _loading || _checking
-            ? null
-            : () => unawaited(_checkServerStat(manual: true)),
-      ),
+      if (isTwoPane)
+        _iconAction(
+          key: const ValueKey('remote-file-refresh'),
+          tooltip: 'Refresh file',
+          icon: Icons.refresh,
+          onPressed: _busy
+              ? null
+              : () => unawaited(_checkServerStat(manual: true)),
+        ),
     ];
 
     final tokens = WingTokens.of(context);
@@ -745,9 +748,15 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
                   ),
                 ),
               )
-            : ListView(
-                padding: const EdgeInsets.all(WingSpacing.md),
-                children: [
+            : StudioRefresh(
+                available: true,
+                enabled: !_busy,
+                label: 'Checking file',
+                onRefresh: () => _checkServerStat(manual: true),
+                child: ListView(
+                  physics: const AlwaysScrollableScrollPhysics(),
+                  padding: const EdgeInsets.all(WingSpacing.md),
+                  children: [
                   if (_changeNotice case final notice?)
                     _changeBanner(context, notice),
                   if (_deliveryError case final error?) ...[
@@ -861,7 +870,8 @@ class _RemoteFileViewerScreenState extends State<RemoteFileViewerScreen>
                       ],
                     ),
                   ],
-                ],
+                  ],
+                ),
               ),
       ),
     );

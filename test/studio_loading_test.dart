@@ -6,7 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/screens/administration/admin_widgets.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_error.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_action_label.dart';
 import 'package:wing/core/widgets/activity/activity_detail_actions.dart';
@@ -990,6 +992,216 @@ void main() {
   );
 
   testWidgets(
+    'StudioRefresh sends the Wing up on pull during an already-ongoing refresh without re-triggering onRefresh',
+    (tester) async {
+      final complete = Completer<void>();
+      var refreshes = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(
+              title: const Text('Chats'),
+              actions: const [StudioLoadingSlot(), SizedBox(width: 16)],
+            ),
+            body: StudioRefresh(
+              available: false,
+              label: 'Refreshing chats',
+              onRefresh: () {
+                refreshes++;
+                return complete.future;
+              },
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                children: const [SizedBox(height: 120, child: Text('Chat row'))],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final slotCenter = tester.getCenter(
+        find.byKey(const ValueKey('studio-loading-slot')),
+      );
+      final indicator = find.byKey(const ValueKey('studio-refresh-indicator'));
+      final flightWing = find.byKey(const ValueKey('studio-refresh-flight-wing'));
+
+      // 1. Start an initial refresh and let the first flight settle into the
+      // top-right header Wing.
+      await tester.drag(find.byType(ListView), const Offset(0, 360));
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(refreshes, 1);
+      expect(flightWing, findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      // 2. While the first refresh is still ongoing, a short cancelled pull
+      // opens the gap and retracts without launching flight or re-triggering.
+      final cancelGesture = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await cancelGesture.moveBy(const Offset(0, 48));
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+      await cancelGesture.up();
+      await tester.pump();
+      expect(flightWing, findsNothing);
+      expect(refreshes, 1);
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(indicator, findsNothing);
+
+      // 3. While the first refresh is still ongoing, pull past threshold and
+      // release: the Wing launches straight up into the header slot along the
+      // 1-DOF rubber-band axis without calling onRefresh a second time.
+      final gesture = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await gesture.moveBy(const Offset(0, 320));
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+      expect(find.byType(StudioLoading), findsOneWidget);
+      final startCenter = tester.getCenter(indicator);
+
+      await gesture.up();
+      await tester.pump();
+      expect(refreshes, 1);
+      expect(indicator, findsNothing);
+      expect(flightWing, findsOneWidget);
+      // Existing header Wing stays visible at launch (no early blink-out).
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      // Sample mid-flight frames: pure 1-DOF axis motion, yields slot at
+      // impact so only the flying Wing overshoots and rebounds cleanly.
+      final axisDelta = slotCenter - startCenter;
+      final unit = axisDelta / axisDelta.distance;
+      final projections = <double>[];
+      var maxPerp = 0.0;
+      var slotYieldedDuringBounce = false;
+      for (var ms = 20; ms <= 460; ms += 20) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (flightWing.evaluate().isEmpty) break;
+        final rel = tester.getCenter(flightWing) - slotCenter;
+        final along = rel.dx * unit.dx + rel.dy * unit.dy;
+        final perp = (rel.dx * -unit.dy + rel.dy * unit.dx).abs();
+        projections.add(along);
+        if (perp > maxPerp) maxPerp = perp;
+        if (along > 4.0 && find.byType(StudioLoading).evaluate().isEmpty) {
+          slotYieldedDuringBounce = true;
+        }
+      }
+      expect(maxPerp, lessThan(0.5));
+      expect(projections.reduce((a, b) => a > b ? a : b), greaterThan(8.0));
+      expect(slotYieldedDuringBounce, isTrue);
+
+      // After flight settles, StudioLoading seamlessly resumes in the slot.
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(refreshes, 1);
+      expect(flightWing, findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      complete.complete();
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
+    'StudioRefresh sends the Wing up when enabled=false due to an active page refresh, and handles mid-drag completion cleanly',
+    (tester) async {
+      var pageBusy = true;
+      var refreshes = 0;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(
+              title: const Text('Skills'),
+              actions: const [StudioLoadingSlot(), SizedBox(width: 16)],
+            ),
+            body: StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return StudioPageLoading(
+                  active: pageBusy,
+                  label: 'Refreshing skills',
+                  child: StudioRefresh(
+                    available: false,
+                    enabled: !pageBusy,
+                    label: 'Refreshing skills',
+                    onRefresh: () async {
+                      refreshes++;
+                    },
+                    child: ListView(
+                      physics: const AlwaysScrollableScrollPhysics(),
+                      children: const [SizedBox(height: 120, child: Text('Skill'))],
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump();
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      final indicator = find.byKey(const ValueKey('studio-refresh-indicator'));
+      final flightWing = find.byKey(const ValueKey('studio-refresh-flight-wing'));
+
+      // Pull down while enabled=false and StudioPageLoading is active:
+      // Wing launches into the header slot without calling onRefresh.
+      final gesture1 = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await gesture1.moveBy(const Offset(0, 320));
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+      await gesture1.up();
+      await tester.pump();
+      expect(refreshes, 0);
+      expect(flightWing, findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(flightWing, findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      // Start another gesture-only pull, then finish the ongoing refresh
+      // while the finger is still down: the drag stays intact and releasing
+      // launches the Wing, which arrives and fades out cleanly.
+      final gesture2 = await tester.startGesture(
+        tester.getCenter(find.byType(ListView)),
+      );
+      await gesture2.moveBy(const Offset(0, 320));
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+
+      update(() => pageBusy = false);
+      await tester.pump();
+      await tester.pump();
+      expect(indicator, findsOneWidget);
+
+      await gesture2.up();
+      await tester.pump();
+      expect(refreshes, 0);
+      expect(flightWing, findsOneWidget);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pumpAndSettle();
+      expect(flightWing, findsNothing);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
     'StudioRefresh cleans up active flight overlay on mid-flight dispose',
     (tester) async {
       final complete = Completer<void>();
@@ -1232,6 +1444,372 @@ void main() {
       await tester.pumpAndSettle();
       expect(tester.binding.transientCallbackCount, 0);
       expect(find.text('Loaded'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'StudioRefreshMorphButton morphs along 1-DOF rubber-band axis with overshoot, holds StudioLoadingSlot, and hands off in-phase',
+    (tester) async {
+      var busy = false;
+      var taps = 0;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(
+              title: const Text('Usage'),
+              actions: const [StudioLoadingSlot(), SizedBox(width: 16)],
+            ),
+            body: StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return StudioPageLoading(
+                  active: busy,
+                  label: 'Refreshing usage',
+                  child: Align(
+                    alignment: Alignment.bottomLeft,
+                    child: Padding(
+                      padding: const EdgeInsets.all(32),
+                      child: StudioRefreshMorphButton(
+                        tooltip: 'Refresh usage',
+                        iconSize: 20,
+                        onPressed: busy
+                            ? null
+                            : () {
+                                taps++;
+                                setState(() => busy = true);
+                              },
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final morphWing = find.byKey(const ValueKey('studio-refresh-morph-wing'));
+      expect(morphWing, findsNothing);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      final slotCenter = tester.getCenter(
+        find.byKey(const ValueKey('studio-loading-slot')),
+      );
+      final startCenter = tester.getCenter(find.byIcon(Icons.refresh));
+
+      await tester.tap(find.byTooltip('Refresh usage'));
+      await tester.pump();
+
+      expect(taps, 1);
+      expect(morphWing, findsOneWidget);
+      // Single-Wing invariant: header slot stays held while the morph flies.
+      expect(find.byType(StudioLoading), findsNothing);
+      // At t = 0, the morph starts as the source refresh icon before cross-fading.
+      expect(
+        find.descendant(of: morphWing, matching: find.byIcon(Icons.refresh)),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(of: morphWing, matching: find.byType(CustomPaint)),
+        findsNothing,
+      );
+
+      final axisDelta = slotCenter - startCenter;
+      final unit = axisDelta / axisDelta.distance;
+      final projections = <double>[];
+      var maxPerpendicularError = 0.0;
+      var sawCanonicalWingOnly = false;
+      for (var ms = 20; ms <= 460; ms += 20) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (morphWing.evaluate().isEmpty) break;
+        expect(find.byType(StudioLoading), findsNothing);
+        final pos = tester.getCenter(morphWing);
+        final rel = pos - slotCenter;
+        final along = rel.dx * unit.dx + rel.dy * unit.dy;
+        final perp = (rel.dx * -unit.dy + rel.dy * unit.dx).abs();
+        projections.add(along);
+        if (perp > maxPerpendicularError) {
+          maxPerpendicularError = perp;
+        }
+        if (ms >= 160 &&
+            find
+                .descendant(of: morphWing, matching: find.byIcon(Icons.refresh))
+                .evaluate()
+                .isEmpty &&
+            find
+                .descendant(of: morphWing, matching: find.byType(CustomPaint))
+                .evaluate()
+                .isNotEmpty) {
+          sawCanonicalWingOnly = true;
+        }
+      }
+
+      // Strictly 1-DOF along the straight axis, morph completed, overshoot & rebound.
+      expect(maxPerpendicularError, lessThan(0.5));
+      expect(sawCanonicalWingOnly, isTrue);
+      final maxOvershoot = projections.reduce((a, b) => a > b ? a : b);
+      final firstOvershootIdx = projections.indexWhere((p) => p > 8.0);
+      expect(maxOvershoot, greaterThan(8.0));
+      expect(maxOvershoot, lessThanOrEqualTo(18.0));
+      expect(firstOvershootIdx, greaterThanOrEqualTo(0));
+      final reboundAfterOvershoot = projections
+          .sublist(firstOvershootIdx + 1)
+          .reduce((a, b) => a < b ? a : b);
+      expect(reboundAfterOvershoot, lessThan(-3.0));
+
+      // On settle, overlay disappears and StudioLoading takes over inside the slot.
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(morphWing, findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      // Finishing the refresh leaves zero stray tickers.
+      update(() => busy = false);
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
+    'StudioRefreshMorphButton cleans up overlay on mid-flight page dispose and settles with zero tickers when idle',
+    (tester) async {
+      var showPage = true;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: StatefulBuilder(
+            builder: (_, setState) {
+              update = setState;
+              if (!showPage) {
+                return const Scaffold(body: Center(child: Text('Replaced')));
+              }
+              return Scaffold(
+                appBar: AppBar(actions: const [StudioLoadingSlot()]),
+                body: Center(
+                  child: StudioRefreshMorphButton(
+                    tooltip: 'Refresh panel',
+                    onPressed: () {},
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final morphWing = find.byKey(const ValueKey('studio-refresh-morph-wing'));
+      await tester.tap(find.byTooltip('Refresh panel'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(morphWing, findsOneWidget);
+
+      // Unmount the page + StudioLoadingSlot mid-flight: overlay cancels cleanly.
+      update(() => showPage = false);
+      await tester.pumpAndSettle();
+      expect(morphWing, findsNothing);
+      expect(find.text('Replaced'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
+    'StudioRefreshMorphButton respects reduced motion and gracefully handles missing StudioLoadingSlot',
+    (tester) async {
+      var reducedTaps = 0;
+      var noSlotTaps = 0;
+      late BuildContext reducedContext;
+      late BuildContext noSlotContext;
+
+      // 1. Reduced motion: skips overlay flight completely with 0 morph tickers.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: MediaQuery(
+            data: const MediaQueryData(disableAnimations: true),
+            child: Scaffold(
+              appBar: AppBar(actions: const [StudioLoadingSlot()]),
+              body: Center(
+                child: Builder(
+                  builder: (context) {
+                    reducedContext = context;
+                    return StudioRefreshMorphButton(
+                      tooltip: 'Refresh reduced',
+                      onPressed: () => reducedTaps++,
+                    );
+                  },
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(StudioRefreshMorph.launch(reducedContext), isFalse);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      await tester.tap(find.byTooltip('Refresh reduced'));
+      await tester.pump();
+      expect(reducedTaps, 1);
+      expect(
+        find.byKey(const ValueKey('studio-refresh-morph-wing')),
+        findsNothing,
+      );
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+
+      // 2. No StudioLoadingSlot present: runs onPressed without throwing or morphing.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(
+            body: Center(
+              child: Builder(
+                builder: (context) {
+                  noSlotContext = context;
+                  return StudioRefreshMorphButton(
+                    tooltip: 'Refresh without slot',
+                    onPressed: () => noSlotTaps++,
+                  );
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+
+      expect(StudioRefreshMorph.launch(noSlotContext), isFalse);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      await tester.tap(find.byTooltip('Refresh without slot'));
+      await tester.pump();
+      expect(noSlotTaps, 1);
+      expect(
+        find.byKey(const ValueKey('studio-refresh-morph-wing')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+      await tester.pumpAndSettle();
+      expect(tester.binding.transientCallbackCount, 0);
+    },
+  );
+
+  testWidgets(
+    'StudioRetryNotice, AdminNotice, and StudioRefreshMorph.launch fly into StudioLoadingSlot even when the notice unmounts on retry',
+    (tester) async {
+      var showError = true;
+      var busy = false;
+      var retries = 0;
+      var noticeRetries = 0;
+      var customTaps = 0;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            appBar: AppBar(
+              title: const Text('Admin'),
+              actions: const [StudioLoadingSlot(), SizedBox(width: 16)],
+            ),
+            body: StatefulBuilder(
+              builder: (_, setState) {
+                update = setState;
+                return StudioPageLoading(
+                  active: busy,
+                  label: 'Retrying request',
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.end,
+                    children: [
+                      if (showError)
+                        StudioRetryNotice(
+                          message: 'Could not load status.',
+                          onRetry: () {
+                            retries++;
+                            setState(() {
+                              showError = false;
+                              busy = true;
+                            });
+                          },
+                        ),
+                      AdminNotice(
+                        'Cached snapshot.',
+                        retry: () => noticeRetries++,
+                      ),
+                      Builder(
+                        builder: (buttonContext) => IconButton(
+                          tooltip: 'Custom refresh',
+                          icon: const Icon(Icons.refresh, size: 20),
+                          onPressed: () {
+                            StudioRefreshMorph.launch(
+                              buttonContext,
+                              icon: Icons.refresh,
+                              iconSize: 20,
+                            );
+                            customTaps++;
+                          },
+                        ),
+                      ),
+                    ],
+                  ),
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      final morphWing = find.byKey(const ValueKey('studio-refresh-morph-wing'));
+
+      // Tapping StudioRetryNotice unmounts the error notice immediately, yet
+      // the morph Wing still completes its flight and hands off to StudioLoading.
+      await tester.tap(find.byTooltip('Retry').first);
+      await tester.pump();
+      expect(retries, 1);
+      expect(find.text('Could not load status.'), findsNothing);
+      expect(morphWing, findsOneWidget);
+      expect(find.byType(StudioLoading), findsNothing);
+
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(morphWing, findsNothing);
+      expect(find.byType(StudioLoading), findsOneWidget);
+
+      update(() => busy = false);
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      // AdminNotice retry button also launches morph and fades cleanly when idle.
+      await tester.tap(find.byTooltip('Retry'));
+      await tester.pump();
+      expect(noticeRetries, 1);
+      expect(morphWing, findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(morphWing, findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
+
+      // StudioRefreshMorph.launch without sourceKey works from custom buttons.
+      await tester.tap(find.byTooltip('Custom refresh'));
+      await tester.pump();
+      expect(customTaps, 1);
+      expect(morphWing, findsOneWidget);
+      await tester.pumpAndSettle();
+      expect(morphWing, findsNothing);
+      expect(tester.binding.transientCallbackCount, 0);
     },
   );
 }

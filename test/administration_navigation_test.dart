@@ -1199,8 +1199,8 @@ void main() {
           findsOneWidget,
         );
         missing = false;
-        await tester.tap(find.text('Check status'));
-        await tester.pumpAndSettle();
+        expect(find.text('Check status'), findsNothing);
+        await pullToRefresh(tester, settle: true);
       }
       if (!fromBot) await screenshot(tester, 'google-ultra-tap');
       expect(find.text('Profile access'), findsNothing);

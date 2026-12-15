@@ -367,14 +367,11 @@ class _HostHeadingState extends State<_HostHeading> {
                 ],
               ),
             ),
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Refresh host resources',
-                onPressed: state.refreshing || _requestedRefresh != null
-                    ? null
-                    : _refresh,
-                icon: const Icon(Icons.refresh),
-              ),
+            StudioRefreshMorphButton(
+              tooltip: 'Refresh host resources',
+              onPressed: state.refreshing || _requestedRefresh != null
+                  ? null
+                  : _refresh,
             ),
           ],
         ),

@@ -7,6 +7,7 @@ import 'package:flutter/rendering.dart';
 import '../services/accessibility_timeout.dart';
 import '../theme/wing_theme.dart';
 import 'studio_form_actions.dart';
+import 'studio_loading.dart';
 
 part 'studio_transient_error.dart';
 
@@ -179,26 +180,35 @@ class StudioRetryNotice extends StatelessWidget {
     message,
     severity: severity,
     stacked: MediaQuery.textScalerOf(context).scale(14) > 21,
-    action: StudioButtonPress(
-      child: IconButton(
-        tooltip: tooltip,
-        style: IconButton.styleFrom(
-          minimumSize: const Size.square(48),
-          maximumSize: const Size.square(48),
-        ),
-        onPressed: busy ? null : onRetry,
-        icon: busy
-            ? SizedBox.square(
+    action: busy
+        ? StudioButtonPress(
+            child: IconButton(
+              tooltip: tooltip,
+              style: IconButton.styleFrom(
+                minimumSize: const Size.square(48),
+                maximumSize: const Size.square(48),
+              ),
+              onPressed: null,
+              icon: SizedBox.square(
                 dimension: 20,
                 child: CircularProgressIndicator(
                   strokeWidth: 2,
                   value: MediaQuery.disableAnimationsOf(context) ? 0.75 : null,
                   semanticsLabel: tooltip,
                 ),
-              )
-            : const Icon(Icons.refresh, size: 20),
-      ),
-    ),
+              ),
+            ),
+          )
+        : StudioRefreshMorphButton(
+            tooltip: tooltip,
+            style: IconButton.styleFrom(
+              minimumSize: const Size.square(48),
+              maximumSize: const Size.square(48),
+            ),
+            onPressed: onRetry,
+            icon: Icons.refresh,
+            iconSize: 20,
+          ),
   );
 }
 

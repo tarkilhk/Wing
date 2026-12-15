@@ -1,4 +1,5 @@
 import '../../widgets/studio_error.dart';
+import '../../widgets/studio_loading.dart';
 import '../../services/administration_logs_session.dart';
 import '../../models/profile_session_key.dart';
 import 'package:flutter/material.dart';
@@ -191,12 +192,9 @@ class _AdminRuntimeHealthState extends State<AdminRuntimeHealth> {
           checking: running,
           incomplete: health.serverCheckIncomplete,
           attempted: health.serverAttemptedAt != null,
-          refresh: StudioButtonPress(
-            child: IconButton(
-              tooltip: 'Run all diagnostics',
-              onPressed: canRunAll ? _runAll : null,
-              icon: const Icon(Icons.refresh),
-            ),
+          refresh: StudioRefreshMorphButton(
+            tooltip: 'Run all diagnostics',
+            onPressed: canRunAll ? _runAll : null,
           ),
         ),
         AdminGroup(
