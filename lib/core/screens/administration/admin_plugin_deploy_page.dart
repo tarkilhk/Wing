@@ -771,7 +771,12 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
               : 'Loading profiles',
           child: ListView(
             controller: _scrollController,
-            padding: const EdgeInsets.all(WingSpacing.lg),
+            padding: const EdgeInsets.fromLTRB(
+              WingSpacing.lg,
+              WingSpacing.sm,
+              WingSpacing.lg,
+              WingSpacing.lg,
+            ),
             children: [
               StudioOperationBanner.controlled(
                 controller: _operation,

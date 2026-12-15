@@ -26,8 +26,10 @@ class WingConversationTitle extends StatelessWidget {
 
 /// All routes share the Chats density: a 48dp title/action row, followed by
 /// optional scope context. At enlarged text, secondary actions get their own
-/// row. They also move below when they would squeeze a title onto extra
-/// lines; the bell always remains beside the title. No business policy or I/O.
+/// row. When they would squeeze a long title onto extra lines at ordinary text,
+/// they merge into the trailing side of `contextRow` when room allows (avoiding
+/// a sparse third header row) or move below otherwise; the bell always remains
+/// beside the title. No business policy or I/O.
 class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
   WingAppBar({
     super.key,
@@ -48,13 +50,17 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
     this.automaticallyImplyLeading = true,
     bool inlineActions = false,
   }) : assert(contextRow != null || contextActions.isEmpty) {
-    var separateActions =
-        !inlineActions &&
-        !inlineContext &&
-        MediaQuery.textScalerOf(context).scale(16) >= 24;
+    final enlargedText = MediaQuery.textScalerOf(context).scale(16) >= 24;
+    var separateActions = !inlineActions && !inlineContext && enlargedText;
     final style = titleStyle(context);
     final label = title is Text ? (title as Text).data : null;
     final actionsWidth = actions.fold<double>(
+      0,
+      (width, action) =>
+          width +
+          (action is PreferredSizeWidget ? action.preferredSize.width : 48),
+    );
+    final contextActionsWidth = contextActions.fold<double>(
       0,
       (width, action) =>
           width +
@@ -87,6 +93,19 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
       separateActions = true;
       painter.layout(maxWidth: available);
     }
+    final contextContentWidth =
+        MediaQuery.sizeOf(context).width -
+        32 -
+        32 -
+        contextActionsWidth -
+        actionsWidth;
+    _actionsInContextRow =
+        separateActions &&
+        actions.isNotEmpty &&
+        !enlargedText &&
+        contextRow != null &&
+        !inlineContext &&
+        contextContentWidth >= 140;
     _large = separateActions;
     _rowHeight = (painter.height + 8).clamp(48.0, double.infinity);
     painter.dispose();
@@ -100,6 +119,7 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
   final ShapeBorder? shape;
   final bool centerTitle, automaticallyImplyLeading;
   late final bool _large;
+  late final bool _actionsInContextRow;
   late final double _rowHeight;
   static TextStyle titleStyle(BuildContext context) => Theme.of(
     context,
@@ -121,7 +141,7 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   double get _bottomHeight =>
       (contextRow == null || inlineContext ? 0 : contextHeight) +
-      (_large && actions.isNotEmpty ? 48 : 0) +
+      (_large && !_actionsInContextRow && actions.isNotEmpty ? 48 : 0) +
       (bottom?.preferredSize.height ?? 0);
   @override
   Size get preferredSize => Size.fromHeight(_rowHeight + _bottomHeight);
@@ -174,11 +194,14 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
                   SizedBox(
                     height: contextHeight,
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      padding: EdgeInsets.only(
+                        left: 16,
+                        right: _actionsInContextRow ? 4 : 16,
+                      ),
                       child: Align(
                         alignment: Alignment.centerLeft,
                         child: Row(
-                          crossAxisAlignment: CrossAxisAlignment.start,
+                          crossAxisAlignment: CrossAxisAlignment.center,
                           children: [
                             Expanded(
                               child: SizedBox(
@@ -191,12 +214,13 @@ class WingAppBar extends StatelessWidget implements PreferredSizeWidget {
                             ),
                             ...contextActions,
                             const StudioLoadingSlot(),
+                            if (_actionsInContextRow) ...actions,
                           ],
                         ),
                       ),
                     ),
                   ),
-                if (_large && actions.isNotEmpty)
+                if (_large && !_actionsInContextRow && actions.isNotEmpty)
                   SizedBox(
                     height: 48,
                     child: Row(

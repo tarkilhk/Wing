@@ -17,8 +17,11 @@ import 'package:wing/core/services/profile_plugins_session.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/plugin_deploy_overlay.dart';
+import 'package:wing/core/widgets/server_connection_label.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
+import 'package:wing/core/widgets/wing_app_bar.dart';
+import 'package:wing/core/services/server_connection_status.dart';
 
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
@@ -2237,4 +2240,125 @@ void main() {
       );
     },
   );
+
+  for (final (dark, width, scale) in [
+    (true, 390.0, 1.0),
+    (false, 390.0, 1.0),
+    (true, 320.0, 2.0),
+    (false, 320.0, 2.0),
+  ]) {
+    testWidgets(
+      'Long plugin deploy title keeps Refresh inline with server context without extra header gap ($dark, $width, $scale)',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const [
+            'butler',
+            'default',
+            'client-work',
+            'memory-eval',
+            'pace',
+            'reminder-inbox',
+            'sluice-processing',
+          ],
+        );
+        addTearDown(fixture.http.server.close);
+        for (final name in const ['butler', 'default', 'client-work', 'pace']) {
+          fixture.pluginsByProfile[name] = [
+            {
+              'key': 'tarkil-agent-skills',
+              'name': 'tarkil-agent-skills',
+              'source': 'git',
+              'description': 'Shared agent skills',
+              'status': 'enabled',
+              'version': '2.6.1',
+            },
+          ];
+        }
+
+        final status = ServerConnectionStatus('Claw')
+          ..accessAvailable()
+          ..liveChanged('default', true);
+        addTearDown(status.dispose);
+        final boundaryKey = GlobalKey();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: RepaintBoundary(
+                key: boundaryKey,
+                child: child!,
+              ),
+            ),
+            home: ServerConnectionScope(
+              status: status,
+              child: AdminPluginDeployPage(
+                allowRemoveMode: true,
+                createSession: () => PluginMultiProfileDeploySession(
+                  server: fixture.http.server,
+                  target: const PluginDeployTarget(
+                    displayName: 'tarkil-agent-skills',
+                    pluginKey: 'tarkil-agent-skills',
+                    repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+                  ),
+                  currentProfileName: 'butler',
+                  readWingRelease: fixture.readWingRelease,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        final appBarRect = tester.getRect(find.byType(WingAppBar));
+        final refreshRect = tester.getRect(find.byTooltip('Refresh profiles'));
+        final contextRect = tester.getRect(find.byType(ServerConnectionLabel));
+        final toggleRect = tester.getRect(
+          find.byKey(const ValueKey('plugin-deploy-mode-toggle')),
+        );
+
+        expect(find.byTooltip('Refresh profiles').hitTestable(), findsOneWidget);
+        if (scale == 1.0) {
+          // Displaced Refresh merges into the context row instead of adding a sparse third header row.
+          expect(
+            (refreshRect.center.dy - contextRect.center.dy).abs(),
+            lessThanOrEqualTo(4),
+          );
+          expect(
+            appBarRect.bottom - contextRect.bottom,
+            lessThanOrEqualTo(18),
+          );
+          expect(toggleRect.top - appBarRect.bottom, lessThanOrEqualTo(16));
+        }
+        expect(refreshRect.right, lessThanOrEqualTo(width));
+        expect(tester.takeException(), isNull);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true') {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            dir.createSync(recursive: true);
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            final scaleLabel = scale == 2.0 ? '200' : '100';
+            File(
+              '${dir.path}/long-title-header-$mode-$scaleLabel.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
+      },
+    );
+  }
 }
