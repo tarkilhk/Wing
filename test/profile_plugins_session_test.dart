@@ -9,6 +9,7 @@ import 'package:wing/core/screens/administration/admin_plugins_page.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_plugins_session.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'helpers/journey_controls.dart';
 import 'support/administration_fixture.dart';
 import 'support/form_family_capture.dart';
@@ -610,4 +611,180 @@ void main() {
       });
     }
   }
+
+  test(
+    'gateway connection_closed and request_timeout are never misreported as Hermes refusals',
+    () async {
+      final fixture = _PluginsFixture();
+      Object? nextError;
+      final gateway = ProfileGateway(
+        scope: WorkspaceScope(connectionId: fixture.http.id, profileName: 'work'),
+        get: (_, _) async => throw StateError('Unexpected HTTP read'),
+        discover: () => fixture.server.discover(),
+        connect: () async {},
+        rpc: (method, params) async {
+          if (nextError != null) {
+            final err = nextError!;
+            nextError = null;
+            throw err;
+          }
+          if (params['action'] == 'list') {
+            return {
+              'plugins': [fixture.row],
+            };
+          }
+          return {'ok': true, 'name': 'tools/review'};
+        },
+      );
+      final server = AdministrationRepository(
+        connectionId: fixture.http.id,
+        connectionIdentity: '${fixture.http.id}-transport',
+        connectionLabel: fixture.http.id,
+        request: fixture.http.send,
+        settingsWrite: (_, _, _, _) async =>
+            throw StateError('Unexpected config write'),
+        ownedMutation: (_, _, _, _, _, _) async =>
+            throw StateError('Unexpected HTTP write'),
+        gateway: (_) => gateway,
+      );
+      final session = ProfilePluginsSession(server.profile('work'));
+      addTearDown(() {
+        session.dispose();
+        server.close();
+      });
+
+      // Read failure on connection_closed reports interruption, not refusal.
+      nextError = JsonRpcError(
+        'plugins.manage',
+        'Desktop gateway connection closed',
+        reason: 'connection_closed',
+      );
+      await session.refresh();
+      expect(session.state.error, contains('Connection to Hermes was interrupted'));
+      expect(session.state.error, isNot(contains('Hermes refused')));
+      expect(session.state.retryable, isTrue);
+
+      // Read failure on request_timeout reports timeout, not refusal.
+      nextError = JsonRpcError(
+        'plugins.manage',
+        'Timeout',
+        reason: 'request_timeout',
+      );
+      await session.refresh();
+      expect(session.state.error, contains('took too long to respond'));
+      expect(session.state.error, isNot(contains('Hermes refused')));
+      expect(session.state.retryable, isTrue);
+
+      // Load valid inventory first, then simulate mid-install connection drop.
+      await session.refresh();
+      expect(session.state.verified, isTrue);
+      nextError = JsonRpcError(
+        'plugins.manage',
+        'Desktop gateway connection closed',
+        reason: 'connection_closed',
+      );
+      final installOutcome = await session.installPlugin(
+        repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+        displayName: 'tarkil-agent-skills',
+      );
+      expect(installOutcome, isNull);
+      expect(session.state.error, contains('could not be confirmed'));
+      expect(session.state.error, isNot(contains('Hermes refused')));
+
+      // Mid-update connection drop also reports unconfirmed, not refusal.
+      await session.refresh();
+      nextError = JsonRpcError(
+        'plugins.manage',
+        'Desktop gateway connection closed',
+        reason: 'connection_closed',
+      );
+      final updateOutcome = await session.updatePlugin(session.state.rows.single);
+      expect(updateOutcome, isNull);
+      expect(session.state.error, contains('could not be confirmed'));
+      expect(session.state.error, isNot(contains('Hermes refused')));
+
+      // Counterexample: real server JSON-RPC refusal still reports Hermes refused.
+      await session.refresh();
+      nextError = JsonRpcError(
+        'plugins.manage',
+        'Permission denied for profile',
+        code: -32000,
+      );
+      await session.updatePlugin(session.state.rows.single);
+      expect(session.state.error, contains('Hermes refused the plugin request.'));
+      expect(session.state.error, contains('Permission denied for profile'));
+    },
+  );
+
+  test(
+    'updatePlugin decodes uppercase CAUTION verdicts and JSON-RPC 5026 text scan blocks',
+    () async {
+      final decoded = PluginSingleUpdateOutcome.decode(
+        {
+          'ok': false,
+          'name': 'tarkil-agent-skills',
+          'scan_blocked': true,
+          'scan_verdict': 'CAUTION',
+          'error': 'Requires confirmation',
+        },
+        'tarkil-agent-skills',
+      );
+      expect(decoded.kind, PluginSingleUpdateKind.scanBlocked);
+      expect(decoded.scanVerdict, 'caution');
+      expect(decoded.canForceScan, isTrue);
+
+      final fixture = _PluginsFixture();
+      final gateway = ProfileGateway(
+        scope: WorkspaceScope(connectionId: fixture.http.id, profileName: 'work'),
+        get: (_, _) async => throw StateError('Unexpected HTTP read'),
+        discover: () => fixture.server.discover(),
+        connect: () async {},
+        rpc: (method, params) async {
+          if (params['action'] == 'list') {
+            return {
+              'plugins': [fixture.row],
+            };
+          }
+          if (params['action'] == 'update') {
+            throw JsonRpcError(
+              'plugins.manage',
+              'Security scan blocked plugin update: Requires confirmation (caution verdict, 1 findings)\n\n'
+              'Scan: review (http://gitea:13684/tarkil-org/agent-skills.git)  Verdict: CAUTION\n'
+              '  HIGH     privilege_escalation skills/ops/SKILL.md:12 "sudo systemctl restart"\n\n'
+              'Decision: BLOCKED — Use --force to override.',
+              code: 5026,
+            );
+          }
+          return {'ok': true};
+        },
+      );
+      final server = AdministrationRepository(
+        connectionId: fixture.http.id,
+        connectionIdentity: '${fixture.http.id}-scan-update',
+        connectionLabel: fixture.http.id,
+        request: fixture.http.send,
+        settingsWrite: (_, _, _, _) async =>
+            throw StateError('Unexpected config write'),
+        ownedMutation: (_, _, _, _, _, _) async =>
+            throw StateError('Unexpected HTTP write'),
+        gateway: (_) => gateway,
+      );
+      final session = ProfilePluginsSession(server.profile('work'));
+      addTearDown(() {
+        session.dispose();
+        server.close();
+      });
+
+      await session.refresh();
+      final outcome = await session.updatePlugin(session.state.rows.single);
+      expect(outcome, isNotNull);
+      expect(outcome!.kind, PluginSingleUpdateKind.scanBlocked);
+      expect(outcome.scanVerdict, 'caution');
+      expect(outcome.canForceScan, isTrue);
+      expect(outcome.scanFindings, hasLength(1));
+      expect(outcome.scanFindings.single.file, 'skills/ops/SKILL.md');
+      expect(session.state.error, isNull);
+      expect(session.state.verified, isTrue);
+    },
+  );
 }

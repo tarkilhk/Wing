@@ -621,6 +621,23 @@ final class PluginSingleUpdateOutcome {
   bool get canForceScan =>
       kind == PluginSingleUpdateKind.scanBlocked && scanVerdict == 'caution';
 
+  /// Parses stock Hermes's `plugins.manage update` JSON-RPC scan-block error
+  /// report into a structured scan-blocked outcome.
+  static PluginSingleUpdateOutcome? tryDecodeScanBlockedError(
+    String message, {
+    required String fallbackName,
+  }) {
+    final parsed = _ParsedScanBlock.tryParse(message);
+    if (parsed == null) return null;
+    return PluginSingleUpdateOutcome(
+      kind: PluginSingleUpdateKind.scanBlocked,
+      name: fallbackName,
+      error: parsed.error,
+      scanVerdict: parsed.verdict,
+      scanFindings: parsed.findings,
+    );
+  }
+
   static PluginSingleUpdateOutcome decode(
     Map<String, dynamic> response,
     String fallbackName,
@@ -670,7 +687,7 @@ final class PluginSingleUpdateOutcome {
         sha: sha,
         error: error,
         scanVerdict: response['scan_verdict'] is String
-            ? response['scan_verdict'] as String
+            ? (response['scan_verdict'] as String).toLowerCase()
             : null,
         scanFindings: findings,
       );
@@ -930,18 +947,6 @@ final class PluginInstallOutcome {
   bool get canForceScan =>
       kind == PluginInstallKind.scanBlocked && scanVerdict == 'caution';
 
-  static final RegExp _verdictHeaderPattern = RegExp(
-    r'Verdict:\s*(CAUTION|DANGEROUS|SAFE)\b',
-    caseSensitive: false,
-  );
-  static final RegExp _verdictSummaryPattern = RegExp(
-    r'\b(caution|dangerous)\s+verdict\b',
-    caseSensitive: false,
-  );
-  static final RegExp _findingLinePattern = RegExp(
-    r'^\s*(CRITICAL|HIGH|MEDIUM|LOW)\s+(\S+)\s+(.+?):(\d+)\s+"(.*)"\s*$',
-  );
-
   /// Parses stock Hermes's `plugins.manage install` JSON-RPC 5026 scan-block
   /// error report into a structured scan-blocked outcome. Only an explicit
   /// `caution` verdict marks [canForceScan] true; `dangerous` stays blocked.
@@ -949,38 +954,15 @@ final class PluginInstallOutcome {
     String message, {
     required String fallbackName,
   }) {
-    final trimmed = message.trim();
-    if (!trimmed.toLowerCase().contains(
-      'security scan blocked plugin install:',
-    )) {
-      return null;
-    }
-    final verdictMatch =
-        _verdictHeaderPattern.firstMatch(trimmed) ??
-        _verdictSummaryPattern.firstMatch(trimmed);
-    final verdict = verdictMatch?.group(1)?.toLowerCase() ?? 'blocked';
-    final findings = <PluginScanFinding>[];
-    for (final rawLine in trimmed.split('\n')) {
-      final match = _findingLinePattern.firstMatch(rawLine);
-      if (match == null) continue;
-      findings.add(
-        PluginScanFinding(
-          patternId: '',
-          severity: match.group(1)!.toLowerCase(),
-          category: match.group(2)!,
-          file: match.group(3)!.trim(),
-          line: int.tryParse(match.group(4)!) ?? 0,
-          description: match.group(5)!,
-        ),
-      );
-    }
+    final parsed = _ParsedScanBlock.tryParse(message);
+    if (parsed == null) return null;
     return PluginInstallOutcome(
       kind: PluginInstallKind.scanBlocked,
       pluginName: fallbackName,
       enabled: false,
-      error: trimmed,
-      scanVerdict: verdict,
-      scanFindings: findings,
+      error: parsed.error,
+      scanVerdict: parsed.verdict,
+      scanFindings: parsed.findings,
     );
   }
 
@@ -1037,6 +1019,63 @@ final class PluginInstallOutcome {
       pythonDependencies: response['python_dependencies'] is List
           ? (response['python_dependencies'] as List).whereType<String>()
           : const [],
+    );
+  }
+}
+
+final class _ParsedScanBlock {
+  const _ParsedScanBlock({
+    required this.error,
+    required this.verdict,
+    required this.findings,
+  });
+
+  final String error;
+  final String verdict;
+  final List<PluginScanFinding> findings;
+
+  static final RegExp _headerPattern = RegExp(
+    r'security scan blocked plugin (?:install|update):',
+    caseSensitive: false,
+  );
+  static final RegExp _verdictHeaderPattern = RegExp(
+    r'Verdict:\s*(CAUTION|DANGEROUS|SAFE)\b',
+    caseSensitive: false,
+  );
+  static final RegExp _verdictSummaryPattern = RegExp(
+    r'\b(caution|dangerous)\s+verdict\b',
+    caseSensitive: false,
+  );
+  static final RegExp _findingLinePattern = RegExp(
+    r'^\s*(CRITICAL|HIGH|MEDIUM|LOW)\s+(\S+)\s+(.+?):(\d+)\s+"(.*)"\s*$',
+  );
+
+  static _ParsedScanBlock? tryParse(String message) {
+    final trimmed = message.trim();
+    if (!_headerPattern.hasMatch(trimmed)) return null;
+    final verdictMatch =
+        _verdictHeaderPattern.firstMatch(trimmed) ??
+        _verdictSummaryPattern.firstMatch(trimmed);
+    final verdict = verdictMatch?.group(1)?.toLowerCase() ?? 'blocked';
+    final findings = <PluginScanFinding>[];
+    for (final rawLine in trimmed.split('\n')) {
+      final match = _findingLinePattern.firstMatch(rawLine);
+      if (match == null) continue;
+      findings.add(
+        PluginScanFinding(
+          patternId: '',
+          severity: match.group(1)!.toLowerCase(),
+          category: match.group(2)!,
+          file: match.group(3)!.trim(),
+          line: int.tryParse(match.group(4)!) ?? 0,
+          description: match.group(5)!,
+        ),
+      );
+    }
+    return _ParsedScanBlock(
+      error: trimmed,
+      verdict: verdict,
+      findings: findings,
     );
   }
 }

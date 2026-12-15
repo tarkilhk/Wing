@@ -648,13 +648,17 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
                   _pendingReviewCompleter = null;
                 }
               }
-              if (!_disposed && generation == _generation) {
+              if (!_disposed &&
+                  generation == _generation &&
+                  review.canForceScan) {
                 updateRow(
                   profileName,
                   (row) => row.copyWith(
                     phase: ProfileDeployPhase.running,
                     outcomeSummary: approved
-                        ? 'Applying approved install…'
+                        ? (review.isInstall
+                              ? 'Applying approved install…'
+                              : 'Applying approved update…')
                         : 'Skipped after review',
                   ),
                 );
@@ -675,7 +679,9 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
             approvedCapabilitiesForBatch = true;
           }
           if (deployResult.declinedScanReview) {
-            stopBatchReason = 'Skipped after security-scan review';
+            stopBatchReason = deployResult.phase == ProfileDeployPhase.blocked
+                ? 'Skipped · Blocked by security scan'
+                : 'Skipped after security-scan review';
           }
 
           final refreshedRow = target.matchIn(session.state.rows);
@@ -1001,6 +1007,8 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
           phase: ProfileDeployPhase.failed,
           summary:
               session.state.error ?? 'Could not update ${target.displayName}.',
+          approvedCaution: learnedCaution,
+          approvedCapabilities: learnedCaps,
         );
       }
       if (outcome.kind == PluginSingleUpdateKind.consentRequired) {
@@ -1028,42 +1036,18 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
         continue;
       }
       if (outcome.kind == PluginSingleUpdateKind.scanBlocked) {
-        final errorText = outcome.error ?? '';
-        if (!outcome.canForceScan) {
-          return _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.blocked,
-            summary: errorText.isNotEmpty
-                ? errorText
-                : 'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'})',
-          );
-        }
-        if (forceScan) {
-          return _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.blocked,
-            summary: errorText.isNotEmpty
-                ? errorText
-                : 'Blocked by security scan.',
-          );
-        }
-        final approved = await onRequestReview(
-          ProfilePluginDeployReview.scanBlocked(
-            profileName: profile.name,
-            profileLabel: profile.label,
-            pluginName: outcome.name,
-            scanVerdict: outcome.scanVerdict,
-            scanFindings: outcome.scanFindings,
-            canForceScan: outcome.canForceScan,
-            isInstall: false,
-            fallbackDetail: outcome.error,
-          ),
+        final blocked = await _resolveScanBlock(
+          profile: profile,
+          pluginName: outcome.name,
+          scanVerdict: outcome.scanVerdict,
+          scanFindings: outcome.scanFindings,
+          canForceScan: outcome.canForceScan,
+          isInstall: false,
+          alreadyForced: forceScan,
+          fallbackDetail: outcome.error,
+          onRequestReview: onRequestReview,
         );
-        if (!approved) {
-          return const _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.skipped,
-            summary: 'Skipped after security-scan review',
-            declinedScanReview: true,
-          );
-        }
+        if (blocked != null) return blocked;
         forceScan = true;
         learnedCaution = true;
         continue;
@@ -1078,6 +1062,8 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
           return _SingleProfileDeployResult(
             phase: ProfileDeployPhase.failed,
             summary: session.state.error!,
+            approvedCaution: learnedCaution,
+            approvedCapabilities: learnedCaps,
           );
         }
         needsRestart =
@@ -1130,51 +1116,22 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
           phase: ProfileDeployPhase.failed,
           summary:
               session.state.error ?? 'Could not install ${target.displayName}.',
+          approvedCaution: learnedCaution,
         );
       }
       if (outcome.isScanBlocked) {
-        if (!outcome.canForceScan || force) {
-          if (!outcome.canForceScan && !force) {
-            await onRequestReview(
-              ProfilePluginDeployReview.scanBlocked(
-                profileName: profile.name,
-                profileLabel: profile.label,
-                pluginName: outcome.pluginName,
-                scanVerdict: outcome.scanVerdict,
-                scanFindings: outcome.scanFindings,
-                canForceScan: false,
-                isInstall: true,
-                fallbackDetail: outcome.error,
-              ),
-            );
-          }
-          return _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.blocked,
-            summary:
-                outcome.error ??
-                'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'})',
-            declinedScanReview: !outcome.canForceScan,
-          );
-        }
-        final approved = await onRequestReview(
-          ProfilePluginDeployReview.scanBlocked(
-            profileName: profile.name,
-            profileLabel: profile.label,
-            pluginName: outcome.pluginName,
-            scanVerdict: outcome.scanVerdict,
-            scanFindings: outcome.scanFindings,
-            canForceScan: outcome.canForceScan,
-            isInstall: true,
-            fallbackDetail: outcome.error,
-          ),
+        final blocked = await _resolveScanBlock(
+          profile: profile,
+          pluginName: outcome.pluginName,
+          scanVerdict: outcome.scanVerdict,
+          scanFindings: outcome.scanFindings,
+          canForceScan: outcome.canForceScan,
+          isInstall: true,
+          alreadyForced: force,
+          fallbackDetail: outcome.error,
+          onRequestReview: onRequestReview,
         );
-        if (!approved) {
-          return const _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.skipped,
-            summary: 'Skipped after security-scan review',
-            declinedScanReview: true,
-          );
-        }
+        if (blocked != null) return blocked;
         force = true;
         learnedCaution = true;
         continue;
@@ -1220,12 +1177,17 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
         );
       }
       if (outcome.isScanBlocked) {
-        return _SingleProfileDeployResult(
-          phase: ProfileDeployPhase.blocked,
-          summary:
-              outcome.error ??
-              'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'}).',
-        );
+        return (await _resolveScanBlock(
+          profile: profile,
+          pluginName: outcome.pluginName,
+          scanVerdict: outcome.scanVerdict,
+          scanFindings: outcome.scanFindings,
+          canForceScan: outcome.canForceScan,
+          isInstall: true,
+          alreadyForced: true,
+          fallbackDetail: outcome.error,
+          onRequestReview: onRequestReview,
+        ))!;
       }
       final refreshed = session.state.rows
           .where((r) => r.isWingCompanion)
@@ -1271,36 +1233,22 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
           phase: ProfileDeployPhase.failed,
           summary:
               session.state.error ?? 'Could not install Wing Companion.',
+          approvedCaution: learnedCaution,
         );
       }
       if (outcome.isScanBlocked) {
-        if (!outcome.canForceScan || force) {
-          return _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.blocked,
-            summary:
-                outcome.error ??
-                'Blocked by security scan (${outcome.scanVerdict ?? 'blocked'}).',
-          );
-        }
-        final approved = await onRequestReview(
-          ProfilePluginDeployReview.scanBlocked(
-            profileName: profile.name,
-            profileLabel: profile.label,
-            pluginName: outcome.pluginName,
-            scanVerdict: outcome.scanVerdict,
-            scanFindings: outcome.scanFindings,
-            canForceScan: outcome.canForceScan,
-            isInstall: true,
-            fallbackDetail: outcome.error,
-          ),
+        final blocked = await _resolveScanBlock(
+          profile: profile,
+          pluginName: outcome.pluginName,
+          scanVerdict: outcome.scanVerdict,
+          scanFindings: outcome.scanFindings,
+          canForceScan: outcome.canForceScan,
+          isInstall: true,
+          alreadyForced: force,
+          fallbackDetail: outcome.error,
+          onRequestReview: onRequestReview,
         );
-        if (!approved) {
-          return const _SingleProfileDeployResult(
-            phase: ProfileDeployPhase.skipped,
-            summary: 'Skipped after security-scan review',
-            declinedScanReview: true,
-          );
-        }
+        if (blocked != null) return blocked;
         force = true;
         learnedCaution = true;
         continue;
@@ -1333,6 +1281,74 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
       phase: ProfileDeployPhase.failed,
       summary: 'Wing install did not complete.',
     );
+  }
+
+  /// Resolves a security-scan block across install, update, and Wing deploy
+  /// paths with one policy: non-forceable verdicts always present their
+  /// findings dialog once and halt the remaining batch; forceable `caution`
+  /// verdicts prompt once and return `null` when approved for retry.
+  Future<_SingleProfileDeployResult?> _resolveScanBlock({
+    required HermesProfile profile,
+    required String pluginName,
+    required String? scanVerdict,
+    required List<PluginScanFinding> scanFindings,
+    required bool canForceScan,
+    required bool isInstall,
+    required bool alreadyForced,
+    required String? fallbackDetail,
+    required Future<bool> Function(ProfilePluginDeployReview review)
+    onRequestReview,
+  }) async {
+    final errorText = fallbackDetail?.trim() ?? '';
+    if (!canForceScan) {
+      await onRequestReview(
+        ProfilePluginDeployReview.scanBlocked(
+          profileName: profile.name,
+          profileLabel: profile.label,
+          pluginName: pluginName,
+          scanVerdict: scanVerdict,
+          scanFindings: scanFindings,
+          canForceScan: false,
+          isInstall: isInstall,
+          fallbackDetail: fallbackDetail,
+        ),
+      );
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.blocked,
+        summary: errorText.isNotEmpty
+            ? errorText
+            : 'Blocked by security scan (${scanVerdict ?? 'blocked'})',
+        declinedScanReview: true,
+      );
+    }
+    if (alreadyForced) {
+      return _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.blocked,
+        summary: errorText.isNotEmpty
+            ? errorText
+            : 'Blocked by security scan (${scanVerdict ?? 'blocked'})',
+      );
+    }
+    final approved = await onRequestReview(
+      ProfilePluginDeployReview.scanBlocked(
+        profileName: profile.name,
+        profileLabel: profile.label,
+        pluginName: pluginName,
+        scanVerdict: scanVerdict,
+        scanFindings: scanFindings,
+        canForceScan: true,
+        isInstall: isInstall,
+        fallbackDetail: fallbackDetail,
+      ),
+    );
+    if (!approved) {
+      return const _SingleProfileDeployResult(
+        phase: ProfileDeployPhase.skipped,
+        summary: 'Skipped after security-scan review',
+        declinedScanReview: true,
+      );
+    }
+    return null;
   }
 
   @override

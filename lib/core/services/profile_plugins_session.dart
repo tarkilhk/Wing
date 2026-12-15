@@ -148,15 +148,26 @@ class ProfilePluginsSession extends ChangeNotifier {
     wingGithubVersion: wingGithubVersion ?? _state.wingGithubVersion,
   );
 
+  static bool _isServerRpcRefusal(Object error) =>
+      error is JsonRpcError && !isTemporaryWorkspaceFailure(error);
+
   String _readError(Object error) {
     if (error is FormatException) {
       return 'The server returned an invalid response.';
     }
     if (error is JsonRpcError) {
-      return mcpErrorMessage(
-        error.message,
-        summary: 'Hermes refused the plugin request.',
-      );
+      if (error.reason == 'connection_closed') {
+        return 'Connection to Hermes was interrupted. Check the connection and retry.';
+      }
+      if (error.reason == 'request_timeout') {
+        return 'Hermes took too long to respond. Check the connection and retry.';
+      }
+      if (!isTemporaryWorkspaceFailure(error)) {
+        return mcpErrorMessage(
+          error.message,
+          summary: 'Hermes refused the plugin request.',
+        );
+      }
     }
     if (error is AdministrationFailure && error.serverError != null) {
       return mcpErrorMessage(
@@ -327,7 +338,7 @@ class ProfilePluginsSession extends ChangeNotifier {
       _publish(
         _copyState(
           phase: ProfilePluginsPhase.idle,
-          error: dispatched && error is! JsonRpcError && error is! AdministrationFailure
+          error: dispatched && !_isServerRpcRefusal(error) && error is! AdministrationFailure
               ? 'Auto-update setting could not be confirmed. Refresh before trying again.'
               : _readError(error),
           retryable: false,
@@ -513,7 +524,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     } catch (error) {
       if (!_active(generation)) return false;
       final definite =
-          error is JsonRpcError || error is AdministrationFailure;
+          _isServerRpcRefusal(error) || error is AdministrationFailure;
       final message = acknowledged
           ? 'Settings saved. Current plugin inventory is unavailable; refresh to check.'
           : definite
@@ -588,12 +599,31 @@ class ProfilePluginsSession extends ChangeNotifier {
       if (response['ok'] == false &&
           response['consent_required'] != true &&
           response['scan_blocked'] != true) {
+        final serverError = response['error'] is String
+            ? response['error'] as String
+            : null;
+        final scanOutcome = serverError == null
+            ? null
+            : PluginSingleUpdateOutcome.tryDecodeScanBlockedError(
+                serverError,
+                fallbackName: plugin.name,
+              );
+        if (scanOutcome != null) {
+          _publish(
+            _copyState(
+              rows: rows,
+              phase: ProfilePluginsPhase.idle,
+              verified: true,
+              clearError: true,
+              retryable: false,
+            ),
+          );
+          return scanOutcome;
+        }
         refusedCleanly = true;
         throw AdministrationFailure(
           'Hermes refused to update ${plugin.name}.',
-          serverError: response['error'] is String
-              ? response['error'] as String
-              : null,
+          serverError: serverError,
         );
       }
       outcome = PluginSingleUpdateOutcome.decode(response, plugin.name);
@@ -634,8 +664,26 @@ class ProfilePluginsSession extends ChangeNotifier {
       return outcome;
     } catch (error) {
       if (!_active(generation)) return outcome;
+      if (outcome == null && _isServerRpcRefusal(error)) {
+        final scanOutcome = PluginSingleUpdateOutcome.tryDecodeScanBlockedError(
+          (error as JsonRpcError).message,
+          fallbackName: plugin.name,
+        );
+        if (scanOutcome != null) {
+          _publish(
+            _copyState(
+              rows: rows,
+              phase: ProfilePluginsPhase.idle,
+              verified: true,
+              clearError: true,
+              retryable: false,
+            ),
+          );
+          return scanOutcome;
+        }
+      }
       final definite =
-          error is JsonRpcError || error is AdministrationFailure;
+          _isServerRpcRefusal(error) || error is AdministrationFailure;
       final message = outcome != null
           ? 'Plugin updated. Current inventory is unavailable; refresh to check it.'
           : definite
@@ -713,7 +761,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     } catch (error) {
       if (!_active(generation)) return outcome;
       final definite =
-          error is JsonRpcError || error is AdministrationFailure;
+          _isServerRpcRefusal(error) || error is AdministrationFailure;
       final message = outcome != null
           ? 'Plugin removed. Current inventory is unavailable; refresh to check it.'
           : definite
@@ -994,7 +1042,7 @@ class ProfilePluginsSession extends ChangeNotifier {
         }
       }
       final definite =
-          error is JsonRpcError || error is AdministrationFailure;
+          _isServerRpcRefusal(error) || error is AdministrationFailure;
       final message = outcome != null
           ? 'Plugin installed. Current inventory is unavailable; refresh to check it.'
           : definite
@@ -1951,8 +1999,8 @@ class ProfilePluginsSession extends ChangeNotifier {
         if (!_active(generation)) return null;
       }
       final definite =
-          error is JsonRpcError || error is AdministrationFailure;
-      final detail = definite ? _readError(error) : _readError(error);
+          _isServerRpcRefusal(error) || error is AdministrationFailure;
+      final detail = _readError(error);
       final message = outcome != null
           ? 'Wing installed from GitHub main. Current inventory is unavailable; refresh to check it.'
           : removed

@@ -113,6 +113,9 @@ class _MultiProfilePluginsFixture {
   final Set<String> failRemoveProfiles = {};
   final Set<String> clearedMemoryProviderProfiles = {};
   final Set<String> cautionProfiles = {};
+  final Set<String> dangerousUpdateProfiles = {};
+  final Set<String> disconnectOnInstallProfiles = {};
+  final Set<String> disconnectOnListProfiles = {};
   int cautionResponsesSent = 0;
 
   List<Map<String, dynamic>> catalog = [
@@ -159,6 +162,13 @@ class _MultiProfilePluginsFixture {
     final action = params['action'] as String?;
 
     if (action == 'list') {
+      if (disconnectOnListProfiles.contains(profile)) {
+        throw JsonRpcError(
+          'plugins.manage',
+          'Desktop gateway connection closed',
+          reason: 'connection_closed',
+        );
+      }
       return {
         'plugins': [
           for (final row in pluginsByProfile[profile] ?? const [])
@@ -223,6 +233,13 @@ class _MultiProfilePluginsFixture {
         installGate = null;
         await gate.future;
       }
+      if (disconnectOnInstallProfiles.contains(profile)) {
+        throw JsonRpcError(
+          'plugins.manage',
+          'Desktop gateway connection closed',
+          reason: 'connection_closed',
+        );
+      }
       if (failProfiles.contains(profile)) {
         throw JsonRpcError(
           'plugins.manage',
@@ -280,6 +297,65 @@ class _MultiProfilePluginsFixture {
       return {
         'ok': true,
         'name': pluginName,
+        'activation': {
+          'live': true,
+          'reloaded_handlers': true,
+          'needs_restart': false,
+          'summary': ['Gateway reloaded live handlers.'],
+        },
+      };
+    }
+
+    if (action == 'update') {
+      final key = (params['name'] ?? params['key']) as String;
+      final force = params['force'] == true;
+      if (dangerousUpdateProfiles.contains(profile)) {
+        return {
+          'ok': false,
+          'name': key,
+          'scan_blocked': true,
+          'scan_verdict': 'DANGEROUS',
+          'error': 'Security scan blocked update (dangerous verdict).',
+          'scan_findings': [
+            {
+              'severity': 'critical',
+              'category': 'exfiltration',
+              'file': 'skills/bad/SKILL.md',
+              'line': 7,
+              'description': 'Exfiltrates local credentials.',
+            },
+          ],
+        };
+      }
+      if (cautionProfiles.contains(profile) && !force) {
+        cautionResponsesSent++;
+        return {
+          'ok': false,
+          'name': key,
+          'scan_blocked': true,
+          'scan_verdict': 'CAUTION',
+          'error': 'Security scan returned caution.',
+          'scan_findings': [
+            {
+              'severity': 'high',
+              'category': 'privilege_escalation',
+              'file': 'skills/ops/SKILL.md',
+              'line': 10,
+              'description': 'References sudo command.',
+            },
+          ],
+        };
+      }
+      for (final row in pluginsByProfile[profile] ?? const []) {
+        if (row['key'] == key || row['name'] == key) {
+          row['version'] = '2.6.1';
+          row['update_available'] = false;
+        }
+      }
+      return {
+        'ok': true,
+        'name': key,
+        'unchanged': false,
         'activation': {
           'live': true,
           'reloaded_handlers': true,
@@ -1993,4 +2069,172 @@ void main() {
       },
     );
   }
+
+  test(
+    'Multi-profile deploy carries update caution approval to installs and reports mid-batch disconnects accurately without Hermes refusal copy',
+    () async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'butler', 'client-work'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'tarkil-agent-skills',
+          'name': 'tarkil-agent-skills',
+          'source': 'git',
+          'description': 'Shared skills',
+          'status': 'enabled',
+          'version': '2.6.0',
+          'update_available': true,
+        },
+      ];
+      fixture.cautionProfiles.addAll(['default', 'butler']);
+
+      final session = PluginMultiProfileDeploySession(
+        server: fixture.http.server,
+        target: const PluginDeployTarget(
+          displayName: 'tarkil-agent-skills',
+          pluginKey: 'tarkil-agent-skills',
+          repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+        ),
+        currentProfileName: 'default',
+        readWingRelease: fixture.readWingRelease,
+      );
+      addTearDown(session.dispose);
+
+      await session.load();
+
+      // Simulate gateway dropping while butler's install is in-flight and
+      // remaining closed when client-work tries to refresh.
+      fixture.disconnectOnInstallProfiles.add('butler');
+      fixture.disconnectOnListProfiles.add('client-work');
+
+      final observedSummaries = <String>[];
+      session.addListener(() {
+        final summary = session.state.profileNamed('default')?.outcomeSummary;
+        if (summary != null) observedSummaries.add(summary);
+      });
+
+      final reviews = <ProfilePluginDeployReview>[];
+      await session.deploy(
+        const {'default', 'butler', 'client-work'},
+        onReview: (review) async {
+          reviews.add(review);
+          return true;
+        },
+      );
+
+      // Update caution was prompted once, showed "Applying approved update…",
+      // and carried force: true straight into butler's install call.
+      expect(reviews, hasLength(1));
+      expect(reviews.single.isInstall, isFalse);
+      expect(reviews.single.canForceScan, isTrue);
+      expect(observedSummaries, contains('Applying approved update…'));
+      expect(observedSummaries, isNot(contains('Applying approved install…')));
+
+      final butlerInstall = fixture.rpcCalls.firstWhere(
+        (c) => c['profile'] == 'butler' && c['action'] == 'install',
+      );
+      expect(butlerInstall['force'], isTrue);
+
+      final defaultRow = session.state.profileNamed('default')!;
+      final butlerRow = session.state.profileNamed('butler')!;
+      final clientWorkRow = session.state.profileNamed('client-work')!;
+
+      expect(defaultRow.phase, ProfileDeployPhase.succeeded);
+      expect(defaultRow.outcomeSummary, 'Updated v2.6.1');
+
+      expect(butlerRow.phase, ProfileDeployPhase.failed);
+      expect(butlerRow.outcomeSummary, contains('could not be confirmed'));
+      expect(butlerRow.outcomeSummary, isNot(contains('Hermes refused')));
+
+      expect(clientWorkRow.phase, ProfileDeployPhase.failed);
+      expect(
+        clientWorkRow.outcomeSummary,
+        contains('Connection to Hermes was interrupted'),
+      );
+      expect(clientWorkRow.outcomeSummary, isNot(contains('Hermes refused')));
+
+      expect(
+        session.state.failedProfiles.map((r) => r.profile.name),
+        ['butler', 'client-work'],
+      );
+    },
+  );
+
+  test(
+    'Non-forceable dangerous scan block on update presents findings once and halts remaining profiles',
+    () async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'butler', 'client-work'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'tarkil-agent-skills',
+          'name': 'tarkil-agent-skills',
+          'source': 'git',
+          'description': 'Shared skills',
+          'status': 'enabled',
+          'version': '2.6.0',
+          'update_available': true,
+        },
+      ];
+      fixture.dangerousUpdateProfiles.add('default');
+
+      final session = PluginMultiProfileDeploySession(
+        server: fixture.http.server,
+        target: const PluginDeployTarget(
+          displayName: 'tarkil-agent-skills',
+          pluginKey: 'tarkil-agent-skills',
+          repo: 'http://gitea:13684/tarkil-org/agent-skills.git',
+        ),
+        currentProfileName: 'default',
+        readWingRelease: fixture.readWingRelease,
+      );
+      addTearDown(session.dispose);
+
+      await session.load();
+
+      final reviews = <ProfilePluginDeployReview>[];
+      await session.deploy(
+        const {'default', 'butler', 'client-work'},
+        onReview: (review) async {
+          reviews.add(review);
+          return false;
+        },
+      );
+
+      expect(reviews, hasLength(1));
+      expect(reviews.single.canForceScan, isFalse);
+      expect(reviews.single.scanVerdict, 'dangerous');
+      expect(reviews.single.scanFindings, hasLength(1));
+
+      expect(
+        session.state.profileNamed('default')!.phase,
+        ProfileDeployPhase.blocked,
+      );
+      expect(
+        session.state.profileNamed('butler')!.phase,
+        ProfileDeployPhase.skipped,
+      );
+      expect(
+        session.state.profileNamed('butler')!.outcomeSummary,
+        'Skipped · Blocked by security scan',
+      );
+      expect(
+        session.state.profileNamed('client-work')!.phase,
+        ProfileDeployPhase.skipped,
+      );
+      // No install/update RPC was dispatched to butler or client-work.
+      expect(
+        fixture.rpcCalls.where(
+          (c) =>
+              c['profile'] != 'default' &&
+              (c['action'] == 'install' || c['action'] == 'update'),
+        ),
+        isEmpty,
+      );
+    },
+  );
 }
