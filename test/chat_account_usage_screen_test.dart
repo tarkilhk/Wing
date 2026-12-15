@@ -141,6 +141,7 @@ void main() {
           final recovery = harness.fixture.accountGate = Completer();
           await tester.tap(retry);
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 1250));
           await tester.pump();
           expect(progress(), findsOneWidget);
           expect(

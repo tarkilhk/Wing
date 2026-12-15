@@ -421,6 +421,7 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                           children: [
                             Expanded(
                               child: StudioFormHeader(
+                                slotHeight: 36,
                                 title: Row(
                                   children: [
                                     Flexible(
@@ -442,11 +443,29 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                                 ),
                               ),
                             ),
-                          const SizedBox(width: 4),
-                          if (widget.onOpenQuotas != null)
+                            const SizedBox(width: 4),
+                            if (widget.onOpenQuotas != null)
+                              StudioButtonPress(
+                                child: IconButton(
+                                  key: const Key('chat-model-open-quotas'),
+                                  style: IconButton.styleFrom(
+                                    minimumSize: const Size(36, 36),
+                                    padding: EdgeInsets.zero,
+                                    tapTargetSize:
+                                        MaterialTapTargetSize.shrinkWrap,
+                                    visualDensity: VisualDensity.standard,
+                                  ),
+                                  tooltip: 'Open Usage › Providers',
+                                  onPressed: _applying
+                                      ? null
+                                      : widget.onOpenQuotas,
+                                  icon: _QuotaShortcutIcon(
+                                    severity: widget.quotaSeverity,
+                                  ),
+                                ),
+                              ),
                             StudioButtonPress(
                               child: IconButton(
-                                key: const Key('chat-model-open-quotas'),
                                 style: IconButton.styleFrom(
                                   minimumSize: const Size(36, 36),
                                   padding: EdgeInsets.zero,
@@ -454,224 +473,209 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
                                       MaterialTapTargetSize.shrinkWrap,
                                   visualDensity: VisualDensity.standard,
                                 ),
-                                tooltip: 'Open Usage › Providers',
-                                onPressed: _applying
-                                    ? null
-                                    : widget.onOpenQuotas,
-                                icon: _QuotaShortcutIcon(
-                                  severity: widget.quotaSeverity,
-                                ),
+                                tooltip: 'Close',
+                                onPressed: _applying ? null : widget.onCancel,
+                                icon: const Icon(Icons.close_rounded),
                               ),
                             ),
-                          StudioButtonPress(
-                            child: IconButton(
-                              style: IconButton.styleFrom(
-                                minimumSize: const Size(36, 36),
-                                padding: EdgeInsets.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                visualDensity: VisualDensity.standard,
-                              ),
-                              tooltip: 'Close',
-                              onPressed: _applying ? null : widget.onCancel,
-                              icon: const Icon(Icons.close_rounded),
+                          ],
+                        ),
+                        Positioned(
+                          top: 4,
+                          child: Container(
+                            width: 32,
+                            height: 3,
+                            decoration: BoxDecoration(
+                              color: tokens.border,
+                              borderRadius: WingRadius.control,
                             ),
-                          ),
-                        ],
-                      ),
-                      Positioned(
-                        top: 4,
-                        child: Container(
-                          width: 32,
-                          height: 3,
-                          decoration: BoxDecoration(
-                            color: tokens.border,
-                            borderRadius: WingRadius.control,
                           ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
-                ),
-                if (scopeSummary != null)
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        scopeSummary,
-                        key: const Key('chat-model-scope-summary'),
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: tokens.typography.label.copyWith(
-                          fontSize: 11,
-                          height: 1.2,
-                          color: tokens.muted,
+                  if (scopeSummary != null)
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 2),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          scopeSummary,
+                          key: const Key('chat-model-scope-summary'),
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: tokens.typography.label.copyWith(
+                            fontSize: 11,
+                            height: 1.2,
+                            color: tokens.muted,
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                Flexible(
-                  child: widget.modelPreferences == null
-                      ? _buildChooser(
-                          defaultRoute: defaultRoute,
-                          onToggleFavorite: widget.onToggleFavorite,
-                        )
-                      : ValueListenableBuilder<ModelSelectionPreferencesFact>(
-                          valueListenable: widget.modelPreferences!,
-                          builder: (context, fact, _) {
-                            final prefs =
-                                fact.display ??
-                                ModelSelectionPreferences.empty();
-                            return Column(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                if (fact.error != null)
-                                  Padding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 16,
-                                    ),
-                                    child: Row(
-                                      children: [
-                                        Expanded(
-                                          child: StudioError(fact.error!),
-                                        ),
-                                        if (fact.validity ==
-                                                ModelSelectionPreferencesValidity
-                                                    .invalid &&
-                                            widget.onResetModelPreferences !=
-                                                null)
-                                          StudioButtonPress(
-                                            child: TextButton(
-                                              key: const Key(
-                                                'reset-model-preferences',
-                                              ),
-                                              onPressed: _applying
-                                                  ? null
-                                                  : widget
-                                                        .onResetModelPreferences,
-                                              child: const Text('Reset'),
-                                            ),
+                  Flexible(
+                    child: widget.modelPreferences == null
+                        ? _buildChooser(
+                            defaultRoute: defaultRoute,
+                            onToggleFavorite: widget.onToggleFavorite,
+                          )
+                        : ValueListenableBuilder<ModelSelectionPreferencesFact>(
+                            valueListenable: widget.modelPreferences!,
+                            builder: (context, fact, _) {
+                              final prefs =
+                                  fact.display ??
+                                  ModelSelectionPreferences.empty();
+                              return Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  if (fact.error != null)
+                                    Padding(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: 16,
+                                      ),
+                                      child: Row(
+                                        children: [
+                                          Expanded(
+                                            child: StudioError(fact.error!),
                                           ),
-                                      ],
+                                          if (fact.validity ==
+                                                  ModelSelectionPreferencesValidity
+                                                      .invalid &&
+                                              widget.onResetModelPreferences !=
+                                                  null)
+                                            StudioButtonPress(
+                                              child: TextButton(
+                                                key: const Key(
+                                                  'reset-model-preferences',
+                                                ),
+                                                onPressed: _applying
+                                                    ? null
+                                                    : widget
+                                                          .onResetModelPreferences,
+                                                child: const Text('Reset'),
+                                              ),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  Flexible(
+                                    child: _buildChooser(
+                                      defaultRoute: defaultRoute,
+                                      favorites: prefs.favorites,
+                                      recents: prefs.recents,
+                                      onToggleFavorite: fact.canEdit
+                                          ? widget.onToggleFavorite
+                                          : null,
                                     ),
                                   ),
-                                Flexible(
-                                  child: _buildChooser(
-                                    defaultRoute: defaultRoute,
-                                    favorites: prefs.favorites,
-                                    recents: prefs.recents,
-                                    onToggleFavorite: fact.canEdit
-                                        ? widget.onToggleFavorite
-                                        : null,
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
-                        ),
-                ),
-                if (_applyError != null)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: StudioError(_applyError!),
-                  ),
-                Container(
-                  decoration: BoxDecoration(
-                    border: Border(top: BorderSide(color: tokens.border)),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 4,
-                  ),
-                  child: OverflowBar(
-                    alignment: MainAxisAlignment.spaceBetween,
-                    overflowAlignment: OverflowBarAlignment.end,
-                    overflowSpacing: 4,
-                    children: [
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (controls?.reasoningChoices.isNotEmpty == true)
-                            ChatReasoningControl(
-                              effort: _selectedEffort,
-                              choices: controls!.reasoningChoices,
-                              onChanged: _applying
-                                  ? null
-                                  : (value) =>
-                                        setState(() => _selectedEffort = value),
-                            ),
-                          if (controls?.fast == true)
-                            ChatFastControl(
-                              mode: _fastMode,
-                              showLabel: true,
-                              onChanged: _applying
-                                  ? null
-                                  : (value) =>
-                                        setState(() => _fastMode = value),
-                            ),
-                          StudioButtonPress(
-                            child: PopupMenuButton<String>(
-                              style: IconButton.styleFrom(
-                                minimumSize: const Size(36, 36),
-                                padding: EdgeInsets.zero,
-                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                                visualDensity: VisualDensity.standard,
-                              ),
-                              padding: EdgeInsets.zero,
-                              tooltip: 'More model options',
-                              enabled: !_applying,
-                              icon: const Icon(Icons.more_horiz_rounded),
-                              onSelected: (value) {
-                                if (value == 'default') {
-                                  _apply(useProfileDefault: true);
-                                } else if (value == 'manual') {
-                                  _enterModel();
-                                } else if (value == 'defaults') {
-                                  widget.onOpenProfileDefaults?.call();
-                                } else {
-                                  widget.onReviewProviderAccess();
-                                }
-                              },
-                              itemBuilder: (_) => [
-                                const StudioPopupMenuItem(
-                                  value: 'default',
-                                  child: Text('Use profile default'),
-                                ),
-                                const StudioPopupMenuItem(
-                                  value: 'manual',
-                                  child: Text('Enter model ID'),
-                                ),
-                                if (widget.onOpenProfileDefaults != null)
-                                  const StudioPopupMenuItem(
-                                    value: 'defaults',
-                                    child: Text('Profile defaults & routing'),
-                                  ),
-                                const StudioPopupMenuItem(
-                                  value: 'access',
-                                  child: Text('Review provider access'),
-                                ),
-                              ],
-                            ),
+                                ],
+                              );
+                            },
                           ),
-                        ],
-                      ),
-                      StudioFormActions(
-                        onCancel: _applying
-                            ? null
-                            : () => Navigator.pop(context),
-                        onConfirm: _applying ? null : _apply,
-                        confirmLabel: 'Apply model settings',
-                        busy: _applying,
-                        progressLabel: 'Applying model settings',
-                      ),
-                    ],
                   ),
-                ),
-              ],
+                  if (_applyError != null)
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: StudioError(_applyError!),
+                    ),
+                  Container(
+                    decoration: BoxDecoration(
+                      border: Border(top: BorderSide(color: tokens.border)),
+                    ),
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 16,
+                      vertical: 4,
+                    ),
+                    child: OverflowBar(
+                      alignment: MainAxisAlignment.spaceBetween,
+                      overflowAlignment: OverflowBarAlignment.end,
+                      overflowSpacing: 4,
+                      children: [
+                        Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            if (controls?.reasoningChoices.isNotEmpty == true)
+                              ChatReasoningControl(
+                                effort: _selectedEffort,
+                                choices: controls!.reasoningChoices,
+                                onChanged: _applying
+                                    ? null
+                                    : (value) => setState(
+                                        () => _selectedEffort = value,
+                                      ),
+                              ),
+                            if (controls?.fast == true)
+                              ChatFastControl(
+                                mode: _fastMode,
+                                showLabel: true,
+                                onChanged: _applying
+                                    ? null
+                                    : (value) =>
+                                          setState(() => _fastMode = value),
+                              ),
+                            StudioButtonPress(
+                              child: PopupMenuButton<String>(
+                                style: IconButton.styleFrom(
+                                  minimumSize: const Size(36, 36),
+                                  padding: EdgeInsets.zero,
+                                  tapTargetSize:
+                                      MaterialTapTargetSize.shrinkWrap,
+                                  visualDensity: VisualDensity.standard,
+                                ),
+                                padding: EdgeInsets.zero,
+                                tooltip: 'More model options',
+                                enabled: !_applying,
+                                icon: const Icon(Icons.more_horiz_rounded),
+                                onSelected: (value) {
+                                  if (value == 'default') {
+                                    _apply(useProfileDefault: true);
+                                  } else if (value == 'manual') {
+                                    _enterModel();
+                                  } else if (value == 'defaults') {
+                                    widget.onOpenProfileDefaults?.call();
+                                  } else {
+                                    widget.onReviewProviderAccess();
+                                  }
+                                },
+                                itemBuilder: (_) => [
+                                  const StudioPopupMenuItem(
+                                    value: 'default',
+                                    child: Text('Use profile default'),
+                                  ),
+                                  const StudioPopupMenuItem(
+                                    value: 'manual',
+                                    child: Text('Enter model ID'),
+                                  ),
+                                  if (widget.onOpenProfileDefaults != null)
+                                    const StudioPopupMenuItem(
+                                      value: 'defaults',
+                                      child: Text('Profile defaults & routing'),
+                                    ),
+                                  const StudioPopupMenuItem(
+                                    value: 'access',
+                                    child: Text('Review provider access'),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                        StudioFormActions(
+                          onCancel: _applying
+                              ? null
+                              : () => Navigator.pop(context),
+                          onConfirm: _applying ? null : _apply,
+                          confirmLabel: 'Apply model settings',
+                          busy: _applying,
+                          progressLabel: 'Applying model settings',
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
-      ),
       ),
     );
   }

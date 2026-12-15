@@ -419,9 +419,10 @@ void main() {
               '${brightness.name}-${enlarged ? 'large' : 'normal'}';
           await captureFrame(tester, '$prefix-stale');
 
-          // Tap Refresh while read is held: notice clears and header Wing appears immediately.
+          // Tap Refresh while read is held: notice clears and header Wing lands after morph.
           await tester.tap(refreshButton);
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 1250));
           await tester.pump();
           expect(refreshNotice, findsNothing);
           expect(find.byType(StudioLoading), findsOneWidget);

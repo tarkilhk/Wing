@@ -86,6 +86,7 @@ void main() {
         held = Completer<void>();
         await tester.tap(find.byTooltip('Retry'));
         await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1250));
         await tester.pump();
         expect(find.byType(StudioLoading), findsOneWidget);
         expect(

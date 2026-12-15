@@ -206,8 +206,7 @@ void main() {
           await captureJourney(tester, 'account-usage-failed-$suffix');
           final recovering = fixture.accountUsageGate = Completer();
           await tapJourneyControl(tester, retry);
-          await tester.pump();
-          await tester.pump();
+          await _pumpUntil(tester, () => progress().evaluate().isNotEmpty);
           expect(progress(), findsOneWidget);
           expect(tester.widget<IconButton>(retry).onPressed, isNull);
           expect(

@@ -441,7 +441,7 @@ void main() {
           await tester.tap(find.byTooltip('Lock against agent edits'));
           await tester.pump();
           expect(f.session.state.saving, isTrue);
-          expect(find.byType(StudioLoadingRegion), findsOneWidget);
+          expect(find.byType(StudioLoadingRegion), findsWidgets);
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
           await tester.pump(const Duration(milliseconds: 250));
@@ -472,6 +472,7 @@ void main() {
           expect(find.byTooltip('Retry').hitTestable(), findsOneWidget);
           await tester.tap(find.byTooltip('Retry'));
           await tester.pump();
+          await tester.pump(const Duration(milliseconds: 1250));
           await tester.pump();
           expect(find.byType(StudioLoading), findsOneWidget);
           f.readHold!.complete();

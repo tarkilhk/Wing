@@ -106,6 +106,11 @@ void registerUpstreamCapabilitiesScenarios({
                 ),
             isTrue,
           );
+          await tester.scrollUntilVisible(
+            find.text('work'),
+            160,
+            scrollable: find.byType(Scrollable).first,
+          );
           expect(find.text('work'), findsOneWidget);
           fixture.accountsGate!.complete();
           await tester.pumpAndSettle(

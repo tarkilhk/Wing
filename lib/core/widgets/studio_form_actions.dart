@@ -68,8 +68,13 @@ class StudioDialog extends StatelessWidget {
 /// Draft forms dismiss through their footer, reserving the header for context
 /// and the existing independently admitted read-progress slot.
 class StudioFormHeader extends StatelessWidget {
-  const StudioFormHeader({super.key, required this.title});
+  const StudioFormHeader({
+    super.key,
+    required this.title,
+    this.slotHeight = 48,
+  });
   final Widget title;
+  final double slotHeight;
 
   @override
   Widget build(BuildContext context) => Row(
@@ -80,7 +85,7 @@ class StudioFormHeader extends StatelessWidget {
           child: title,
         ),
       ),
-      const StudioLoadingSlot(),
+      StudioLoadingSlot(height: slotHeight),
     ],
   );
 }

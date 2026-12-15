@@ -109,7 +109,9 @@ void main() {
         expect(find.byType(StudioLoading), findsNothing);
         await _capture(tester, '$prefix-error');
         await tester.tap(find.byTooltip('Retry'));
-        await _frames(tester);
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 1250));
+        await tester.pump();
         _expectLoading();
         retry.complete(_metadata(true));
         await tester.pumpAndSettle();

@@ -1547,9 +1547,9 @@ abstract final class StudioRefreshMorph {
 /// three-feather mark and flies it along the shared 1-DOF rubber-band
 /// trajectory into the top-right header [StudioLoadingSlot] on tap.
 ///
-/// Wrapped in [StudioButtonPress] by default. Under reduced motion, or when no
-/// active [StudioLoadingSlot] is mounted, tapping runs [onPressed] immediately
-/// with zero tickers.
+/// Wrapped in [StudioButtonPress]. Under reduced motion, or when no active
+/// [StudioLoadingSlot] is mounted, tapping runs [onPressed] immediately with
+/// zero tickers.
 class StudioRefreshMorphButton extends StatefulWidget {
   const StudioRefreshMorphButton({
     super.key,
@@ -1564,7 +1564,6 @@ class StudioRefreshMorphButton extends StatefulWidget {
     this.style,
     this.autofocus = false,
     this.focusNode,
-    this.wrapWithButtonPress = true,
   });
 
   final VoidCallback? onPressed;
@@ -1578,7 +1577,6 @@ class StudioRefreshMorphButton extends StatefulWidget {
   final ButtonStyle? style;
   final bool autofocus;
   final FocusNode? focusNode;
-  final bool wrapWithButtonPress;
 
   @override
   State<StudioRefreshMorphButton> createState() =>
@@ -1609,8 +1607,8 @@ class _StudioRefreshMorphButtonState extends State<StudioRefreshMorphButton> {
   }
 
   @override
-  Widget build(BuildContext context) {
-    final button = IconButton(
+  Widget build(BuildContext context) => StudioButtonPress(
+    child: IconButton(
       tooltip: widget.tooltip,
       onPressed: widget.onPressed == null ? null : _handlePressed,
       iconSize: widget.iconSize,
@@ -1622,11 +1620,8 @@ class _StudioRefreshMorphButtonState extends State<StudioRefreshMorphButton> {
       autofocus: widget.autofocus,
       focusNode: widget.focusNode,
       icon: Icon(widget.icon, key: _iconKey),
-    );
-    return widget.wrapWithButtonPress
-        ? StudioButtonPress(child: button)
-        : button;
-  }
+    ),
+  );
 }
 
 class _StudioRefreshState extends State<StudioRefresh>
