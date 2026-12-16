@@ -1721,38 +1721,116 @@ class DashboardClient {
     return res;
   }
 
+  Future<T> _withWriteDeadline<T>(
+    Future<T> pending,
+    DateTime? deadline,
+    Duration? timeout,
+  ) {
+    if (deadline == null) return pending;
+    final remaining = deadline.difference(DateTime.now());
+    if (remaining <= Duration.zero) {
+      return Future<T>.error(TimeoutException('Write timed out', timeout));
+    }
+    return pending.timeout(
+      remaining,
+      onTimeout: () => throw TimeoutException('Write timed out', timeout),
+    );
+  }
+
   Future<Map<String, dynamic>> apiPost(
     String endpoint, {
     Map<String, dynamic>? body,
+    Duration? timeout,
     bool retried = false,
+    DateTime? deadline,
   }) async {
-    final Map<String, String> headers;
+    final effectiveDeadline =
+        deadline ?? (timeout == null ? null : DateTime.now().add(timeout));
+    var stage = 'authentication';
+    var sent = false;
     try {
-      headers = await _authHeaders().timeout(const Duration(seconds: 15));
-    } catch (error) {
-      if (error is SocketException ||
-          error is TimeoutException ||
-          error is http.ClientException ||
-          error is DashboardHttpException && error.statusCode >= 500) {
-        throw DashboardRequestNotSentException(error);
+      final Map<String, String> headers;
+      try {
+        headers = await _authHeaders().timeout(const Duration(seconds: 15));
+      } catch (error, stack) {
+        logConnectionDiagnostic(
+          'http.write_failed',
+          details: {
+            'method': 'POST',
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'auth_retry': retried,
+            'stage': stage,
+            'sent': false,
+            if (error is DashboardHttpException) 'http_status': error.statusCode,
+          },
+          error: error,
+          stackTrace: stack,
+        );
+        if (error is SocketException ||
+            error is TimeoutException ||
+            error is http.ClientException ||
+            error is DashboardHttpException && error.statusCode >= 500) {
+          throw DashboardRequestNotSentException(error);
+        }
+        rethrow;
+      }
+      _requireCurrentAccess();
+      stage = 'request';
+      final response = _http.post(
+        Uri.parse('$_baseUrl/api/$endpoint'),
+        headers: headers,
+        body: body != null ? jsonEncode(body) : null,
+      );
+      sent = true;
+      final res = await _withWriteDeadline(
+        response,
+        effectiveDeadline,
+        timeout,
+      );
+      stage = 'response';
+      if (res.statusCode == 401 && !retried) {
+        logConnectionDiagnostic(
+          'http.auth_retry',
+          details: {
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'http_status': 401,
+          },
+        );
+        _resetAuth(headers);
+      } else {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw DashboardHttpException.response(res, endpoint);
+        }
+        _adoptSessionCookies(res, headers);
+        stage = 'decode';
+        return _decodeMapResponse(res);
+      }
+    } catch (failure, stack) {
+      if (stage != 'authentication') {
+        logConnectionDiagnostic(
+          'http.write_failed',
+          details: {
+            'method': 'POST',
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'auth_retry': retried,
+            'stage': stage,
+            'sent': sent,
+            if (failure is DashboardHttpException)
+              'http_status': failure.statusCode,
+          },
+          error: failure,
+          stackTrace: stack,
+        );
       }
       rethrow;
     }
-    _requireCurrentAccess();
-    final res = await _http.post(
-      Uri.parse('$_baseUrl/api/$endpoint'),
-      headers: headers,
-      body: body != null ? jsonEncode(body) : null,
+    return apiPost(
+      endpoint,
+      body: body,
+      timeout: timeout,
+      retried: true,
+      deadline: effectiveDeadline,
     );
-    if (res.statusCode == 401 && !retried) {
-      _resetAuth(headers);
-      return apiPost(endpoint, body: body, retried: true);
-    }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw DashboardHttpException.response(res, endpoint);
-    }
-    _adoptSessionCookies(res, headers);
-    return _decodeMapResponse(res);
   }
 
   Future<Map<String, dynamic>> apiPostMultipart(
@@ -1802,54 +1880,41 @@ class DashboardClient {
   Future<Map<String, dynamic>> apiDeleteResult(
     String endpoint, {
     Map<String, dynamic>? body,
+    Duration? timeout,
     bool retried = false,
-  }) async {
-    final headers = await _authHeaders();
-    _requireCurrentAccess();
-    final res = await _http.delete(
-      Uri.parse('$_baseUrl/api/$endpoint'),
-      headers: headers,
-      body: body == null ? null : jsonEncode(body),
-    );
-    if (res.statusCode == 401 && !retried) {
-      _resetAuth(headers);
-      return apiDeleteResult(endpoint, body: body, retried: true);
-    }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw DashboardHttpException.response(res, endpoint);
-    }
-    _adoptSessionCookies(res, headers);
-    return _decodeMapResponse(res);
-  }
+  }) => _apiWrite(
+    'DELETE',
+    endpoint,
+    body: body,
+    timeout: timeout,
+    retried: retried,
+  );
 
   Future<Map<String, dynamic>> apiPatch(
     String endpoint, {
     required Map<String, dynamic> body,
+    Duration? timeout,
     bool retried = false,
-  }) async {
-    final headers = await _authHeaders();
-    _requireCurrentAccess();
-    final res = await _http.patch(
-      Uri.parse('$_baseUrl/api/$endpoint'),
-      headers: headers,
-      body: jsonEncode(body),
-    );
-    if (res.statusCode == 401 && !retried) {
-      _resetAuth(headers);
-      return apiPatch(endpoint, body: body, retried: true);
-    }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw DashboardHttpException.response(res, endpoint);
-    }
-    _adoptSessionCookies(res, headers);
-    return _decodeMapResponse(res);
-  }
+  }) => _apiWrite(
+    'PATCH',
+    endpoint,
+    body: body,
+    timeout: timeout,
+    retried: retried,
+  );
 
   Future<Map<String, dynamic>> apiPut(
     String endpoint, {
     Map<String, dynamic>? body,
+    Duration? timeout,
     bool retried = false,
-  }) => _apiWrite('PUT', endpoint, body: body, retried: retried);
+  }) => _apiWrite(
+    'PUT',
+    endpoint,
+    body: body,
+    timeout: timeout,
+    retried: retried,
+  );
 
   /// Owned commands supply exact route authority. Authentication and a 401
   /// refresh cannot turn a retired command into a new HTTP write.
@@ -1859,6 +1924,7 @@ class DashboardClient {
     required Map<String, dynamic> body,
     required bool Function() canDispatch,
     required void Function() onDispatched,
+    Duration? timeout,
   }) {
     var dispatched = false;
     void dispatchOnce() {
@@ -1871,6 +1937,7 @@ class DashboardClient {
       method,
       endpoint,
       body: body,
+      timeout: timeout,
       retried: false,
       canDispatch: canDispatch,
       onDispatched: dispatchOnce,
@@ -1881,9 +1948,11 @@ class DashboardClient {
     String method,
     String endpoint, {
     Map<String, dynamic>? body,
+    Duration? timeout,
     required bool retried,
     bool Function()? canDispatch,
     void Function()? onDispatched,
+    DateTime? deadline,
   }) async {
     if (!const {'PUT', 'POST', 'PATCH', 'DELETE'}.contains(method)) {
       throw ArgumentError.value(method);
@@ -1893,54 +1962,88 @@ class DashboardClient {
         StateError('Owned command retired.'),
       );
     }
-    final Map<String, String> headers;
+    final effectiveDeadline =
+        deadline ?? (timeout == null ? null : DateTime.now().add(timeout));
+    var stage = 'authentication';
+    var sent = false;
     try {
-      headers = await _authHeaders();
-    } catch (error) {
-      if (canDispatch != null) throw DashboardRequestNotSentException(error);
-      rethrow;
-    }
-    final encoded = body != null ? jsonEncode(body) : null;
-    _requireCurrentAccess();
-    if (canDispatch != null && (_closed || !canDispatch())) {
-      throw DashboardRequestNotSentException(
-        StateError('Owned command retired.'),
+      final headers = await _withWriteDeadline(
+        _authHeaders(),
+        effectiveDeadline,
+        timeout,
       );
-    }
-    final uri = Uri.parse('$_baseUrl/api/$endpoint');
-    final response = switch (method) {
-      'PUT' => _http.put(uri, headers: headers, body: encoded),
-      'POST' => _http.post(uri, headers: headers, body: encoded),
-      'PATCH' => _http.patch(uri, headers: headers, body: encoded),
-      'DELETE' => _http.delete(uri, headers: headers, body: encoded),
-      _ => throw ArgumentError.value(method),
-    };
-    onDispatched?.call();
-    final res = await response;
-    if (res.statusCode == 401 && !retried) {
-      _resetAuth(headers);
-      return _apiWrite(
-        method,
-        endpoint,
-        body: body,
-        retried: true,
-        canDispatch: canDispatch,
-        onDispatched: onDispatched,
+      final encoded = body != null ? jsonEncode(body) : null;
+      _requireCurrentAccess();
+      if (canDispatch != null && (_closed || !canDispatch())) {
+        throw DashboardRequestNotSentException(
+          StateError('Owned command retired.'),
+        );
+      }
+      stage = 'request';
+      final uri = Uri.parse('$_baseUrl/api/$endpoint');
+      final response = switch (method) {
+        'PUT' => _http.put(uri, headers: headers, body: encoded),
+        'POST' => _http.post(uri, headers: headers, body: encoded),
+        'PATCH' => _http.patch(uri, headers: headers, body: encoded),
+        'DELETE' => _http.delete(uri, headers: headers, body: encoded),
+        _ => throw ArgumentError.value(method),
+      };
+      onDispatched?.call();
+      sent = true;
+      final res = await _withWriteDeadline(
+        response,
+        effectiveDeadline,
+        timeout,
       );
-    }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
+      stage = 'response';
+      if (res.statusCode == 401 && !retried) {
+        logConnectionDiagnostic(
+          'http.auth_retry',
+          details: {
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'http_status': 401,
+          },
+        );
+        _resetAuth(headers);
+      } else {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw DashboardHttpException.response(res, endpoint);
+        }
+        _adoptSessionCookies(res, headers);
+        stage = 'decode';
+        return _decodeMapResponse(res);
+      }
+    } catch (failure, stack) {
+      if (failure is DashboardRequestNotSentException) rethrow;
       logConnectionDiagnostic(
         'http.write_failed',
         details: {
           'method': method,
           'endpoint': connectionDiagnosticEndpoint(endpoint),
-          'http_status': res.statusCode,
+          'auth_retry': retried,
+          'stage': stage,
+          'sent': sent,
+          if (failure is DashboardHttpException)
+            'http_status': failure.statusCode,
         },
+        error: failure,
+        stackTrace: stack,
       );
-      throw DashboardHttpException.response(res, endpoint);
+      if (!sent && canDispatch != null) {
+        throw DashboardRequestNotSentException(failure);
+      }
+      rethrow;
     }
-    _adoptSessionCookies(res, headers);
-    return _decodeMapResponse(res);
+    return _apiWrite(
+      method,
+      endpoint,
+      body: body,
+      timeout: timeout,
+      retried: true,
+      canDispatch: canDispatch,
+      onDispatched: onDispatched,
+      deadline: effectiveDeadline,
+    );
   }
 
   /// Current cron API, with structured rejection details and a timeout scoped

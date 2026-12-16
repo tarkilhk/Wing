@@ -521,100 +521,39 @@ class ProfileGatewayConnection {
       scope: scope,
       get: (endpoint, query) =>
           _dashboard.apiGet(endpoint, queryParameters: query),
-      ownedPatch: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        try {
-          return await _dashboard
-              .apiWriteOwned(
-                'PATCH',
-                endpoint,
-                body: body,
-                canDispatch: () =>
-                    !gateway._closed && dispatchAllowed && canDispatch(),
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 20));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      ownedDelete: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        try {
-          return await _dashboard
-              .apiWriteOwned(
-                'DELETE',
-                Uri.parse(endpoint)
-                    .replace(
-                      queryParameters: body.map(
-                        (key, value) => MapEntry(key, value.toString()),
-                      ),
-                    )
-                    .toString(),
-                body: const {},
-                canDispatch: () =>
-                    !gateway._closed && dispatchAllowed && canDispatch(),
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 20));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      ownedDeleteJson: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        try {
-          return await _dashboard
-              .apiWriteOwned(
-                'DELETE',
-                endpoint,
-                body: body,
-                canDispatch: () =>
-                    !gateway._closed && dispatchAllowed && canDispatch(),
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 20));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      post: (endpoint, body) => _dashboard
-          .apiPost(endpoint, body: body)
-          .timeout(const Duration(seconds: 30)),
-      ownedPost: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        bool active() => !gateway._closed && dispatchAllowed && canDispatch();
-        try {
-          return await _dashboard
-              .apiWriteOwned(
-                'POST',
-                endpoint,
-                body: body,
-                canDispatch: active,
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 30));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      ownedPut: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        bool active() => !gateway._closed && dispatchAllowed && canDispatch();
-        try {
-          return await _dashboard
-              .apiWriteOwned(
-                'PUT',
-                endpoint,
-                body: body,
-                canDispatch: active,
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 30));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
+      ownedPatch: ProfileGateway._ownedWrite(
+        _dashboard,
+        () => gateway._closed,
+        'PATCH',
+        ProfileGateway._ownedMutationTimeout,
+      ),
+      ownedDelete: ProfileGateway._ownedQueryDelete(
+        _dashboard,
+        () => gateway._closed,
+      ),
+      ownedDeleteJson: ProfileGateway._ownedWrite(
+        _dashboard,
+        () => gateway._closed,
+        'DELETE',
+        ProfileGateway._ownedMutationTimeout,
+      ),
+      post: (endpoint, body) => _dashboard.apiPost(
+        endpoint,
+        body: body,
+        timeout: ProfileGateway._ownedPostTimeout,
+      ),
+      ownedPost: ProfileGateway._ownedWrite(
+        _dashboard,
+        () => gateway._closed,
+        'POST',
+        ProfileGateway._ownedPostTimeout,
+      ),
+      ownedPut: ProfileGateway._ownedWrite(
+        _dashboard,
+        () => gateway._closed,
+        'PUT',
+        ProfileGateway._ownedPostTimeout,
+      ),
       rpc: (method, params) async {
         if (gateway._closed || _closed) {
           throw JsonRpcError(
@@ -965,6 +904,59 @@ class ProfileGateway {
        _close = close ?? _noop,
        _disconnect = disconnect ?? _noop;
 
+  static const _ownedMutationTimeout = Duration(seconds: 20);
+  static const _ownedPostTimeout = Duration(seconds: 30);
+  // Upstream Hermes runs retired-media / spillover scans synchronously before
+  // answering DELETE /api/sessions/{id}, which can exceed 20s on large SQLite
+  // stores even after the session delete itself has committed.
+  static const _ownedDeleteTimeout = Duration(seconds: 60);
+
+  static ScopedOwnedPost _ownedWrite(
+    DashboardClient dashboard,
+    bool Function() isClosed,
+    String method,
+    Duration timeout,
+  ) => (endpoint, body, canDispatch, onDispatched) async {
+    var dispatchAllowed = true;
+    try {
+      return await dashboard.apiWriteOwned(
+        method,
+        endpoint,
+        body: body,
+        timeout: timeout,
+        canDispatch: () => !isClosed() && dispatchAllowed && canDispatch(),
+        onDispatched: onDispatched,
+      );
+    } finally {
+      dispatchAllowed = false;
+    }
+  };
+
+  static ScopedOwnedPost _ownedQueryDelete(
+    DashboardClient dashboard,
+    bool Function() isClosed,
+  ) => (endpoint, body, canDispatch, onDispatched) async {
+    var dispatchAllowed = true;
+    try {
+      return await dashboard.apiWriteOwned(
+        'DELETE',
+        Uri.parse(endpoint)
+            .replace(
+              queryParameters: body.map(
+                (key, value) => MapEntry(key, value.toString()),
+              ),
+            )
+            .toString(),
+        body: const {},
+        timeout: _ownedDeleteTimeout,
+        canDispatch: () => !isClosed() && dispatchAllowed && canDispatch(),
+        onDispatched: onDispatched,
+      );
+    } finally {
+      dispatchAllowed = false;
+    }
+  };
+
   static Future<void> _nothing() async {}
   static void _noop() {}
 
@@ -1164,100 +1156,39 @@ class ProfileGateway {
       // its HTTP request running after the conversation reports failure.
       get: (endpoint, query) =>
           dashboard.apiGet(endpoint, queryParameters: query),
-      ownedPatch: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        try {
-          return await dashboard
-              .apiWriteOwned(
-                'PATCH',
-                endpoint,
-                body: body,
-                canDispatch: () =>
-                    !gateway._closed && dispatchAllowed && canDispatch(),
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 20));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      ownedDelete: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        try {
-          return await dashboard
-              .apiWriteOwned(
-                'DELETE',
-                Uri.parse(endpoint)
-                    .replace(
-                      queryParameters: body.map(
-                        (key, value) => MapEntry(key, value.toString()),
-                      ),
-                    )
-                    .toString(),
-                body: const {},
-                canDispatch: () =>
-                    !gateway._closed && dispatchAllowed && canDispatch(),
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 20));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      ownedDeleteJson: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        try {
-          return await dashboard
-              .apiWriteOwned(
-                'DELETE',
-                endpoint,
-                body: body,
-                canDispatch: () =>
-                    !gateway._closed && dispatchAllowed && canDispatch(),
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 20));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      post: (endpoint, body) => dashboard
-          .apiPost(endpoint, body: body)
-          .timeout(const Duration(seconds: 30)),
-      ownedPost: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        bool active() => !gateway._closed && dispatchAllowed && canDispatch();
-        try {
-          return await dashboard
-              .apiWriteOwned(
-                'POST',
-                endpoint,
-                body: body,
-                canDispatch: active,
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 30));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
-      ownedPut: (endpoint, body, canDispatch, onDispatched) async {
-        var dispatchAllowed = true;
-        bool active() => !gateway._closed && dispatchAllowed && canDispatch();
-        try {
-          return await dashboard
-              .apiWriteOwned(
-                'PUT',
-                endpoint,
-                body: body,
-                canDispatch: active,
-                onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 30));
-        } finally {
-          dispatchAllowed = false;
-        }
-      },
+      ownedPatch: ProfileGateway._ownedWrite(
+        dashboard,
+        () => gateway._closed,
+        'PATCH',
+        ProfileGateway._ownedMutationTimeout,
+      ),
+      ownedDelete: ProfileGateway._ownedQueryDelete(
+        dashboard,
+        () => gateway._closed,
+      ),
+      ownedDeleteJson: ProfileGateway._ownedWrite(
+        dashboard,
+        () => gateway._closed,
+        'DELETE',
+        ProfileGateway._ownedMutationTimeout,
+      ),
+      post: (endpoint, body) => dashboard.apiPost(
+        endpoint,
+        body: body,
+        timeout: ProfileGateway._ownedPostTimeout,
+      ),
+      ownedPost: ProfileGateway._ownedWrite(
+        dashboard,
+        () => gateway._closed,
+        'POST',
+        ProfileGateway._ownedPostTimeout,
+      ),
+      ownedPut: ProfileGateway._ownedWrite(
+        dashboard,
+        () => gateway._closed,
+        'PUT',
+        ProfileGateway._ownedPostTimeout,
+      ),
       serverResponse: (requestId, result) {
         final current = socket;
         if (current == null) {

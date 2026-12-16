@@ -36,6 +36,10 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
   bool foreignActive = false;
   Completer<void>? mutationDelay;
   Completer<void>? mutationStarted;
+  Completer<void>? deletePostCommitDelay;
+  Completer<void>? deleteCommitted;
+  Object? deletePreDispatchError;
+  Object? deleteServerError;
   Completer<void>? titleDelay;
   String? suggestedTitle = 'Conversation list improvements';
   bool failTitle = false;
@@ -267,6 +271,10 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
         return {'ok': true, 'title': update['title'] ?? 'Chat', ...update};
       },
       ownedDelete: (endpoint, parameters, canDispatch, onDispatched) async {
+        if (deletePreDispatchError case final preError?) {
+          deletePreDispatchError = null;
+          throw DashboardRequestNotSentException(preError);
+        }
         if (!canDispatch()) {
           throw DashboardRequestNotSentException(StateError('Menu retired'));
         }
@@ -280,6 +288,10 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
           mutationStarted!.complete();
         }
         await mutationDelay?.future;
+        if (deleteServerError case final serverError?) {
+          deleteServerError = null;
+          throw serverError;
+        }
         if (failMutation) throw StateError('Delete rejected');
         if (parameters.keys.toSet().difference({
               'profile',
@@ -299,6 +311,10 @@ class ProfileActionsFixture extends ProfileBrowserFixture {
         removed
             .putIfAbsent(scope.profileName, () => {})
             .add(Uri.decodeComponent(endpoint.split('/').last));
+        if (deleteCommitted != null && !deleteCommitted!.isCompleted) {
+          deleteCommitted!.complete();
+        }
+        await deletePostCommitDelay?.future;
 
         return {'ok': true};
       },

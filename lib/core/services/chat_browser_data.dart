@@ -17,7 +17,8 @@ import 'bots_repository.dart';
 import 'bots_session.dart';
 import 'profile_workspace_controller.dart';
 import 'profile_gateway.dart' show ProfileCanonicalBotChat, ProfileGateway;
-import 'connection_manager.dart' show DashboardRequestNotSentException;
+import 'connection_manager.dart'
+    show DashboardHttpException, DashboardRequestNotSentException;
 import 'workspace_connection_failure.dart';
 import 'connection_diagnostics.dart';
 
@@ -2551,6 +2552,21 @@ final class BrowserActionSession extends ChangeNotifier {
           : failure is FormatException
           ? failure.message
           : '';
+      final quarantinedDelete =
+          action == BrowserAction.delete &&
+          entry != null &&
+          _resource.quarantinedSessions.contains(entry!.id);
+      final deleteFallback = quarantinedDelete
+          ? failure is TimeoutException
+                ? 'Deletion timed out before the server confirmed it. Retry to check whether it finished, or use Review in Chats.'
+                : failure is DashboardHttpException &&
+                      failure.statusCode == 409 &&
+                      failure.serverMessage == 'session_busy'
+                ? 'This chat is still busy on the server. Wait for it to finish, then use Review in Chats.'
+                : 'Deletion could not be confirmed. Retry to check whether it finished, or use Review in Chats.'
+          : failure is TimeoutException
+          ? 'Could not reach the server before the request timed out. Please retry.'
+          : 'Could not complete that action. Please retry.';
       _publish(
         BrowserActionState(
           error: project != null
@@ -2564,6 +2580,8 @@ final class BrowserActionSession extends ChangeNotifier {
                     : 'The project change was not acknowledged. Check the connection and try again.'
               : message.isNotEmpty
               ? message
+              : action == BrowserAction.delete
+              ? deleteFallback
               : 'Could not complete that action. Please retry.',
         ),
       );

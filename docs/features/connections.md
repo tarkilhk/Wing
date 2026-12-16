@@ -84,9 +84,11 @@ flutter test --no-pub test/wing_client_identity_test.dart test/approval_capabili
 
 A successful probe does not establish a saved connection. Reopen from Android secure storage. Cancelled or replaced setup must not acquire the next route.
 
-Rejected HTTP writes record their method, endpoint family and status in phone
-diagnostics. Logs omit authentication values, response bodies and conversation
-content; diagnostics do not change write retry or error behavior.
+Failed HTTP writes (non-2xx responses, timeouts, and transport or decode
+errors) record their method, endpoint family, stage, dispatch status and typed
+cause in phone diagnostics. Logs omit authentication values, response bodies
+and conversation content; diagnostics do not change write retry or error
+behavior.
 
 A standalone Dashboard can pass HTTP profile/history reads but must fail the chat
 check. `ProfileGateway` checks `session_authority` in the `gateway.ready` event payload

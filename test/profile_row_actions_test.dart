@@ -12,6 +12,8 @@ import 'package:wing/core/models/chat_runtime.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/connection_manager.dart'
+    show DashboardHttpException;
 import 'support/chat_browser_interactions.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -2803,6 +2805,96 @@ void main() {
       expect(find.byKey(const ValueKey('workspace-new-chat')), findsOneWidget);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'delete timeout after server commit explains uncertainty and retry reconciles without re-sending DELETE',
+    (tester) async {
+      await controller.openSession(key());
+      await showWorkspace(tester);
+
+      final ackDelay = host.deletePostCommitDelay = Completer<void>();
+      final acked = host.deleteCommitted = Completer<void>();
+      await tester.tap(find.byTooltip('Chat actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Delete'));
+      await tester.pumpAndSettle();
+      expect(find.text('Delete chat?'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('chat-delete-confirm')));
+      await tester.pump();
+      await acked.future;
+      ackDelay.completeError(
+        TimeoutException('Write timed out', const Duration(seconds: 60)),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete chat?'), findsOneWidget);
+      expect(
+        find.text(
+          'Deletion timed out before the server confirmed it. Retry to check whether it finished, or use Review in Chats.',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('Could not complete that action. Please retry.'), findsNothing);
+      expect(controller.current!.quarantinedSessions, contains('newest'));
+      expect(host.deleteAttempts, hasLength(1));
+
+      // Retrying inside the dialog reconciles read-only presence (absent on
+      // server), finishes cleanup, and closes without repeating DELETE.
+      await tester.tap(find.byKey(const ValueKey('chat-delete-confirm')));
+      await tester.pump();
+      await waitForChatDeletionCleanup(tester, controller, key());
+      await tester.pumpAndSettle();
+
+      expect(find.text('Delete chat?'), findsNothing);
+      expect(host.deleteAttempts, hasLength(1));
+      expect(controller.current!.quarantinedSessions, isNot(contains('newest')));
+      expect(controller.deletedDraftCleanupPresentation.value.entries, isEmpty);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'BrowserActionSession surfaces distinct errors for busy, unconfirmed, and pre-dispatch timeout deletes',
+    () async {
+      final session = browser.chatActionsFor(key());
+      addTearDown(session.dispose);
+
+      // Pre-dispatch timeout retires quarantine and explains reachability.
+      host.deletePreDispatchError = TimeoutException(
+        'Write timed out',
+        const Duration(seconds: 60),
+      );
+      expect(await session.perform(BrowserAction.delete), isFalse);
+      expect(
+        session.state.error,
+        'Could not reach the server before the request timed out. Please retry.',
+      );
+      expect(controller.current!.quarantinedSessions, isNot(contains('newest')));
+
+      // Server 409 session_busy explains why deletion was refused.
+      host.deleteServerError = const DashboardHttpException(
+        409,
+        'sessions/newest',
+        responseDetail: 'session_busy',
+      );
+      expect(await session.perform(BrowserAction.delete), isFalse);
+      expect(
+        session.state.error,
+        'This chat is still busy on the server. Wait for it to finish, then use Review in Chats.',
+      );
+      await keepBeforeNewDelete();
+
+      // Post-dispatch non-timeout transport failure explains uncertain delete.
+      host.deleteServerError = const SocketException('Connection reset');
+      expect(await session.perform(BrowserAction.delete), isFalse);
+      expect(
+        session.state.error,
+        'Deletion could not be confirmed. Retry to check whether it finished, or use Review in Chats.',
+      );
+      expect(controller.current!.quarantinedSessions, contains('newest'));
     },
   );
 }

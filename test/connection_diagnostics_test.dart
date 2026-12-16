@@ -545,7 +545,107 @@ void main() {
         expect(failure['http_status'], 403);
         expect(failure['method'], 'PATCH');
         expect(failure['endpoint'], 'sessions/…');
+        expect(failure['stage'], 'response');
+        expect(failure['sent'], isTrue);
+        expect(failure['auth_retry'], isFalse);
         expect(lines.join(), isNot(contains('SECRET_NEVER_LOG')));
+      }, _RealHttpOverrides());
+    },
+  );
+
+  test(
+    'owned HTTP write timeouts and transport failures emit sanitized write diagnostics',
+    () async {
+      await HttpOverrides.runWithHttpOverrides(() async {
+        final stall = Completer<void>();
+        final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+        server.listen((request) async {
+          if (request.uri.path == '/') {
+            request.response.write(
+              'window.__HERMES_SESSION_TOKEN__="SECRET_NEVER_LOG";',
+            );
+            await request.response.close();
+            return;
+          }
+          if (request.uri.path.contains('drop')) {
+            final socket = await request.response.detachSocket();
+            socket.destroy();
+            return;
+          }
+          await request.drain<void>();
+          await stall.future;
+          request.response.statusCode = 200;
+          request.response.write('{"ok":true}');
+          await request.response.close();
+        });
+        final client = DashboardClient(host: '127.0.0.1', port: server.port);
+        addTearDown(() async {
+          if (!stall.isCompleted) stall.complete();
+          client.close();
+          await server.close(force: true);
+        });
+
+        await expectLater(
+          client.apiWriteOwned(
+            'DELETE',
+            'sessions/SECRET_NEVER_LOG?request_id=SECRET_NEVER_LOG',
+            body: const {},
+            timeout: const Duration(milliseconds: 50),
+            canDispatch: () => true,
+            onDispatched: () {},
+          ),
+          throwsA(isA<TimeoutException>()),
+        );
+        final timeoutEvent = events().singleWhere(
+          (event) => event['event'] == 'http.write_failed',
+        );
+        expect(timeoutEvent['method'], 'DELETE');
+        expect(timeoutEvent['endpoint'], 'sessions/…');
+        expect(timeoutEvent['stage'], 'request');
+        expect(timeoutEvent['sent'], isTrue);
+        expect(timeoutEvent['auth_retry'], isFalse);
+        expect(timeoutEvent.containsKey('http_status'), isFalse);
+        expect(timeoutEvent['causes'], [
+          {'type': 'TimeoutException', 'timeout_ms': 50},
+        ]);
+        expect(lines.join(), isNot(contains('SECRET_NEVER_LOG')));
+
+        lines.clear();
+        await expectLater(
+          client.apiWriteOwned(
+            'DELETE',
+            'sessions/drop-SECRET_NEVER_LOG',
+            body: const {},
+            canDispatch: () => true,
+            onDispatched: () {},
+          ),
+          throwsException,
+        );
+        final dropEvent = events().singleWhere(
+          (event) => event['event'] == 'http.write_failed',
+        );
+        expect(dropEvent['method'], 'DELETE');
+        expect(dropEvent['endpoint'], 'sessions/…');
+        expect(dropEvent['stage'], 'request');
+        expect(dropEvent['sent'], isTrue);
+        expect(dropEvent['causes'], isNotEmpty);
+        expect(lines.join(), isNot(contains('SECRET_NEVER_LOG')));
+
+        lines.clear();
+        await expectLater(
+          client.apiWriteOwned(
+            'DELETE',
+            'sessions/retired-SECRET_NEVER_LOG',
+            body: const {},
+            canDispatch: () => false,
+            onDispatched: () {},
+          ),
+          throwsA(isA<DashboardRequestNotSentException>()),
+        );
+        expect(
+          events().where((event) => event['event'] == 'http.write_failed'),
+          isEmpty,
+        );
       }, _RealHttpOverrides());
     },
   );
