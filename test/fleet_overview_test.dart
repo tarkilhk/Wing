@@ -11,6 +11,8 @@ import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 
+import 'support/pull_refresh_helper.dart';
+
 SavedConnection _conn(
   String id,
   String label, {
@@ -424,8 +426,12 @@ void main() {
       expect(find.byKey(const Key('fleet-two-pane')), findsNothing);
       expect(find.byKey(const Key('fleet-inspector')), findsNothing);
 
-      // Summary strip metrics.
+      // Summary strip metrics and status text; mobile omits the page-level
+      // Refresh fleet icon because StudioRefresh owns pull-to-refresh.
       expect(find.byKey(const Key('fleet-summary-strip')), findsOneWidget);
+      expect(find.byKey(const Key('fleet-refresh-all')), findsNothing);
+      expect(find.byTooltip('Refresh fleet'), findsNothing);
+      expect(find.text('1 degraded · 1 offline'), findsOneWidget);
       expect(find.text('1/3'), findsOneWidget);
       expect(find.text('2'), findsOneWidget);
       expect(find.text('3'), findsOneWidget);
@@ -488,6 +494,54 @@ void main() {
       expect(find.byType(StudioLoading), findsNothing);
     });
 
+    testWidgets(
+      'compact phone (390dp): pull-to-refresh owns whole-fleet refresh with no summary refresh icon',
+      (tester) async {
+        final c1 = _conn('m1', 'Claw', icon: ConnectionIcon.server);
+        final pullGate = Completer<void>();
+        var holdPull = false;
+        var reads = 0;
+
+        final session = FleetSession(
+          read: (conn, endpoint) async {
+            reads++;
+            if (holdPull) await pullGate.future;
+            if (endpoint == 'status') return _healthyStatus();
+            if (endpoint == 'system/stats') return _healthyStats();
+            return const {'update_available': false, 'behind': 0};
+          },
+        );
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          _harness(
+            size: const Size(390, 844),
+            child: FleetOverviewScreen(
+              connections: [c1],
+              session: session,
+              onOpenWorkspace: (_) {},
+              onAddConnection: () {},
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const Key('fleet-refresh-all')), findsNothing);
+        expect(find.byTooltip('Refresh fleet'), findsNothing);
+        expect(find.text('1 instance'), findsOneWidget);
+
+        final beforePullReads = reads;
+        holdPull = true;
+        await pullToRefresh(tester);
+        expect(reads, greaterThan(beforePullReads));
+        expect(find.byType(StudioLoading), findsOneWidget);
+
+        pullGate.complete();
+        await tester.pumpAndSettle();
+        expect(find.byType(StudioLoading), findsNothing);
+      },
+    );
+
     testWidgets('wide DeX (1100dp): two-pane master list + FleetMachineInspector with viewportSelection', (
       tester,
     ) async {
@@ -537,6 +591,14 @@ void main() {
 
       expect(find.byKey(const Key('fleet-two-pane')), findsOneWidget);
       expect(find.byKey(const Key('fleet-inspector')), findsOneWidget);
+      expect(find.byKey(const Key('fleet-refresh-all')), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('fleet-refresh-all')),
+          matching: find.byType(StudioRefreshMorphButton),
+        ),
+        findsOneWidget,
+      );
       expect(find.text('atlas.local'), findsOneWidget);
 
       // Every SelectableText inside the inspector is wrapped in SelectionViewport.

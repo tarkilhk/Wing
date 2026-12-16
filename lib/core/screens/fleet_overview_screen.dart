@@ -159,7 +159,8 @@ class FleetOverviewView extends StatefulWidget {
   /// [connections] is non-empty. Never starts background polling.
   final bool autoRefreshOnOpen;
 
-  /// Shows the icon-only Refresh fleet button in the summary strip header.
+  /// Shows the icon-only Refresh fleet button in the summary strip header on
+  /// wide two-pane layouts (compact mobile uses pull-to-refresh).
   final bool showRefreshAction;
 
   /// Resolves application-owned connection access for on-demand gateway
@@ -476,6 +477,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
   }) {
     return StudioRefresh(
       available: hasAnyObservation,
+      enabled: !refreshing,
       onRefresh: _refreshAll,
       label: 'Refreshing fleet',
       child: Align(
@@ -499,7 +501,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                   child: _FleetSummaryStrip(
                     summary: summary,
                     refreshing: refreshing,
-                    showRefreshAction: widget.showRefreshAction,
+                    showRefreshAction: false,
                     onRefreshAll: _refreshAll,
                   ),
                 );
@@ -596,6 +598,7 @@ class _FleetOverviewViewState extends State<FleetOverviewView> {
                 width: fleetMasterPaneWidth,
                 child: StudioRefresh(
                   available: hasAnyObservation,
+                  enabled: !refreshing,
                   onRefresh: _refreshAll,
                   label: 'Refreshing fleet',
                   child: ListView.separated(
@@ -1135,30 +1138,32 @@ class _FleetSummaryStrip extends StatelessWidget {
       key: const Key('fleet-summary-strip'),
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (showRefreshAction)
-          Padding(
-            padding: const EdgeInsets.only(bottom: WingSpacing.xs),
-            child: Row(
-              children: [
-                Expanded(
-                  child: Text(
-                    summary.degraded > 0
-                        ? '${summary.degraded} degraded · ${summary.offline} offline'
-                        : summary.offline > 0
-                        ? '${summary.offline} offline'
-                        : '${summary.total} ${summary.total == 1 ? 'instance' : 'instances'}',
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
+        Padding(
+          padding: EdgeInsets.only(
+            bottom: showRefreshAction ? WingSpacing.xs : WingSpacing.sm,
+          ),
+          child: Row(
+            children: [
+              Expanded(
+                child: Text(
+                  summary.degraded > 0
+                      ? '${summary.degraded} degraded · ${summary.offline} offline'
+                      : summary.offline > 0
+                      ? '${summary.offline} offline'
+                      : '${summary.total} ${summary.total == 1 ? 'instance' : 'instances'}',
+                  style: Theme.of(context).textTheme.bodySmall,
                 ),
+              ),
+              if (showRefreshAction)
                 _FleetIconAction(
                   key: const Key('fleet-refresh-all'),
                   tooltip: 'Refresh fleet',
                   icon: Icons.refresh,
                   onPressed: refreshing ? null : () => unawaited(onRefreshAll()),
                 ),
-              ],
-            ),
+            ],
           ),
+        ),
         LayoutBuilder(
           builder: (context, constraints) {
             final scaledFont = MediaQuery.textScalerOf(context).scale(14);
