@@ -511,7 +511,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 _syncRouteVisibility();
               },
             )
-          : controller.current?.chat;
+          : controller.notificationChat ?? controller.current?.chat;
       if (!current()) return;
       if (chat == null || (!resumeStoredChat && chat.key != key)) {
         throw StateError('Chat could not be opened');
@@ -1088,7 +1088,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         throw StateError(error);
       }
       _recentVisit = visit;
-      _recentRenderedChat = controller.current?.chat;
+      _recentRenderedChat =
+          controller.notificationChat ?? controller.current?.chat;
       return item.key;
     },
     title: item.title,

@@ -411,6 +411,45 @@ final class _WorkspaceRecentConversationSource
     }
   }
 
+  String? _recentTitle(ProfileSessionKey key) {
+    final existing = controller._resources[key.workspace]?._chats[key.sessionId];
+    if (existing != null) return existing.title;
+    final inbox = controller._recentInbox[key];
+    if (inbox != null) return inbox.title;
+    final saved = controller._savedRecents
+        .where((item) => item.key == key)
+        .firstOrNull;
+    if (saved != null) return saved.title;
+    final entry = catalog.entries
+        .where((item) => item.key.chat == key)
+        .firstOrNull;
+    return entry?.title;
+  }
+
+  bool _shouldOpenInRecovery(ProfileSessionKey key) {
+    final target = controller._resources[key.workspace];
+    return target?.offlineSnapshot == true ||
+        target?.recovering == true ||
+        controller.recovering ||
+        controller.connectionStatus.transportAvailability ==
+            ConnectionAvailability.unavailable;
+  }
+
+  void _openRecoveringSession(
+    ProfileSessionKey key, {
+    required bool Function() isCurrent,
+    required bool inboxReading,
+  }) {
+    unawaited(
+      controller.openBrowserSession(
+        key,
+        title: _recentTitle(key),
+        isCurrentRequest: isCurrent,
+        inboxReading: inboxReading,
+      ),
+    );
+  }
+
   @override
   Future<void> open(
     RecentConversationKey target,
@@ -430,12 +469,10 @@ final class _WorkspaceRecentConversationSource
     final navigation = controller._navigationGeneration + 1;
     var openingFailed = false;
     try {
-      if (controller._resources[key.workspace]?.offlineSnapshot == true ||
-          controller.recovering) {
-        await controller.openBrowserSession(
+      if (_shouldOpenInRecovery(key)) {
+        _openRecoveringSession(
           key,
-          title: inbox?.title,
-          isCurrentRequest: isCurrent,
+          isCurrent: isCurrent,
           inboxReading: inbox != null,
         );
       } else {
@@ -446,9 +483,23 @@ final class _WorkspaceRecentConversationSource
           revealed,
           inboxReading: inbox != null,
         );
-        // Cached reading releases the route transition while this owned
-        // operation keeps checking the runtime and authoritative history.
-        await Future.any([revealed.future, refresh]);
+        try {
+          // Cached reading releases the route transition while this owned
+          // operation keeps checking the runtime and authoritative history.
+          await Future.any([revealed.future, refresh]);
+        } catch (error) {
+          if (!revealed.isCompleted &&
+              isCurrent() &&
+              isTemporaryWorkspaceFailure(error)) {
+            _openRecoveringSession(
+              key,
+              isCurrent: isCurrent,
+              inboxReading: inbox != null,
+            );
+          } else {
+            rethrow;
+          }
+        }
       }
       if (routeOrigin != null && isCurrent() && _selectedChat == target) {
         await onOpenChat!(target);

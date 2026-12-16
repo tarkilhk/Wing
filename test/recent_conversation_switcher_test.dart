@@ -33,6 +33,7 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/models/composer_action.dart';
 import 'package:wing/core/widgets/composer_action_button.dart';
@@ -5099,4 +5100,422 @@ void main() {
       );
     }
   }
+
+  group('two-finger swipe during recovery and cross-profile interruptions', () {
+    Future<
+      ({
+        ProfileWorkspaceController controller,
+        _ScreenFixture fixture,
+        ValueNotifier<ChatNoticeActivity?> activity,
+      })
+    >
+    mountWorkspace(
+      WidgetTester tester, {
+      required Future<ProfileDiscovery> Function(
+        WorkspaceScope scope,
+        Future<ProfileDiscovery> Function() base,
+      )
+      discover,
+      required Future<void> Function(
+        WorkspaceScope scope,
+        Future<void> Function() base,
+      )
+      connect,
+      Future<Map<String, dynamic>> Function(
+        WorkspaceScope scope,
+        String method,
+        Map<String, dynamic> params,
+        Future<Map<String, dynamic>> Function(String, Map<String, dynamic>) base,
+      )?
+      rpc,
+    }) async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final fixture = _ScreenFixture();
+      final controller = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'host',
+            label: 'Claw',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'settings',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: (scope) {
+          final base = fixture.gateway(scope);
+          return ProfileGateway(
+            loadClientIdentity: loadTestWingClientIdentity,
+            scope: scope,
+            discover: () => discover(scope, base.discover),
+            connect: () => connect(scope, base.connect),
+            get: base.read,
+            rpc: (method, params) => rpc != null
+                ? rpc(scope, method, params, base.call)
+                : base.call(method, params),
+          );
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await controller.refreshRecents();
+      final activity = ValueNotifier<ChatNoticeActivity?>(null);
+      addTearDown(activity.dispose);
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(
+        MaterialApp(
+          debugShowCheckedModeBanner: false,
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => ChatNoticeActivityScope(
+            activity: activity,
+            child: child!,
+          ),
+          home: ProfileWorkspaceScreen(
+            controller: controller,
+            initialDestination: AppDestination.chats,
+            createBotsSession: () => BotsSession((_) async => const []),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return (controller: controller, fixture: fixture, activity: activity);
+    }
+
+    testWidgets(
+      'two-finger swipe switches away from a recovering notification chat when reachable',
+      (tester) async {
+        var failPersonalResume = true;
+        final env = await mountWorkspace(
+          tester,
+          discover: (_, base) => base(),
+          connect: (_, base) => base(),
+          rpc: (scope, method, params, base) {
+            if (failPersonalResume &&
+                method == 'session.resume' &&
+                scope.profileName == 'personal' &&
+                params['session_id'] == 'chat-0') {
+              throw const SocketException('Connection interrupted');
+            }
+            return base(method, params);
+          },
+        );
+        final personalChat = ProfileSessionKey(
+          env.controller.current!.scope,
+          'chat-0',
+        );
+        // Open via notification/browser recovery path while resume fails temporarily.
+        await env.controller.openNotification(
+          personalChat,
+          title: 'Review the Android gestures',
+        );
+        await _finishFrames(tester);
+        expect(env.controller.notificationChat?.key, personalChat);
+
+        // Two-finger swipe left to the next recent conversation.
+        await _chatGesture(tester, pinch: false);
+        await _finishFrames(tester);
+
+        final active =
+            env.controller.notificationChat ?? env.controller.current?.chat;
+        expect(active, isNotNull);
+        expect(
+          active!.key,
+          isNot(personalChat),
+          reason:
+              'A two-finger swipe must not snap back to a recovering notification chat',
+        );
+        failPersonalResume = false;
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'two-finger swipe switches across profiles during interrupted connection instead of snapping back',
+      (tester) async {
+        var interrupted = false;
+        final env = await mountWorkspace(
+          tester,
+          discover: (_, base) {
+            if (interrupted) {
+              throw const SocketException('Connection interrupted');
+            }
+            return base();
+          },
+          connect: (_, base) {
+            if (interrupted) {
+              throw const SocketException('Connection interrupted');
+            }
+            return base();
+          },
+        );
+        final personalChat = ProfileSessionKey(
+          env.controller.current!.scope,
+          'chat-0',
+        );
+        await env.controller.openSession(personalChat);
+        await _finishFrames(tester);
+        expect(env.controller.current?.chat?.key, personalChat);
+
+        // Activate Recents mode with a swipe first or verify direct swipe to
+        // another profile when connection is interrupted.
+        interrupted = true;
+        final visit = tester
+            .widget<RecentConversationSwitcher>(
+              find.byType(RecentConversationSwitcher),
+            )
+            .session;
+        await visit.activate();
+        await _finishFrames(tester);
+        // Ensure the adjacent card we swipe to is on the other profile (`work`).
+        final workEntry = visit.entries.firstWhere(
+          (entry) => entry.key.chat?.workspace.profileName == 'work',
+        );
+        final selected = await visit.select(workEntry.key);
+        await _finishFrames(tester);
+
+        expect(
+          selected,
+          isTrue,
+          reason:
+              'Temporary interruption during cross-profile switch must open in recovery mode instead of snapping back silently',
+        );
+        final active =
+            env.controller.notificationChat ?? env.controller.current?.chat;
+        expect(active?.key, workEntry.key.chat);
+
+        interrupted = false;
+        // Let the scheduled recovery timer reconnect and settle the switched chat.
+        await tester.pump(const Duration(seconds: 3));
+        await _finishFrames(tester);
+        expect(env.controller.notificationChat, isNull);
+        expect(env.controller.current?.chat?.key, workEntry.key.chat);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'two-finger swipe reveals recovering destination while connect is held and admits another swipe',
+      (tester) async {
+        Completer<void>? heldConnect;
+        final env = await mountWorkspace(
+          tester,
+          discover: (_, base) => base(),
+          connect: (_, base) async {
+            if (heldConnect case final gate?) {
+              await gate.future;
+            }
+            return base();
+          },
+        );
+        final personalChat = ProfileSessionKey(
+          env.controller.current!.scope,
+          'chat-0',
+        );
+        await env.controller.openSession(personalChat);
+        await _finishFrames(tester);
+        expect(env.controller.current?.chat?.key, personalChat);
+
+        // Simulate an interrupted connection and a slow/held reconnect.
+        env.controller.connectionStatus.accessFailed(
+          const SocketException('Connection interrupted'),
+        );
+        final connectGate = heldConnect = Completer<void>();
+        addTearDown(() {
+          if (!connectGate.isCompleted) connectGate.complete();
+        });
+
+        // First two-finger swipe must reveal the adjacent chat immediately even
+        // while connect() is held.
+        await _chatGesture(tester, pinch: false);
+        await _finishFrames(tester);
+        final firstSwiped =
+            env.controller.notificationChat ?? env.controller.current?.chat;
+        expect(firstSwiped, isNotNull);
+        expect(firstSwiped!.key, isNot(personalChat));
+        expect(find.byType(ProfileTranscript), findsOneWidget);
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(
+          tester.widget<StudioLoading>(find.byType(StudioLoading)).label,
+          'Reconnecting',
+        );
+
+        // A second two-finger swipe while still recovering must switch again
+        // instead of snapping back to the recovering notification chat.
+        await _chatGesture(tester, pinch: false);
+        await _finishFrames(tester);
+        final secondSwiped =
+            env.controller.notificationChat ?? env.controller.current?.chat;
+        expect(secondSwiped, isNotNull);
+        expect(secondSwiped!.key, isNot(firstSwiped.key));
+
+        heldConnect.complete();
+        await _finishFrames(tester);
+        expect(env.controller.notificationChat, isNull);
+        expect(env.controller.current?.chat?.key, secondSwiped.key);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'two-finger swipe reports permanent profile switch failure instead of silent snap-back',
+      (tester) async {
+        var missingWorkProfile = false;
+        final env = await mountWorkspace(
+          tester,
+          discover: (_, base) async {
+            final result = await base();
+            if (!missingWorkProfile) return result;
+            return ProfileDiscovery(
+              profiles: result.profiles
+                  .where((p) => p.name != 'work')
+                  .toList(),
+              currentName: result.currentName,
+              activeName: result.activeName,
+            );
+          },
+          connect: (_, base) => base(),
+        );
+        final personalChat = ProfileSessionKey(
+          env.controller.current!.scope,
+          'chat-0',
+        );
+        await env.controller.openSession(personalChat);
+        await _finishFrames(tester);
+
+        final visit = tester
+            .widget<RecentConversationSwitcher>(
+              find.byType(RecentConversationSwitcher),
+            )
+            .session;
+        await visit.activate();
+        await _finishFrames(tester);
+        final workEntry = visit.entries.firstWhere(
+          (entry) => entry.key.chat?.workspace.profileName == 'work',
+        );
+        missingWorkProfile = true;
+
+        final selected = await visit.select(workEntry.key);
+        await _finishFrames(tester);
+
+        expect(selected, isFalse);
+        expect(
+          visit.error,
+          isNotNull,
+          reason:
+              'Permanent profile-switch failure must publish an error rather than failing silently',
+        );
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+
+    testWidgets(
+      'Recents tap opens destination during interrupted connection and recovers',
+      (tester) async {
+        var interrupted = false;
+        SharedPreferences.setMockInitialValues({});
+        final preferences = await SharedPreferences.getInstance();
+        final appPreferences = AppPreferences(preferences);
+        addTearDown(appPreferences.dispose);
+        final fixture = _ScreenFixture();
+        final controller = ProfileWorkspaceController(
+          access: ConnectionAccess(
+            connection: SavedConnection(
+              id: 'host',
+              label: 'Claw',
+              host: 'localhost',
+              port: 1,
+              apiKey: '',
+            ),
+            dashboardOAuth: null,
+          ),
+          connectionIdentity: 'settings',
+          preferences: preferences,
+          appPreferences: appPreferences,
+          gatewayFactory: (scope) {
+            final base = fixture.gateway(scope);
+            return ProfileGateway(
+              loadClientIdentity: loadTestWingClientIdentity,
+              scope: scope,
+              discover: () {
+                if (interrupted) {
+                  throw const SocketException('Connection interrupted');
+                }
+                return base.discover();
+              },
+              connect: () {
+                if (interrupted) {
+                  throw const SocketException('Connection interrupted');
+                }
+                return base.connect();
+              },
+              get: base.read,
+              rpc: base.call,
+            );
+          },
+        );
+        addTearDown(controller.dispose);
+        await controller.initialize();
+        await controller.refreshRecents();
+        final activity = ValueNotifier<ChatNoticeActivity?>(null);
+        addTearDown(activity.dispose);
+        tester.view.physicalSize = const Size(390, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: wingTheme(Brightness.dark),
+            builder: (context, child) => ChatNoticeActivityScope(
+              activity: activity,
+              child: child!,
+            ),
+            home: ProfileWorkspaceScreen(
+              controller: controller,
+              initialDestination: AppDestination.activity,
+              createBotsSession: () => BotsSession((_) async => const []),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        interrupted = true;
+        controller.connectionStatus.accessFailed(
+          const SocketException('Connection interrupted'),
+        );
+        await tester.ensureVisible(
+          find.text('Review the Android gestures').first,
+        );
+        await tester.tap(find.text('Review the Android gestures').first);
+        await _finishFrames(tester);
+
+        expect(controller.notificationChat, isNotNull);
+        expect(find.byType(ProfileTranscript), findsOneWidget);
+        expect(find.byType(StudioLoading), findsOneWidget);
+        expect(
+          tester.widget<StudioLoading>(find.byType(StudioLoading)).label,
+          'Reconnecting',
+        );
+
+        interrupted = false;
+        await tester.pump(const Duration(seconds: 3));
+        await _finishFrames(tester);
+        expect(controller.notificationChat, isNull);
+        expect(controller.current?.chat, isNotNull);
+        await tester.pumpWidget(const SizedBox.shrink());
+        await tester.pumpAndSettle();
+      },
+    );
+  });
 }

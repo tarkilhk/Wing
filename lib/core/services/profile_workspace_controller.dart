@@ -3198,13 +3198,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
       failure is DashboardHttpException && failure.statusCode == 404;
 
   void cancelNotificationOpen() {
+    _retireNotificationOpen();
+    _navigationGeneration++;
+  }
+
+  void _retireNotificationOpen() {
     notificationChat?._runtime.cancelOpening();
     _notificationTarget = null;
     _notificationGeneration++;
     _notificationRetry?.cancel();
     _notificationOpening = null;
     _notificationResume = null;
-    _navigationGeneration++;
     connectionStatus.endRecovery('notification');
     connectionStatus.endRecovery('notification-resume');
   }
@@ -6810,8 +6814,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Keep the existing browser snapshot while the exact destination is opened.
   Future<bool> _selectChatProfile(
     WorkspaceScope scope,
-    bool Function()? isCurrentRequest,
-  ) async {
+    bool Function()? isCurrentRequest, {
+    bool propagateFailure = false,
+  }) async {
     final generation = ++_generation;
     final resource = _resource(scope.profileName);
     _cancelOlderLoads();
@@ -6854,6 +6859,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _failedSwitchProfile = scope.profileName;
       _failedSwitchError = _error;
       _changed();
+      if (propagateFailure) rethrow;
       return false;
     }
   }
@@ -7038,6 +7044,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
       retained._inboxReading = inboxReading;
       retained._inboxRunActive =
           inboxReading && (_recentInbox[key]?.running ?? false);
+      if (_notificationTarget != null && _notificationTarget != key) {
+        _retireNotificationOpen();
+      }
       onReadingAvailable(retained);
       _changed();
     }
@@ -7063,6 +7072,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final selected = await _selectChatProfile(
         key.workspace,
         isCurrentRequest,
+        propagateFailure: propagateHistoryFailure,
       );
       selectProfileMs = selectWatch.elapsedMilliseconds;
       if (!selected) return null;
@@ -7198,6 +7208,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
           !identical(resource._chats[key.sessionId], chat)) {
         return null;
       }
+      if (_notificationTarget != null && _notificationTarget != key) {
+        _retireNotificationOpen();
+      }
       onReadingAvailable?.call(chat);
       _changed();
       if (isCurrentRequest?.call() == false ||
@@ -7271,6 +7284,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         !switching &&
         navigation == _navigationGeneration) {
       resource._selectedSession = chat._key.sessionId;
+      if (_notificationTarget != null && _notificationTarget != chat._key) {
+        _retireNotificationOpen();
+      }
     }
     _changed();
     if (_current?.chat == chat) {
