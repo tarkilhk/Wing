@@ -2142,7 +2142,7 @@ class ProfileGateway {
     await requireProfile();
     final result = await call('session.resume', {
       'session_id': durableId,
-      'display_projection': true,
+      'omit_messages': true,
     });
     if (_resumeVersions[durableId] != version) {
       throw JsonRpcError(

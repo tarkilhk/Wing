@@ -560,7 +560,8 @@ void main() {
     expect(alerts, isEmpty);
     expect(controller.notificationChats, isEmpty);
     expect(controller.current!.chat, isNull);
-    expect(host.resumeCalls.single['display_projection'], isTrue);
+    expect(host.resumeCalls.single['omit_messages'], isTrue);
+    expect(host.resumeCalls.single.containsKey('display_projection'), isFalse);
   });
 
   test(
@@ -622,7 +623,8 @@ void main() {
       host.changed();
       await waitForReads(host, 2);
       expect(alerts, [(profile: 'a', session: 'outside', input: true)]);
-      expect(host.resumeCalls.single['display_projection'], isTrue);
+      expect(host.resumeCalls.single['omit_messages'], isTrue);
+      expect(host.resumeCalls.single.containsKey('display_projection'), isFalse);
       expect(controller.current?.chat, isNull);
       for (var turn = 0; turn < 2; turn++) {
         host.waitingProfiles.clear();

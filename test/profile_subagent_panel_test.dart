@@ -161,9 +161,9 @@ class _SubagentFixture extends ProfileActionsFixture {
             ? <Map<String, dynamic>>[]
             : childEvents;
         if (method == 'session.resume' && isChild) {
-          expectSync(params['display_projection'], isTrue);
+          expectSync(params['omit_messages'], isTrue);
+          expectSync(params.containsKey('display_projection'), isFalse);
           expectSync(params.containsKey('lazy'), isFalse);
-          expectSync(params.containsKey('omit_messages'), isFalse);
           return {
             'session_id': id,
             'stored_session_id': id,

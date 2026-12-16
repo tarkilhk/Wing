@@ -302,7 +302,7 @@ class BotsFixture {
     bool running = true,
   }) {
     if (params.length != 2 ||
-        params['display_projection'] != true ||
+        params['omit_messages'] != true ||
         params['session_id'] is! String) {
       throw const FormatException('Invalid canonical passive mount payload');
     }

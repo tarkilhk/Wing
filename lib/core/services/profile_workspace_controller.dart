@@ -8803,9 +8803,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _invalidateProjectMembership(resource);
       _recordLocalProjectMembership(resource, id, child._projectId);
       _hydrate(child, result);
-      child.reading.installSavedHistory(
-        answerHistoryRows(ProfileGateway.records(result['messages'])),
-      );
       // Retain the returned child even on validation failure, so it is reachable.
       resource._sessions = _readonlyWorkspaceRows([
         {

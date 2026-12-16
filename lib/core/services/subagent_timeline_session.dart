@@ -259,7 +259,7 @@ final class SubagentTimelineSession extends ChangeNotifier
     final generation = _watchGeneration;
     final response = await _read('session.resume', {
       'session_id': target,
-      'display_projection': true,
+      'omit_messages': true,
     });
     if (!_current || generation != _watchGeneration) return;
     final cursor = CanonicalReplayCursor.fromSnapshot(

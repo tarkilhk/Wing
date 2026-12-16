@@ -138,7 +138,8 @@ void main() {
         notices.single.inputs.single.content.preview,
         contains('Choose environment 0'),
       );
-      expect(host.resumeCalls.single['display_projection'], isTrue);
+      expect(host.resumeCalls.single['omit_messages'], isTrue);
+      expect(host.resumeCalls.single.containsKey('display_projection'), isFalse);
       expect(cached.runtime.runtimeId, 'outside-runtime');
       expect(cached.runtime.offline, isFalse);
     },

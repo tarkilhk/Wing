@@ -316,7 +316,7 @@ void main() {
       expect(calls.first.$1, 'session.resume');
       expect(calls.first.$2, {
         'session_id': 'child-session',
-        'display_projection': true,
+        'omit_messages': true,
       });
       expect(session.messages.first['tool_calls'], [
         {

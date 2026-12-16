@@ -124,12 +124,11 @@ void main() {
         chat.reading.messages.map((r) => r['id']).toList(),
         List.generate(620, (i) => i + 1),
       );
-      expect(
-        host.calls
-            .lastWhere((call) => call.$2 == 'session.resume')
-            .$3['display_projection'],
-        true,
-      );
+      final resumeParams = host.calls
+          .lastWhere((call) => call.$2 == 'session.resume')
+          .$3;
+      expect(resumeParams['omit_messages'], isTrue);
+      expect(resumeParams.containsKey('display_projection'), isFalse);
       final reads = host.reads.where((r) => r.$1.endsWith('/messages'));
       expect(reads, isNotEmpty);
       expect(

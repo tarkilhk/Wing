@@ -835,6 +835,8 @@ class Host {
             'stored_session_id': replacement ? 'replacement' : 'same',
             'session_key': replacement ? 'replacement' : 'same',
             'messages': <Map<String, dynamic>>[],
+            if (method == 'session.resume' && params['omit_messages'] == true)
+              'messages_omitted': true,
             'running': method == 'session.resume' && running,
             'inflight': inflight,
             'execution_generation': resumeGeneration,
@@ -4712,10 +4714,33 @@ void main() {
     expect(resume.$3, {
       'session_id': 'same',
       'profile': 'a',
-      'display_projection': true,
+      'omit_messages': true,
     });
+    expect(resume.$3.containsKey('display_projection'), isFalse);
     expect(a.runtime.execution, ChatExecution.running);
   });
+
+  test(
+    'reconnect hydrates canonical resume with messages_omitted and empty messages',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      chat.composer.editText('once');
+      await controller.send(chat);
+      host.todoState = {
+        'todos': [
+          {'id': 't1', 'content': 'Check loft', 'status': 'in_progress'},
+        ],
+      };
+      host.inflight = {'assistant': 'Working on it', 'streaming': true};
+      await controller.reconnect(chat.key.workspace);
+      final resume = host.calls.lastWhere((c) => c.$2 == 'session.resume');
+      expect(resume.$3['omit_messages'], isTrue);
+      expect(resume.$3.containsKey('display_projection'), isFalse);
+      expect(chat.runtime.execution, ChatExecution.running);
+      expect(chat.reading.streaming, 'Working on it');
+      expect(chat.todos.map((item) => item.content), ['Check loft']);
+    },
+  );
 
   test(
     'reconnect restores stock inflight assistant text and failure',
