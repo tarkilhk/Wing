@@ -18,6 +18,7 @@ import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/models/queued_prompt_draft.dart';
+import 'package:wing/core/models/user_message_content.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/profile_message.dart';
@@ -1824,4 +1825,205 @@ void main() {
       );
     }
   }
+
+  test(
+    'editing an ongoing in-flight prompt with an image matches stock @image history projection',
+    () async {
+      const caption = '45cms for white wall, then 10cms of window metal frame';
+      const edited = '$caption that is for M';
+      original.reading.appendSubmittedPrompt(
+        inputId: 'sub-img-1',
+        text: caption,
+        attachments: const [
+          UserMessageAttachment(
+            name: 'wall.jpg',
+            target: '/home/hermes/image_cache/wall.jpg',
+            isImage: true,
+          ),
+        ],
+      );
+      host.history('a', 'original').addAll([
+        {
+          'role': 'user',
+          'text': '$caption\n@image:/home/hermes/image_cache/wall.jpg',
+          'row_id': 6,
+        },
+        {
+          'role': 'assistant',
+          'text':
+              'Your request was not processed. Send it again if you still want me to carry it out.',
+          'display_kind': 'failed_turn',
+          'row_id': 7,
+        },
+      ]);
+      final inFlight = original.reading.messages.last;
+      final target = controller.capturePromptEditTarget(original, inFlight);
+      host.running = true;
+      emitChatEvent(controller, original, 'message.start');
+      host.running = false;
+
+      expect(
+        await controller.editPromptTarget(
+          original,
+          target,
+          edited,
+          expectedLaterTurns: 0,
+        ),
+        isTrue,
+      );
+      final rewind = host.calls.singleWhere(
+        (call) =>
+            call.$1 == 'session.mutate' && call.$2['operation'] == 'rewind',
+      );
+      expect(rewind.$2['payload'], {'target_message_id': 6});
+      expect(
+        host.calls.lastWhere((call) => call.$1 == 'prompt.submit').$2['text'],
+        edited,
+      );
+    },
+  );
+
+  test(
+    'in-flight attachment prompt edit still refuses a different persisted prompt',
+    () async {
+      const caption = '45cms for white wall, then 10cms of window metal frame';
+      original.reading.appendSubmittedPrompt(
+        inputId: 'sub-img-mismatch',
+        text: caption,
+        attachments: const [
+          UserMessageAttachment(
+            name: 'wall.jpg',
+            target: '/home/hermes/image_cache/wall.jpg',
+            isImage: true,
+          ),
+        ],
+      );
+      host.history('a', 'original').add({
+        'role': 'user',
+        'text': 'Unrelated prompt\n@image:/home/hermes/image_cache/wall.jpg',
+        'row_id': 6,
+      });
+      final inFlight = original.reading.messages.last;
+      final target = controller.capturePromptEditTarget(original, inFlight);
+      host.running = true;
+      emitChatEvent(controller, original, 'message.start');
+      host.running = false;
+
+      expect(
+        await controller.editPromptTarget(
+          original,
+          target,
+          '$caption edited',
+          expectedLaterTurns: 0,
+        ),
+        isFalse,
+      );
+      expect(host.calls.where((call) => call.$1 == 'session.mutate'), isEmpty);
+      expect(host.calls.where((call) => call.$1 == 'prompt.submit'), isEmpty);
+    },
+  );
+
+  test(
+    'saved multimodal prompt edit succeeds when REST and session.history project images differently',
+    () async {
+      host.history('a', 'original')[0] = {
+        'role': 'user',
+        'text': 'Measure wall\n@image:/tmp/wall.jpg',
+        'row_id': 1,
+      };
+      original.reading.installSavedHistory([
+        {
+          'role': 'user',
+          'row_id': 1,
+          'content': [
+            {'type': 'text', 'text': 'Measure wall\n@image:/tmp/wall.jpg'},
+            {
+              'type': 'image_url',
+              'image_url': {'url': 'data:image/jpeg;base64,AAAA'},
+            },
+          ],
+        },
+        ...original.reading.messages.skip(1),
+      ]);
+
+      expect(
+        await controller.editSavedPrompt(
+          original,
+          original.reading.messages.first,
+          'Measure wall carefully',
+          expectedLaterTurns: 1,
+        ),
+        isTrue,
+      );
+      final rewind = host.calls.singleWhere(
+        (call) =>
+            call.$1 == 'session.mutate' && call.$2['operation'] == 'rewind',
+      );
+      expect(rewind.$2['payload'], {'target_message_id': 1});
+      expect(
+        host.calls.lastWhere((call) => call.$1 == 'prompt.submit').$2['text'],
+        'Measure wall carefully',
+      );
+    },
+  );
+
+  test(
+    'ongoing edit retries past transient snapshot_superseded during interrupt settlement',
+    () async {
+      host.running = true;
+      host.supersededResumes = 2;
+      host.interruptRequested = Completer<void>();
+      emitChatEvent(controller, original, 'message.start');
+      final editing = controller.editSavedPrompt(
+        original,
+        original.reading.messages.first,
+        'Edited after superseded resume',
+        expectedLaterTurns: 1,
+      );
+      await host.interruptRequested!.future.timeout(const Duration(seconds: 3));
+      host.running = false;
+      expect(await editing, isTrue);
+      expect(
+        host.calls.where((call) => call.$1 == 'session.resume').length,
+        greaterThanOrEqualTo(3),
+      );
+      expect(
+        host.calls.singleWhere(
+          (call) =>
+              call.$1 == 'session.mutate' && call.$2['operation'] == 'rewind',
+        ).$2['payload'],
+        {'target_message_id': 1},
+      );
+      expect(
+        host.calls.lastWhere((call) => call.$1 == 'prompt.submit').$2['text'],
+        'Edited after superseded resume',
+      );
+    },
+  );
+
+  test(
+    'stale_generation on session.interrupt surfaces a clear turn-changed error',
+    () async {
+      host.running = true;
+      host.interruptError = JsonRpcError(
+        'session.interrupt',
+        'Generation mismatch',
+        reason: 'stale_generation',
+      );
+      emitChatEvent(controller, original, 'message.start');
+
+      expect(
+        await controller.editSavedPrompt(
+          original,
+          original.reading.messages.first,
+          'Edited after race',
+          expectedLaterTurns: 1,
+        ),
+        isFalse,
+      );
+      expect(original.runtime.error, contains('The running turn changed'));
+      expect(host.calls.where((call) => call.$1 == 'session.mutate'), isEmpty);
+      expect(host.calls.where((call) => call.$1 == 'prompt.submit'), isEmpty);
+    },
+  );
 }

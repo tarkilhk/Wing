@@ -3362,7 +3362,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       initialText: answerMessageDisplayText(message),
       laterTurns: () => controller.laterUserTurnsForPrompt(chat, target),
       canEdit: () => controller.canEditPromptTarget(chat, target),
-      turnOngoing: () => chat.runtime.blocksTurnAdmission,
+      turnOngoing: () =>
+          !chat.runtime.changingAnswer && chat.runtime.blocksTurnAdmission,
       listenable: controller,
       errorMessage: () => chat.runtime.error,
       onSubmit: (text, {required expectedLaterTurns}) =>

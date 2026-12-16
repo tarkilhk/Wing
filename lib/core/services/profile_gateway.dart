@@ -1551,7 +1551,9 @@ class ProfileGateway {
       'session_id': sessionId,
       'submission_id': submissionId,
       'text': text,
-      if (canonicalClarifyBatch) 'clarify_batch': true,
+      // Stock Hermes omits queued edit/steer controls when cli_turn_v1
+      // (clarify_batch) is present on a queued admission.
+      if (!queued && canonicalClarifyBatch) 'clarify_batch': true,
       if (queued) 'queued': true,
     });
     final receipt = CanonicalAdmission.fromJson(result);

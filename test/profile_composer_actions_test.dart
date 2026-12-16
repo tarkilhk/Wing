@@ -2474,4 +2474,72 @@ void main() {
     await gesture.cancel();
     await tester.pump();
   });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'queued message exposes inline and sheet Edit when gateway advertises clarify_batch (${brightness.name} $scale)',
+        (tester) async {
+          final chat = await show(
+            tester,
+            brightness: brightness,
+            scale: scale,
+            status: ChatExecution.running,
+            draft: 'Separate draft',
+          );
+          controller.current!.gateway.canonicalClarifyBatch = true;
+          await tester.runAsync(
+            () => controller.queuePrompt(chat, 'Queued while busy'),
+          );
+          await pumpFrames(tester, count: 4);
+
+          final submit = fixture.calls.singleWhere(
+            (call) => call.$2 == 'prompt.submit',
+          );
+          expect(submit.$3['queued'], isTrue);
+          expect(submit.$3.containsKey('clarify_batch'), isFalse);
+
+          await expandQueue(tester);
+          final queued = chat.composer.observation.queue.single;
+          expect(
+            find.byKey(ProfileQueuedMessages.editKey(queued.id)),
+            findsOneWidget,
+          );
+
+          await tester.tap(
+            find.descendant(
+              of: find.byType(ProfileQueuedMessages),
+              matching: find.text('Queued while busy'),
+            ),
+          );
+          await pumpFrames(tester, count: 4);
+          final sheetEdit = find
+              .widgetWithIcon(IconButton, Icons.edit_outlined)
+              .hitTestable();
+          expect(sheetEdit, findsOneWidget);
+          expect(tester.widget<IconButton>(sheetEdit).onPressed, isNotNull);
+
+          await tester.tap(sheetEdit);
+          await pumpFrames(tester, count: 4);
+          expect(chat.composer.observation.displayedText, 'Queued while busy');
+          controller.updateQueuedPromptEdit(chat, 'Queued and edited');
+          await pumpFrames(tester, count: 2);
+          final save = find.byTooltip('Save queued message');
+          await tester.ensureVisible(save);
+          await pumpFrames(tester, count: 2);
+          await tester.tap(save);
+          await pumpFrames(tester, count: 6);
+
+          expect(
+            fixture.calls
+                .singleWhere((call) => call.$2 == 'prompt.replace_queued')
+                .$3['text'],
+            'Queued and edited',
+          );
+          expect(chat.composer.observation.text, 'Separate draft');
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }

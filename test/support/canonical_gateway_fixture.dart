@@ -31,7 +31,10 @@ Map<String, dynamic> canonicalReceipt(
   'authority_epoch': 1,
   'execution_generation': 0,
   'text': params['text'],
-  'controls': params['attachments'] == null ? ['steer', 'replace'] : <String>[],
+  'controls':
+      params['attachments'] == null && params['clarify_batch'] != true
+      ? ['steer', 'replace']
+      : <String>[],
 };
 
 /// Stock connection greeting for fixtures that are not testing greeting contents.

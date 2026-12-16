@@ -96,6 +96,8 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
   );
   late final String _originalText = widget.initialText.trim();
   bool _submitting = false;
+  bool? _submittingOngoing;
+  int? _submittingLaterTurns;
   String? _inlineError;
 
   @override
@@ -104,10 +106,12 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
     super.dispose();
   }
 
-  Future<void> _submit(int laterTurns) async {
+  Future<void> _submit(int laterTurns, {required bool ongoing}) async {
     if (_submitting) return;
     setState(() {
       _submitting = true;
+      _submittingOngoing = ongoing;
+      _submittingLaterTurns = laterTurns;
       _inlineError = null;
     });
     var accepted = false;
@@ -125,6 +129,8 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
     final reported = widget.errorMessage?.call()?.trim();
     setState(() {
       _submitting = false;
+      _submittingOngoing = null;
+      _submittingLaterTurns = null;
       _inlineError = (reported != null && reported.isNotEmpty)
           ? reported
           : 'Hermes did not accept the edited message.';
@@ -134,8 +140,12 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
   Widget _buildContent(BuildContext context) {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
-    final laterTurns = widget.laterTurns();
-    final ongoing = widget.turnOngoing?.call() ?? false;
+    final laterTurns = _submitting
+        ? (_submittingLaterTurns ?? widget.laterTurns())
+        : widget.laterTurns();
+    final ongoing = _submitting
+        ? (_submittingOngoing ?? widget.turnOngoing?.call() ?? false)
+        : (widget.turnOngoing?.call() ?? false);
     final trimmed = _controller.text.trim();
     final canSubmit =
         !_submitting &&
@@ -155,7 +165,9 @@ class _SavedPromptEditSheetState extends State<SavedPromptEditSheet> {
         ),
         actions: StudioFormActions(
           onCancel: _submitting ? null : () => Navigator.pop(context),
-          onConfirm: canSubmit ? () => _submit(laterTurns) : null,
+          onConfirm: canSubmit
+              ? () => _submit(laterTurns, ongoing: ongoing)
+              : null,
           confirmLabel: widget.confirmLabel,
           confirmIcon: Icons.check,
           destructive: widget.destructive,

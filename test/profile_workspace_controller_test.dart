@@ -615,6 +615,13 @@ class Host {
               reason: 'admission_started',
             );
           }
+          if (!(row['controls'] as List).contains('replace')) {
+            throw JsonRpcError(
+              method,
+              'unsupported control',
+              reason: 'unsupported_control',
+            );
+          }
           row['status'] = 'terminal';
           row['outcome'] = 'cancelled';
           final replacement = canonicalReceipt(

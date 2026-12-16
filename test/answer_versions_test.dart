@@ -54,6 +54,8 @@ class AnswerHost {
   List<Map<String, dynamic>>? branchReplyMessages;
   Completer<void>? submitDelay;
   Completer<void>? resumeDelay;
+  int supersededResumes = 0;
+  Object? interruptError;
   Completer<void>? interruptRequested;
   bool running = false;
   int executionGeneration = 0;
@@ -262,6 +264,14 @@ class AnswerHost {
             return {'projects': <Map<String, dynamic>>[]};
           case 'session.resume':
             await resumeDelay?.future;
+            if (supersededResumes > 0) {
+              supersededResumes--;
+              throw JsonRpcError(
+                'session.resume',
+                'Newer conversation updates arrived while refreshing. Refresh again.',
+                reason: 'snapshot_superseded',
+              );
+            }
             return session(id);
           case 'session.interrupt':
             if (params['execution_generation'] is! int) {
@@ -271,6 +281,7 @@ class AnswerHost {
                 when !signal.isCompleted) {
               signal.complete();
             }
+            if (interruptError != null) throw interruptError!;
             return {
               'execution_state': running ? 'running' : 'idle',
               'execution_generation': executionGeneration,

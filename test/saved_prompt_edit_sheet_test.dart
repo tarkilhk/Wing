@@ -382,4 +382,65 @@ void main() {
       },
     );
   }
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'keeps impact copy stable while submitting despite live runtime toggles (${brightness.name} $scale)',
+        (tester) async {
+          final notifier = ValueNotifier<int>(0);
+          addTearDown(notifier.dispose);
+          var ongoing = false;
+          final held = Completer<bool>();
+
+          await openSheet(
+            tester,
+            initialText: 'Original prompt',
+            laterTurns: () => notifier.value,
+            canEdit: () => true,
+            turnOngoing: () => ongoing,
+            listenable: notifier,
+            brightness: brightness,
+            textScale: scale,
+            disableAnimations: scale == 2.0,
+            onSubmit: (_, {required expectedLaterTurns}) => held.future,
+          );
+
+          const idleCopy =
+              'Resending replaces this message. '
+              'This answer is replaced and the prompt runs again.';
+          const ongoingCopy =
+              'Stops the current reply, replaces this message, and runs it again.';
+          expect(find.text(idleCopy), findsOneWidget);
+
+          await tester.enterText(
+            find.byKey(const ValueKey('saved-message-edit-input')),
+            'Revised prompt',
+          );
+          await tester.pump();
+          await tester.tap(find.byTooltip('Replace message and resend'));
+          await tester.pump();
+
+          // Runtime state changes while submitting must not flicker the copy.
+          ongoing = true;
+          notifier.value = 1;
+          await tester.pump();
+          expect(find.text(idleCopy), findsOneWidget);
+          expect(find.text(ongoingCopy), findsNothing);
+
+          // Once submission fails, reactive updates resume.
+          held.complete(false);
+          await tester.pumpAndSettle();
+          expect(
+            find.text(
+              'Stops the current reply, replaces this message, and removes '
+              '1 later user turn and their answers before running it again.',
+            ),
+            findsOneWidget,
+          );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
 }

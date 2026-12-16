@@ -1224,4 +1224,46 @@ void main() {
       );
     },
   );
+
+  test(
+    'queued prompts omit clarify_batch so stock Hermes grants edit and steer controls while immediate sends keep it',
+    () async {
+      final gateway = controller.current!.gateway;
+      gateway.canonicalClarifyBatch = true;
+      await controller.resumeQueue(chat);
+
+      await controller.queuePrompt(chat, 'Queued follow-up');
+      final queuedSubmit = host.calls.singleWhere(
+        (call) => call.$2 == 'prompt.submit',
+      );
+      expect(queuedSubmit.$3['queued'], isTrue);
+      expect(queuedSubmit.$3.containsKey('clarify_batch'), isFalse);
+
+      final queued = chat.composer.observation.queue.single;
+      final actions = chat.composer.queueActions(queued.id);
+      expect(actions.supportsEdit, isTrue);
+      expect(actions.canEdit, isTrue);
+      expect(actions.supportsSteer, isTrue);
+
+      await controller.beginQueuedPromptEdit(chat, queued.id);
+      controller.updateQueuedPromptEdit(chat, 'Edited queued follow-up');
+      await controller.saveQueuedPromptEdit(chat);
+      expect(queuedTexts(), ['Edited queued follow-up']);
+      final replace = host.calls.singleWhere(
+        (call) => call.$2 == 'prompt.replace_queued',
+      );
+      expect(replace.$3['text'], 'Edited queued follow-up');
+
+      // Immediate non-queued sends still advertise clarify_batch.
+      host.event('a', 'turn.end');
+      await until(() => !chat.runtime.blocksTurnAdmission);
+      await controller.updateDraft(chat, 'Immediate prompt');
+      await controller.send(chat);
+      final immediateSubmit = host.calls.lastWhere(
+        (call) => call.$2 == 'prompt.submit',
+      );
+      expect(immediateSubmit.$3.containsKey('queued'), isFalse);
+      expect(immediateSubmit.$3['clarify_batch'], isTrue);
+    },
+  );
 }

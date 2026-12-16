@@ -67,6 +67,7 @@ import '../models/context_occupancy.dart';
 import '../models/chat_notification_content.dart';
 import '../models/session_visibility.dart';
 import '../models/answer_versions.dart';
+import '../models/user_message_content.dart';
 import '../models/transcript_notice.dart';
 import '../models/hermes_profile.dart';
 import '../models/gateway_insight.dart';
@@ -9168,6 +9169,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         ? _inFlightPromptAnchor(chat, selected)
         : null;
     final submission = answerMessageDisplayMetadata(selected)['submission_id'];
+    final content = UserMessageContent.fromMessage(selected);
     return PromptEditTarget._(
       selected: selected,
       savedId: savedId,
@@ -9175,22 +9177,56 @@ class ProfileWorkspaceController extends ChangeNotifier {
       humanOffsetAfterBoundary: anchor?.humanOffsetAfterBoundary ?? 0,
       originalText: answerMessageText(selected),
       originalDisplayText: answerMessageDisplayText(selected).trim(),
+      originalUserText: content.text.trim(),
+      hasAttachments: content.attachments.isNotEmpty,
       submissionId: submission is String && submission.isNotEmpty
           ? submission
           : null,
     );
   }
 
-  bool _matchesPromptTarget(Map<String, dynamic> row, PromptEditTarget target) {
-    if (!isHumanAnswerPrompt(row)) return false;
-    if (target.submissionId != null &&
-        answerMessageDisplayMetadata(row)['submission_id'] ==
-            target.submissionId) {
+  bool _promptRowMatches(
+    Map<String, dynamic> candidate, {
+    required String originalText,
+    required String originalDisplayText,
+    required String originalUserText,
+    required bool originalHasAttachments,
+    String? submissionId,
+  }) {
+    if (!isHumanAnswerPrompt(candidate)) return false;
+    if (submissionId != null &&
+        answerMessageDisplayMetadata(candidate)['submission_id'] ==
+            submissionId) {
       return true;
     }
-    return answerMessageText(row) == target.originalText ||
-        answerMessageDisplayText(row).trim() == target.originalDisplayText;
+    if (answerMessageText(candidate) == originalText ||
+        answerMessageDisplayText(candidate).trim() == originalDisplayText) {
+      return true;
+    }
+    final candidateContent = UserMessageContent.fromMessage(candidate);
+    final candidateUserText = candidateContent.text.trim();
+    if (originalUserText.isNotEmpty && candidateUserText == originalUserText) {
+      return true;
+    }
+    if (originalUserText.isEmpty &&
+        originalHasAttachments &&
+        candidateContent.attachments.isNotEmpty &&
+        (candidateUserText.isEmpty ||
+            candidateUserText == 'What do you see in this image?')) {
+      return true;
+    }
+    return false;
   }
+
+  bool _matchesPromptTarget(Map<String, dynamic> row, PromptEditTarget target) =>
+      _promptRowMatches(
+        row,
+        originalText: target.originalText,
+        originalDisplayText: target.originalDisplayText,
+        originalUserText: target.originalUserText,
+        originalHasAttachments: target.hasAttachments,
+        submissionId: target.submissionId,
+      );
 
   ({int index, Map<String, dynamic> row})? _resolvePromptTargetInReading(
     ProfileChat chat,
@@ -9338,14 +9374,32 @@ class ProfileWorkspaceController extends ChangeNotifier {
     const limit = Duration(seconds: 10);
     while (elapsed.elapsed < limit) {
       requireOwner();
-      final snapshot = await gateway
-          .resume(chat._key.sessionId)
-          .timeout(
-            limit - elapsed.elapsed,
-            onTimeout: () => throw FormatException(
-              'Hermes is still stopping. Wait for the turn to finish before $action this prompt.',
-            ),
+      final remaining = limit - elapsed.elapsed;
+      if (remaining <= Duration.zero) break;
+      final Map<String, dynamic> snapshot;
+      try {
+        snapshot = await gateway
+            .resume(chat._key.sessionId)
+            .timeout(
+              remaining,
+              onTimeout: () => throw FormatException(
+                'Hermes is still stopping. Wait for the turn to finish before $action this prompt.',
+              ),
+            );
+      } on JsonRpcError catch (error) {
+        if (error.reason == 'snapshot_superseded') {
+          requireOwner();
+          final waitLeft = limit - elapsed.elapsed;
+          if (waitLeft <= Duration.zero) break;
+          await Future<void>.delayed(
+            waitLeft < const Duration(milliseconds: 200)
+                ? waitLeft
+                : const Duration(milliseconds: 200),
           );
+          continue;
+        }
+        rethrow;
+      }
       requireOwner();
       final current = gateway.canonical.session(stopped.sessionId);
       if (snapshot['session_id'] != stopped.sessionId ||
@@ -9436,9 +9490,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (interruptFirst) {
         requireOwner();
         final stopped = resource.gateway.canonical.session(runtimeId)!;
-        await resource.gateway.call('session.interrupt', {
-          'session_id': runtimeId,
-        });
+        try {
+          await resource.gateway.call('session.interrupt', {
+            'session_id': runtimeId,
+          });
+        } on JsonRpcError catch (error) {
+          if (error.reason == 'stale_generation') {
+            throw FormatException(
+              'The running turn changed. Review the conversation before '
+              '${restore ? 'restoring' : 'editing'} this prompt.',
+            );
+          }
+          rethrow;
+        }
         final idle = await _waitForRevisionIdle(
           chat,
           resource.gateway,
@@ -9457,10 +9521,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
         targetIndex = history.indexWhere(
           (message) => answerMessageId(message) == activeSavedId,
         );
+        final activeContent = UserMessageContent.fromMessage(activeRow);
         if (targetIndex < 0 ||
-            !isHumanAnswerPrompt(history[targetIndex]) ||
-            answerMessageText(history[targetIndex]) !=
-                answerMessageText(activeRow)) {
+            !_promptRowMatches(
+              history[targetIndex],
+              originalText: answerMessageText(activeRow),
+              originalDisplayText: answerMessageDisplayText(activeRow).trim(),
+              originalUserText: activeContent.text.trim(),
+              originalHasAttachments: activeContent.attachments.isNotEmpty,
+            )) {
           throw StateError(
             'History changed. Reconnect to reload before replacing this prompt.',
           );
@@ -11352,7 +11421,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           'surface': 'voice-live',
           'voice_context': ticket.voiceContext,
         },
-        if (resource.gateway.canonicalClarifyBatch) 'clarify_batch': true,
+        // Stock Hermes strips queued edit/steer controls when cli_turn_v1
+        // (clarify_batch) is present on a queued admission.
+        if (!admittingQueue && resource.gateway.canonicalClarifyBatch)
+          'clarify_batch': true,
         if (images.isNotEmpty) 'attachments': images,
       };
       await chat.composer.prepareDispatch(ticket, payload: payload);
@@ -14961,6 +15033,8 @@ final class PromptEditTarget {
     required this.humanOffsetAfterBoundary,
     required this.originalText,
     required this.originalDisplayText,
+    required this.originalUserText,
+    required this.hasAttachments,
     required this.submissionId,
   });
 
@@ -14970,5 +15044,7 @@ final class PromptEditTarget {
   final int humanOffsetAfterBoundary;
   final String originalText;
   final String originalDisplayText;
+  final String originalUserText;
+  final bool hasAttachments;
   final String? submissionId;
 }
