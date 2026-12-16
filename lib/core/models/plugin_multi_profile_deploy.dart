@@ -199,8 +199,24 @@ final class ProfilePluginDeployStatus {
 
   bool get isInstalled => installed != null;
   bool get isRemovable =>
-      inventoryError == null && installed != null && installed!.isUserInstall;
-  bool get isBundled => installed != null && !installed!.isUserInstall;
+      !loading &&
+      inventoryError == null &&
+      installed != null &&
+      installed!.isUserInstall;
+  bool get isBundled => !loading && installed != null && !installed!.isUserInstall;
+
+  /// Whether the user may toggle this profile row in [mode].
+  ///
+  /// Still-loading rows stay interactive so clicks register immediately; once
+  /// inventory settles, ineligible rows (errored profiles in Deploy mode, or
+  /// non-removable profiles in Remove mode) become non-selectable.
+  bool canSelectForMode(PluginMultiProfileMode mode) {
+    if (inventoryError != null) return false;
+    return switch (mode) {
+      PluginMultiProfileMode.deploy => true,
+      PluginMultiProfileMode.remove => loading || isRemovable,
+    };
+  }
 
   bool get isTerminalFailure =>
       phase == ProfileDeployPhase.failed || phase == ProfileDeployPhase.blocked;
@@ -208,7 +224,7 @@ final class ProfilePluginDeployStatus {
   /// Whether this profile does not yet match [target] (missing, disabled,
   /// outdated, or on a different Wing tracking channel).
   bool needsSync(PluginDeployTarget target) {
-    if (inventoryError != null) return false;
+    if (loading || inventoryError != null) return false;
     final row = installed;
     if (row == null) return true;
     if (!row.enabled) return true;
@@ -417,12 +433,21 @@ final class PluginMultiProfileDeployState {
 
   Set<String> get notInstalledNames => {
     for (final p in profiles)
-      if (p.inventoryError == null && !p.isInstalled) p.profile.name,
+      if (!p.loading && p.inventoryError == null && !p.isInstalled)
+        p.profile.name,
   };
 
   Set<String> get allSelectableNames => {
     for (final p in profiles)
       if (p.inventoryError == null) p.profile.name,
+  };
+
+  /// Profile names currently interactive for [mode], including still-loading
+  /// rows whose selections are retained if they remain eligible once inventory
+  /// settles.
+  Set<String> selectableNamesForMode(PluginMultiProfileMode mode) => {
+    for (final p in profiles)
+      if (p.canSelectForMode(mode)) p.profile.name,
   };
 
   Set<String> get removableNames => {

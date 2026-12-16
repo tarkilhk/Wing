@@ -55,7 +55,10 @@ toolbar or install confirmation dialog to open the unified multi-profile screen
 with **only the current profile pre-selected**, or **long-press** that same icon
 to open it with **all eligible profiles pre-selected** (no separate layers
 shortcut or duplicate **Deploy to profiles** card is needed). The screen offers
-an **Install / sync | Remove** mode toggle, per-profile selection and
+an **Install / sync | Remove** mode toggle, per-profile selection (profile rows
+stay tappable while per-profile inventories are still checking, preserving user
+selections when checks settle and automatically pruning only rows that turn out
+unreachable or non-removable) and
 quick-select chips like **All** / **Needs sync** or **All installed** /
 **Disabled**, explicit profile-list confirmation for removals, and sequential
 execution with live `StudioOperationBanner` progress and per-profile results
@@ -155,7 +158,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   flutter test --no-pub test/profile_skill_updates_test.dart test/hub_updates_deadline_test.dart
   flutter test --no-pub test/profile_skills_session_test.dart test/administration_tool_setup_test.dart test/skill_reader_session_test.dart
   flutter test --no-pub test/profile_capabilities_screen_test.dart test/studio_selection_test.dart
-  flutter test --no-pub test/profile_plugins_session_test.dart test/admin_plugins_detail_and_market_test.dart test/plugins_view_dependency_guard_test.dart
+  flutter test --no-pub test/profile_plugins_session_test.dart test/admin_plugins_detail_and_market_test.dart test/admin_plugin_deploy_test.dart test/plugins_view_dependency_guard_test.dart
   ```
 
 - **Android `slash`:** the owned-emulator driver exercises its named production-control scenarios. Require the strict receipt and [shared proof rules](../FEATURE_MAP.md#driving-and-proof); read the completed names to establish which paths ran.

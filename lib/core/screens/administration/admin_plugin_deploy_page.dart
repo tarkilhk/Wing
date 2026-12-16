@@ -71,7 +71,6 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
   bool _initialized = false;
   bool _hasSwitchedMode = false;
   bool _userCustomizedSelection = false;
-  bool _appliedInitialSelection = false;
   bool _wasDeploying = false;
   bool _reviewDialogOpen = false;
   bool _backWarningOpen = false;
@@ -137,12 +136,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
 
     if (attachedExisting) {
       final state = _session.state;
-      if (!state.loadingInventory && state.hasProfiles) {
-        _appliedInitialSelection = true;
-        if (!state.deploying && !state.hasFinishedRun) {
-          _applySmartDefaultSelection(state);
-        }
-      }
+      _syncSelectionForState(state);
       _syncBannerFromState(state, allowAutoDismiss: false);
       if (state.pendingReview != null) {
         WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -243,13 +237,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
   void _onSessionChanged() {
     if (!mounted) return;
     final state = _session.state;
-    if (!state.loadingInventory &&
-        state.hasProfiles &&
-        !state.deploying &&
-        !_appliedInitialSelection) {
-      _appliedInitialSelection = true;
-      _applySmartDefaultSelection(state);
-    }
+    _syncSelectionForState(state);
 
     final justFinished = _wasDeploying && !state.deploying;
     _wasDeploying = state.deploying;
@@ -273,21 +261,38 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
     setState(() {});
   }
 
-  void _applySmartDefaultSelection(PluginMultiProfileDeployState state) {
-    _selected.clear();
+  void _syncSelectionForState(PluginMultiProfileDeployState state) {
+    final selectable = state.selectableNamesForMode(_mode);
+    _selected.removeWhere((name) => !selectable.contains(name));
+
+    if (_userCustomizedSelection ||
+        !state.hasProfiles ||
+        state.deploying ||
+        state.hasFinishedRun) {
+      return;
+    }
+    _applyDefaultSelection(state);
+  }
+
+  void _applyDefaultSelection(PluginMultiProfileDeployState state) {
     final effectiveSelection = _hasSwitchedMode
         ? PluginMultiProfileInitialSelection.smart
         : widget.initialSelection;
 
     if (_isRemoveMode) {
       if (effectiveSelection == PluginMultiProfileInitialSelection.all) {
-        _selected.addAll(state.removableNames);
+        if (state.loadingInventory) return;
+        _selected
+          ..clear()
+          ..addAll(state.removableNames);
         return;
       }
       // Safe default for single-tap / smart Remove: pre-select only the current
-      // profile when it has a removable user install.
+      // profile once its own inventory has settled as removable.
       final current = state.profileNamed(_session.currentProfileName);
-      if (current != null && current.isRemovable) {
+      if (current == null || current.loading) return;
+      _selected.clear();
+      if (current.isRemovable) {
         _selected.add(current.profile.name);
       }
       return;
@@ -295,14 +300,20 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
 
     switch (effectiveSelection) {
       case PluginMultiProfileInitialSelection.all:
-        _selected.addAll(state.allSelectableNames);
+        _selected
+          ..clear()
+          ..addAll(state.allSelectableNames);
       case PluginMultiProfileInitialSelection.currentProfile:
         final current = state.profileNamed(_session.currentProfileName);
+        _selected.clear();
         if (current != null && current.inventoryError == null) {
           _selected.add(current.profile.name);
         }
       case PluginMultiProfileInitialSelection.smart:
-        _selected.addAll(state.needsSyncNames);
+        if (state.loadingInventory) return;
+        _selected
+          ..clear()
+          ..addAll(state.needsSyncNames);
     }
   }
 
@@ -321,13 +332,8 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
       _mode = next;
       _hasSwitchedMode = true;
       _userCustomizedSelection = false;
-      if (!_session.state.loadingInventory && _session.state.hasProfiles) {
-        _appliedInitialSelection = true;
-        _applySmartDefaultSelection(_session.state);
-      } else {
-        _appliedInitialSelection = false;
-        _selected.clear();
-      }
+      _selected.clear();
+      _syncSelectionForState(_session.state);
     });
   }
 
@@ -335,9 +341,6 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
     if (channel == null || !_session.state.canChangeChannel) return;
     _operation.clear();
     _session.selectWingChannel(channel);
-    if (!_userCustomizedSelection) {
-      _applySmartDefaultSelection(_session.state);
-    }
   }
 
   void _toggleProfile(String profileName, bool selected) {
@@ -365,8 +368,8 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
   Future<void> _refresh() async {
     if (!_session.state.canRefresh) return;
     _operation.clear();
-    _appliedInitialSelection = false;
     _userCustomizedSelection = false;
+    _selected.clear();
     await _session.load(forceRefresh: true);
   }
 
@@ -590,18 +593,20 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
     final showModeToggle =
         target.hasDeployableSource && widget.allowRemoveMode;
 
-    final selectableNames = isRemoveMode
-        ? state.removableNames
-        : state.allSelectableNames;
+    final selectableNames = state.selectableNamesForMode(_mode);
     final selectedValid = _selected.intersection(selectableNames);
     final selectedCount = selectedValid.length;
+    final allQuickSelectNames = isRemoveMode
+        ? state.removableNames
+        : state.allSelectableNames;
     final needsSyncNames = state.needsSyncNames;
     final notInstalledNames = state.notInstalledNames;
     final disabledRemovableNames = state.disabledRemovableNames;
 
     final allSelected =
-        selectableNames.isNotEmpty &&
-        selectedCount == selectableNames.length;
+        allQuickSelectNames.isNotEmpty &&
+        selectedCount == allQuickSelectNames.length &&
+        selectedValid.containsAll(allQuickSelectNames);
     final needsSyncSelected =
         needsSyncNames.isNotEmpty &&
         selectedCount == needsSyncNames.length &&
@@ -615,7 +620,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
         selectedValid.containsAll(notInstalledNames);
     final disabledRemovableDistinct =
         disabledRemovableNames.isNotEmpty &&
-        disabledRemovableNames.length < selectableNames.length;
+        disabledRemovableNames.length < allQuickSelectNames.length;
     final disabledRemovableSelected =
         disabledRemovableDistinct &&
         selectedCount == disabledRemovableNames.length &&
@@ -675,7 +680,9 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                                 ? 'Stopping after current profile…'
                                 : '${state.completedCount} of ${state.totalSelectedCount} done'
                           : state.loadingInventory
-                          ? 'Checking profiles…'
+                          ? (selectedCount > 0
+                                ? '$selectedCount selected · Checking profiles…'
+                                : 'Checking profiles…')
                           : selectedCount == 0
                           ? (isRemoveMode
                                 ? 'Select profiles to remove'
@@ -879,14 +886,15 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                                   ),
                                   showCheckmark: false,
                                   label: Text(
-                                    'All installed (${selectableNames.length})',
+                                    'All installed (${allQuickSelectNames.length})',
                                   ),
                                   selected: allSelected,
                                   onSelected:
-                                      state.deploying || selectableNames.isEmpty
+                                      state.deploying ||
+                                          allQuickSelectNames.isEmpty
                                       ? null
                                       : (_) => _applyQuickSelection(
-                                          selectableNames,
+                                          allQuickSelectNames,
                                         ),
                                 ),
                               ),
@@ -918,14 +926,15 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                                   ),
                                   showCheckmark: false,
                                   label: Text(
-                                    'All (${selectableNames.length})',
+                                    'All (${allQuickSelectNames.length})',
                                   ),
                                   selected: allSelected,
                                   onSelected:
-                                      state.deploying || selectableNames.isEmpty
+                                      state.deploying ||
+                                          allQuickSelectNames.isEmpty
                                       ? null
                                       : (_) => _applyQuickSelection(
-                                          selectableNames,
+                                          allQuickSelectNames,
                                         ),
                                 ),
                               ),
@@ -1057,11 +1066,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                         isRemoveMode: isRemoveMode,
                         selected: selectedValid.contains(row.profile.name),
                         onToggle:
-                            state.deploying ||
-                                row.loading ||
-                                (isRemoveMode
-                                    ? !row.isRemovable
-                                    : row.inventoryError != null)
+                            state.deploying || !row.canSelectForMode(_mode)
                             ? null
                             : (value) =>
                                   _toggleProfile(row.profile.name, value),

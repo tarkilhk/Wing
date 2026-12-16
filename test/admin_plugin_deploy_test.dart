@@ -20,6 +20,7 @@ import 'package:wing/core/widgets/plugin_deploy_overlay.dart';
 import 'package:wing/core/widgets/server_connection_label.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
+import 'package:wing/core/widgets/studio_selection_tile.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 
@@ -111,6 +112,7 @@ class _MultiProfilePluginsFixture {
 
   Completer<void>? discoverGate;
   Completer<void>? installGate;
+  final Map<String, Completer<void>> listGatesByProfile = {};
   final Map<String, Completer<void>> installGatesByProfile = {};
   Completer<void>? removeGate;
   final Set<String> failProfiles = {};
@@ -166,6 +168,9 @@ class _MultiProfilePluginsFixture {
     final action = params['action'] as String?;
 
     if (action == 'list') {
+      if (listGatesByProfile.remove(profile) case final listGate?) {
+        await listGate.future;
+      }
       if (disconnectOnListProfiles.contains(profile)) {
         throw JsonRpcError(
           'plugins.manage',
@@ -2398,6 +2403,528 @@ void main() {
           await pullToRefresh(tester, settle: true);
           expect(fixture.rpcCalls.length, greaterThan(beforeCalls));
         }
+      },
+    );
+  }
+
+  testWidgets(
+    'Clicking loading profiles in Deploy mode registers immediately, survives inventory completion, and prunes errored rows',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const [
+          'default',
+          'butler',
+          'client-work',
+          'pace',
+          'memory-eval',
+        ],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.disconnectOnListProfiles.add('memory-eval');
+
+      // Seed cached current-profile inventory just like opening from Agent plugins.
+      final currentSession = fixture.sessionFor('default');
+      addTearDown(currentSession.dispose);
+      await currentSession.refresh();
+
+      final butlerGate = Completer<void>();
+      final clientWorkGate = Completer<void>();
+      final paceGate = Completer<void>();
+      final memoryEvalGate = Completer<void>();
+      fixture.listGatesByProfile['butler'] = butlerGate;
+      fixture.listGatesByProfile['client-work'] = clientWorkGate;
+      fixture.listGatesByProfile['pace'] = paceGate;
+      fixture.listGatesByProfile['memory-eval'] = memoryEvalGate;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDeployPage(
+            initialSelection: PluginMultiProfileInitialSelection.currentProfile,
+            createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
+              currentSession,
+              const PluginDeployTarget(
+                displayName: 'agent-delegation-skills',
+                pluginKey: 'agent-delegation-skills',
+                repo: 'http://gitea:13684/Tarkil-Org/agent-delegation-skills',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      StudioSelectionTile tileFor(String name) => tester.widget<StudioSelectionTile>(
+        find.byKey(ValueKey('plugin-deploy-profile-$name')),
+      );
+
+      // default is already loaded and pre-selected while the other 4 are still checking.
+      expect(tileFor('default').value, isTrue);
+      expect(tileFor('client-work').value, isFalse);
+      expect(tileFor('client-work').onChanged, isNotNull);
+      expect(find.text('1 selected · Checking profiles…'), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('plugin-deploy-confirm')),
+            )
+            .onPressed,
+        isNull,
+      );
+
+      // Tap client-work, pace, and memory-eval WHILE their skeleton bars are still loading.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-client-work')));
+      await tester.pump();
+      expect(tileFor('client-work').value, isTrue);
+      expect(find.text('2 selected · Checking profiles…'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-pace')));
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-memory-eval')));
+      await tester.pump();
+      expect(tileFor('pace').value, isTrue);
+      expect(tileFor('memory-eval').value, isTrue);
+      expect(find.text('4 selected · Checking profiles…'), findsOneWidget);
+
+      // Finish butler first, tap butler while others are still loading.
+      butlerGate.complete();
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-butler')));
+      await tester.pump();
+      expect(tileFor('butler').value, isTrue);
+      expect(find.text('5 selected · Checking profiles…'), findsOneWidget);
+
+      // Settle remaining profiles: client-work & pace succeed; memory-eval errors.
+      clientWorkGate.complete();
+      paceGate.complete();
+      memoryEvalGate.complete();
+      await tester.pumpAndSettle();
+
+      // Every valid click stayed registered; errored memory-eval was pruned cleanly.
+      expect(tileFor('default').value, isTrue);
+      expect(tileFor('butler').value, isTrue);
+      expect(tileFor('client-work').value, isTrue);
+      expect(tileFor('pace').value, isTrue);
+      expect(tileFor('memory-eval').value, isFalse);
+      expect(tileFor('memory-eval').onChanged, isNull);
+      expect(find.text('4 of 4 selected'), findsOneWidget);
+
+      // Confirm button now dispatches to all 4 retained profiles.
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pumpAndSettle();
+      final installedProfiles = fixture.rpcCalls
+          .where((c) => c['action'] == 'install')
+          .map((c) => c['profile'])
+          .toSet();
+      expect(
+        installedProfiles,
+        equals({'default', 'butler', 'client-work', 'pace'}),
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'Deselecting defaults and custom clicks during loading survive settlement across currentProfile, smart, and all modes',
+    (tester) async {
+      // 1. currentProfile mode: unselecting default while loading stays unselected.
+      {
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const ['default', 'butler', 'work'],
+        );
+        addTearDown(fixture.http.server.close);
+        final butlerGate = Completer<void>();
+        final workGate = Completer<void>();
+        fixture.listGatesByProfile['butler'] = butlerGate;
+        fixture.listGatesByProfile['work'] = workGate;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: AdminPluginDeployPage(
+              key: UniqueKey(),
+              initialSelection: PluginMultiProfileInitialSelection.currentProfile,
+              createSession: () => PluginMultiProfileDeploySession(
+                server: fixture.http.server,
+                target: const PluginDeployTarget(
+                  displayName: 'custom-plugin',
+                  pluginKey: 'custom-plugin',
+                  repo: 'https://example.invalid/custom-plugin',
+                ),
+                currentProfileName: 'default',
+                readWingRelease: fixture.readWingRelease,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        // Unselect default and select still-loading work.
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-default')));
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-work')));
+        await tester.pump();
+
+        butlerGate.complete();
+        workGate.complete();
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<StudioSelectionTile>(
+                find.byKey(const ValueKey('plugin-deploy-profile-default')),
+              )
+              .value,
+          isFalse,
+        );
+        expect(
+          tester
+              .widget<StudioSelectionTile>(
+                find.byKey(const ValueKey('plugin-deploy-profile-work')),
+              )
+              .value,
+          isTrue,
+        );
+        expect(find.text('1 of 3 selected'), findsOneWidget);
+      }
+
+      // 2. smart mode: explicit click on up-to-date profile while loading is not overwritten by needsSync default.
+      {
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const ['default', 'butler', 'research'],
+        );
+        addTearDown(fixture.http.server.close);
+        fixture.pluginsByProfile['research'] = [
+          {
+            'key': 'custom-plugin',
+            'name': 'custom-plugin',
+            'source': 'git',
+            'description': 'Custom',
+            'status': 'enabled',
+            'version': '1.0.0',
+          },
+        ];
+        final butlerGate = Completer<void>();
+        final researchGate = Completer<void>();
+        fixture.listGatesByProfile['butler'] = butlerGate;
+        fixture.listGatesByProfile['research'] = researchGate;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: AdminPluginDeployPage(
+              key: UniqueKey(),
+              initialSelection: PluginMultiProfileInitialSelection.smart,
+              createSession: () => PluginMultiProfileDeploySession(
+                server: fixture.http.server,
+                target: const PluginDeployTarget(
+                  displayName: 'custom-plugin',
+                  pluginKey: 'custom-plugin',
+                  repo: 'https://example.invalid/custom-plugin',
+                ),
+                currentProfileName: 'default',
+                readWingRelease: fixture.readWingRelease,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-research')));
+        await tester.pump();
+
+        butlerGate.complete();
+        researchGate.complete();
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<StudioSelectionTile>(
+                find.byKey(const ValueKey('plugin-deploy-profile-research')),
+              )
+              .value,
+          isTrue,
+        );
+        expect(
+          tester
+              .widget<StudioSelectionTile>(
+                find.byKey(const ValueKey('plugin-deploy-profile-butler')),
+              )
+              .value,
+          isFalse,
+        );
+        expect(find.text('1 of 3 selected'), findsOneWidget);
+      }
+
+      // 3. all mode: starts all selected immediately; deselecting a loading profile stays deselected.
+      {
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const ['default', 'butler', 'work'],
+        );
+        addTearDown(fixture.http.server.close);
+        final butlerGate = Completer<void>();
+        final workGate = Completer<void>();
+        fixture.listGatesByProfile['butler'] = butlerGate;
+        fixture.listGatesByProfile['work'] = workGate;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: AdminPluginDeployPage(
+              key: UniqueKey(),
+              initialSelection: PluginMultiProfileInitialSelection.all,
+              createSession: () => PluginMultiProfileDeploySession(
+                server: fixture.http.server,
+                target: const PluginDeployTarget(
+                  displayName: 'custom-plugin',
+                  pluginKey: 'custom-plugin',
+                  repo: 'https://example.invalid/custom-plugin',
+                ),
+                currentProfileName: 'default',
+                readWingRelease: fixture.readWingRelease,
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('3 selected · Checking profiles…'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-work')));
+        await tester.pump();
+        expect(find.text('2 selected · Checking profiles…'), findsOneWidget);
+
+        butlerGate.complete();
+        workGate.complete();
+        await tester.pumpAndSettle();
+
+        expect(
+          tester
+              .widget<StudioSelectionTile>(
+                find.byKey(const ValueKey('plugin-deploy-profile-work')),
+              )
+              .value,
+          isFalse,
+        );
+        expect(find.text('2 of 3 selected'), findsOneWidget);
+      }
+    },
+  );
+
+  testWidgets(
+    'Clicking loading profiles in Remove mode retains removable selections and prunes bundled or missing rows',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['butler', 'work', 'lab', 'archived'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.pluginsByProfile['butler'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'user',
+          'description': 'Weixin plugin',
+          'status': 'enabled',
+          'version': '2.0.2',
+        },
+      ];
+      fixture.pluginsByProfile['work'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'user',
+          'description': 'Weixin plugin',
+          'status': 'enabled',
+          'version': '2.0.2',
+        },
+      ];
+      fixture.pluginsByProfile['lab'] = [
+        {
+          'key': 'weixin',
+          'name': 'weixin',
+          'source': 'bundled',
+          'description': 'Weixin plugin',
+          'status': 'enabled',
+          'version': '2.0.2',
+        },
+      ];
+      fixture.pluginsByProfile['archived'] = [];
+
+      final currentSession = fixture.sessionFor('butler');
+      addTearDown(currentSession.dispose);
+      await currentSession.refresh();
+
+      final workGate = Completer<void>();
+      final labGate = Completer<void>();
+      final archivedGate = Completer<void>();
+      fixture.listGatesByProfile['work'] = workGate;
+      fixture.listGatesByProfile['lab'] = labGate;
+      fixture.listGatesByProfile['archived'] = archivedGate;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDeployPage(
+            initialMode: PluginMultiProfileMode.remove,
+            allowRemoveMode: true,
+            initialSelection: PluginMultiProfileInitialSelection.currentProfile,
+            createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
+              currentSession,
+              const PluginDeployTarget(
+                displayName: 'weixin',
+                pluginKey: 'weixin',
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+
+      StudioSelectionTile tileFor(String name) => tester.widget<StudioSelectionTile>(
+        find.byKey(ValueKey('plugin-deploy-profile-$name')),
+      );
+
+      // butler (cached removable) is already pre-selected; loading rows are tappable.
+      expect(tileFor('butler').value, isTrue);
+      expect(find.text('1 selected · Checking profiles…'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-work')));
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-lab')));
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-profile-archived')));
+      await tester.pump();
+      expect(tileFor('work').value, isTrue);
+      expect(tileFor('lab').value, isTrue);
+      expect(tileFor('archived').value, isTrue);
+      expect(find.text('4 selected · Checking profiles…'), findsOneWidget);
+
+      workGate.complete();
+      labGate.complete();
+      archivedGate.complete();
+      await tester.pumpAndSettle();
+
+      // butler & work stay selected; bundled lab & missing archived are pruned and disabled.
+      expect(tileFor('butler').value, isTrue);
+      expect(tileFor('work').value, isTrue);
+      expect(tileFor('lab').value, isFalse);
+      expect(tileFor('lab').onChanged, isNull);
+      expect(tileFor('archived').value, isFalse);
+      expect(tileFor('archived').onChanged, isNull);
+      expect(find.text('2 of 2 selected'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  for (final (dark, width, scale) in [
+    (true, 390.0, 1.0),
+    (false, 390.0, 1.0),
+    (true, 320.0, 2.0),
+    (false, 320.0, 2.0),
+  ]) {
+    testWidgets(
+      'Selected loading profile rows stay clean and legible while checking ($dark, $width, $scale)',
+      (tester) async {
+        tester.view.physicalSize = Size(width, 844);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+
+        final fixture = _MultiProfilePluginsFixture(
+          profileNames: const [
+            'default',
+            'butler',
+            'client-work',
+            'memory-eval',
+            'pace',
+          ],
+        );
+        addTearDown(fixture.http.server.close);
+        final currentSession = fixture.sessionFor('default');
+        addTearDown(currentSession.dispose);
+        await currentSession.refresh();
+
+        final butlerGate = Completer<void>();
+        final clientWorkGate = Completer<void>();
+        final memoryEvalGate = Completer<void>();
+        final paceGate = Completer<void>();
+        fixture.listGatesByProfile['butler'] = butlerGate;
+        fixture.listGatesByProfile['client-work'] = clientWorkGate;
+        fixture.listGatesByProfile['memory-eval'] = memoryEvalGate;
+        fixture.listGatesByProfile['pace'] = paceGate;
+
+        final boundaryKey = GlobalKey();
+        await tester.pumpWidget(
+          MaterialApp(
+            debugShowCheckedModeBanner: false,
+            theme: wingTheme(dark ? Brightness.dark : Brightness.light),
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(textScaler: TextScaler.linear(scale)),
+              child: RepaintBoundary(
+                key: boundaryKey,
+                child: child!,
+              ),
+            ),
+            home: AdminPluginDeployPage(
+              key: UniqueKey(),
+              initialSelection: PluginMultiProfileInitialSelection.currentProfile,
+              createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
+                currentSession,
+                const PluginDeployTarget(
+                  displayName: 'agent-delegation-skills',
+                  pluginKey: 'agent-delegation-skills',
+                  repo: 'http://gitea:13684/Tarkil-Org/agent-delegation-skills',
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 50));
+
+        final clientWorkFinder = find.byKey(
+          const ValueKey('plugin-deploy-profile-client-work'),
+        );
+        await tester.scrollUntilVisible(
+          clientWorkFinder,
+          160,
+          scrollable: find.byType(Scrollable).first,
+        );
+        await tester.ensureVisible(clientWorkFinder);
+        await tester.pump();
+        await tester.tap(clientWorkFinder);
+        await tester.pump(const Duration(milliseconds: 50));
+
+        expect(find.text('2 selected · Checking profiles…'), findsOneWidget);
+        expect(tester.takeException(), isNull);
+
+        if (Platform.environment['CAPTURE_PLUGIN_DEPLOY'] == 'true') {
+          await tester.runAsync(() async {
+            final dir = Directory('build/design-previews/plugin-deploy');
+            dir.createSync(recursive: true);
+            final boundary =
+                boundaryKey.currentContext!.findRenderObject()!
+                    as RenderRepaintBoundary;
+            final image = await boundary.toImage(pixelRatio: 2);
+            final data = await image.toByteData(format: ui.ImageByteFormat.png);
+            image.dispose();
+            final mode = dark ? 'dark' : 'light';
+            final scaleLabel = scale == 2.0 ? '200' : '100';
+            File(
+              '${dir.path}/loading-selection-$mode-$scaleLabel.png',
+            ).writeAsBytesSync(data!.buffer.asUint8List());
+          });
+        }
+
+        butlerGate.complete();
+        clientWorkGate.complete();
+        memoryEvalGate.complete();
+        paceGate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('2 of 5 selected'), findsOneWidget);
+        expect(tester.takeException(), isNull);
       },
     );
   }
