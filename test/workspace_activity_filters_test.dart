@@ -996,7 +996,7 @@ void main() {
           expect(refreshBtn, findsOneWidget);
           expect(newChatBtn, findsOneWidget);
           expect(
-            tester.widget<IconButton>(refreshBtn).tooltip,
+            tester.widget<StudioRefreshMorphButton>(refreshBtn).tooltip,
             'Refresh recent chats',
           );
           expect(tester.widget<IconButton>(newChatBtn).tooltip, 'New chat');
@@ -1041,12 +1041,19 @@ void main() {
             of: find.byType(StudioLoadingSlot),
             matching: find.byType(StudioLoading),
           );
+          expect(
+            find.byKey(const ValueKey('studio-refresh-morph-wing')),
+            findsNothing,
+          );
           expect(loadingFinder, findsOneWidget);
           expect(
             tester.widget<StudioLoading>(loadingFinder).label,
             'Refreshing recent chats',
           );
-          expect(tester.widget<IconButton>(refreshBtn).onPressed, isNull);
+          expect(
+            tester.widget<StudioRefreshMorphButton>(refreshBtn).onPressed,
+            isNull,
+          );
 
           // Cards remain visible and tappable during held refresh.
           final inboxCard = find.byKey(
@@ -1061,7 +1068,10 @@ void main() {
           host.heldRefresh = null;
           await tester.pumpAndSettle();
           expect(loadingFinder, findsNothing);
-          expect(tester.widget<IconButton>(refreshBtn).onPressed, isNotNull);
+          expect(
+            tester.widget<StudioRefreshMorphButton>(refreshBtn).onPressed,
+            isNotNull,
+          );
 
           // Right-click callback reports item and global position.
           final targetPos = tester.getCenter(inboxCard);
@@ -1115,4 +1125,77 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'desktopSplit error retry and header refresh morph into StudioLoadingSlot',
+    (tester) async {
+      host.failed.add('main');
+      await controller.refreshRecents();
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: WorkspaceActivityContent(
+            recents: recents,
+            visible: false,
+            desktopSplit: true,
+            onOpen: (_, _) {},
+            onOpenGroup: (_) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final morphWing = find.byKey(const ValueKey('studio-refresh-morph-wing'));
+      final loadingFinder = find.descendant(
+        of: find.byType(StudioLoadingSlot),
+        matching: find.byType(StudioLoading),
+      );
+
+      // Error banner Retry launches morph flight, holds slot, then hands off.
+      host.heldRefresh = Completer<void>();
+      host.refreshStarted = Completer<void>();
+      addTearDown(() {
+        if (host.heldRefresh?.isCompleted == false) {
+          host.heldRefresh!.complete();
+        }
+      });
+      final retryBtn = find.byTooltip('Retry loading recent chats');
+      expect(retryBtn, findsOneWidget);
+      await tester.tap(retryBtn);
+      await tester.pump();
+      expect(morphWing, findsOneWidget);
+      expect(loadingFinder, findsNothing);
+      await host.refreshStarted!.future;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(morphWing, findsNothing);
+      expect(loadingFinder, findsOneWidget);
+      host.heldRefresh!.complete();
+      host.heldRefresh = null;
+      await tester.pumpAndSettle();
+      expect(loadingFinder, findsNothing);
+
+      // Desktop header Refresh launches the same morph flight into StudioLoadingSlot.
+      host.heldRefresh = Completer<void>();
+      host.refreshStarted = Completer<void>();
+      final headerRefresh = find.byKey(
+        const ValueKey('recents-desktop-refresh'),
+      );
+      await tester.tap(headerRefresh);
+      await tester.pump();
+      expect(morphWing, findsOneWidget);
+      expect(loadingFinder, findsNothing);
+      await host.refreshStarted!.future;
+      await tester.pump(const Duration(seconds: 1));
+      await tester.pump();
+      expect(morphWing, findsNothing);
+      expect(loadingFinder, findsOneWidget);
+      host.heldRefresh!.complete();
+      host.heldRefresh = null;
+      await tester.pumpAndSettle();
+      expect(loadingFinder, findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
+    },
+  );
 }

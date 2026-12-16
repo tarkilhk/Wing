@@ -196,12 +196,9 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           children: [
             Expanded(child: StudioError(error, framed: false)),
             const SizedBox(width: WingSpacing.sm),
-            StudioButtonPress(
-              child: IconButton(
-                tooltip: 'Retry loading recent chats',
-                onPressed: _refreshing ? null : _refresh,
-                icon: const Icon(Icons.refresh),
-              ),
+            StudioRefreshMorphButton(
+              tooltip: 'Retry loading recent chats',
+              onPressed: _refreshing ? null : _refresh,
             ),
           ],
         ),
@@ -317,13 +314,10 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                           ),
                         ),
                       ),
-                      StudioButtonPress(
-                        child: IconButton(
-                          key: const ValueKey('recents-desktop-refresh'),
-                          tooltip: 'Refresh recent chats',
-                          onPressed: _refreshing ? null : _refresh,
-                          icon: const Icon(Icons.refresh),
-                        ),
+                      StudioRefreshMorphButton(
+                        key: const ValueKey('recents-desktop-refresh'),
+                        tooltip: 'Refresh recent chats',
+                        onPressed: _refreshing ? null : _refresh,
                       ),
                       if (widget.onNewChat != null)
                         StudioButtonPress(

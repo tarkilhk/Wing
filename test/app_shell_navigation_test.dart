@@ -391,6 +391,13 @@ void main() {
               widget.tooltip == 'Retry loading recent chats',
         );
         expect(retry, findsOneWidget);
+        expect(
+          find.ancestor(
+            of: retry,
+            matching: find.byType(StudioRefreshMorphButton),
+          ),
+          findsOneWidget,
+        );
         expect(find.byTooltip('Retry loading recent chats'), findsOneWidget);
         final failedCardPosition = tester.getTopLeft(
           find.byType(RecentIdentityCard).first,
@@ -402,7 +409,19 @@ void main() {
         fixture.pageDelays[('personal', 0)] = retryRelease;
         await tester.tap(retry);
         await tester.pump();
-        await tester.pump();
+        final morphWing = find.byKey(
+          const ValueKey('studio-refresh-morph-wing'),
+        );
+        if (scale == 1.0) {
+          expect(morphWing, findsOneWidget);
+          expect(find.byType(StudioLoading), findsNothing);
+          await tester.pump(const Duration(seconds: 1));
+          await tester.pump();
+          expect(morphWing, findsNothing);
+        } else {
+          await tester.pump();
+          expect(morphWing, findsNothing);
+        }
         expect(find.byType(StudioLoading), findsOneWidget);
         expect(
           find.ancestor(
