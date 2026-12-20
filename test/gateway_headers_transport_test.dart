@@ -18,6 +18,7 @@ import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:web_socket_channel/web_socket_channel.dart';
 
 void main() {
   test(
@@ -823,6 +824,312 @@ void main() {
       expect(await receivedDataUrl.future, dataUrl);
     },
   );
+
+  test(
+    'WsClient.connect times out on a stalled handshake without deadlocking sink.close and closes a late upgrade',
+    () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final accepted = <Socket>[];
+      final firstRequestHeaders = Completer<String>();
+      final lateSocketClosed = Completer<void>();
+      var attempt = 0;
+
+      final serverSub = server.listen((sock) {
+        accepted.add(sock);
+        final currentAttempt = ++attempt;
+        final buf = <int>[];
+        var upgraded = false;
+        sock.listen(
+          (chunk) {
+            if (upgraded) return;
+            buf.addAll(chunk);
+            final text = utf8.decode(buf, allowMalformed: true);
+            if (!text.contains('\r\n\r\n')) return;
+            if (currentAttempt == 1) {
+              if (!firstRequestHeaders.isCompleted) {
+                firstRequestHeaders.complete(text);
+              }
+              // Hold the first handshake past connectTimeout so connect() times out.
+              return;
+            }
+            upgraded = true;
+            final key = RegExp(
+              r'sec-websocket-key:\s*([^\r\n]+)',
+              caseSensitive: false,
+            ).firstMatch(text)!.group(1)!.trim();
+            final accept = WebSocketChannel.signKey(key);
+            sock.add(
+              utf8.encode(
+                'HTTP/1.1 101 Switching Protocols\r\n'
+                'Upgrade: websocket\r\n'
+                'Connection: Upgrade\r\n'
+                'Sec-WebSocket-Accept: $accept\r\n\r\n',
+              ),
+            );
+            sock.add(
+              _serverTextFrame(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'method': 'event',
+                  'params': {
+                    'type': 'gateway.ready',
+                    'payload': {'session_authority': true},
+                  },
+                }),
+              ),
+            );
+          },
+          onDone: () {
+            if (currentAttempt == 1 && !lateSocketClosed.isCompleted) {
+              lateSocketClosed.complete();
+            }
+          },
+        );
+      });
+      addTearDown(() async {
+        for (final sock in accepted) {
+          sock.destroy();
+        }
+        await serverSub.cancel();
+        await server.close();
+      });
+
+      final client = WsClient(
+        'http://127.0.0.1:${server.port}',
+        ticket: 'ticket',
+        clientIdentity: testWingClientIdentity,
+        connectTimeout: const Duration(milliseconds: 200),
+      );
+      addTearDown(client.close);
+
+      await expectLater(
+        client.connect().timeout(const Duration(seconds: 2)),
+        throwsA(isA<TimeoutException>()),
+      );
+
+      // Even if the stalled handshake completes late, the abandoned socket must
+      // be closed immediately rather than leaked.
+      final firstHeaders = await firstRequestHeaders.future.timeout(
+        const Duration(seconds: 2),
+      );
+      final lateKey = RegExp(
+        r'sec-websocket-key:\s*([^\r\n]+)',
+        caseSensitive: false,
+      ).firstMatch(firstHeaders)!.group(1)!.trim();
+      accepted.first.add(
+        utf8.encode(
+          'HTTP/1.1 101 Switching Protocols\r\n'
+          'Upgrade: websocket\r\n'
+          'Connection: Upgrade\r\n'
+          'Sec-WebSocket-Accept: ${WebSocketChannel.signKey(lateKey)}\r\n\r\n',
+        ),
+      );
+      await lateSocketClosed.future.timeout(const Duration(seconds: 2));
+
+      // Reconnecting on the same client succeeds immediately once the server answers.
+      await client.connect().timeout(const Duration(seconds: 2));
+      expect(await client.waitForGatewayReady(), isA<Map<String, dynamic>>());
+    },
+  );
+
+  test(
+    'WsClient pingInterval detects a silent half-open WebSocket and notifies disconnect',
+    () async {
+      final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final accepted = <Socket>[];
+      final serverSub = server.listen((sock) {
+        accepted.add(sock);
+        final buf = <int>[];
+        var upgraded = false;
+        sock.listen((chunk) {
+          if (upgraded) {
+            // Silently ignore incoming PING frames (simulating a half-open link).
+            return;
+          }
+          buf.addAll(chunk);
+          final text = utf8.decode(buf, allowMalformed: true);
+          if (!text.contains('\r\n\r\n')) return;
+          upgraded = true;
+          final key = RegExp(
+            r'sec-websocket-key:\s*([^\r\n]+)',
+            caseSensitive: false,
+          ).firstMatch(text)!.group(1)!.trim();
+          sock.add(
+            utf8.encode(
+              'HTTP/1.1 101 Switching Protocols\r\n'
+              'Upgrade: websocket\r\n'
+              'Connection: Upgrade\r\n'
+              'Sec-WebSocket-Accept: ${WebSocketChannel.signKey(key)}\r\n\r\n',
+            ),
+          );
+          sock.add(
+            _serverTextFrame(
+              jsonEncode({
+                'jsonrpc': '2.0',
+                'method': 'event',
+                'params': {
+                  'type': 'gateway.ready',
+                  'payload': {'session_authority': true},
+                },
+              }),
+            ),
+          );
+        });
+      });
+      addTearDown(() async {
+        for (final sock in accepted) {
+          sock.destroy();
+        }
+        await serverSub.cancel();
+        await server.close();
+      });
+
+      final disconnected = Completer<void>();
+      final client = WsClient(
+        'http://127.0.0.1:${server.port}',
+        ticket: 'ticket',
+        clientIdentity: testWingClientIdentity,
+        pingInterval: const Duration(milliseconds: 120),
+      );
+      addTearDown(client.close);
+      client.onConnectionChanged = (connected) {
+        if (!connected && !disconnected.isCompleted) disconnected.complete();
+      };
+
+      await client.connect().timeout(const Duration(seconds: 2));
+      await disconnected.future.timeout(const Duration(seconds: 3));
+    },
+  );
+
+  test(
+    'ProfileGateway.disconnect clears an in-flight connect so a replacement attempt starts immediately',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final firstTicketHeld = Completer<void>();
+      final firstTicketStarted = Completer<void>();
+      final sockets = <WebSocket>[];
+      var ticketRequests = 0;
+
+      final serverSub = server.listen((request) async {
+        if (request.uri.path == '/api/auth/ws-ticket') {
+          ticketRequests++;
+          if (ticketRequests == 1) {
+            if (!firstTicketStarted.isCompleted) firstTicketStarted.complete();
+            await firstTicketHeld.future;
+          }
+          request.response.headers.contentType = ContentType.json;
+          request.response.write(jsonEncode({'ticket': 't-$ticketRequests'}));
+          await request.response.close();
+          return;
+        }
+        if (request.uri.path == '/api/ws') {
+          final active = await WebSocketTransformer.upgrade(request);
+          sockets.add(active);
+          active.listen((raw) {
+            final frame = jsonDecode(raw as String) as Map<String, dynamic>;
+            if (frame['method'] == 'client.hello') {
+              active.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'id': frame['id'],
+                  'result': {
+                    'capabilities_result': {'canonical_clarify_batch': true},
+                    'per_session_replay': <Object>[],
+                    'open_requests': <Object>[],
+                    'skin_etag': '',
+                  },
+                }),
+              );
+            } else if (frame['method'] == 'session.list') {
+              active.add(
+                jsonEncode({
+                  'jsonrpc': '2.0',
+                  'id': frame['id'],
+                  'result': {'sessions': <Object>[]},
+                }),
+              );
+            }
+          });
+          active.add(
+            jsonEncode({
+              'jsonrpc': '2.0',
+              'method': 'event',
+              'params': {
+                'type': 'gateway.ready',
+                'payload': {'session_authority': true},
+              },
+            }),
+          );
+          return;
+        }
+        request.response.statusCode = 404;
+        await request.response.close();
+      });
+
+      final connection = SavedConnection(
+        id: 'disconnect-clears-connecting',
+        label: 'Fixture',
+        host: '127.0.0.1',
+        port: server.port,
+        dashboardPortOverride: server.port,
+        dashboardProxied: true,
+        apiKey: '',
+      );
+      final gateway = ProfileGateway.forConnection(
+        ConnectionAccess(connection: connection, dashboardOAuth: null),
+        WorkspaceScope(
+          connectionId: connection.id,
+          connectionIdentity: connection.id,
+          profileName: 'work',
+        ),
+        loadClientIdentity: loadTestWingClientIdentity,
+      );
+      addTearDown(() async {
+        if (!firstTicketHeld.isCompleted) firstTicketHeld.complete();
+        gateway.close();
+        for (final s in sockets) {
+          await s.close();
+        }
+        await serverSub.cancel();
+        await server.close(force: true);
+      });
+
+      final firstConnect = gateway.connect();
+      firstConnect.ignore();
+      await firstTicketStarted.future.timeout(const Duration(seconds: 2));
+
+      // Network loss retires the stalled attempt; a fresh connect must succeed
+      // immediately even while the old ws-ticket request is still hanging.
+      gateway.disconnect();
+      await gateway.connect().timeout(const Duration(seconds: 2));
+      expect(ticketRequests, 2);
+
+      // Releasing the abandoned first attempt must fail as retired without
+      // disturbing the newly admitted connection.
+      firstTicketHeld.complete();
+      await expectLater(
+        firstConnect,
+        throwsA(
+          isA<JsonRpcError>().having(
+            (e) => e.reason,
+            'reason',
+            'connection_closed',
+          ),
+        ),
+      );
+      expect(await gateway.call('session.list', {'profile': 'work'}), {
+        'sessions': <Object>[],
+      });
+    },
+  );
+}
+
+Uint8List _serverTextFrame(String text) {
+  final payload = utf8.encode(text);
+  final header = payload.length < 126
+      ? <int>[0x81, payload.length]
+      : <int>[0x81, 126, (payload.length >> 8) & 0xff, payload.length & 0xff];
+  return Uint8List.fromList([...header, ...payload]);
 }
 
 http.Response _response(

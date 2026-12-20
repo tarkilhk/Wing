@@ -552,4 +552,34 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  test(
+    'notification opening becoming non-current releases its recovery lock',
+    () async {
+      var current = true;
+      host.resumeDelay = Completer<void>();
+      final opening = controller.openNotification(
+        chat.key,
+        isCurrent: () => current,
+      );
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.reconnecting,
+      );
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isTrue);
+
+      // Opening ceases to be current without cancelNotificationOpen() being called.
+      current = false;
+      host.resumeDelay!.complete();
+      await opening;
+
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.notificationChat, isNull);
+    },
+  );
 }

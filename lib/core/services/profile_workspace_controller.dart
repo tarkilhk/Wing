@@ -883,6 +883,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<void>? _initializing;
   Timer? _initializationRetry;
   int _initializationAttempt = 0;
+  int _initializationRun = 0;
+  int _initializationSettledRun = 0;
   bool _recoveringInitialization = false;
   bool get recovering =>
       _recoveringInitialization || (_current?._recovering ?? false);
@@ -3125,9 +3127,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         generation == _notificationGeneration &&
         key == _notificationTarget &&
         (_notificationIsCurrent?.call() ?? true);
-    if (key == null || !valid()) return;
+    if (key == null || !valid()) {
+      if (!_closed && generation == _notificationGeneration) {
+        _retireNotificationOpen();
+        _changed();
+      }
+      return;
+    }
     final chat = notificationChat!;
     final inboxReading = chat._inboxReading;
+    var settled = false;
     connectionStatus.beginRecovery('notification');
     try {
       await _restoreDraft(chat);
@@ -3156,6 +3165,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       ).sessions.where((row) => row['id'] == key.sessionId).firstOrNull;
       if (row?['title'] is String) chat._title = row!['title'] as String;
       _notificationTarget = null;
+      settled = true;
       connectionStatus.endRecovery('notification');
       // Clearing the target makes valid() false, so the finally block cannot
       // publish this transition. Notify now to release the composer immediately.
@@ -3169,9 +3179,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
         // Never replay a submitted prompt.
         final delay = _recoveryDelay(_notificationAttempts);
         _notificationAttempts++;
+        settled = true;
         connectionStatus.waitForRecovery('notification');
         _notificationRetry = Timer(delay, () {
-          if (valid()) unawaited(_retryNotification());
+          if (valid()) {
+            unawaited(_retryNotification());
+          } else if (!_closed && generation == _notificationGeneration) {
+            _retireNotificationOpen();
+            _changed();
+          }
         });
       } else {
         _error = null;
@@ -3183,13 +3199,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
               ? 'This conversation is no longer available.'
               : conversationOpeningFailureMessage(failure),
         );
+        settled = true;
         connectionStatus.failRecovery(
           'notification',
           chat.runtime.openingError!,
         );
       }
     } finally {
-      if (valid()) _changed();
+      if (!settled && !_closed && generation == _notificationGeneration) {
+        _retireNotificationOpen();
+        _changed();
+      } else if (valid()) {
+        _changed();
+      }
     }
   }
 
@@ -3708,6 +3730,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }
 
   Future<void> _initialize() async {
+    final run = ++_initializationRun;
     connectionStatus.beginRecovery('initialization');
     logConnectionDiagnostic(
       'workspace.initialization_started',
@@ -3795,6 +3818,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (_closed || generation != _generation) return;
       _initializationFailed(e, stack);
       _changed();
+    } finally {
+      // A superseded initialization (for example, a chat or profile opened
+      // before startup settled) must not leave its recovery lock active.
+      if (!_closed && _initializationSettledRun != run) {
+        connectionStatus.endRecovery('initialization');
+      }
     }
   }
 
@@ -3821,6 +3850,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     _initializationFailure = null;
     _profileSelectionRepairRequired = false;
+    _initializationSettledRun = _initializationRun;
     connectionStatus.endRecovery('initialization');
     _recoveringInitialization = false;
     _initializationAttempt = 0;
@@ -3841,6 +3871,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       Duration(seconds: attempt >= 5 ? 30 : 1 << attempt);
 
   void _initializationFailed(Object failure, [StackTrace? stack]) {
+    _initializationSettledRun = _initializationRun;
     _initializationFailure = failure;
     if (failure is ProfileSelectionRepairRequired) {
       _profileSelectionRepairRequired = true;
@@ -4052,6 +4083,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
           resource._restartReconnect = true;
         }
       }
+    } else if (networkChanged &&
+        resource._reconnectFuture != null &&
+        !connectionStatus.liveAvailable(resource.scope.profileName)) {
+      resource._restartReconnect = true;
     }
     if (!_closed) {
       await _reconnectResource(resource, allowSilent: !networkChanged);

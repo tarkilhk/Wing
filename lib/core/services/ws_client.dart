@@ -110,12 +110,17 @@ typedef GatewayReplayCursor = ({int sequence, String epoch, String profile});
 
 /// WebSocket client for the Hermes JSON-RPC gateway.
 class WsClient {
+  static const defaultConnectTimeout = Duration(seconds: 15);
+  static const defaultPingInterval = Duration(seconds: 20);
+
   final String baseUrl;
   final WingClientIdentity _clientIdentity;
   final Map<String, Object?> _diagnosticContext;
   final String? _token;
   final String? _ticket;
   final Map<String, String> _gatewayHeaders;
+  final Duration _connectTimeout;
+  final Duration? _pingInterval;
   IOWebSocketChannel? _channel;
   bool _connected = false;
   bool canonicalClarifyBatch = false;
@@ -151,6 +156,8 @@ class WsClient {
     Map<String, String> gatewayHeaders = const {},
     Map<String, Object?> diagnosticContext = const {},
     Map<String, GatewayReplayCursor> replayCursors = const {},
+    Duration connectTimeout = defaultConnectTimeout,
+    Duration? pingInterval = defaultPingInterval,
   }) {
     return WsClient._(
       baseUrl,
@@ -160,6 +167,8 @@ class WsClient {
       validateGatewayHeaders(gatewayHeaders),
       Map<String, Object?>.unmodifiable(diagnosticContext),
       Map<String, GatewayReplayCursor>.unmodifiable(replayCursors),
+      connectTimeout,
+      pingInterval,
     );
   }
 
@@ -171,6 +180,8 @@ class WsClient {
     this._gatewayHeaders,
     this._diagnosticContext,
     this._replayCursors,
+    this._connectTimeout,
+    this._pingInterval,
   );
 
   /// Connect to the WebSocket gateway.
@@ -206,6 +217,8 @@ class WsClient {
     final channel = connectAuthenticatedWebSocket(
       Uri.parse(wsUrl),
       headers: _gatewayHeaders,
+      connectTimeout: _connectTimeout,
+      pingInterval: _pingInterval,
       compression: CompressionOptions.compressionOff,
     );
     _channel = channel;
@@ -237,7 +250,7 @@ class WsClient {
       },
     );
     try {
-      await channel.ready.timeout(const Duration(seconds: 15));
+      await channel.ready.timeout(_connectTimeout);
       await waitForGatewayReady();
       if (generation != _connectionGeneration || _channel != channel) {
         throw JsonRpcError(
@@ -303,11 +316,9 @@ class WsClient {
         stackTrace: stack,
       );
       _handleClosedConnection(generation);
-      try {
-        await channel.sink.close();
-      } catch (_) {
-        // Preserve the original setup failure after closing this exact socket.
-      }
+      // Never await sink.close() on a failed handshake: AdapterWebSocketChannel
+      // only attaches its sink listener after the underlying socket connects.
+      unawaited(channel.sink.close().catchError((Object _) {}));
       rethrow;
     }
   }

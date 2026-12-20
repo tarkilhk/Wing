@@ -8,6 +8,7 @@ import 'dart:typed_data';
 import 'package:web_socket_channel/io.dart';
 
 const _fragmentPayloadBytes = 64 * 1024; // Multiple of 4 for RFC 6455 masking.
+const _webSocketTcpConnectTimeout = Duration(seconds: 20);
 
 final HttpClient _noRedirectClient = _NoRedirectWebSocketHttpClient();
 final HttpClient _fragmentingNoRedirectClient = _NoRedirectWebSocketHttpClient(
@@ -19,13 +20,17 @@ final HttpClient _fragmentingNoRedirectClient = _NoRedirectWebSocketHttpClient(
 ///
 /// When [compression] is disabled, large outgoing data frames are fragmented on
 /// the wire so server keepalive PINGs receive timely PONGs during slow uploads.
+/// When [connectTimeout] expires before the handshake finishes, any late
+/// underlying socket is closed immediately rather than leaked.
+/// When [pingInterval] is set, RFC 6455 keepalive PINGs detect half-open links.
 IOWebSocketChannel connectAuthenticatedWebSocket(
   Uri uri, {
   required Map<String, String> headers,
   Duration? connectTimeout,
+  Duration? pingInterval,
   CompressionOptions compression = CompressionOptions.compressionDefault,
 }) {
-  var socket = WebSocket.connect(
+  final raw = WebSocket.connect(
     uri.toString(),
     headers: headers,
     compression: compression,
@@ -33,8 +38,29 @@ IOWebSocketChannel connectAuthenticatedWebSocket(
         ? _noRedirectClient
         : _fragmentingNoRedirectClient,
   );
+  var timedOut = false;
+  final configured = raw.then((ws) {
+    if (timedOut) {
+      unawaited(ws.close());
+      throw TimeoutException('WebSocket connection timed out', connectTimeout);
+    }
+    if (pingInterval != null) ws.pingInterval = pingInterval;
+    return ws;
+  });
+  var socket = configured;
   if (connectTimeout != null) {
-    socket = socket.timeout(connectTimeout);
+    // Observe late completion/errors from the abandoned handshake after timeout.
+    configured.ignore();
+    socket = configured.timeout(
+      connectTimeout,
+      onTimeout: () {
+        timedOut = true;
+        throw TimeoutException(
+          'WebSocket connection timed out',
+          connectTimeout,
+        );
+      },
+    );
   }
   return IOWebSocketChannel(socket);
 }
@@ -46,7 +72,8 @@ class _NoRedirectWebSocketHttpClient implements HttpClient {
   _NoRedirectWebSocketHttpClient({this.fragmentOutgoingFrames = false});
 
   final bool fragmentOutgoingFrames;
-  final HttpClient _inner = HttpClient();
+  final HttpClient _inner = HttpClient()
+    ..connectionTimeout = _webSocketTcpConnectTimeout;
 
   @override
   Future<HttpClientRequest> openUrl(String method, Uri url) async {

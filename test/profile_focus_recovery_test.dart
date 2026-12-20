@@ -746,4 +746,90 @@ void main() {
     expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
     await tester.pumpWidget(const SizedBox.shrink());
   });
+
+  test(
+    'superseding initialization clears initialization recovery so Retry stays enabled',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final localPreferences = AppPreferences(prefs);
+      final localHost = Host()..running = false;
+      final localController = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'superseded-init',
+        preferences: prefs,
+        appPreferences: localPreferences,
+        gatewayFactory: localHost.gateway,
+      );
+      addTearDown(() {
+        localController.dispose();
+        localPreferences.dispose();
+      });
+
+      final discoveryStarted = Completer<void>();
+      final discoveryHeld = Completer<void>();
+      localHost.discoveryStarted = discoveryStarted;
+      localHost.discoveryDelay = discoveryHeld;
+
+      final initFuture = localController.initialize();
+      await discoveryStarted.future;
+      expect(
+        localController.connectionStatus.phase,
+        ServerConnectionPhase.reconnecting,
+      );
+      expect(
+        localController.connectionStatus.recoveryAttemptInProgress,
+        isTrue,
+      );
+
+      // Supersede startup with an explicit profile switch while initial
+      // discovery is still slow, then release discovery.
+      localHost.discoveryDelay = null;
+      final switched = localController.switchProfile('b');
+      discoveryHeld.complete();
+      await Future.wait([initFuture, switched]);
+
+      expect(localController.current?.scope.profileName, 'b');
+      expect(
+        localController.connectionStatus.recoveryAttemptInProgress,
+        isFalse,
+      );
+      expect(
+        localController.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+    },
+  );
+
+  test(
+    'network change during recovery after socket loss schedules a replacement pass',
+    () async {
+      final history = Completer<void>();
+      host.heldHistoryStarted = Completer<void>();
+      host.heldHistoryDelay = history;
+      final calls = host.connectCalls;
+
+      final recovery = controller.reconnect(chat.key.workspace);
+      await host.heldHistoryStarted!.future;
+
+      // Simulate the live socket dropping while history is still stalled on
+      // the dead route, then Android reporting the new network available.
+      controller.networkUnavailable();
+      expect(controller.connectionStatus.liveAvailable('a'), isFalse);
+
+      final networkRecovery = controller.resumeConnection(networkChanged: true);
+      await Future<void>.delayed(Duration.zero);
+
+      history.complete();
+      await Future.wait([recovery, networkRecovery]);
+
+      expect(host.connectCalls, calls + 2);
+      expect(controller.connectionStatus.liveAvailable('a'), isTrue);
+      expect(controller.connectionStatus.phase, ServerConnectionPhase.connected);
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+      expect(chat.composer.observation.text, 'Keep my draft');
+    },
+  );
 }

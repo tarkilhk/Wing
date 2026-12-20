@@ -1219,24 +1219,29 @@ class ProfileGateway {
       discover:
           discoverProfiles ??
           () => ProfilesRepository(dashboard.apiGet, parallel: true).discover(),
-      connect: () =>
-          connecting ??
-          (connected && socket != null
-              ? Future<void>.value()
-              : connecting = (() async {
-                  final previous = socket;
-                  socket = null;
-                  if (previous != null) {
-                    onLiveSocketRetired?.call(previous);
-                    previous.close();
-                  }
-                  try {
-                    await open();
-                  } finally {
-                    connecting = null;
-                  }
-                })()),
+      connect: () {
+        final inFlight = connecting;
+        if (inFlight != null) return inFlight;
+        if (connected && socket != null) return Future<void>.value();
+        late final Future<void> attempt;
+        attempt = (() async {
+          final previous = socket;
+          socket = null;
+          if (previous != null) {
+            onLiveSocketRetired?.call(previous);
+            previous.close();
+          }
+          try {
+            await open();
+          } finally {
+            if (identical(connecting, attempt)) connecting = null;
+          }
+        })();
+        connecting = attempt;
+        return attempt;
+      },
       disconnect: () {
+        connecting = null;
         final previous = socket;
         final opening = openingSocket;
         socket = null;
