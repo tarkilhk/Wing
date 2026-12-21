@@ -94,6 +94,7 @@ import 'completion_diagnostics.dart';
 import 'remote_files_client.dart';
 import 'owned_remote_files.dart';
 import 'hermes_voice.dart';
+import 'live_voice_protocol.dart';
 import 'live_voice_session.dart';
 import '../models/voice_processing_settings.dart';
 import 'connection_manager.dart';

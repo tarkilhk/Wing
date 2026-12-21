@@ -369,6 +369,28 @@ class _LiveVoiceDockState extends State<LiveVoiceDock> {
                   ),
                 ],
               ],
+              if (voice.notice case final notice?)
+                Padding(
+                  padding: const EdgeInsets.only(top: 6),
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.center,
+                    children: [
+                      Expanded(
+                        child: Text(
+                          notice,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: colors.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      action(
+                        'Dismiss voice notice',
+                        const Icon(Icons.close),
+                        voice.dismissNotice,
+                      ),
+                    ],
+                  ),
+                ),
               if (voice.error ?? _openError case final error?)
                 Row(
                   crossAxisAlignment: CrossAxisAlignment.start,

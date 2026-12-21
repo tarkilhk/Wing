@@ -62,6 +62,9 @@ class _UiConversation implements LiveVoiceConversation {
   @override
   Future<Map<String, dynamic>> negotiate(String offer) => handshake;
   @override
+  Future<void> releaseSession(String releaseId) =>
+      owner.releaseSession(releaseId);
+  @override
   Future<String> delegate(
     String action,
     String text, {
@@ -370,10 +373,9 @@ void main() {
                 return;
               }
               session.handshake.complete({
-                'contractVersion': 3,
-                'protocol': 'codex-live-v3',
-                'handoff': 'client',
-                'answer': 'SDP',
+                'ok': true,
+                'protocol': 'frameless_bidi',
+                'transport': {'type': 'webrtc', 'sdp': 'SDP'},
               });
               await tester.pump();
               await tester.pump(const Duration(milliseconds: 100));

@@ -16,7 +16,7 @@ Future<void> openProfileVoiceSettings(
     MaterialPageRoute(
       builder: (_) => ServerConnectionScope(
         status: connectionStatus,
-        child: profileSpeechSynthesisPage(
+        child: profileVoicePage(
           profile,
           device: AndroidVoice.instance,
         ),

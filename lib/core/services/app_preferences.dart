@@ -89,7 +89,6 @@ class AppPreferencesState {
     required this.activityInlineDiffs,
     required this.activityCollapseLiveThinking,
     required this.activityStepTimestamps,
-    required this.liveSubscriptionVoice,
     required this.voiceInput,
     required this.voiceOutput,
     required this.voiceLanguage,
@@ -127,7 +126,6 @@ class AppPreferencesState {
   final AppPreferenceControl<bool> activityInlineDiffs;
   final AppPreferenceControl<bool> activityCollapseLiveThinking;
   final AppPreferenceControl<bool> activityStepTimestamps;
-  final AppPreferenceControl<String> liveSubscriptionVoice;
   final AppPreferenceControl<AppVoiceProcessing> voiceInput;
   final AppPreferenceControl<AppVoiceProcessing> voiceOutput;
   final AppPreferenceControl<String> voiceLanguage;
@@ -308,8 +306,6 @@ class AppPreferences {
       _save(AppPreferenceField.activityCollapseLiveThinking, value);
   Future<AppPreferenceSaveResult> setActivityStepTimestamps(bool value) =>
       _save(AppPreferenceField.activityStepTimestamps, value);
-  Future<AppPreferenceSaveResult> setLiveSubscriptionVoice(String value) =>
-      _save(AppPreferenceField.liveSubscriptionVoice, value);
   Future<AppPreferenceSaveResult> setVoiceInput(AppVoiceProcessing value) =>
       _save(AppPreferenceField.voiceInput, value.name);
   Future<AppPreferenceSaveResult> setVoiceOutput(AppVoiceProcessing value) =>
@@ -404,11 +400,6 @@ class AppPreferences {
       _values.activityStepTimestamps,
       setActivityStepTimestamps,
     ),
-    liveSubscriptionVoice: _control(
-      AppPreferenceField.liveSubscriptionVoice,
-      _values.liveSubscriptionVoice,
-      setLiveSubscriptionVoice,
-    ),
     voiceInput: _control(
       AppPreferenceField.voiceInput,
       _values.voiceInput,
@@ -497,7 +488,6 @@ class AppPreferences {
             'Could not save the default action. Please retry.',
           AppPreferenceField.textSize =>
             'Could not save the text size. Please retry.',
-          AppPreferenceField.liveSubscriptionVoice ||
           AppPreferenceField.voiceInput ||
           AppPreferenceField.voiceOutput ||
           AppPreferenceField.voiceLanguage ||

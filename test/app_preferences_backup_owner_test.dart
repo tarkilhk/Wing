@@ -33,17 +33,17 @@ void main() {
     explicitlyPresentVisibility: visibility,
   );
 
-  test('backup preserves the selected GPT-Live voice', () async {
+  test('backup preserves the selected voice input preference', () async {
     await open({});
-    await owner.setLiveSubscriptionVoice('breeze');
+    await owner.setVoiceInput(AppVoiceProcessing.hermes);
     final snapshot = await owner.exportBackupSnapshot(connectionIds: []);
     expect(
-      snapshot.explicitlyPresent[AppPreferenceField.liveSubscriptionVoice],
-      'breeze',
+      snapshot.explicitlyPresent[AppPreferenceField.voiceInput],
+      'hermes',
     );
-    await owner.setLiveSubscriptionVoice('cove');
+    await owner.setVoiceInput(AppVoiceProcessing.local);
     await owner.restoreBackupPatch(patch(snapshot.explicitlyPresent));
-    expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
+    expect(owner.current.voiceInput.selected, AppVoiceProcessing.hermes);
   });
 
   test(

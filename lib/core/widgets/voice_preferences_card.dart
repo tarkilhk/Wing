@@ -176,48 +176,6 @@ class _VoicePreferencesCardState extends State<VoicePreferencesCard>
             style: Theme.of(context).textTheme.bodySmall,
           ),
           const SizedBox(height: 16),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                child: _select(
-                  'GPT-Live voice',
-                  state.liveVoice,
-                  state.liveVoices,
-                  'voice.live_voice',
-                ),
-              ),
-              const SizedBox(width: 8),
-              StudioButtonPress(
-                child: IconButton(
-                  tooltip: state.livePreviewActive
-                      ? 'Stop GPT-Live preview'
-                      : 'Preview GPT-Live voice',
-                  onPressed: state.livePreview,
-                  icon: state.livePreviewPreparing
-                      ? const SizedBox.square(
-                          dimension: 24,
-                          child: CircularProgressIndicator(
-                            semanticsLabel: 'Preparing voice preview',
-                            strokeWidth: 2,
-                          ),
-                        )
-                      : Icon(
-                          state.livePreviewActive
-                              ? Icons.stop
-                              : Icons.volume_up_outlined,
-                        ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            'Calls require the Wing plugin and a ChatGPT subscription in the chat’s profile.',
-            style: Theme.of(context).textTheme.bodySmall,
-          ),
-          if (state.livePreviewError case final error?) StudioError(error),
-          const SizedBox(height: 24),
           _select('Voice input', state.input, _engines, 'voice.input'),
           const SizedBox(height: 12),
           if (state.inputDescription case final description?) Text(description),
@@ -268,7 +226,7 @@ class _VoicePreferencesCardState extends State<VoicePreferencesCard>
             if (state.previewError case final error?) StudioError(error),
           ],
           if (state.hermesDescription case final description?) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 16),
             Text(description),
             if (state.openHermesSettings case final open?)
               Align(
@@ -276,7 +234,7 @@ class _VoicePreferencesCardState extends State<VoicePreferencesCard>
                 child: StudioButtonPress(
                   child: TextButton(
                     onPressed: open,
-                    child: const Text('Open speech synthesis'),
+                    child: const Text('Open profile voice settings'),
                   ),
                 ),
               ),

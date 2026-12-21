@@ -14,7 +14,7 @@ Feature ID: `app-preferences-backup`.
 
 ## How to get to it (user POV)
 
-Open App settings from the drawer. Change theme, accent or text size. Under Voice, select a GPT-Live voice. Settings backups include this phone-owned choice. Tap the adjacent speaker for an offline preview. Use its export/restore controls to back up connections/preferences with an optional passphrase, then review a restore result. Confirming an export or restore immediately opens the shared pulsating `StudioOperationBanner` (`Exporting backup…` / `Restoring backup…`) alongside the header Wing during encryption/decryption and file I/O, then settles to a 5-second auto-dismissing green confirmation (or clears to `StudioError` on failure).
+Open App settings from the drawer. Change theme, accent or text size. Under Voice, configure phone-owned dictation/read-aloud preferences or jump straight to the active profile’s Hermes voice settings. Use its export/restore controls to back up connections/preferences with an optional passphrase, then review a restore result. Confirming an export or restore immediately opens the shared pulsating `StudioOperationBanner` (`Exporting backup…` / `Restoring backup…`) alongside the header Wing during encryption/decryption and file I/O, then settles to a 5-second auto-dismissing green confirmation (or clears to `StudioError` on failure).
 
 Under **About → Diagnostic logs**, tap the Share icon. Wing prepares a ZIP,
 then opens Android's share sheet so you can choose where to save or send it.
@@ -40,9 +40,7 @@ for one link.
 
 Under **Hermes**, tap the **Wing Companion** card to open Hermes's unified **Agent plugins** screen (Custom filter if Wing is installed in the active profile, or **Market** prefiltered to `Wing companion` if not yet installed). The pushed route preserves `ServerConnectionScope` and live profile switching in the header context row: switching to another profile reloads that profile's plugins (auto-opening **Market** prefiltered to `Wing companion` when absent so you can install it across profiles), and switching profiles directly on the Wing plugin detail page either loads that profile's Wing details or offers an inline **Install Wing Companion** action when absent. Without a connection, the card explains that Hermes is required.
 
-Voice settings include the saved live conversation choice: ChatGPT subscription
-or OpenAI API. The portable preferences include this choice; a changed value
-applies to the next call and never changes an active call's billing mode.
+Voice settings in App settings own phone-local dictation and read-aloud processing (on-device vs. Hermes, Android speech language/voice/rate, and Android TTS preview) and provide a shortcut to **Administration → Profile → Voice**, where Hermes stores profile-scoped STT, TTS, and native **Live voice (GPT-Live)** settings (`voice.gpt_live.auth`, `voice`, `model`, `instructions`, and `voice.greeting`). Older backups containing the retired `voice.live_subscription_voice` key restore cleanly without error.
 
 ## Driving it with Wing harnesses
 

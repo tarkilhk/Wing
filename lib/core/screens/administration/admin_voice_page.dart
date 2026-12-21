@@ -9,12 +9,14 @@ class AdminVoicePage extends StatefulWidget {
   const AdminVoicePage({
     super.key,
     required this.createSession,
+    required this.onLiveVoice,
     required this.onRecognition,
     required this.onSynthesis,
     required this.onDefaults,
   });
   final ProfileVoiceController Function() createSession;
-  final Future<void> Function(BuildContext) onRecognition,
+  final Future<void> Function(BuildContext) onLiveVoice,
+      onRecognition,
       onSynthesis,
       onDefaults;
   @override
@@ -64,6 +66,13 @@ class _AdminVoicePageState extends State<AdminVoicePage> {
                   if (state.settings != null)
                     AdminGroup(
                       children: [
+                        AdminRow(
+                          title: 'Live voice (GPT-Live)',
+                          subtitle:
+                              'Account billing mode, voice, model and greeting',
+                          icon: Icons.graphic_eq,
+                          onTap: () => widget.onLiveVoice(context),
+                        ),
                         AdminRow(
                           title: 'Speech recognition provider',
                           subtitle: 'Configured backend providers and keys',

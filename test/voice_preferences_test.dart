@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
@@ -11,10 +10,8 @@ import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/services/android_voice.dart';
 import 'package:wing/core/services/voice_preferences_session.dart';
-import 'package:wing/core/services/voice_sample.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/studio_select.dart';
-import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/voice_preferences_card.dart';
 import 'support/voice_fixture.dart';
 
@@ -26,20 +23,6 @@ class _FailingStorage extends InMemorySharedPreferencesStore {
     if (failNext) {
       failNext = false;
       return Future.value(false);
-    }
-    return super.setValue(type, key, value);
-  }
-}
-
-class _HeldVoiceStorage extends InMemorySharedPreferencesStore {
-  _HeldVoiceStorage() : super.empty();
-  final release = Completer<bool>();
-  bool hold = true;
-  @override
-  Future<bool> setValue(String type, String key, Object value) async {
-    if (hold && key.endsWith('voice.live_subscription_voice')) {
-      hold = false;
-      if (!await release.future) return false;
     }
     return super.setValue(type, key, value);
   }
@@ -113,7 +96,6 @@ void main() {
     Brightness brightness = Brightness.light,
     double scale = 1,
     VoidCallback? link,
-    Future<Uint8List> Function(String) loadSample = loadVoiceSample,
   }) async {
     await tester.pumpWidget(
       RepaintBoundary(
@@ -133,7 +115,6 @@ void main() {
               device: device,
               hermesProfileLabel: 'Personal',
               openHermesSettings: link,
-              loadSample: loadSample,
             ),
           ),
         ),
@@ -156,200 +137,8 @@ void main() {
     await tester.pumpAndSettle();
   }
 
-  testWidgets('GPT-Live preview shows loading, Stop, failure and retry', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 800);
-    addTearDown(tester.view.reset);
-    final owner = AppPreferences(await SharedPreferences.getInstance());
-    final device = VoiceDeviceFixture();
-    addTearDown(owner.dispose);
-    addTearDown(device.stream.close);
-    var load = Completer<Uint8List>();
-    await show(tester, owner, device, loadSample: (_) => load.future);
-    final preview = find.byTooltip('Preview GPT-Live voice');
-    await tester.ensureVisible(preview);
-    await tester.tap(preview);
-    await tester.pump();
-    expect(
-      find.byWidgetPredicate(
-        (w) =>
-            w is CircularProgressIndicator &&
-            w.semanticsLabel == 'Preparing voice preview',
-      ),
-      findsOneWidget,
-    );
-    expect(
-      find.byTooltip('Stop GPT-Live preview').hitTestable(),
-      findsOneWidget,
-    );
-    await screenshot(tester, 'live-preview-loading');
-    await tester.tap(find.byTooltip('Stop GPT-Live preview'));
-    await tester.pumpAndSettle();
-    load.complete(Uint8List.fromList([1]));
-    await tester.pumpAndSettle();
-    expect(device.calls, isNot(contains('play')));
-    load = Completer<Uint8List>();
-    await tester.tap(preview);
-    await tester.pump();
-    load.completeError(
-      StateError('Could not load this voice preview. Please try again.'),
-    );
-    await tester.pumpAndSettle();
-    expect(
-      find
-          .text('Could not load this voice preview. Please try again.')
-          .hitTestable(),
-      findsOneWidget,
-    );
-    await screenshot(tester, 'live-preview-failed');
-    load = Completer<Uint8List>();
-    device.playbackDelay = Completer<void>();
-    await tester.tap(preview);
-    await tester.pump();
-    load.complete(Uint8List.fromList([1]));
-    await tester.pump();
-    device.stream.add({'id': device.playing, 'playing': true});
-    await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.stop).hitTestable(), findsOneWidget);
-    await screenshot(tester, 'live-preview-playing');
-    device.playbackDelay!.complete();
-    await tester.pumpAndSettle();
-    expect(preview.hitTestable(), findsOneWidget);
-  });
-
   testWidgets(
-    'GPT-Live voice persists on reopening independently of Android speech',
-    (tester) async {
-      final prefs = await SharedPreferences.getInstance();
-      final owner = AppPreferences(prefs);
-      final device = VoiceDeviceFixture();
-      addTearDown(owner.dispose);
-      addTearDown(device.stream.close);
-      await show(tester, owner, device);
-      Future<void> pick(String label) async {
-        final field = find.byWidgetPredicate(
-          (widget) =>
-              widget is StudioSelect<String> &&
-              widget.label == 'GPT-Live voice',
-        );
-        await tester.ensureVisible(field);
-        await tester.tap(
-          find.descendant(of: field, matching: find.byType(TextField)),
-        );
-        await tester.pumpAndSettle();
-        await tester.tap(find.text(label).hitTestable().last);
-        await tester.pumpAndSettle();
-      }
-
-      await pick('Breeze');
-      expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
-      expect(find.text('Breeze'), findsOneWidget);
-      await tester.pumpWidget(const SizedBox());
-      final reopened = AppPreferences(prefs);
-      addTearDown(reopened.dispose);
-      expect(reopened.current.liveSubscriptionVoice.selected, 'breeze');
-      expect(reopened.current.values.voice, '');
-    },
-  );
-
-  test('invalid GPT-Live voice is explicit and repairable', () async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setString('voice.live_subscription_voice', 'invalid');
-    final owner = AppPreferences(prefs);
-    addTearDown(owner.dispose);
-    expect(owner.current.liveSubscriptionVoice.selected, isNull);
-    expect(owner.current.liveSubscriptionVoice.notice, isNotNull);
-    await owner.setLiveSubscriptionVoice('breeze');
-    await owner.reload();
-    expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
-  });
-
-  testWidgets('GPT-Live choice shows saving, failure and retry', (
-    tester,
-  ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 800);
-    addTearDown(tester.view.reset);
-    SharedPreferences.resetStatic();
-    final storage = _HeldVoiceStorage();
-    SharedPreferencesStorePlatform.instance = storage;
-    final owner = AppPreferences(await SharedPreferences.getInstance());
-    final device = VoiceDeviceFixture();
-    addTearDown(owner.dispose);
-    addTearDown(device.stream.close);
-    await show(tester, owner, device);
-    Future<void> chooseBreeze() async {
-      final field = find.byWidgetPredicate(
-        (w) => w is StudioSelect<String> && w.label == 'GPT-Live voice',
-      );
-      await tester.ensureVisible(field);
-      await tester.tap(
-        find.descendant(of: field, matching: find.byType(TextField)),
-      );
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Breeze').hitTestable().last);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-    }
-
-    await chooseBreeze();
-    await tester.pump();
-    await screenshot(tester, 'live-voice-saving');
-    expect(
-      find.byWidgetPredicate(
-        (w) => w is StudioLoading && w.label == 'Saving voice settings',
-      ),
-      findsWidgets,
-    );
-    expect(owner.current.liveSubscriptionVoice.selected, 'cove');
-    await screenshot(tester, 'live-voice-saving');
-    storage.release.complete(false);
-    await tester.pumpAndSettle();
-    expect(
-      find
-          .text('Could not save this voice setting. Please retry.')
-          .hitTestable(),
-      findsOneWidget,
-    );
-    expect(owner.current.liveSubscriptionVoice.selected, 'cove');
-    await screenshot(tester, 'live-voice-save-failed');
-    await chooseBreeze();
-    await tester.pumpAndSettle();
-    expect(owner.current.liveSubscriptionVoice.selected, 'breeze');
-    expect(
-      find.text('Could not save this voice setting. Please retry.'),
-      findsNothing,
-    );
-  });
-
-  testWidgets('GPT-Live settings offer one subscription voice picker', (
-    tester,
-  ) async {
-    final owner = AppPreferences(await SharedPreferences.getInstance());
-    final device = VoiceDeviceFixture();
-    addTearDown(owner.dispose);
-    addTearDown(device.stream.close);
-    await show(tester, owner, device);
-    final field = find.byWidgetPredicate(
-      (widget) =>
-          widget is StudioSelect<String> && widget.label == 'GPT-Live voice',
-    );
-    expect(field, findsOneWidget);
-    expect(find.text('Live conversation'), findsNothing);
-    expect(find.textContaining('ChatGPT subscription'), findsOneWidget);
-    await tester.tap(
-      find.descendant(of: field, matching: find.byType(TextField)),
-    );
-    await tester.pumpAndSettle();
-    expect(find.text('Breeze').hitTestable(), findsOneWidget);
-    expect(find.text('OpenAI API'), findsNothing);
-    expect(find.text('Cedar'), findsNothing);
-  });
-
-  testWidgets(
-    'output selection persists; remote voice is a profile link, not a picker',
+    'output selection persists; live voice and remote speech route to profile voice settings',
     (tester) async {
       final prefs = await SharedPreferences.getInstance();
       final owner = AppPreferences(prefs);
@@ -358,6 +147,11 @@ void main() {
       var links = 0;
       addTearDown(device.stream.close);
       await show(tester, owner, device, link: () => links++);
+      expect(find.text('GPT-Live voice'), findsNothing);
+      expect(
+        find.textContaining('Live voice (GPT-Live)'),
+        findsOneWidget,
+      );
       await selectHermes(tester, 'Voice output');
       expect(owner.current.values.voiceInput, AppVoiceProcessing.local);
       expect(owner.current.values.voiceOutput, AppVoiceProcessing.hermes);
@@ -366,8 +160,8 @@ void main() {
         find.textContaining('belong to the selected server profile'),
         findsOneWidget,
       );
-      await tester.ensureVisible(find.text('Open speech synthesis'));
-      await tester.tap(find.text('Open speech synthesis'));
+      await tester.ensureVisible(find.text('Open profile voice settings'));
+      await tester.tap(find.text('Open profile voice settings'));
       expect(links, 1);
       await tester.pumpWidget(const SizedBox());
       await prefs.reload();
@@ -452,34 +246,6 @@ void main() {
             tester,
             'settings-input-${brightness.name}-${(scale * 100).round()}',
           );
-          final liveField = find.byWidgetPredicate(
-            (w) => w is StudioSelect<String> && w.label == 'GPT-Live voice',
-          );
-          await Scrollable.ensureVisible(
-            tester.element(liveField),
-            alignment: 0.2,
-          );
-          await tester.pumpAndSettle();
-          expect(
-            find.byTooltip('Preview GPT-Live voice').hitTestable(),
-            findsOneWidget,
-          );
-          await screenshot(
-            tester,
-            'live-preview-${brightness.name}-${(scale * 100).round()}',
-          );
-          await tester.tap(
-            find.descendant(of: liveField, matching: find.byType(TextField)),
-          );
-          await tester.pumpAndSettle();
-          expect(find.text('Breeze').hitTestable(), findsOneWidget);
-          expect(tester.takeException(), isNull);
-          await screenshot(
-            tester,
-            'live-voice-picker-${brightness.name}-${(scale * 100).round()}',
-          );
-          await tester.tap(find.text('Breeze').hitTestable());
-          await tester.pumpAndSettle();
           await tester.ensureVisible(
             find.text('Refresh Android voices and languages'),
           );

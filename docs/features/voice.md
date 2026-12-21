@@ -6,20 +6,17 @@ Feature ID: `voice`.
 
 ## Sub-features
 
-- `voice.live` — Start a GPT-Live subscription call in the current chat and keep an elevated compact call card above navigation. Mute, change audio routing, end voice and continue under lock. Entering another chat or group reveals captions and Return to voice chat in its lower row; returning hides them and resets captions off. Captions scroll within two lines without enlarging the normal control row.
+- `voice.live` — Start a stock Hermes GPT-Live call (ChatGPT subscription, OpenAI API key, or paid Nous credits according to the profile's `voice.gpt_live.auth`) in the current chat and keep an elevated compact call card above navigation. Mute, change audio routing, end voice and continue under lock. Show a dismissible notice when Hermes `auto` auth falls back to another credential, and release Nous-gateway sessions on hang-up. Entering another chat or group reveals captions and Return to voice chat in its lower row; returning hides them and resets captions off. Captions scroll within two lines without enlarging the normal control row.
 - `voice.transcript` — Read both spoken sides in the original chat during and after a call. Local voice rows are labelled “Not saved to Hermes”, support Copy, and last until Wing restarts. They do not submit work. Hermes replies to voice-submitted tasks are collapsed under “Hermes task details”, with native actions inside.
-- `voice.live-work` — Delegate once into the original chat; send recent spoken context with new work through Hermes’s native voice surface; match replies to their work admission and provider delegation. Interrupt speech independently of work.
+- `voice.live-work` — Delegate once into the original chat across both GPT-Live wire dialects (`frameless_bidi` for ChatGPT subscription and `session.*` for OpenAI API / Nous); send recent spoken context with new work through Hermes’s native voice surface; match replies to their work admission and provider delegation. Interrupt speech independently of work.
 - `voice.dictate` — Finish or cancel into the correct draft. Empty recordings or no recognized speech show a transient amber capsule beside the microphone without changing the draft. Permission and capture failures retain local recovery.
 - `voice.speak` — Start stop or interrupt reply playback.
-- `voice.recover` — Handle permission, capability and provider failure; distinguish a missing plugin from server authentication and provider access failures. Rejected provider updates remain visible without ending a connected call; closure messages describe the received reason without assuming account limits.
-
-- `voice.live-voice` — Choose a GPT-Live voice in Voice settings and save it on the phone. The next call uses this choice and reports an unsupported plugin voice before negotiating.
-
-- `voice.live-preview` — Play or stop a bundled sample of the selected subscription voice beside its settings picker, offline without microphone access or provider usage. Changing settings, leaving the page or backgrounding stops playback.
+- `voice.recover` — Handle permission, capability and provider failure; distinguish an older Hermes server without native voice-live from missing credentials, rejected API keys (`api_key_rejected`), server authentication and provider access failures. Rejected provider updates remain visible without ending a connected call; closure messages describe the received reason without assuming account limits.
+- `voice.live-settings` — Configure profile-owned GPT-Live account/billing mode (`voice.gpt_live.auth`), voice, model, instructions and greeting in **Administration → Profile → Voice → Live voice (GPT-Live)**, reachable from **App settings → Voice**.
 
 ## How to get to it (user POV)
 
-Choose a **GPT-Live voice** in **App settings → Voice**, then tap the waveform icon beside the microphone in a connected chat’s message field. Live calls use the Hermes profile's Codex sign-in and require the Wing plugin (`wing`) enabled in that profile. The app-wide floating call card and persistent Android notification expose call controls.
+Configure GPT-Live account mode and voice in **Administration → Profile → Voice → Live voice (GPT-Live)** (also linked from **App settings → Voice**), then tap the waveform icon beside the microphone in a connected chat’s message field. Live calls use Hermes's native `/api/audio/voice-live/*` routes with the profile's configured ChatGPT sign-in, OpenAI API key, or paid Nous account — no plugin is required. The app-wide floating call card and persistent Android notification expose call controls.
 
 For dictation/read-aloud, in App settings choose device or Hermes input/output. Tap the chat or group microphone to dictate into an editable draft, and use a reply playback action to hear it. Stop or cancel explicitly.
 
@@ -29,14 +26,8 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 - **Host boundary:** run the focused suites below; their supplied transport/platform responses limit the proof.
 
-  The controller tests cover the v3 subscription contract, profile binding, safe
-  errors and retirement during negotiation. Settings checks select a voice,
-  reopen the page and retain the choice independently of Android speech. Preview checks hold asset loading through Stop, selection, background and route closure; verify failure/retry and replacement by Android speech; inspect loading and playback through the production settings control. Startup checks capture the voice before
-  a settings change and verify the selected voice in the provider request.
-  They also pass the provider's native text delegation through the call owner
-  into the original chat once. The protocol suite replays a real subscription
-  delegation captured during the spoken tool test. It verifies lossless bounded
-  context/result appends and transcript replay deduplication.
+  The controller tests cover stock `/api/audio/voice-live/{status,session,release}` negotiation for both `frameless_bidi` (ChatGPT subscription) and `live` (`session.*` OpenAI API / Nous credits), `api_key_rejected` mapping, profile binding, safe errors and retirement during negotiation. Profile voice checks open **Live voice (GPT-Live)** in **Administration → Profile → Voice** and render `voice.gpt_live.*` controls. Startup checks build stripped/budgeted developer context from cached/saved `system_prompt` or stock `SOUL.md` alongside structured recent turns.
+  They also pass delegations through the call owner into the original chat once, reconstructing metadata-only API delegations from `session.input_transcript.delta` and resetting segments after assistant speech. The protocol suite verifies both `frameless_bidi` and `live` wire dialects, lossless bounded appends, idle thinking-note holding on API calls, `auth_fallback` notices, `release_id` cleanup and transcript replay deduplication.
   Session checks cover rejected commands, transport send failure and actual
   closure separately. Controller checks replay null-body native completions using the accumulated message stream, with completion before acknowledgment, hangup before completion,
   multiple completed tasks and exclusion of unrelated typed work. Queue edit checks retain the original voice delegation for undispatched edits and native replacements, including completion before replacement acknowledgment, while prepared dispatches keep fresh identities. Command checks cover explicit stop and status requests. Outbox tests
@@ -68,8 +59,7 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
 
 Offline recognition availability is an OS capability, not just a permission. Native offline samples do not prove live provider speech or human intelligibility. No additional charged provider calls are implied by this recipe.
 
-The Android voice family decodes and completes all nine bundled subscription
-previews through the native audio player. It also includes a local WebRTC peer: it checks real audio
+The Android voice family includes a local WebRTC peer: it checks real audio
 packets during Home/lock, foreground-service retention without notification
 monitoring, and mute/end through the Android notification. It makes no provider
 calls. Host UI renders use `--dart-define=LIVE_VOICE_REVIEW=true` with
@@ -85,28 +75,26 @@ barge-in/echo and physical headset routing still require an operator-authorized
 provider/device run. Source and offline tests cannot establish those properties.
 
 For a deployed-provider check, use the exact connection and profile of the chat
-that starts voice. A successful `/api/plugins/wing/voice/v3/status`
+that starts voice. A successful `/api/audio/voice-live/status`
 request or call in `default` does not establish readiness in a named profile.
-Keep the same `profile` query on both readiness and session negotiation.
-The Wing plugin's `/api/plugins/wing/voice/v3/status` reports subscription
-availability and supported voices. The app submits the selected voice and SDP
-offer to `/api/plugins/wing/voice/v3/session`.
+Keep the same `profile` query on readiness, session negotiation and release.
+Stock Hermes `/api/audio/voice-live/status` reports `engines["gpt-live"]`
+availability and configured `auth` mode (`auto`, `subscription`, `api_key`, `nous`).
+The app submits the SDP offer and bounded structured `history` to
+`/api/audio/voice-live/session` (and calls `/api/audio/voice-live/release` on hang-up
+when Hermes returns a `release_id`).
 
-Voice startup loads Hermes’s cached or saved system prompt; a fresh chat uses
-Hermes’s native profile inspector. Subscription supplies the prompt as a developer
-message in startup `initial_items`. The plugin appends a handoff instruction that binds the live speaker to the native
-profile identity from its first reply, including a voice name recorded in memory.
-The handoff adds no hardcoded identity or user facts; because GPT-Live has no
-tools and delegates all actions to Hermes, the plugin always strips backend-only
-tool-use, skill-catalog, coding-agent and desktop/Wing UI blocks from the
-startup prompt (retaining identity, memory and runtime context) and bounds
-combined `initial_items` below Codex’s token ceiling so ChatGPT’s realtime
-backend does not silently drop startup context on HTTP 201.
-Recent chat is passed separately as context: Wing selects up to 12 recent
+Voice startup loads Hermes’s cached or saved system prompt (falling back to stock
+`SOUL.md` on a brand-new chat), strips backend-only tool-use, skill-catalog,
+coding-agent and desktop/Wing UI blocks client-side (retaining identity, memory
+and runtime context), appends a voice handoff instruction, and bounds combined
+startup `history` items below 7,000 approx tokens so ChatGPT’s realtime backend
+does not silently drop startup context on HTTP 201 and OpenAI’s Live API receives
+the same developer + conversation items.
+Recent chat is passed as structured `user`/`assistant` turns: Wing selects up to 12 recent
 non-empty visible turns (skipping empty tool-call rows and hidden synthetic
 messages, replacing embedded images with `[image]` instead of raw base64, and
-bounding each turn and total history to 8,000 characters). New-chat inspection uses profile
-defaults and a temporary memory-session identity; deeper retrieval and all tool
+bounding each turn and total history to 8,000 characters). Deeper retrieval and all tool
 work remain delegated to Hermes. Passive recording of all spoken turns still
 awaits native Hermes integration. The local spoken transcript does not update shared chat history or memory and
 is lost if Wing restarts. Hermes task requests and results remain separate saved
@@ -114,12 +102,3 @@ entries. In the current chat reading, replies to voice-submitted work appear und
 “Hermes task details” using native submission/admission and saved-row identities;
 similar wording is not treated as identity. Typed work that voice merely steers
 keeps its ordinary display. Task provenance is local to the chat reading. Ordinary delegated work still uses Hermes's chat processing.
-
-The Wing plugin's opt-in `tests/test_live_context.py` checks a real subscription
-call with spoken input, received audio, self-identification in the first reply
-and expected user facts in the first answer. The question supplies no assistant
-name or context hint. Its private `WING_LIVE_CONTEXT_TEST` configuration selects
-the profile, expected identity/facts and number of independent fresh calls (1–5).
-Use three calls for identity changes because an unchanged prompt can sometimes
-produce the correct identity. Run it only with authorization for the account; an offline
-payload assertion or successful connection alone does not prove context recall.

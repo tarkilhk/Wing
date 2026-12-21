@@ -1,6 +1,7 @@
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:flutter/material.dart';
 import '../../controllers/profile_voice_controller.dart';
+import '../../models/settings_edit.dart';
 import '../../services/administration_repository.dart';
 import '../../services/android_voice.dart';
 import '../../services/profile_voice_repository.dart';
@@ -47,6 +48,19 @@ AdminVoicePage profileVoicePage(
 }) => AdminVoicePage(
   createSession: () =>
       ProfileVoiceController(ProfileVoiceRepository(profile), device: device),
+  onLiveVoice: (context) async {
+    await adminPushProfile(
+      context,
+      profile,
+      (context, selected) => AdminSettingsPage(
+        profile: selected,
+        title: 'Live voice (GPT-Live)',
+        fields: liveVoiceFields,
+        explanation:
+            'Shared GPT-Live settings for this Hermes profile. Changes apply to new calls.',
+      ),
+    );
+  },
   onRecognition: (context) async {
     await adminPushProfile(
       context,

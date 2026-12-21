@@ -219,6 +219,14 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       ? 'Server default'
                       : field.key == 'agent.reasoning_effort' && v == 'none'
                       ? 'Off'
+                      : field.key == 'voice.gpt_live.auth'
+                      ? switch (v) {
+                          'auto' => 'Auto',
+                          'subscription' => 'ChatGPT subscription',
+                          'api_key' => 'OpenAI API key',
+                          'nous' => 'Nous credits',
+                          _ => v,
+                        }
                       : v,
                 ),
             ],

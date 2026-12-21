@@ -30,17 +30,7 @@ extension WorkspaceLiveVoice on ProfileWorkspaceController {
         chat.runtime.opening) {
       throw StateError('Connect to this chat before starting voice.');
     }
-    final choice = appPreferences.current.liveSubscriptionVoice;
-    final voice = choice.selected;
-    if (voice == null || choice.busy) {
-      throw StateError('Choose a GPT-Live voice in Voice settings first.');
-    }
-    final conversation = _WorkspaceLiveVoiceConversation(
-      this,
-      resource,
-      chat,
-      voice,
-    );
+    final conversation = _WorkspaceLiveVoiceConversation(this, resource, chat);
     (_liveVoiceChats[chat] ??= {}).add(conversation);
     _changed();
     return conversation;
@@ -48,14 +38,9 @@ extension WorkspaceLiveVoice on ProfileWorkspaceController {
 }
 
 class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
-  _WorkspaceLiveVoiceConversation(
-    this.owner,
-    this.resource,
-    this.chat,
-    this.voice,
-  ) : key = chat.key,
+  _WorkspaceLiveVoiceConversation(this.owner, this.resource, this.chat)
+    : key = chat.key,
       _runtime = chat.runtime.runtimeId;
-  final String voice;
   final ProfileWorkspaceController owner;
   final ProfileWorkspaceData resource;
   final ProfileChat chat;
@@ -157,20 +142,16 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
         '${_safeSuffix(text, tailChars).trimLeft()}';
   }
 
-  @override
-  String get context {
-    final description = 'Current chat: $title. $workStatus';
-    final header = _safePrefix(description, 512);
-    final prefix = '$header\nConversation history (context only):\n';
-    final historyBudget = _maxVoiceContextChars - prefix.length;
-    final selected = <String>[];
+  List<({String role, String text})> _recentVisibleTurns() {
+    final selected = <({String role, String text})>[];
     var used = 0;
+    const budget = _maxVoiceContextChars - 512;
     for (var i = chat.reading.messages.length - 1; i >= 0; i--) {
       if (selected.length >= _maxVoiceTurns) break;
       final message = chat.reading.messages[i];
       if (isHiddenAnswerMessage(message)) continue;
       final role = answerMessageDisplayRole(message);
-      if (role != 'user' && role != 'assistant') continue;
+      if (role == null || (role != 'user' && role != 'assistant')) continue;
       final raw =
           (role == 'user'
                   ? answerMessageDisplayText(message)
@@ -178,18 +159,31 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
               .replaceAll(_inlineDataImageUri, '[image]')
               .trim();
       if (raw.isEmpty) continue;
-      final line = '$role: ${_boundTurnText(raw)}';
-      final addition = selected.isEmpty ? line.length : line.length + 1;
-      if (used + addition > historyBudget) {
-        if (selected.isEmpty && historyBudget > 0) {
-          selected.add(_safeSuffix(line, historyBudget));
+      final bounded = _boundTurnText(raw);
+      final addition = selected.isEmpty ? bounded.length : bounded.length + 1;
+      if (used + addition > budget) {
+        if (selected.isEmpty && budget > 0) {
+          selected.add((role: role, text: _safeSuffix(bounded, budget)));
         }
         break;
       }
-      selected.add(line);
+      selected.add((role: role, text: bounded));
       used += addition;
     }
-    return '$prefix${selected.reversed.join('\n')}';
+    return selected.reversed.toList(growable: false);
+  }
+
+  String get _chatDescription =>
+      _safePrefix('Current chat: $title. $workStatus', 512);
+
+  @override
+  String get context {
+    final prefix = '$_chatDescription\nConversation history (context only):\n';
+    final turns = _recentVisibleTurns();
+    final body = [
+      for (final turn in turns) '${turn.role}: ${turn.text}',
+    ].join('\n');
+    return '$prefix$body';
   }
 
   @override
@@ -205,52 +199,90 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       : chat.composer.observation.queue.isNotEmpty
       ? 'There are queued messages in the chat.'
       : 'Hermes is idle.';
+
+  static String _unavailableMessage(Map<dynamic, dynamic> gptLive) {
+    final auth = gptLive['auth'];
+    return switch (auth) {
+      'subscription' =>
+        'GPT-Live is set to ChatGPT subscription in this profile. Sign in to OpenAI Codex, or switch to OpenAI API key in Profile → Voice.',
+      'api_key' =>
+        'GPT-Live is set to OpenAI API key in this profile. Add an OpenAI API key in Profile → Providers, or change the account mode in Profile → Voice.',
+      'nous' =>
+        'GPT-Live is set to Nous credits in this profile. Sign in to a paid Nous account, or change the account mode in Profile → Voice.',
+      _ =>
+        'Configure a ChatGPT sign-in, OpenAI API key, or paid Nous account in this Hermes profile to start GPT-Live voice.',
+    };
+  }
+
+  Future<String?> _readProfileSoulFallback() async {
+    try {
+      final response = await resource.gateway.read(
+        'profiles/${Uri.encodeComponent(key.workspace.profileName)}/soul',
+      );
+      final exists = response['exists'];
+      final content = response['content'];
+      if (exists == true && content is String && content.trim().isNotEmpty) {
+        return content;
+      }
+      return null;
+    } catch (_) {
+      return null;
+    }
+  }
+
   @override
   Future<Map<String, dynamic>> negotiate(String offer) async {
     _requireAvailable();
-    const route = 'plugins/wing/voice/v3';
+    const route = 'audio/voice-live';
     var negotiating = false;
     try {
       final status = await resource.gateway.read('$route/status');
       _requireAvailable();
-      if (status['contractVersion'] != liveVoiceContractVersion ||
-          status['authOwner'] != 'hermes-profile') {
+      final engines = status['engines'];
+      final gptLive = engines is Map ? engines['gpt-live'] : null;
+      if (status['ok'] != true || gptLive is! Map) {
         throw const LiveVoiceStartException(
-          'The Wing plugin is incompatible with this build. Update the plugin.',
+          'This Hermes server does not support native GPT-Live voice. Update Hermes.',
         );
       }
-      if (status['available'] != true) {
-        throw const LiveVoiceStartException(
-          'This Hermes installation lacks the Wing voice dependencies. Update Hermes.',
-        );
+      if (gptLive['available'] != true) {
+        throw LiveVoiceStartException(_unavailableMessage(gptLive));
       }
-      if (status['voices'] is! List ||
-          !(status['voices'] as List).contains(voice)) {
-        throw const LiveVoiceStartException(
-          'The Wing plugin does not support this voice. Update the plugin or choose another GPT-Live voice in settings.',
-        );
-      }
-      final info = await resource.gateway.call('session.info', {
-        'session_id': _runtime,
-      });
-      _requireAvailable();
-      String? prompt = info['system_prompt'] as String?;
-      if (prompt == null || prompt.isEmpty) {
-        final saved = await resource.gateway.sessionMetadata(key.sessionId);
+      String? prompt;
+      String? soul;
+      try {
+        final info = await resource.gateway.call('session.info', {
+          'session_id': _runtime,
+        });
         _requireAvailable();
-        prompt = saved?['system_prompt'] as String?;
+        prompt = info['system_prompt'] as String?;
+      } catch (_) {
+        // Fresh or transiently busy runtimes may not expose session.info yet.
       }
+      if (prompt == null || prompt.isEmpty) {
+        try {
+          final saved = await resource.gateway.sessionMetadata(key.sessionId);
+          _requireAvailable();
+          prompt = saved?['system_prompt'] as String?;
+        } catch (_) {
+          // Brand-new chats have no saved session metadata yet.
+        }
+      }
+      if (prompt == null || prompt.isEmpty) {
+        soul = await _readProfileSoulFallback();
+        _requireAvailable();
+      }
+      final historyItems = buildLiveVoiceStartupHistory(
+        systemPrompt: prompt,
+        soulMarkdown: soul,
+        chatDescription: _chatDescription,
+        turns: _recentVisibleTurns(),
+      );
       negotiating = true;
       final response = await resource.gateway
           .postOwned(
             '$route/session',
-            {
-              'offer': offer,
-              'voice': voice,
-              'system_prompt': prompt,
-              'cwd': info['cwd'] as String? ?? '',
-              'history': context,
-            },
+            {'engine': 'gpt-live', 'sdp': offer, 'history': historyItems},
             canDispatch: () => available,
             onDispatched: () {},
           )
@@ -258,26 +290,46 @@ class _WorkspaceLiveVoiceConversation implements LiveVoiceConversation {
       _requireAvailable();
       return response;
     } on DashboardHttpException catch (error) {
-      // Never display provider bodies: they may contain account or key details.
+      // Never display raw provider bodies: they may contain account or key details.
+      final detail = error.responseDetail;
+      final apiKeyRejected =
+          detail is Map && detail['kind'] == 'api_key_rejected';
       final message = switch (error.statusCode) {
-        404 =>
-          'Install or update the Wing plugin and enable it on this Hermes profile to start live voice.',
-        424 =>
-          'Hermes could not prepare this profile’s voice context. Check its logs and try again.',
+        404 || 405 =>
+          'This Hermes server does not support native GPT-Live voice. Update Hermes to start live voice.',
         400 || 413 =>
-          'The voice provider could not accept this chat’s startup context. Check its size and the plugin version.',
+          'The voice provider could not accept this chat’s startup context.',
         401 || 403 when !negotiating =>
           'Wing could not access live voice on Hermes. Reconnect this server in Connection settings.',
         401 || 403 =>
-          'ChatGPT did not authorize this voice session. Check this Hermes profile’s ChatGPT sign-in and voice access.',
+          'The voice provider did not authorize this session. Check this Hermes profile’s ChatGPT sign-in or OpenAI API key.',
         429 =>
-          'ChatGPT voice is limited right now. Check your subscription’s voice allowance before trying again.',
+          'Voice is limited right now. Check your ChatGPT voice allowance or OpenAI API quota before trying again.',
+        502 when apiKeyRejected =>
+          'OpenAI rejected this profile’s API key. Replace it in Profile → Providers.',
         503 =>
-          'Wing subscription voice is unavailable. Check the plugin and Hermes version.',
+          'GPT-Live needs a ChatGPT sign-in, OpenAI API key, or paid Nous account in this Hermes profile.',
         _ =>
           'Hermes could not establish the voice connection. Check its logs and try again.',
       };
       throw LiveVoiceStartException(message);
+    }
+  }
+
+  @override
+  Future<void> releaseSession(String releaseId) async {
+    if (releaseId.isEmpty) return;
+    try {
+      await resource.gateway
+          .postOwned(
+            'audio/voice-live/release',
+            {'engine': 'gpt-live', 'release_id': releaseId},
+            canDispatch: () => true,
+            onDispatched: () {},
+          )
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      // Best effort: the Nous gateway's sweep settles any unconfirmed close.
     }
   }
 

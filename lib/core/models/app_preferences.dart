@@ -93,19 +93,6 @@ class ActivityDisplayOptions {
       Object.hash(detailStyle, inlineDiffs, collapseLiveThinking, stepTimestamps);
 }
 
-/// Built-in GPT-Live voices. The plugin confirms availability at startup.
-const liveSubscriptionVoices = [
-  'arbor',
-  'breeze',
-  'cove',
-  'ember',
-  'juniper',
-  'maple',
-  'sol',
-  'spruce',
-  'vale',
-];
-
 enum AppVoiceRate {
   slower('0.8', .8),
   normal('1.0', 1),
@@ -132,7 +119,6 @@ enum AppPreferenceField {
   activityInlineDiffs('activity.inline_diffs'),
   activityCollapseLiveThinking('activity.collapse_live_thinking'),
   activityStepTimestamps('activity.step_timestamps'),
-  liveSubscriptionVoice('voice.live_subscription_voice'),
   voiceInput('voice.input'),
   voiceOutput('voice.output'),
   voiceLanguage('voice.android_language'),
@@ -162,7 +148,6 @@ class AppPreferencesSnapshot {
     required this.activityInlineDiffs,
     required this.activityCollapseLiveThinking,
     required this.activityStepTimestamps,
-    required this.liveSubscriptionVoice,
     required this.voiceInput,
     required this.voiceOutput,
     required this.voiceLanguage,
@@ -187,7 +172,6 @@ class AppPreferencesSnapshot {
   final bool activityInlineDiffs;
   final bool activityCollapseLiveThinking;
   final bool activityStepTimestamps;
-  final String liveSubscriptionVoice;
   final AppVoiceProcessing voiceInput;
   final AppVoiceProcessing voiceOutput;
   final String voiceLanguage;
@@ -213,7 +197,6 @@ class AppPreferencesSnapshot {
     activityInlineDiffs: true,
     activityCollapseLiveThinking: false,
     activityStepTimestamps: false,
-    liveSubscriptionVoice: 'cove',
     voiceInput: AppVoiceProcessing.local,
     voiceOutput: AppVoiceProcessing.local,
     voiceLanguage: '',
@@ -243,7 +226,6 @@ class AppPreferencesSnapshot {
         activityCollapseLiveThinking,
     AppPreferenceField.activityStepTimestamps.storageKey:
         activityStepTimestamps,
-    AppPreferenceField.liveSubscriptionVoice.storageKey: liveSubscriptionVoice,
     AppPreferenceField.voiceInput.storageKey: voiceInput.name,
     AppPreferenceField.voiceOutput.storageKey: voiceOutput.name,
     AppPreferenceField.voiceLanguage.storageKey: voiceLanguage,
@@ -321,8 +303,6 @@ class AppPreferencesValues {
       _values[AppPreferenceField.activityCollapseLiveThinking] as bool?;
   bool? get activityStepTimestamps =>
       _values[AppPreferenceField.activityStepTimestamps] as bool?;
-  String? get liveSubscriptionVoice =>
-      _values[AppPreferenceField.liveSubscriptionVoice] as String?;
   AppVoiceProcessing? get voiceInput =>
       _named(AppPreferenceField.voiceInput, AppVoiceProcessing.values);
   AppVoiceProcessing? get voiceOutput =>
@@ -399,8 +379,6 @@ class AppPreferencesSchema {
           value is int && quotaPostpaidDailyTargetChoices.contains(value),
         AppPreferenceField.activityDetailStyle => ActivityDetailStyle.values
             .any((choice) => choice.name == value),
-        AppPreferenceField.liveSubscriptionVoice =>
-          liveSubscriptionVoices.contains(value),
         AppPreferenceField.voiceInput || AppPreferenceField.voiceOutput =>
           AppVoiceProcessing.values.any((choice) => choice.name == value),
         AppPreferenceField.voiceLanguage ||

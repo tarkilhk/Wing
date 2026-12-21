@@ -95,12 +95,13 @@ void main() {
       'chat_notification_state': 'opaque journal',
       'voice.live_mode': 'api',
       'voice.live_api_voice': 'cedar',
+      'voice.live_subscription_voice': 'cove',
     });
     expect(read.issues, isEmpty);
     expect(read.values, AppPreferencesSchema.read({}).values);
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
-      hasLength(23),
+      hasLength(22),
     );
     expect(
       AppPreferenceField.values.map((field) => field.storageKey).toSet(),
@@ -129,7 +130,6 @@ void main() {
       'activity.inline_diffs': true,
       'activity.collapse_live_thinking': false,
       'activity.step_timestamps': false,
-      'voice.live_subscription_voice': 'cove',
       'voice.input': 'local',
       'voice.output': 'local',
       'voice.android_language': '',

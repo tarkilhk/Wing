@@ -7,8 +7,6 @@ import '../models/profile_session_key.dart';
 import '../models/live_voice_turn.dart';
 import 'live_voice_protocol.dart';
 
-const liveVoiceContractVersion = 3;
-
 /// The canonical conversation owner supplies all work commands and observations.
 /// A call never discovers or switches its target after start.
 abstract interface class LiveVoiceConversation implements Listenable {
@@ -19,6 +17,7 @@ abstract interface class LiveVoiceConversation implements Listenable {
   String get workStatus;
   bool get available;
   Future<Map<String, dynamic>> negotiate(String offer);
+  Future<void> releaseSession(String releaseId);
   Future<String> delegate(
     String action,
     String text, {
@@ -75,6 +74,7 @@ class LiveVoiceSession extends ChangeNotifier {
   bool get speaker => _speaker;
   bool get audioChanging => _audioChanging;
   String? get error => _error;
+  String? get notice => _notice;
   String get caption => _caption;
   DateTime? get connectedAt => _connectedAt;
   final _transcripts = <ProfileSessionKey, List<LiveVoiceTurn>>{};
@@ -115,6 +115,21 @@ class LiveVoiceSession extends ChangeNotifier {
     return text;
   }
 
+  void _completePendingSpeaker(bool user) {
+    final index = _pendingSpeech.remove(user);
+    if (index == null) return;
+    final turns = _transcripts[_conversation?.key];
+    if (turns == null || index >= turns.length) return;
+    final turn = turns[index];
+    turns[index] = LiveVoiceTurn(
+      id: turn.id,
+      user: turn.user,
+      text: turn.text,
+      timestamp: turn.timestamp,
+      complete: true,
+    );
+  }
+
   void _finishSpeech() {
     final turns = _transcripts[_conversation?.key];
     if (turns != null) {
@@ -139,10 +154,14 @@ class LiveVoiceSession extends ChangeNotifier {
   bool _speaker = true;
   bool _audioChanging = false;
   String? _error;
+  String? _notice;
   String _caption = '';
   DateTime? _connectedAt;
   String _input = '', _output = '';
   String _recentSpeech = '';
+  String _greeting = '';
+  String? _releaseId;
+  String? _heldWorkStatus;
   bool _hasUserSpeech = false;
   int _generation = 0;
   bool _disposed = false;
@@ -150,7 +169,7 @@ class LiveVoiceSession extends ChangeNotifier {
   Future<void>? _ending;
   Future<void>? _audioOperation;
   Timer? _connectTimeout;
-  late LiveVoiceProtocol _protocol;
+  LiveVoiceProtocol _protocol = LiveVoiceProtocol();
   final _replies = <String, String>{};
   String _workStatus = '';
   Future<void> _sending = Future.value();
@@ -158,6 +177,26 @@ class LiveVoiceSession extends ChangeNotifier {
 
   void _changed() {
     if (!_disposed) notifyListeners();
+  }
+
+  static String? _formatAuthFallback(Object? raw) {
+    if (raw is! Map) return null;
+    String label(Object? kind) => switch (kind) {
+      'subscription' => 'ChatGPT subscription',
+      'api_key' => 'OpenAI API key',
+      'nous' => 'Nous credits',
+      _ => '',
+    };
+    final from = label(raw['from']);
+    final to = label(raw['to']);
+    if (to.isEmpty) return null;
+    final quota = raw['reason'] == 'quota';
+    if (from.isNotEmpty) {
+      return quota
+          ? '$from reached its voice limit; this call is using your $to.'
+          : '$from was unavailable; this call is using your $to.';
+    }
+    return 'This call switched to your $to.';
   }
 
   Future<void> start(
@@ -172,9 +211,12 @@ class LiveVoiceSession extends ChangeNotifier {
     _conversation = conversation;
     _phase = LiveVoicePhase.connecting;
     _error = null;
+    _notice = null;
     _caption = '';
     _connectedAt = null;
-    _input = _output = _recentSpeech = '';
+    _input = _output = _recentSpeech = _greeting = '';
+    _releaseId = null;
+    _heldWorkStatus = null;
     _hasUserSpeech = false;
     _pendingReplies.clear();
     _muted = false;
@@ -246,15 +288,39 @@ class LiveVoiceSession extends ChangeNotifier {
       failureMessage =
           'Could not reach Hermes to start voice. Check the connection and try again.';
       final response = await conversation.negotiate(offer);
-      if (!current()) return;
-      if (response['protocol'] != 'codex-live-v3' ||
-          response['contractVersion'] != liveVoiceContractVersion ||
-          response['handoff'] != 'client' ||
-          response['answer'] is! String) {
+      final releaseId = response['release_id'] is String &&
+              (response['release_id'] as String).isNotEmpty
+          ? response['release_id'] as String
+          : null;
+      if (!current()) {
+        if (releaseId != null) {
+          unawaited(conversation.releaseSession(releaseId));
+        }
+        return;
+      }
+      final transportMap = response['transport'];
+      final sdp = transportMap is Map &&
+              transportMap['type'] == 'webrtc' &&
+              transportMap['sdp'] is String &&
+              (transportMap['sdp'] as String).isNotEmpty
+          ? transportMap['sdp'] as String
+          : null;
+      if (response['ok'] != true || sdp == null) {
+        if (releaseId != null) {
+          unawaited(conversation.releaseSession(releaseId));
+        }
         throw const LiveVoiceStartException(
           'Hermes returned an incompatible voice connection.',
         );
       }
+      _releaseId = releaseId;
+      _greeting = response['greeting'] is String
+          ? (response['greeting'] as String).trim()
+          : '';
+      _notice = _formatAuthFallback(response['auth_fallback']);
+      _protocol = LiveVoiceProtocol(
+        LiveVoiceProtocol.parseWireProtocol(response['protocol']),
+      );
       _connectTimeout = Timer(const Duration(seconds: 25), () {
         if (current()) {
           unawaited(
@@ -265,7 +331,7 @@ class LiveVoiceSession extends ChangeNotifier {
           );
         }
       });
-      await transport.answer(response['answer'] as String);
+      await transport.answer(sdp);
     } catch (error) {
       if (current()) {
         // Do not await end here: teardown waits for this connection attempt.
@@ -291,12 +357,35 @@ class LiveVoiceSession extends ChangeNotifier {
         _replies
           ..clear()
           ..addAll(_conversation!.completedReplies);
-        unawaited(_send(_protocol.context(_conversation!.workStatus)));
+        if (_protocol.isLiveApi) {
+          // GPT-Live API speaks unprompted on idle thinking appends; hold the
+          // status note until the user speaks.
+          _heldWorkStatus = _conversation!.workStatus;
+        } else {
+          unawaited(_send(_protocol.context(_conversation!.workStatus)));
+        }
+        if (_greeting.isNotEmpty) {
+          final greeting = _greeting;
+          _greeting = '';
+          unawaited(_send(_protocol.context(greeting, speak: true)));
+        }
         _changed();
       case VoiceTranscript():
+        if (_protocol.isLiveApi && !parsed.complete) {
+          // API mode emits deltas without turn.done; switching speakers seals
+          // the opposite speaker's pending transcript bubble cleanly.
+          _completePendingSpeaker(!parsed.user);
+        }
         final spoken = _recordSpeech(parsed);
         _caption = _bounded(spoken);
-        if (parsed.user && parsed.text.trim().isNotEmpty) _hasUserSpeech = true;
+        if (parsed.user && parsed.text.trim().isNotEmpty) {
+          _hasUserSpeech = true;
+          final held = _heldWorkStatus;
+          if (held != null) {
+            _heldWorkStatus = null;
+            unawaited(_send(_protocol.context(held)));
+          }
+        }
         var accumulated = parsed.user ? _input : _output;
         if (parsed.complete) {
           _recentSpeech = _speechTail(
@@ -409,7 +498,11 @@ class LiveVoiceSession extends ChangeNotifier {
     final status = conversation.workStatus;
     if (status != _workStatus) {
       _workStatus = status;
-      unawaited(_send(_protocol.context(status)));
+      if (_protocol.isLiveApi) {
+        _heldWorkStatus = status;
+      } else {
+        unawaited(_send(_protocol.context(status)));
+      }
     }
     _changed();
   }
@@ -453,6 +546,10 @@ class LiveVoiceSession extends ChangeNotifier {
     await _transport?.mute(next);
     _muted = next;
     await background.muted(next);
+    final muteEvent = _protocol.mute(next);
+    if (muteEvent != null && _phase == LiveVoicePhase.listening) {
+      unawaited(_send([muteEvent]));
+    }
   });
   Future<void> toggleSpeaker() => _audioChange(() async {
     final next = !_speaker;
@@ -491,8 +588,15 @@ class LiveVoiceSession extends ChangeNotifier {
 
   Future<void> _close(String? failure) async {
     // Revoke dispatch immediately, then release audio before waiting for I/O.
-    _conversation?.removeListener(_observeConversation);
-    _conversation?.release();
+    final conversation = _conversation;
+    final releaseId = _releaseId;
+    _releaseId = null;
+    _heldWorkStatus = null;
+    conversation?.removeListener(_observeConversation);
+    if (releaseId != null && conversation != null) {
+      unawaited(conversation.releaseSession(releaseId));
+    }
+    conversation?.release();
     try {
       await _transport?.close();
     } catch (_) {
@@ -510,6 +614,7 @@ class LiveVoiceSession extends ChangeNotifier {
     _conversation = null;
     _phase = failure == null ? LiveVoicePhase.idle : LiveVoicePhase.failed;
     _error = failure;
+    if (failure != null) _notice = null;
     _ending = null;
     _changed();
   }
@@ -517,6 +622,11 @@ class LiveVoiceSession extends ChangeNotifier {
   void dismissError() {
     _error = null;
     if (!active) _phase = LiveVoicePhase.idle;
+    _changed();
+  }
+
+  void dismissNotice() {
+    _notice = null;
     _changed();
   }
 

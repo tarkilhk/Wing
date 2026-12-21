@@ -6,9 +6,20 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/live_voice_session.dart';
 
 class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
-  VoiceChatFixture({this.profile = 'work'});
+  VoiceChatFixture({
+    this.profile = 'work',
+    this.protocol = 'frameless_bidi',
+    this.greeting,
+    this.releaseId,
+    this.authFallback,
+  });
   final String profile;
+  final String? protocol;
+  final String? greeting;
+  final String? releaseId;
+  final Map<String, dynamic>? authFallback;
   final calls = <String>[];
+  final releasedSessions = <String>[];
   final replies = <String, String>{};
   bool released = false;
   Completer<Map<String, dynamic>>? negotiation;
@@ -36,11 +47,21 @@ class VoiceChatFixture extends ChangeNotifier implements LiveVoiceConversation {
   Future<Map<String, dynamic>> negotiate(String offer) =>
       negotiation?.future ??
       Future.value({
-        'protocol': 'codex-live-v3',
-        'contractVersion': 3,
-        'handoff': 'client',
-        'answer': 'answer',
+        'ok': true,
+        'engine': 'gpt-live',
+        if (protocol != null) 'protocol': protocol,
+        if (greeting != null) 'greeting': greeting,
+        if (releaseId != null) 'release_id': releaseId,
+        if (authFallback != null) 'auth_fallback': authFallback,
+        'session': {'id': 'sess_1'},
+        'transport': {'type': 'webrtc', 'sdp': 'v=0\r\nm=audio 9\r\n'},
       });
+
+  @override
+  Future<void> releaseSession(String releaseId) async {
+    releasedSessions.add(releaseId);
+  }
+
   @override
   Future<String> delegate(
     String action,
@@ -109,7 +130,15 @@ class VoiceTransportFixture implements LiveVoiceTransport {
     closed = true;
   }
 
-  void delegate(String id, String text) {
+  void delegate(String id, String text, {bool api = false}) {
+    if (api) {
+      event({'type': 'session.input_transcript.delta', 'delta': text});
+      event({
+        'type': 'session.delegation.created',
+        'delegation': {'id': id, 'type': 'delegation', 'target': 'client'},
+      });
+      return;
+    }
     event({
       'type': 'input_transcript.added',
       'item': {'text': text},

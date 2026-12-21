@@ -276,11 +276,37 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.text('Profile voice'), findsNothing);
+    expect(find.text('Live voice (GPT-Live)'), findsOneWidget);
     await tester.tap(find.text('Speech synthesis provider'));
     await tester.pumpAndSettle();
     expect(find.byType(AdminSpeechSynthesisPage), findsOneWidget);
     expect(find.text('Aria'), findsOneWidget);
     expect(find.text(voiceSampleText), findsNothing);
+  });
+
+  testWidgets('administration opens GPT-Live profile settings with auth mode', (
+    tester,
+  ) async {
+    final f = ProfileVoiceFixture();
+    setSetting(f.configs['personal']!, 'voice.gpt_live.auth', 'auto');
+    setSetting(f.configs['personal']!, 'voice.gpt_live.voice', 'cedar');
+    setSetting(f.configs['personal']!, 'voice.gpt_live.model', 'gpt-live-1.1');
+    setSetting(f.configs['personal']!, 'voice.gpt_live.instructions', '');
+    setSetting(f.configs['personal']!, 'voice.greeting', true);
+    final device = VoiceDeviceFixture();
+    addTearDown(device.stream.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: wingTheme(Brightness.light),
+        home: profileVoicePage(f.server.profile('personal'), device: device),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Live voice (GPT-Live)'));
+    await tester.pumpAndSettle();
+    expect(find.text('Account and billing'), findsOneWidget);
+    expect(find.text('Auto'), findsOneWidget);
+    expect(find.text('cedar'), findsOneWidget);
   });
 
   testWidgets('large account catalogue is searchable inside the picker', (

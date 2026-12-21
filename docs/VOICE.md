@@ -1,8 +1,7 @@
 # Talk to Wing
 
 Wing supports live conversations, speech-to-text dictation and reading replies aloud.
-For live conversations, first [install and enable the Wing plugin](WING_PLUGIN.md)
-in the chat's Hermes profile.
+Live conversations use Hermes's native GPT-Live voice support — no plugin is required.
 
 ## Choose where speech is processed
 
@@ -22,15 +21,14 @@ Live conversations are available in ordinary chats and Bot Chats. Group
 discussions cannot start a live call; browsing a group keeps an existing call
 connected to its original chat.
 
-In **App settings → Voice**, choose a **GPT-Live voice** for your next call.
-Live voice uses the ChatGPT subscription in the chat's Hermes profile. Enable
-the Wing plugin in that profile and sign in to OpenAI Codex there. Your plan's
-voice limits apply. Wing saves the voice choice on your phone without changing
-the server profile.
-
-Tap the speaker beside **GPT-Live voice** to hear a bundled sample. Tap Stop
-to end the sample. It plays offline without microphone access or voice usage.
-Changing a setting or leaving the page stops playback.
+Live conversations use the selected Hermes profile's native GPT-Live configuration
+(**Administration → Profile → Voice → Live voice (GPT-Live)**). Hermes supports
+ChatGPT subscription (OpenAI Codex sign-in), OpenAI API key ($0.05/min billed by
+OpenAI), or paid Nous credits (billed per second). Under **Auto**, Hermes tries
+your ChatGPT sign-in first, then your OpenAI API key, then paid Nous credits if an
+earlier credential cannot take the call; Wing surfaces a dismissible notice when a
+call falls back to another billing lane. Configure the account mode, voice, model,
+instructions and greeting on the profile.
 
 Open a connected chat and tap **Start voice conversation** (the waveform icon beside the microphone in the message field).
 The floating call card stays above the app while you navigate. Its compact row
@@ -69,10 +67,11 @@ expiry have separate messages; an unexplained closure does not imply a quota lim
 Live audio goes directly to OpenAI over WebRTC. Relevant chat context and agent
 results also reach the chosen voice service. Captions stay in memory; delegated
 requests and Hermes replies use the chat's normal history. The complete spoken
-exchange is not yet saved there. Voice startup receives Hermes’s cached or saved profile prompt, including SOUL
-and saved memory. A brand-new chat uses Hermes’s native profile inspector;
-deeper memory retrieval goes through normal Hermes delegation. Saving every
-spoken turn still awaits native Hermes support.
+exchange is not yet saved there. Voice startup sends Hermes's cached or saved
+profile prompt (or the profile's `SOUL.md` on a brand-new chat), stripped of
+backend-only tool instructions and bounded alongside recent chat turns. Deeper
+memory retrieval goes through normal Hermes delegation. Saving every spoken turn
+still awaits native Hermes support.
 
 ### Why the full spoken conversation is not saved
 

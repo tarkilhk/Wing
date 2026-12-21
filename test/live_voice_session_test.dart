@@ -250,10 +250,9 @@ void main() {
       expect(chat.released, isTrue);
       expect(voice.phase, LiveVoicePhase.ending);
       chat.negotiation!.complete({
-        'protocol': 'codex-live-v3',
-        'contractVersion': 3,
-        'handoff': 'client',
-        'answer': 'late',
+        'ok': true,
+        'protocol': 'frameless_bidi',
+        'transport': {'type': 'webrtc', 'sdp': 'late'},
       });
       await Future.wait([start, end]);
       expect(transport.answers, 0);
@@ -385,6 +384,74 @@ void main() {
       expect(transport.closed, isTrue);
       expect(background.running, isFalse);
       expect(chat.released, isTrue);
+    },
+  );
+
+  test(
+    'OpenAI Live API session holds idle thinking notes, reconstructs delegations, signals mute and releases Nous session IDs',
+    () async {
+      final apiChat = VoiceChatFixture(
+        protocol: 'live',
+        greeting: 'Hey, what can I do?',
+        releaseId: 'olg_123',
+        authFallback: {
+          'reason': 'quota',
+          'from': 'subscription',
+          'to': 'api_key',
+        },
+      );
+      addTearDown(apiChat.dispose);
+      await voice.start(apiChat);
+      await settleVoice();
+      expect(voice.notice, contains('OpenAI API key'));
+      // Greeting is spoken on start; idle thinking note is held until user speaks.
+      expect(
+        transport.sent.where((e) => e['type'] == 'session.thinking.append'),
+        isEmpty,
+      );
+      expect(
+        transport.sent.where((e) => e['type'] == 'session.commentary.append'),
+        hasLength(1),
+      );
+      transport.delegate('api-del', 'Check the weather', api: true);
+      await settleVoice();
+      expect(
+        transport.sent.where((e) => e['type'] == 'session.thinking.append'),
+        hasLength(1),
+      );
+      expect(apiChat.calls, ['request:Check the weather']);
+      await voice.toggleMute();
+      await settleVoice();
+      expect(
+        transport.sent.where((e) => e['type'] == 'session.input_audio.mute'),
+        hasLength(1),
+      );
+      await voice.toggleMute();
+      await settleVoice();
+      expect(
+        transport.sent.where((e) => e['type'] == 'session.input_audio.unmute'),
+        hasLength(1),
+      );
+      await voice.end();
+      expect(apiChat.releasedSessions, ['olg_123']);
+    },
+  );
+
+  test(
+    'hanging up during delayed negotiation still releases returned release_id',
+    () async {
+      chat.negotiation = Completer();
+      final start = voice.start(chat);
+      await settleVoice();
+      final end = voice.end();
+      await settleVoice();
+      chat.negotiation!.complete({
+        'ok': true,
+        'release_id': 'olg_late',
+        'transport': {'type': 'webrtc', 'sdp': 'late'},
+      });
+      await Future.wait([start, end]);
+      expect(chat.releasedSessions, ['olg_late']);
     },
   );
 }

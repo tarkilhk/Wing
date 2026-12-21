@@ -278,6 +278,9 @@ class Host {
   Object? liveVoiceStatusFailure;
   Object? liveVoiceSessionFailure;
   bool liveVoiceAvailable = true;
+  String liveVoiceAuth = 'subscription';
+  String? liveVoiceProtocol = 'frameless_bidi';
+  String? liveVoiceReleaseId;
   String? voiceCachedPrompt;
   String? voiceSavedPrompt = 'Native saved prompt';
   Completer<void>? heldVoiceContext;
@@ -332,18 +335,25 @@ class Host {
             StateError('Creation retired'),
           );
         }
-        if (endpoint == 'plugins/wing/voice/v3/session?profile=$name') {
+        if (endpoint == 'audio/voice-live/session?profile=$name') {
           onDispatched();
           voiceEndpoints.add(endpoint);
           calls.add((name, 'voice.negotiate', Map.of(body)));
           await heldVoiceSession?.future;
           if (liveVoiceSessionFailure case final failure?) throw failure;
           return {
-            'contractVersion': 3,
-            'answer': 'SDP',
-            'protocol': 'codex-live-v3',
-            'handoff': 'client',
+            'ok': true,
+            'engine': 'gpt-live',
+            if (liveVoiceProtocol != null) 'protocol': liveVoiceProtocol,
+            if (liveVoiceReleaseId != null) 'release_id': liveVoiceReleaseId,
+            'session': {'id': 'sess_1'},
+            'transport': {'type': 'webrtc', 'sdp': 'SDP'},
           };
+        }
+        if (endpoint == 'audio/voice-live/release?profile=$name') {
+          onDispatched();
+          calls.add((name, 'voice.release', Map.of(body)));
+          return {'ok': true, 'outcome': 'confirmed', 'usage': null};
         }
         expect(endpoint, 'files/mkdir?profile=$name');
         onDispatched();
@@ -415,21 +425,36 @@ class Host {
         );
       },
       get: (path, query) async {
-        if (path == 'plugins/wing/voice/v3/status') {
+        if (path == 'audio/voice-live/status') {
           reads.add((path, query));
           await heldVoiceStatus?.future;
           if (liveVoiceStatusFailure case final failure?) throw failure;
           return {
-            'contractVersion': 3,
-            'available': liveVoiceAvailable,
-            'authOwner': 'hermes-profile',
-            'voices': ['cove', 'breeze'],
+            'ok': true,
+            'selected': 'gpt-live',
+            'mode': 'gpt-live',
+            'engines': {
+              'gpt-live': {
+                'available': liveVoiceAvailable,
+                'auth': liveVoiceAuth,
+                'credentials': {
+                  'subscription': liveVoiceAvailable && liveVoiceAuth != 'api_key',
+                  'api_key': liveVoiceAvailable && liveVoiceAuth == 'api_key',
+                  'nous': false,
+                },
+                'model': liveVoiceAuth == 'api_key'
+                    ? 'gpt-live-1.1'
+                    : 'gpt-live-1.1-codex',
+                'voice': liveVoiceAuth == 'api_key' ? 'cedar' : 'cove',
+              },
+            },
           };
         }
 
         reads.add((path, query));
         if (readComposerReference case final read?
             when path == 'profiles' ||
+                path.startsWith('profiles/') ||
                 path == 'files' ||
                 path == 'files/read') {
           return read(path, query);
@@ -1022,12 +1047,12 @@ void main() {
   });
 
   test(
-    'live voice reports a missing plugin without blaming ChatGPT sign-in',
+    'live voice reports unsupported server when stock voice-live endpoint is missing',
     () async {
       final chat = await controller.createChat(canDispatch: () => true);
       host.liveVoiceStatusFailure = const DashboardHttpException(
         404,
-        'plugins/wing/voice/v3/status',
+        'audio/voice-live/status',
       );
       final transport = VoiceTransportFixture();
       final session = LiveVoiceSession(
@@ -1038,7 +1063,7 @@ void main() {
       await settleVoice();
       expect(
         session.error,
-        'Install or update the Wing plugin and enable it on this Hermes profile to start live voice.',
+        'This Hermes server does not support native GPT-Live voice. Update Hermes to start live voice.',
       );
       expect(host.calls.where((c) => c.$2 == 'voice.negotiate'), isEmpty);
       expect(transport.closed, isTrue);
@@ -1047,23 +1072,21 @@ void main() {
   );
 
   test(
-    'live voice captures its selection and chat scope without consuming draft',
+    'live voice negotiates through stock Hermes without consuming draft',
     () async {
       final chat = await controller.createChat(canDispatch: () => true);
       await controller.updateDraft(chat, 'Keep my typed draft');
-      await appPreferences.setLiveSubscriptionVoice('breeze');
       final voice = controller.liveVoiceConversation(chat);
-      await appPreferences.setLiveSubscriptionVoice('cove');
       final result = await voice.negotiate('offer');
-      expect(result['protocol'], 'codex-live-v3');
+      expect(result['protocol'], 'frameless_bidi');
       final negotiation = host.calls.singleWhere(
         (call) => call.$2 == 'voice.negotiate',
       );
       expect(negotiation.$1, chat.key.workspace.profileName);
-      expect(negotiation.$3['offer'], 'offer');
-      expect(negotiation.$3['voice'], 'breeze');
+      expect(negotiation.$3['engine'], 'gpt-live');
+      expect(negotiation.$3['sdp'], 'offer');
       expect(host.voiceEndpoints, [
-        'plugins/wing/voice/v3/session?profile=${chat.key.workspace.profileName}',
+        'audio/voice-live/session?profile=${chat.key.workspace.profileName}',
       ]);
       await voice.delegate(
         'request',
@@ -1087,45 +1110,76 @@ void main() {
   );
 
   test(
-    'live voice rejects a voice missing from plugin support before startup',
+    'live voice API mode negotiates stock session, maps api_key_rejected, and delegates via API events',
     () async {
-      await appPreferences.setLiveSubscriptionVoice('ember');
+      host.liveVoiceAuth = 'api_key';
+      host.liveVoiceProtocol = null;
+      host.liveVoiceReleaseId = 'olg_api';
       final chat = await controller.createChat(canDispatch: () => true);
-      final voice = controller.liveVoiceConversation(chat);
-      addTearDown(voice.release);
+      final transport = VoiceTransportFixture();
+      final session = LiveVoiceSession(
+        createTransport: () => transport,
+        background: VoiceBackgroundFixture(),
+      );
+      await session.start(controller.liveVoiceConversation(chat));
+      expect(session.phase, LiveVoicePhase.listening);
+      transport.delegate('api-del-1', 'Run the build', api: true);
+      await settleVoice();
+      await settleVoice();
+      final submitted = host.calls.singleWhere((c) => c.$2 == 'prompt.submit');
+      expect(submitted.$3['text'], 'Run the build');
+      expect(submitted.$3['surface'], 'voice-live');
+      await session.end();
+      await settleVoice();
+      expect(
+        host.calls.where((c) => c.$2 == 'voice.release').single.$3,
+        {'engine': 'gpt-live', 'release_id': 'olg_api'},
+      );
+      session.dispose();
+
+      host.liveVoiceSessionFailure = const DashboardHttpException(
+        502,
+        'audio/voice-live/session',
+        responseDetail: {
+          'kind': 'api_key_rejected',
+          'message': 'GPT-Live: OpenAI rejected the API key',
+          'key': 'OPENAI_API_KEY',
+        },
+      );
+      final rejected = controller.liveVoiceConversation(chat);
+      addTearDown(rejected.release);
       await expectLater(
-        voice.negotiate('offer'),
+        rejected.negotiate('offer'),
         throwsA(
           isA<LiveVoiceStartException>().having(
-            (error) => error.message,
+            (e) => e.message,
             'message',
-            contains('does not support this voice'),
+            contains('OpenAI rejected this profile’s API key'),
           ),
         ),
       );
-      expect(host.voiceEndpoints, isEmpty);
     },
   );
 
-  test('live voice subscription uses only the Wing plugin contract', () async {
-    await appPreferences.setLiveSubscriptionVoice('breeze');
+  test('live voice uses stock audio/voice-live contract and profile scope', () async {
     final chat = await controller.createChat(canDispatch: () => true);
     final voice = controller.liveVoiceConversation(chat);
     final result = await voice.negotiate('offer');
-    expect(result['contractVersion'], 3);
+    expect(result['ok'], isTrue);
     expect(host.voiceEndpoints, [
-      'plugins/wing/voice/v3/session?profile=${chat.key.workspace.profileName}',
+      'audio/voice-live/session?profile=${chat.key.workspace.profileName}',
     ]);
-    expect(host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3, {
-      'offer': 'offer',
-      'voice': 'breeze',
-      'system_prompt':
-          'Native saved prompt for ${chat.key.workspace.profileName}',
-      'cwd': '/${chat.key.workspace.profileName}/workspace',
-      'history': voice.context,
-    });
-    final reads = host.reads.where((r) => r.$1.contains('voice/')).toList();
-    expect(reads.single.$1, 'plugins/wing/voice/v3/status');
+    final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
+    expect(body['engine'], 'gpt-live');
+    expect(body['sdp'], 'offer');
+    final history = body['history'] as List;
+    expect(history.first['role'], 'developer');
+    expect(
+      ((history.first['content'] as List).single as Map)['text'],
+      contains('Native saved prompt for ${chat.key.workspace.profileName}'),
+    );
+    final reads = host.reads.where((r) => r.$1.contains('voice-live')).toList();
+    expect(reads.single.$1, 'audio/voice-live/status');
     expect(reads.single.$2, {'profile': chat.key.workspace.profileName});
     voice.release();
   });
@@ -1457,25 +1511,36 @@ void main() {
       final voice = controller.liveVoiceConversation(chat);
       await voice.negotiate('offer');
       final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
-      expect(body['system_prompt'], 'Native active SOUL and memory');
-      expect(body['cwd'], '/${chat.key.workspace.profileName}/workspace');
+      final history = body['history'] as List;
+      final devText =
+          ((history.first['content'] as List).single as Map)['text'] as String;
+      expect(devText, contains('Native active SOUL and memory'));
       voice.release();
     },
   );
 
   test(
-    'live voice explicitly requests native profile inspection for a new chat',
+    'live voice falls back to profile SOUL.md when a new chat has no prompt snapshot',
     () async {
       final chat = await controller.createChat(canDispatch: () => true);
       host.voiceSavedPrompt = null;
+      host.readComposerReference = (path, query) async {
+        if (path ==
+            'profiles/${Uri.encodeComponent(chat.key.workspace.profileName)}/soul') {
+          return {
+            'exists': true,
+            'content': 'You are Atlas, crisp and helpful.',
+          };
+        }
+        return {};
+      };
       final voice = controller.liveVoiceConversation(chat);
       await voice.negotiate('offer');
-      expect(
-        host.calls
-            .singleWhere((c) => c.$2 == 'voice.negotiate')
-            .$3['system_prompt'],
-        isNull,
-      );
+      final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
+      final history = body['history'] as List;
+      final devText =
+          ((history.first['content'] as List).single as Map)['text'] as String;
+      expect(devText, contains('You are Atlas, crisp and helpful.'));
       voice.release();
     },
   );
@@ -1498,6 +1563,7 @@ void main() {
   test('live voice unavailable status stops before negotiating', () async {
     final chat = await controller.createChat(canDispatch: () => true);
     host.liveVoiceAvailable = false;
+    host.liveVoiceAuth = 'api_key';
     final voice = controller.liveVoiceConversation(chat);
     await expectLater(
       voice.negotiate('offer'),
@@ -1505,7 +1571,7 @@ void main() {
         isA<LiveVoiceStartException>().having(
           (e) => e.message,
           'message',
-          contains('lacks the Wing voice dependencies'),
+          contains('OpenAI API key'),
         ),
       ),
     );
@@ -1517,7 +1583,7 @@ void main() {
     final chat = await controller.createChat(canDispatch: () => true);
     host.liveVoiceSessionFailure = const DashboardHttpException(
       429,
-      'plugins/wing/voice/v3/session',
+      'audio/voice-live/session',
     );
     final voice = controller.liveVoiceConversation(chat);
     await expectLater(
@@ -1526,12 +1592,11 @@ void main() {
         isA<LiveVoiceStartException>().having(
           (e) => e.message,
           'message',
-          contains('subscription’s voice allowance'),
+          contains('Voice is limited right now'),
         ),
       ),
     );
     expect(host.voiceEndpoints, hasLength(1));
-    expect(host.reads.where((r) => r.$1.startsWith('audio/')), isEmpty);
     voice.release();
   });
 

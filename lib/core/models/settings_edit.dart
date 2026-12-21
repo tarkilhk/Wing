@@ -41,16 +41,24 @@ class AdminField {
     ),
     _ => text,
   };
-  String? describeChoice(Object? value) => key == 'approvals.mode'
-      ? switch (value) {
-          'manual' => 'Ask you when a flagged action requires approval.',
-          'smart' =>
-            'Hermes uses its approval model to assess flagged actions.',
-          'off' =>
-            'Skip the recoverable approval prompts. Hard blocks and explicit deny rules still apply.',
-          _ => 'This approval mode was not recognized.',
-        }
-      : null;
+  String? describeChoice(Object? value) => switch (key) {
+    'approvals.mode' => switch (value) {
+      'manual' => 'Ask you when a flagged action requires approval.',
+      'smart' => 'Hermes uses its approval model to assess flagged actions.',
+      'off' =>
+        'Skip the recoverable approval prompts. Hard blocks and explicit deny rules still apply.',
+      _ => 'This approval mode was not recognized.',
+    },
+    'voice.gpt_live.auth' => switch (value) {
+      'auto' =>
+        'Tries your ChatGPT sign-in first, then your OpenAI API key, then paid Nous credits if an earlier credential cannot take the call.',
+      'subscription' => 'Uses your ChatGPT (OpenAI Codex) sign-in only.',
+      'api_key' => 'Uses your OpenAI API key only (billed per minute by OpenAI).',
+      'nous' => 'Uses your paid Nous account credits only (billed per second).',
+      _ => 'This live voice account mode was not recognized.',
+    },
+    _ => null,
+  };
   String? validate(Object? value) {
     if ((kind == AdminFieldKind.text || kind == AdminFieldKind.choice) &&
         value is! String) {
@@ -250,6 +258,43 @@ final voiceFields = List<AdminField>.unmodifiable([
     help: 'Use a provider configured in Skills and tools.',
   ),
   AdminField('voice.auto_tts', 'Automatic speech', AdminFieldKind.toggle),
+]);
+final liveVoiceFields = List<AdminField>.unmodifiable([
+  AdminField(
+    'voice.gpt_live.auth',
+    'Account and billing',
+    AdminFieldKind.choice,
+    choices: ['auto', 'subscription', 'api_key', 'nous'],
+    help:
+        'Controls which credential Hermes uses for GPT-Live calls in this profile.',
+  ),
+  AdminField(
+    'voice.gpt_live.voice',
+    'Voice',
+    AdminFieldKind.text,
+    help:
+        'ChatGPT subscription: arbor, breeze, cove, ember, juniper, maple, sol, spruce, vale. OpenAI API or Nous: cedar, marin, quartz, ripple, vesper, willow, stone, gleam, meridian, bossa, tempo, beacon, delta, cinder, or a custom voice_ ID.',
+  ),
+  AdminField(
+    'voice.gpt_live.model',
+    'Model',
+    AdminFieldKind.text,
+    help:
+        'API model (default gpt-live-1.1). ChatGPT subscription calls use Codex’s live model.',
+  ),
+  AdminField(
+    'voice.gpt_live.instructions',
+    'Live voice instructions',
+    AdminFieldKind.text,
+    help:
+        'Optional extra guidance for tone, pacing or language in GPT-Live calls.',
+  ),
+  AdminField(
+    'voice.greeting',
+    'Greeting',
+    AdminFieldKind.toggle,
+    help: 'Speak a short greeting when a live voice call connects.',
+  ),
 ]);
 
 Object? setting(Map<String, dynamic> config, String key) {
