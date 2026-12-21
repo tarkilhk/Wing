@@ -7,6 +7,7 @@ class StudioSelect<T> extends StatelessWidget {
     required this.value,
     required this.options,
     required this.onChanged,
+    this.menuHeight,
     super.key,
   });
 
@@ -14,11 +15,13 @@ class StudioSelect<T> extends StatelessWidget {
   final T? value;
   final List<({T value, String label})> options;
   final ValueChanged<T?>? onChanged;
+  final double? menuHeight;
 
   @override
   Widget build(BuildContext context) => DropdownMenu<T>(
     initialSelection: value,
     maxLines: null,
+    menuHeight: menuHeight,
     label: Text(label),
     enabled: onChanged != null,
     selectOnly: true,

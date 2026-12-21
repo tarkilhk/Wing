@@ -284,30 +284,117 @@ void main() {
     expect(find.text(voiceSampleText), findsNothing);
   });
 
-  testWidgets('administration opens GPT-Live profile settings with auth mode', (
-    tester,
-  ) async {
-    final f = ProfileVoiceFixture();
-    setSetting(f.configs['personal']!, 'voice.gpt_live.auth', 'auto');
-    setSetting(f.configs['personal']!, 'voice.gpt_live.voice', 'cedar');
-    setSetting(f.configs['personal']!, 'voice.gpt_live.model', 'gpt-live-1.1');
-    setSetting(f.configs['personal']!, 'voice.gpt_live.instructions', '');
-    setSetting(f.configs['personal']!, 'voice.greeting', true);
-    final device = VoiceDeviceFixture();
-    addTearDown(device.stream.close);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: wingTheme(Brightness.light),
-        home: profileVoicePage(f.server.profile('personal'), device: device),
-      ),
-    );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Live voice (GPT-Live)'));
-    await tester.pumpAndSettle();
-    expect(find.text('Account and billing'), findsOneWidget);
-    expect(find.text('Auto'), findsOneWidget);
-    expect(find.text('cedar'), findsOneWidget);
-  });
+  testWidgets(
+    'administration GPT-Live settings use auth-aware dropdowns for voice and model',
+    (tester) async {
+      final f = ProfileVoiceFixture();
+      setSetting(f.configs['personal']!, 'voice.gpt_live.auth', 'subscription');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.voice', 'cedar');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.model', 'gpt-live-1.1');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.instructions', '');
+      setSetting(f.configs['personal']!, 'voice.greeting', true);
+      final device = VoiceDeviceFixture();
+      addTearDown(device.stream.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: profileVoicePage(f.server.profile('personal'), device: device),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Live voice (GPT-Live)'));
+      await tester.pumpAndSettle();
+
+      // Account, Voice, and Model are all StudioSelect dropdowns (no raw text input for voice/model).
+      expect(find.byType(StudioSelect<String>), findsNWidgets(3));
+      expect(find.text('ChatGPT subscription'), findsWidgets);
+      expect(find.text('Cedar (not used by ChatGPT)'), findsWidgets);
+      expect(find.text('gpt-live-1.1-codex (fixed)'), findsWidgets);
+
+      // Switch to OpenAI API key -> Model unlocks and Voice shows API catalog.
+      await tester.tap(find.text('ChatGPT subscription').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('OpenAI API key').last);
+      await tester.pumpAndSettle();
+      expect(find.text('gpt-live-1.1'), findsWidgets);
+
+      // Pick Marin from the Voice dropdown and gpt-live-1.2 from Model.
+      await tester.tap(find.text('Cedar').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Marin').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('gpt-live-1.1').first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('gpt-live-1.2').last);
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pumpAndSettle();
+      expect(setting(f.configs['personal']!, 'voice.gpt_live.auth'), 'api_key');
+      expect(setting(f.configs['personal']!, 'voice.gpt_live.voice'), 'marin');
+      expect(
+        setting(f.configs['personal']!, 'voice.gpt_live.model'),
+        'gpt-live-1.2',
+      );
+    },
+  );
+
+  testWidgets(
+    'administration GPT-Live settings support custom voice ID and fit 320dp at 200 percent text',
+    (tester) async {
+      tester.view.physicalSize = const Size(320, 720);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      final f = ProfileVoiceFixture();
+      setSetting(f.configs['personal']!, 'voice.gpt_live.auth', 'api_key');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.voice', '');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.model', '');
+      setSetting(f.configs['personal']!, 'voice.gpt_live.instructions', '');
+      setSetting(f.configs['personal']!, 'voice.greeting', true);
+      final device = VoiceDeviceFixture();
+      addTearDown(device.stream.close);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(
+              context,
+            ).copyWith(textScaler: const TextScaler.linear(2.0)),
+            child: child!,
+          ),
+          home: profileVoicePage(f.server.profile('personal'), device: device),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Live voice (GPT-Live)'));
+      await tester.pumpAndSettle();
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('setting:voice.gpt_live.voice:custom')), findsNothing);
+
+      // Selecting Custom voice ID reveals the custom ID text field and saves it.
+      await tester.ensureVisible(find.text('Default (Cedar)').first);
+      await tester.tap(find.text('Default (Cedar)').first);
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.text('Custom voice ID…').last);
+      await tester.tap(find.text('Custom voice ID…').last);
+      await tester.pumpAndSettle();
+      final customField = find.byKey(
+        const ValueKey('setting:voice.gpt_live.voice:custom'),
+      );
+      expect(customField, findsOneWidget);
+      await tester.enterText(customField, 'voice_custom_123');
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Save changes'));
+      await tester.pumpAndSettle();
+      expect(
+        setting(f.configs['personal']!, 'voice.gpt_live.voice'),
+        'voice_custom_123',
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
 
   testWidgets('large account catalogue is searchable inside the picker', (
     tester,

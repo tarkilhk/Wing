@@ -259,28 +259,49 @@ final voiceFields = List<AdminField>.unmodifiable([
   ),
   AdminField('voice.auto_tts', 'Automatic speech', AdminFieldKind.toggle),
 ]);
+/// Stock Hermes GPT-Live catalogs (`speech/voice/live.py`).
+const gptLiveSubscriptionVoices = <String>[
+  'arbor',
+  'breeze',
+  'cove',
+  'ember',
+  'juniper',
+  'maple',
+  'sol',
+  'spruce',
+  'vale',
+];
+const gptLiveApiVoices = <String>[
+  'cedar',
+  'marin',
+  'quartz',
+  'ripple',
+  'vesper',
+  'willow',
+  'stone',
+  'gleam',
+  'meridian',
+  'bossa',
+  'tempo',
+  'beacon',
+  'delta',
+  'cinder',
+];
+const gptLiveModels = <String>['gpt-live-1.2', 'gpt-live-1.1', 'gpt-live-1'];
+
 final liveVoiceFields = List<AdminField>.unmodifiable([
   AdminField(
     'voice.gpt_live.auth',
     'Account and billing',
     AdminFieldKind.choice,
     choices: ['auto', 'subscription', 'api_key', 'nous'],
-    help:
-        'Controls which credential Hermes uses for GPT-Live calls in this profile.',
   ),
-  AdminField(
-    'voice.gpt_live.voice',
-    'Voice',
-    AdminFieldKind.text,
-    help:
-        'ChatGPT subscription: arbor, breeze, cove, ember, juniper, maple, sol, spruce, vale. OpenAI API or Nous: cedar, marin, quartz, ripple, vesper, willow, stone, gleam, meridian, bossa, tempo, beacon, delta, cinder, or a custom voice_ ID.',
-  ),
+  AdminField('voice.gpt_live.voice', 'Voice', AdminFieldKind.text),
   AdminField(
     'voice.gpt_live.model',
     'Model',
-    AdminFieldKind.text,
-    help:
-        'API model (default gpt-live-1.1). ChatGPT subscription calls use Codex’s live model.',
+    AdminFieldKind.choice,
+    choices: ['', ...gptLiveModels],
   ),
   AdminField(
     'voice.gpt_live.instructions',

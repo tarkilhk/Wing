@@ -48,6 +48,7 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
   bool get _saving => state.saving;
   bool get _loading => state.loading;
   bool _leave = false;
+  bool _customLiveVoice = false;
   final _anchors = <String, GlobalKey>{};
   bool _emphasizeField = false, _revealed = false;
   Timer? _emphasisTimer;
@@ -166,9 +167,217 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
     }
   }
 
+  static const _customLiveVoiceValue = '__custom_live_voice__';
+
+  String get _liveVoiceAuth {
+    final value = _fields
+        .where((item) => item.field.key == 'voice.gpt_live.auth')
+        .firstOrNull
+        ?.value;
+    return value is String && value.isNotEmpty ? value : 'auto';
+  }
+
+  static String _voiceTitle(String name) =>
+      name.isEmpty ? name : '${name[0].toUpperCase()}${name.substring(1)}';
+
+  Widget _liveVoiceField(SettingsFieldState item) {
+    final auth = _liveVoiceAuth;
+    final raw = (item.value is String ? item.value as String : '').trim();
+    final lower = raw.toLowerCase();
+    final allowCustom = auth != 'subscription';
+    final inSub = gptLiveSubscriptionVoices.contains(lower);
+    final inApi = gptLiveApiVoices.contains(lower);
+    final isKnownCatalog = switch (auth) {
+      'subscription' => inSub,
+      'api_key' || 'nous' => inApi,
+      _ => inSub || inApi,
+    };
+    final isCustomSaved = allowCustom && raw.isNotEmpty && !inSub && !inApi;
+    final showCustomInput = allowCustom && (_customLiveVoice || isCustomSaved);
+
+    final options = <({String value, String label})>[
+      (
+        value: '',
+        label: switch (auth) {
+          'subscription' => 'Default (Sol)',
+          'api_key' || 'nous' => 'Default (Cedar)',
+          _ => 'Default (automatic)',
+        },
+      ),
+    ];
+    if (auth == 'subscription') {
+      for (final voice in gptLiveSubscriptionVoices) {
+        options.add((value: voice, label: _voiceTitle(voice)));
+      }
+      if (raw.isNotEmpty && !inSub) {
+        options.add((
+          value: raw,
+          label: '${_voiceTitle(raw)} (not used by ChatGPT)',
+        ));
+      }
+    } else if (auth == 'api_key' || auth == 'nous') {
+      for (final voice in gptLiveApiVoices) {
+        options.add((value: voice, label: _voiceTitle(voice)));
+      }
+      if (inSub) {
+        options.add((
+          value: raw,
+          label: '${_voiceTitle(raw)} (ChatGPT only)',
+        ));
+      }
+      options.add((value: _customLiveVoiceValue, label: 'Custom voice ID…'));
+    } else {
+      for (final voice in gptLiveSubscriptionVoices) {
+        options.add((value: voice, label: '${_voiceTitle(voice)} · ChatGPT'));
+      }
+      for (final voice in gptLiveApiVoices) {
+        options.add((value: voice, label: '${_voiceTitle(voice)} · API / Nous'));
+      }
+      options.add((value: _customLiveVoiceValue, label: 'Custom voice ID…'));
+    }
+
+    final selected = showCustomInput
+        ? _customLiveVoiceValue
+        : raw.isEmpty
+        ? ''
+        : isKnownCatalog
+        ? lower
+        : raw;
+
+    final helper = switch (auth) {
+      'subscription' => 'ChatGPT voice catalog.',
+      'api_key' || 'nous' =>
+        'OpenAI Live voice catalog, or pick Custom voice ID.',
+      _ => 'Used when the active credential supports that voice.',
+    };
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StudioSelect<String>(
+          key: ValueKey('setting:voice.gpt_live.voice:$auth:$selected'),
+          label: item.field.label,
+          value: selected,
+          menuHeight: 320,
+          options: options,
+          onChanged: _saving
+              ? null
+              : (choice) {
+                  if (choice == null) return;
+                  if (choice == _customLiveVoiceValue) {
+                    setState(() => _customLiveVoice = true);
+                    if (inSub || inApi) {
+                      session.setText(item.field.key, '');
+                    }
+                    return;
+                  }
+                  if (_customLiveVoice) {
+                    setState(() => _customLiveVoice = false);
+                  }
+                  session.setText(item.field.key, choice);
+                },
+        ),
+        if (showCustomInput) ...[
+          const SizedBox(height: WingSpacing.sm),
+          viewportSelection(
+            TextFormField(
+              key: const ValueKey('setting:voice.gpt_live.voice:custom'),
+              controller: _inputs[item.field.key],
+              enabled: !_saving,
+              decoration: const InputDecoration(
+                labelText: 'Custom voice ID',
+                hintText: 'voice_…',
+              ),
+              autovalidateMode: AutovalidateMode.always,
+              validator: (_) => item.error,
+              onChanged: (text) => session.setText(item.field.key, text),
+              selectionWidthStyle: .tight,
+            ),
+          ),
+        ],
+        Padding(
+          padding: const EdgeInsets.only(top: 6),
+          child: Text(helper, style: Theme.of(context).textTheme.bodySmall),
+        ),
+      ],
+    );
+  }
+
+  Widget _liveModelField(SettingsFieldState item) {
+    final auth = _liveVoiceAuth;
+    if (auth == 'subscription') {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          StudioSelect<String>(
+            key: const ValueKey('setting:voice.gpt_live.model:subscription'),
+            label: item.field.label,
+            value: 'gpt-live-1.1-codex',
+            options: const [
+              (value: 'gpt-live-1.1-codex', label: 'gpt-live-1.1-codex (fixed)'),
+            ],
+            onChanged: null,
+          ),
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'ChatGPT subscription always uses Codex’s live model.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+        ],
+      );
+    }
+    final selected = item.value is String ? item.value as String : '';
+    final defaultLabel = switch (auth) {
+      'api_key' => 'Default (gpt-live-1.1)',
+      'nous' => 'Default (gpt-live-1.2)',
+      _ => 'Default (automatic)',
+    };
+    final options = <({String value, String label})>[
+      for (final v in item.choices)
+        (
+          value: v,
+          label: switch (v) {
+            '' => defaultLabel,
+            'gpt-live-1' => 'gpt-live-1 (deprecated)',
+            _ => v,
+          },
+        ),
+    ];
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        StudioSelect<String>(
+          key: ValueKey('setting:voice.gpt_live.model:$auth:$selected'),
+          label: item.field.label,
+          value: selected,
+          options: options,
+          onChanged: _saving
+              ? null
+              : (v) => session.setValue(item.field.key, v),
+        ),
+        if (auth == 'auto')
+          Padding(
+            padding: const EdgeInsets.only(top: 6),
+            child: Text(
+              'Used for OpenAI API and Nous calls. ChatGPT sign-in uses gpt-live-1.1-codex.',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ),
+      ],
+    );
+  }
+
   Widget _field(SettingsFieldState item) {
     final field = item.field;
     final value = item.value;
+    if (field.key == 'voice.gpt_live.voice') {
+      return _liveVoiceField(item);
+    }
+    if (field.key == 'voice.gpt_live.model') {
+      return _liveModelField(item);
+    }
     if (field.kind == AdminFieldKind.toggle) {
       if (value is! bool) {
         return Column(
@@ -230,7 +439,16 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
                       : v,
                 ),
             ],
-            onChanged: _saving ? null : (v) => session.setValue(field.key, v),
+            onChanged: _saving
+                ? null
+                : (v) {
+                    if (field.key == 'voice.gpt_live.auth' &&
+                        v == 'subscription' &&
+                        _customLiveVoice) {
+                      setState(() => _customLiveVoice = false);
+                    }
+                    session.setValue(field.key, v);
+                  },
           ),
           if (item.choiceDescription != null)
             Padding(
@@ -267,8 +485,16 @@ class _AdminSettingsPageState extends State<AdminSettingsPage> {
           helperText: field.help.isEmpty ? null : field.help,
           helperMaxLines: 8,
         ),
-        minLines: field.kind == AdminFieldKind.lines ? 3 : 1,
-        maxLines: field.kind == AdminFieldKind.lines ? 6 : 1,
+        minLines: field.kind == AdminFieldKind.lines
+            ? 3
+            : field.key == 'voice.gpt_live.instructions'
+            ? 2
+            : 1,
+        maxLines: field.kind == AdminFieldKind.lines
+            ? 6
+            : field.key == 'voice.gpt_live.instructions'
+            ? 5
+            : 1,
         keyboardType: numeric
             ? const TextInputType.numberWithOptions(decimal: true)
             : null,
