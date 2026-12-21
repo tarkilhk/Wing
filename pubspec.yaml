@@ -12,29 +12,29 @@ dependencies:
     sdk: flutter
 
   # UI
-  a2ui_core: 0.10.0
-  a2ui_flutter: 0.6.0
+  a2ui_core: 0.11.0
+  a2ui_flutter: 0.7.0
   flutter_markdown: ^0.7.6
-  markdown: ^7.3.1
+  markdown: ^7.4.0
   re_highlight: 0.0.3
   re_editor: 0.10.0
   characters: 1.4.1
 
   # Network
-  http: ^1.2.0
+  http: ^1.7.0
   web_socket_channel: ^3.0.0
 
   # Local storage
   shared_preferences: ^2.5.6
   flutter_secure_storage: 11.2.0
-  path_provider: ^2.1.6
+  path_provider: ^2.1.7
   # Image allocation preflight is audited against this exact codec implementation.
-  image: 4.12.0
-  file_picker: 13.3.0
+  image: 4.13.1
+  file_picker: 13.6.3
 
   # Data models
   meta: 1.19.0
-  uuid: ^4.6.0
+  uuid: ^4.7.0
   crypto: ^3.0.8
   # Strict stock identity metadata reads and canonical server paths.
   yaml: 3.1.4
@@ -48,7 +48,7 @@ dependencies:
   # Notifications
   flutter_local_notifications: ^22.3.3
   cryptography: ^2.7.0
-  flutter_webrtc: ^1.6.3
+  flutter_webrtc: ^1.8.0
 
 dev_dependencies:
   # Architecture guards use this analyzer's parsed and resolved APIs.
