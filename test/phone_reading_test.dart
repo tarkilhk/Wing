@@ -185,6 +185,7 @@ void main({
           await tester.pumpAndSettle();
           for (final label in [
             'Select text',
+            'Copy URL',
             'Open in external browser',
             'Open here',
           ]) {

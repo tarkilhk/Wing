@@ -204,11 +204,24 @@ void main() {
         await tester.pump(kLongPressTimeout);
         await tester.pumpAndSettle();
         expect(find.text('Select text'), findsOneWidget);
+        expect(find.text('Copy URL').hitTestable(), findsOneWidget);
         expect(
           find.text('Open in external browser').hitTestable(),
           findsOneWidget,
         );
         expect(find.text('Open here'), findsOneWidget);
+        expect(
+          tester.getTopLeft(find.text('Select text')).dy,
+          lessThan(tester.getTopLeft(find.text('Copy URL')).dy),
+        );
+        expect(
+          tester.getTopLeft(find.text('Copy URL')).dy,
+          lessThan(tester.getTopLeft(find.text('Open in external browser')).dy),
+        );
+        expect(
+          tester.getTopLeft(find.text('Open in external browser')).dy,
+          lessThan(tester.getTopLeft(find.text('Open here')).dy),
+        );
         expect(editable.textEditingValue.selection.isCollapsed, isTrue);
         await hold.up();
         await tester.tap(find.text('Select text'));
@@ -312,6 +325,83 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'link context menu copies the exact URL and reports clipboard failure',
+    (tester) async {
+      final original = UrlLauncherPlatform.instance;
+      final browser = _LinkBrowser()..reply.complete(true);
+      UrlLauncherPlatform.instance = browser;
+      addTearDown(() => UrlLauncherPlatform.instance = original);
+
+      final copied = <String>[];
+      var failCopy = false;
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(SystemChannels.platform, (call) async {
+            if (call.method == 'Clipboard.setData') {
+              if (failCopy) {
+                throw PlatformException(
+                  code: 'clipboard_error',
+                  message: 'denied',
+                );
+              }
+              copied.add((call.arguments as Map)['text'] as String);
+            }
+            return null;
+          });
+      addTearDown(
+        () => TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      const href = 'https://example.com/leg?day=4#map';
+      await tester.pumpMarkdownWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: const Scaffold(
+            body: MarkdownMessageContent(
+              data:
+                  '| Destination |\n| --- |\n'
+                  '| [Road leg](https://example.com/other) |\n'
+                  '| [Road leg]($href) |',
+            ),
+          ),
+        ),
+      );
+      final link = find.text('Road leg', findRichText: true).last;
+      Future<void> openMenu() async {
+        await tester.tap(
+          link,
+          kind: PointerDeviceKind.mouse,
+          buttons: kSecondaryMouseButton,
+        );
+        await tester.pumpAndSettle();
+      }
+
+      await openMenu();
+      await tester.tap(find.text('Copy URL'));
+      await tester.pumpAndSettle();
+      expect(copied, [href]);
+      expect(browser.launched, isEmpty);
+      expect(find.byType(SnackBar), findsNothing);
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(find.text('Could not copy the URL. Try again.'), findsNothing);
+
+      failCopy = true;
+      await openMenu();
+      await tester.tap(find.text('Copy URL'));
+      await tester.pumpAndSettle();
+      expect(copied, [href]);
+      expect(find.text('Could not copy the URL. Try again.'), findsOneWidget);
+
+      failCopy = false;
+      await openMenu();
+      await tester.tap(find.text('Copy URL'));
+      await tester.pumpAndSettle();
+      expect(copied, [href, href]);
+      expect(find.text('Could not copy the URL. Try again.'), findsNothing);
+    },
+  );
 
   testWidgets('formatted prose, lists and tables render on a narrow phone', (
     tester,

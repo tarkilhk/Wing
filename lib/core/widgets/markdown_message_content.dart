@@ -1,10 +1,10 @@
 import 'package:flutter/foundation.dart' show mapEquals;
-import 'dart:typed_data';
 
 import 'studio_task_marker.dart';
 import 'studio_error.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:markdown/markdown.dart' as md;
 
@@ -33,6 +33,7 @@ typedef MarkdownHeadingAnchor = ({String label, int level, GlobalKey key});
 
 enum _WebLinkAction {
   selectText('Select text'),
+  copyUrl('Copy URL'),
   openExternally('Open in external browser'),
   openHere('Open here');
 
@@ -276,7 +277,9 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
           StudioPopupMenuItem(
             value: action,
             enabled:
-                action == _WebLinkAction.selectText || _openingLink == null,
+                action == _WebLinkAction.selectText ||
+                action == _WebLinkAction.copyUrl ||
+                _openingLink == null,
             child: Text(action.label),
           ),
       ],
@@ -286,16 +289,25 @@ class _MarkdownMessageContentState extends State<MarkdownMessageContent> {
         ModalRoute.of(context)?.isCurrent == false) {
       return;
     }
-    if (action == _WebLinkAction.selectText) {
-      selectText();
-      return;
+    switch (action) {
+      case _WebLinkAction.selectText:
+        selectText();
+      case _WebLinkAction.copyUrl:
+        await _copyWebLink(uri);
+      case _WebLinkAction.openExternally:
+        await _openWebLink(uri, WebLinkDestination.externalBrowser);
+      case _WebLinkAction.openHere:
+        await _openWebLink(uri, WebLinkDestination.wing);
     }
-    await _openWebLink(
-      uri,
-      action == _WebLinkAction.openExternally
-          ? WebLinkDestination.externalBrowser
-          : WebLinkDestination.wing,
-    );
+  }
+
+  Future<void> _copyWebLink(Uri uri) async {
+    if (_linkError != null) setState(() => _linkError = null);
+    try {
+      await Clipboard.setData(ClipboardData(text: uri.toString()));
+    } catch (_) {
+      _showLinkFailure('Could not copy the URL. Try again.');
+    }
   }
 
   Future<void> _openWebLink(Uri uri, WebLinkDestination destination) async {
