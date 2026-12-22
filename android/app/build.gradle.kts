@@ -202,13 +202,13 @@ tasks.withType<Test>().configureEach {
 }
 
 dependencies {
-   implementation("androidx.camera:camera-camera2:1.5.2")
-   implementation("androidx.camera:camera-lifecycle:1.5.2")
-   implementation("androidx.camera:camera-view:1.5.2")
-   implementation("androidx.camera:camera-video:1.5.2")
+   implementation("androidx.camera:camera-camera2:1.7.0")
+   implementation("androidx.camera:camera-lifecycle:1.7.0")
+   implementation("androidx.camera:camera-view:1.7.0")
+   implementation("androidx.camera:camera-video:1.7.0")
    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
    testImplementation("junit:junit:4.13.2")
-   testImplementation("org.robolectric:robolectric:4.16.1")
+   testImplementation("org.robolectric:robolectric:4.18.1")
    // API35 preinstrumented SDK selected by Robolectric 4.16.1.
    add(robolectricSdk.name, "org.robolectric:android-all-instrumented:15-robolectric-13954326-i7")
    // JVM tests exercise the actual native JSON boundary, outside Android's stub jar.
