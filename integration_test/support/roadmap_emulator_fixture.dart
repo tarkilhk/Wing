@@ -662,12 +662,27 @@ class RoadmapEmulatorFixture extends ProfileHistoryFixture {
               'primary_path': params['primary_path'],
               'color': params['color'],
               'icon': params['icon'],
+              if (params['agents'] is List)
+                'agents': List<String>.from(params['agents'] as List),
               'lastActive': now + 1,
             };
             createdProjects
                 .putIfAbsent(scope.profileName, () => [])
                 .add(project);
             return {'project': Map<String, dynamic>.from(project)};
+          case 'projects.get':
+            final matched = projects(
+              scope.profileName,
+            ).where((project) => project['id'] == params['id']).firstOrNull;
+            if (matched == null) {
+              throw StateError('Unknown project ${params['id']}');
+            }
+            return {
+              'project': {
+                ...matched,
+                'agents': matched['agents'] ?? [scope.profileName],
+              },
+            };
           case 'projects.update':
             projectUpdates.add(Map<String, dynamic>.from(params));
             final project = createdProjects[scope.profileName]!.singleWhere(

@@ -2283,6 +2283,7 @@ void main() {
       'primary_path': '/srv/wing',
       'color': '',
       'icon': 'folder-library',
+      'agents': ['personal'],
       'profile': 'personal',
     });
     expect(find.text('Roadmap integration'), findsOneWidget);
