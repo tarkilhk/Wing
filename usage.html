@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
 <meta name="description" content="See how much a profile is used, how usage changes over time and which models account for it.">
+<meta property="og:title" content="Activity and token usage · Wing">
+<meta property="og:description" content="See how much a profile is used, how usage changes over time and which models account for it.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <title>Activity and token usage · Wing</title>
 <link rel="icon" type="image/png" href="assets/wing.png">
+<link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <script src="script.js" defer></script>
 </head>
@@ -26,46 +34,61 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="index.html">Home</a>
-<a class="nav-link" href="workspaces.html">Features</a>
+<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
 <svg><use href="#github"/></svg></a>
 </nav>
 </header>
 </div>
-<nav class="topic-nav page-width" aria-label="Wing feature guides">
+<details class="topics page-width">
+<summary>Browse all guides</summary>
+<nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
 <a href="bots.html">Bots &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
-<a href="wing-plugin.html">Wing plugin</a>
+<a href="wing-plugin.html">Wing Companion</a>
+<a href="files.html">Library &amp; Files</a>
 <a href="results.html">Results</a>
-<a href="health.html">Health</a>
+<a href="health.html">Fleet &amp; Health</a>
 <a href="administration.html">Administration</a>
-<a href="scheduled-tasks.html">Schedules</a>
+<a href="scheduled-tasks.html">Routines</a>
 <a href="usage.html" aria-current="page">Usage</a>
 <a href="get-started.html">Get connected</a>
 </nav>
+</details>
 <main id="main">
 <section class="guide-hero page-width" aria-labelledby="guide-title">
 <div>
-<h1 id="guide-title">Review activity<br> and token usage</h1>
+<h1 id="guide-title">Usage and<br> provider limits</h1>
 </div>
 </section>
 <div class="guide-layout page-width" id="guide-content">
 <aside>
 <nav class="guide-toc" aria-label="On this page">
+<a href="#providers">Check your remaining allowance</a>
 <a href="#period">Compare periods and models</a>
 <a href="#history">Browse daily activity</a>
 <a href="#costs">Understand the cost figures</a>
 </nav>
 </aside>
 <div class="guide-copy">
+<section id="providers" aria-labelledby="providers-title">
+<h2 id="providers-title">Check your remaining allowance</h2>
+<p>Open <strong>Usage → Providers</strong> to see reported windows, reset times, pooled accounts or prepaid credit. A pace mark shows how far through the window you are. If half the week has passed and you have used three quarters of the allowance, you are ahead of that pace.</p>
+<p>With All profiles selected, Wing checks the default profile or the first available one. Choose a specific profile to see its provider accounts.</p>
+<p>For the account attached to this conversation, open <strong>Chat actions → Account usage</strong>. Tap the quota indicator above the composer for the same report. In App settings you can hide it, always show it or show it only near a limit or when usage is running fast.</p>
+<p>With Wing Companion collecting history, the seven-day view fills in as samples arrive. A single point is one observation. A new account can still be collecting data.</p>
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/account-dark.png" aria-label="Enlarge screenshot: Account usage for a chat with allowance, credit balance and seven-day trend examples"><img src="assets/screenshots/account-dark.png" width="780" height="1920" alt="Account usage for a chat with allowance, credit balance and seven-day trend examples" loading="lazy"></a>
+</figure>
+</section>
 <section id="period" aria-labelledby="period-title">
 <h2 id="period-title">Compare periods and models</h2>
-<p>Open Hermes analytics and choose an instance, then <strong>All</strong> profiles or one named profile. This selection does not change your chat workspace. Switch between 1, 7, 30, 90 or 365 days to view activity, tokens and model breakdowns for that period.</p>
+<p>Open <strong>Usage → Hermes</strong> and choose an instance, then <strong>All</strong> profiles or one named profile. This selection does not change your chat workspace. Switch between 1, 7, 30, 90 or 365 days to view activity, tokens and model breakdowns for that period.</p>
 <figure class="guide-shot guide-inline-shot analytics-shot">
 <div class="app-frame">
 <a class="screenshot-link" data-screenshot href="assets/screenshots/analytics-dark.png" aria-label="Enlarge screenshot: Wing Hermes analytics with activity, token usage and estimated cost"><img src="assets/screenshots/analytics-dark.png" width="780" height="2080" alt="Wing Hermes analytics with activity, token usage and estimated cost" loading="lazy"></a>
@@ -74,11 +97,11 @@
 </section>
 <section id="history" aria-labelledby="history-title">
 <h2 id="history-title">Browse daily activity</h2>
-<p>The year view shows daily activity in a scrollable grid. Select a day or change the chart grouping to inspect activity and token usage. Cached sections stay available while fresh readings arrive. Refresh to fetch updated readings; missing or incomplete totals remain labelled.</p>
+<p>The year view shows daily activity in a scrollable grid. Select a day or change the chart grouping to inspect activity and token usage. Cached sections stay available while fresh readings arrive. Pull down to refresh. Wing labels missing and incomplete totals.</p>
 </section>
 <section id="costs" aria-labelledby="costs-title">
 <h2 id="costs-title">Understand the cost figures</h2>
-<p>Cost figures are estimates, not bills. Subscription usage can show an <strong>API-equivalent cost</strong>: what the recorded tokens would cost at API rates, rather than what your subscription charged.</p>
+<p>Wing estimates token costs. For a subscription, <strong>API-equivalent cost</strong> estimates the price of those tokens at API rates. Your actual bill depends on your plan.</p>
 <p>Missing prices stay unavailable, and partial totals are labeled. Open the explanation in analytics to see what the estimate includes.</p>
 </section>
 </div>
@@ -106,6 +129,7 @@
 </div>
 <div class="page-width footer-bottom">
 <a href="https://github.com/tarkilhk/Wing/blob/main/NOTICE.md">Credits and licenses</a>
+<a href="https://github.com/tarkilhk/Wing/blob/main/LICENSE">MIT license</a>
 </div>
 </footer>
 </body>

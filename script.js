@@ -56,10 +56,12 @@ let viewerOperation = 0;
 let viewerAnimations = [];
 let viewerCloseTimer;
 const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)');
-const imageEase = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
+let imageEase;
 
 function createViewer() {
   if (viewer) return;
+  // WebKit can run the deferred script before the stylesheet is ready.
+  imageEase = getComputedStyle(document.documentElement).getPropertyValue('--ease-out').trim();
   viewer = document.createElement('dialog');
   viewer.className = 'screenshot-viewer';
   viewer.setAttribute('aria-label', 'Enlarged Wing screenshot');
@@ -107,7 +109,8 @@ async function openScreenshot(thumbnail, animate) {
   const operation = ++viewerOperation;
   const image = thumbnail.querySelector('img');
   image.loading = 'eager';
-  viewerImage.src = image.currentSrc || image.src;
+  // Enlarge the linked still even during Recents playback.
+  viewerImage.src = thumbnail.href;
   viewerImage.alt = image.alt;
   await viewerImage.decode();
   if (operation !== viewerOperation) return;

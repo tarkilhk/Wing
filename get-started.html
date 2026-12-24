@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
 <meta name="description" content="Install the Android app, connect your Hermes server or Cloud instance, and choose a profile. Wing is free, with every feature included.">
+<meta property="og:title" content="Connect Wing to Hermes · Wing">
+<meta property="og:description" content="Install the Android app, connect your Hermes server or Cloud instance, and choose a profile. Wing is free, with every feature included.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <title>Connect Wing to Hermes · Wing</title>
 <link rel="icon" type="image/png" href="assets/wing.png">
+<link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <script src="script.js" defer></script>
 </head>
@@ -26,28 +34,32 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="index.html">Home</a>
-<a class="nav-link" href="workspaces.html">Features</a>
-<a class="nav-link" href="get-started.html">Get connected</a>
+<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="index.html#guides">Guides</a>
+<a class="nav-link" href="get-started.html" aria-current="page">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
 <svg><use href="#github"/></svg></a>
 </nav>
 </header>
 </div>
-<nav class="topic-nav page-width" aria-label="Wing feature guides">
+<details class="topics page-width">
+<summary>Browse all guides</summary>
+<nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
 <a href="bots.html">Bots &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
-<a href="wing-plugin.html">Wing plugin</a>
+<a href="wing-plugin.html">Wing Companion</a>
+<a href="files.html">Library &amp; Files</a>
 <a href="results.html">Results</a>
-<a href="health.html">Health</a>
+<a href="health.html">Fleet &amp; Health</a>
 <a href="administration.html">Administration</a>
-<a href="scheduled-tasks.html">Schedules</a>
+<a href="scheduled-tasks.html">Routines</a>
 <a href="usage.html">Usage</a>
 <a href="get-started.html" aria-current="page">Get connected</a>
 </nav>
+</details>
 <main id="main">
 <section class="guide-hero page-width" aria-labelledby="guide-title">
 <div>
@@ -62,7 +74,7 @@
 <a href="#need">1. Install Wing</a>
 <a href="#connect">2. Connect Hermes</a>
 <a href="#navigator">3. Start a chat</a>
-<a href="#wing-plugin">Optional: live voice and email drafts</a>
+<a href="#wing-plugin">Add Wing Companion</a>
 <a href="#diagnostics">Share diagnostic logs</a>
 <a href="#connection-help">Need a hand?</a>
 </nav>
@@ -94,7 +106,7 @@
 <div class="app-frame">
 <a class="screenshot-link" data-screenshot href="assets/screenshots/connection-check-dark.png" aria-label="Enlarge screenshot: Wing showing successful profile, live chat and history checks"><img src="assets/screenshots/connection-check-dark.png" width="780" height="1688" alt="Wing showing successful profile, live chat and history checks" loading="lazy"></a>
 </div>
-<figcaption>Check connection shows each result. Completed results stay valid for five minutes as you move between cards, unless connection details change.</figcaption>
+<figcaption>After Check connection, your results stay available as you move between cards. Changing the connection details clears the results.</figcaption>
 </figure>
 <figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
@@ -103,23 +115,23 @@
 <figcaption>After the checks pass, use Next or swipe to the final card. Name the instance, then tap the checkmark to save and open it.</figcaption>
 </figure>
 </div>
-<p>Use an address that opens in your phone’s browser. Most setups can leave <strong>Custom setup</strong> alone.</p>
+<p>Use an address that opens in your phone’s browser. If your phone already runs a tunnel to Hermes, you can enter its loopback address, such as <code>http://127.0.0.1:9119</code>. Most setups can leave <strong>Custom setup</strong> alone.</p>
 </section>
 <section id="navigator" aria-labelledby="navigator-title">
 <h2 id="navigator-title">3. Start a chat</h2>
 <p>Choose a profile in Chats, create a conversation and send your first message. Try “Give me three ideas for a quick lunch.”</p>
 <figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/conversation-dark.png" aria-label="Enlarge screenshot: A Wing conversation with an agent reply and message composer"><img src="assets/screenshots/conversation-dark.png" width="780" height="1688" alt="A Wing conversation with an agent reply and message composer" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/navigator-dark.png" aria-label="Enlarge screenshot: Wing menu with Chats, Recents, Library, Routines, Bots and Fleet"><img src="assets/screenshots/navigator-dark.png" width="780" height="1688" alt="Wing menu with Chats, Recents, Library, Routines, Bots and Fleet" loading="lazy"></a>
 </div>
-<figcaption>You’re connected. Keep chatting, or come back to the conversation later.</figcaption>
+<figcaption>Open the menu to switch between Chats, Recents, Library and Routines. Fleet lists your saved servers.</figcaption>
 </figure>
 <p>Next, explore <a href="bots.html">bots and group discussions</a> or <a href="recents.html">switch between conversations with Recents</a>.</p>
 </section>
 <section id="wing-plugin" aria-labelledby="wing-plugin-title">
-<h2 id="wing-plugin-title">Optional: live voice and email drafts</h2>
-<p>Once connected, open <strong>App settings → Hermes → Wing plugin</strong> to install and enable the <a href="wing-plugin.html">Wing plugin for Hermes</a> on your server in the profiles you use. It adds <a href="voice.html">live voice conversations</a> and <a href="results.html#email">email draft cards</a>. The Android update alone does not install it, and ordinary text chats do not require it.</p>
-<p>For voice, choose ChatGPT subscription or separately billed OpenAI API access in App settings. Email drafts need neither a voice subscription nor an email account connection to Hermes. <a href="https://github.com/tarkilhk/Wing/blob/main/docs/WING_PLUGIN.md">Follow the plugin setup guide</a>.</p>
+<h2 id="wing-plugin-title">Add Wing Companion</h2>
+<p>Chat, dictation, and read-aloud work without a plugin. For <a href="voice.html">GPT Live calls</a>, choose an account in <strong>Administration → Profile → Voice</strong>.</p>
+<p>For interactive A2UI forms, email drafts, and seven-day usage charts, <a href="wing-plugin.html">enable Wing Companion</a> on your server in each profile that needs it.</p>
 </section>
 <section id="diagnostics" aria-labelledby="diagnostics-title">
 <h2 id="diagnostics-title">Share diagnostic logs</h2>
@@ -137,7 +149,7 @@
 <summary>Notifications, offline use and backups</summary>
 <p>Allow background battery use for screen-off notifications, and reopen Wing after restarting your phone. Android restrictions or network loss can interrupt delivery.</p>
 <p>Hermes can continue accepted work while you are offline. Wing retries temporary disconnects and restores saved pending chats after restart. Some recently loaded conversations remain readable. New messages need a connection.</p>
-<p>Configuration backups include connections and preferences, with optional encryption. Chats stay on Hermes; drafts and queues are excluded. Read the <a href="https://github.com/tarkilhk/Wing/blob/main/CHANGELOG.md">upgrade notes</a> before updating.</p>
+<p>Configuration backups include connections and preferences, with optional encryption. Chats stay on Hermes. Backups exclude drafts and queues. Read the <a href="https://github.com/tarkilhk/Wing/blob/main/CHANGELOG.md">upgrade notes</a> before updating.</p>
 </details>
 <details id="privacy">
 <summary>Where does my data go?</summary>
@@ -171,6 +183,7 @@
 </div>
 <div class="page-width footer-bottom">
 <a href="https://github.com/tarkilhk/Wing/blob/main/NOTICE.md">Credits and licenses</a>
+<a href="https://github.com/tarkilhk/Wing/blob/main/LICENSE">MIT license</a>
 </div>
 </footer>
 </body>

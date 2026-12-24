@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
 <meta name="description" content="Keep a continuing chat with each bot, personalize its appearance and bring several bots into one hosted discussion.">
+<meta property="og:title" content="Bots and discussions · Wing">
+<meta property="og:description" content="Keep a continuing chat with each bot, personalize its appearance and bring several bots into one hosted discussion.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <title>Bots and discussions · Wing</title>
 <link rel="icon" type="image/png" href="assets/wing.png">
+<link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <script src="script.js" defer></script>
 </head>
@@ -26,28 +34,32 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="index.html">Home</a>
-<a class="nav-link" href="workspaces.html">Features</a>
+<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
 <svg><use href="#github"/></svg></a>
 </nav>
 </header>
 </div>
-<nav class="topic-nav page-width" aria-label="Wing feature guides">
+<details class="topics page-width">
+<summary>Browse all guides</summary>
+<nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
 <a href="bots.html" aria-current="page">Bots &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
-<a href="wing-plugin.html">Wing plugin</a>
+<a href="wing-plugin.html">Wing Companion</a>
+<a href="files.html">Library &amp; Files</a>
 <a href="results.html">Results</a>
-<a href="health.html">Health</a>
+<a href="health.html">Fleet &amp; Health</a>
 <a href="administration.html">Administration</a>
-<a href="scheduled-tasks.html">Schedules</a>
+<a href="scheduled-tasks.html">Routines</a>
 <a href="usage.html">Usage</a>
 <a href="get-started.html">Get connected</a>
 </nav>
+</details>
 <main id="main">
 <section class="guide-hero page-width" aria-labelledby="guide-title">
 <h1 id="guide-title">Bots and<br> group discussions</h1>
@@ -57,6 +69,7 @@
 <a href="#roster">Return to each bot's conversation</a>
 <a href="#appearance">Name and configure your bots</a>
 <a href="#discussion">Ask several bots in one discussion</a>
+<a href="#members">Follow one teammate</a>
 <a href="#screen">Take over a bot's desktop</a>
 </nav></aside>
 <div class="guide-copy">
@@ -87,23 +100,29 @@
 </section>
 <section id="discussion" aria-labelledby="discussion-title">
 <h2 id="discussion-title">Ask several bots in one discussion</h2>
-<p>Create a group with 2–6 eligible local bots from the same Hermes connection. Ask the whole group, or tap an @handle to address a particular member. Reply to a message to continue its discussion thread; replying to a bot also adds its mention. Cancel reply starts a fresh discussion.</p>
+<p>Choose a host and 2–6 eligible bots. Ask the whole group, mention a bot by its @handle or reply to a message to continue that thread. Replying to a bot includes its mention.</p>
+<p>You can bring in bots from other saved instances when the servers already have reachable RoomLink endpoints. <strong>Mixed-instance discussions are text-only.</strong> If a bot fails to join, open the member list and retry that bot. Keep using the same room.</p>
 <p>Hermes runs the discussion on your server, so accepted work can continue when Wing goes into the background. Review approval requests, stop the work or retry an interrupted task from the group.</p>
 <p>Received messages stay readable if an automatic refresh fails. A pending action keeps its progress feedback. Use Refresh to retry and review persistent background issues under <strong>Hermes health → Alerts</strong>.</p>
 <p>Open <strong>Shared settings</strong> to give the group a purpose and shared notes. Choose <strong>Everyone</strong> for all members, <strong>Lead</strong> for one member to select who replies, or <strong>Auto</strong> for an extra model call to choose recipients. Mentions address members directly.</p>
-<p>Open <strong>Group options → Member activity</strong> to see avatar and name rows with reported status, current tool and timing. Expand Raw details for exact thread and round information. The shared discussion contains the group's public history; private worker transcripts are not exposed by the current Hermes API.</p>
-<p> If a discussion reaches its round limit, <strong>Continue</strong> grants more rounds within Hermes' extension allowance. A stopped or exhausted discussion cannot continue.</p><figure class="guide-shot guide-inline-shot">
+<p>Open <strong>Group options → Member activity</strong> to see avatar and name rows with reported status, current tool and timing. Expand Raw details for exact thread and round information. You can read the shared discussion. Each bot’s working transcript stays private.</p>
+<p>If a discussion reaches its round limit, <strong>Continue</strong> grants more rounds within Hermes' extension allowance. A stopped or exhausted discussion cannot continue.</p><figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
 <a class="screenshot-link" data-screenshot href="assets/screenshots/bot-discussion-dark.png" aria-label="Enlarge screenshot: Wing hosted discussion with Atlas and Mira reviewing a rollout plan"><img src="assets/screenshots/bot-discussion-dark.png" width="780" height="1688" alt="Wing hosted discussion with Atlas and Mira reviewing a rollout plan" loading="lazy"></a>
 </div>
 </figure>
+</section>
+<section id="members" aria-labelledby="members-title">
+<h2 id="members-title">Follow one teammate</h2>
+<p>Expand <strong>Activity</strong> on a member’s reply to see reported tools, durations and failures. Private arguments and results stay out of the group. In an idle discussion, use <strong>Group options → Edit members</strong> to change local members. Remote members and the current lead stay in place.</p>
+<p>In a bot’s own chat, open <strong>Background</strong> for requests it sent to teammates. If someone needs your answer or approval, open the recipient’s existing Bot Chat from that row. An unknown outcome can mean the bot already acted. Check with the recipient before sending again.</p>
 </section>
 <section id="screen" aria-labelledby="screen-title">
 <h2 id="screen-title">Take over a bot's desktop</h2>
 <p>Choose <strong>View screen</strong> from a bot's menu to watch its desktop. With Hermes Bot Screen configured on the host, take control to finish a step yourself, then hand it back to the agent.</p>
 <p>Tap to click, hold to right-click, pinch to zoom and use one finger to pan the zoomed view. Scroll with two fingers or the side strip. Open the phone keyboard to type, use special keys or paste clipboard text without pressing Enter.</p>
 <p>When opened from a chat, the agent panel keeps its latest reply or pending request beside the desktop in landscape and below it in portrait. Open <strong>Conversation</strong> to read or queue a message without replacing your main draft. Answer approvals and private-input requests in the main chat.</p>
-<p>Hand back control with an optional note asking the agent to continue. Control is returned before the note is sent; if sending fails, Wing keeps it for retry. A screen opened directly from the roster has no selected chat and simply returns control.</p>
+<p>Hand back control with an optional note asking the agent to continue. Wing returns control first and keeps the note for retry if it fails to send. A screen opened directly from the roster has no selected chat and simply returns control.</p>
 
 <figure class="guide-shot guide-inline-shot desktop-shot">
 <div class="app-frame">
@@ -136,6 +155,7 @@
 </div>
 <div class="page-width footer-bottom">
 <a href="https://github.com/tarkilhk/Wing/blob/main/NOTICE.md">Credits and licenses</a>
+<a href="https://github.com/tarkilhk/Wing/blob/main/LICENSE">MIT license</a>
 </div>
 </footer>
 </body>

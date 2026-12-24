@@ -4,10 +4,13 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#0c304a">
-  <meta name="description" content="Wing is a free, open-source Android app for Hermes Agent. Follow live work, steer your agent, and use its results from your phone.">
+  <meta name="description" content="Use Hermes Agent on Android. Steer a running task, talk with the screen locked, and get scheduled reports you can reply to. Free and open source.">
   <meta property="og:title" content="Wing · Your agent, with you">
-  <meta property="og:description" content="Switch between Hermes profiles and projects, check running chats in Recents, and steer your agent from Android.">
+  <meta property="og:description" content="Use Hermes Agent on Android. Steer a running task, talk with the screen locked, and get scheduled reports you can reply to. Free and open source.">
   <meta property="og:type" content="website">
+  <meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
   <title>Wing · Your agent, with you</title>
   <link rel="icon" type="image/png" href="assets/wing.png">
   <link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
@@ -35,8 +38,8 @@
         <img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing">
       </a>
       <nav aria-label="Main navigation">
-<a class="nav-link" href="index.html">Home</a>
-<a class="nav-link" href="workspaces.html">Features</a>
+<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub"><svg><use href="#github"/></svg></a>
       </nav>
@@ -46,94 +49,112 @@
 <div class="opening">
 <section class="hero page-width" aria-labelledby="hero-title">
 <div class="hero-copy">
-<h1 id="hero-title">Your agent,<br> with you</h1>
-<p class="hero-description">The Android companion for <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a>. Switch between profiles and projects, check running work in Recents, and steer your agent from your phone.</p>
+<h1 id="hero-title">Your agent,<br> <span>with you</span></h1>
+<p class="hero-description">Start a task on Android and put your phone away. <a href="https://github.com/NousResearch/hermes-agent">Hermes Agent</a> keeps working on your server. Open Wing to steer it, answer a question, or share the result.</p>
 <div class="hero-actions">
-<a class="button button-mint" href="https://github.com/tarkilhk/Wing/releases/latest" aria-label="Download Wing for Android">Download Wing</a>
+<a class="button button-mint" href="https://github.com/tarkilhk/Wing/releases/latest">Download APK</a>
+<a class="text-link" href="wing-2.html">What’s new in 2.0</a>
 </div>
-<p class="hero-requirement">Android 10+ · Requires your own Hermes server</p>
+<p class="hero-requirement">Free and open source · Android 10+<br>Connect to Hermes Cloud or your own Hermes server.</p>
 </div>
 <div class="hero-visual">
-<figure class="hero-phone app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/conversation-dark.png" aria-label="Enlarge screenshot: Wing conversation showing a research comparison, a readable table, and the message composer"><img src="assets/screenshots/conversation-dark.png" width="780" height="1688" alt="Wing conversation showing a research comparison, a readable table, and the message composer" fetchpriority="high"></a>
+<svg class="hero-feathers" aria-hidden="true" viewBox="224 0 65 72"><path fill="currentColor" d="M226 68 C232 22 272 26 282 3 C282 43 247 39 226 68Z M231 69 C246 44 273 48 286 32 C282 58 253 58 231 69Z"/></svg>
+<figure class="hero-phone">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/conversation-dark.png" aria-label="Enlarge screenshot: Morning briefing chat with schedule table, deliverable file card, and context ring"><img src="assets/screenshots/conversation-dark.png" width="780" height="1688" alt="Morning briefing chat with schedule table, deliverable file card, and context ring" fetchpriority="high"></a>
 </figure>
 <figure class="hero-receipt">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/tool-dark.png" aria-label="Enlarge screenshot: An expanded Wing tool call showing code and its output"><img src="assets/screenshots/tool-dark.png" width="780" height="800" alt="An expanded Wing tool call showing code and its output"></a>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/briefing-light.png" aria-label="Enlarge screenshot: Native A2UI interactive briefing form with date picker, slider, and section choices"><img src="assets/screenshots/briefing-light.png" width="780" height="992" alt="Native A2UI interactive briefing form with date picker, slider, and section choices" fetchpriority="high"></a>
 </figure>
 </div>
 </section>
 </div>
-<section class="workspace-section page-width section-space" id="workspaces" aria-labelledby="workspace-title">
-<div class="section-heading">
-<h2 id="workspace-title">Switch between<br> profiles and projects</h2>
-</div>
-<div class="feature-stories">
-<article class="feature-story">
-<div class="feature-copy">
-<h3>Choose a profile or project</h3>
-<p>Tap a profile to focus its chats, or combine profiles in one view. Switch projects with the Project filter, then group, sort and choose the details you want to see. Wing remembers that setup for each connection.</p>
-</div>
-<figure class="guide-shot guide-inline-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/projects-light.png" aria-label="Enlarge screenshot: Wing Project selector with Launch and Research across work and personal profiles"><img src="assets/screenshots/projects-light.png" width="780" height="1688" alt="Wing Project selector with Launch and Research across work and personal profiles" loading="lazy"></a>
-</div>
+<section class="page-width section-space morning" id="workspaces" aria-labelledby="morning-title">
+<h2 id="morning-title">Your morning briefing is a conversation</h2>
+<div class="morning-steps">
+<article id="routines">
+<h3>Schedule it once</h3>
+<p>In Routines, ask your agent for a weekday briefing at eight. Choose what to include and send the result to Hermes Inbox.</p>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/routines-dark.png" aria-label="Enlarge screenshot: Schedule it once grouped by Scheduled and Paused"><img src="assets/screenshots/routines-dark.png" width="780" height="1688" alt="Schedule it once grouped by Scheduled and Paused" loading="lazy"></a>
 </figure>
-<a class="text-link" href="workspaces.html">Explore profiles and projects</a>
+<a class="text-link" href="scheduled-tasks.html">Routines guide</a>
 </article>
-<article class="feature-story">
-<div class="feature-copy">
-<h3>Multitask with Recents</h3>
-<p>Spot new replies and work waiting for your input. From any chat or group discussion, swipe sideways with two fingers to switch, or pinch into a card stack and tap the one you want.</p>
-</div>
-<figure class="guide-shot ">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/recents-stack-dark.png" aria-label="Enlarge screenshot: Wing Recents card stack for switching between conversations"><img src="assets/screenshots/recents-stack-dark.png" width="780" height="1688" alt="Wing Recents card stack for switching between conversations" loading="lazy"></a>
-</div>
+<article id="recents">
+<h3>Ask what changed</h3>
+<p>The design review moved to ten. Open the briefing in Recents and ask, “Can you find me an hour to write before lunch?”</p>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/recents-dark.png" aria-label="Enlarge screenshot: Recents showing unread Hermes Inbox deliveries above recent chats"><img src="assets/screenshots/recents-dark.png" width="780" height="1688" alt="Recents showing unread Hermes Inbox deliveries above recent chats" loading="lazy"></a>
 </figure>
-<a class="text-link" href="recents.html">Explore Recents</a>
+<a class="text-link" href="recents.html#inbox">Recents and Inbox</a>
+</article>
+<article id="library">
+<h3>Find the file again</h3>
+<p>Forgot which chat had the report? Search Library for “briefing” and share the file, or jump back to the message it came from.</p>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/library-dark.png" aria-label="Enlarge screenshot: Library search, agent filters, and indexed files with source chats"><img src="assets/screenshots/library-dark.png" width="780" height="1688" alt="Library search, agent filters, and indexed files with source chats" loading="lazy"></a>
+</figure>
+<a class="text-link" href="files.html">Library and Files</a>
 </article>
 </div>
 </section>
-<section class="page-width section-space" id="bots" aria-labelledby="bots-title">
-<div class="section-heading"><h2 id="bots-title">Manage your bots</h2></div>
-<div class="feature-stories feature-pair">
-<article class="feature-story">
-<div class="feature-copy">
-<h3>Keep a conversation with each bot</h3>
-<p>Find bots across your saved connections, see their latest messages and return to each bot's continuing chat. Pin the bots you use most, or filter by Working and Needs input.</p>
+<section id="companion" class="page-width section-space" aria-labelledby="companion-title">
+<div class="operations" style="border-block-start:0;padding-block:0;">
+<div class="feature-copy" style="grid-column:span 2;">
+<h2 id="companion-title">Interactive answers with Wing Companion</h2>
+<p>Install <strong>Wing Companion</strong>, the free server plugin, from <strong>Hermes administration → Agent plugins</strong>. It adds three features to the profiles you choose.</p>
+<ul class="companion-list">
+<li><strong>Interactive A2UI cards</strong>Pick dates, adjust a budget, or choose between options. Hermes gets your answers in the same private chat.</li>
+<li><strong>Email drafts</strong>Review the recipients and message, then open your mail app to send. Hermes doesn’t need access to your mailbox.</li>
+<li><strong>Seven-day quota history</strong>See how quickly you’re using a subscription or drawing down credits as Companion collects readings.</li>
+</ul>
+<a class="text-link" href="wing-plugin.html">Set up Wing Companion and A2UI</a>
 </div>
 <figure class="guide-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/bots-dark.png" aria-label="Enlarge screenshot: Wing Bots roster with pinned favorites, distinct avatars and work status"><img src="assets/screenshots/bots-dark.png" width="780" height="1688" alt="Wing Bots roster with pinned favorites, distinct avatars and work status" loading="lazy"></a>
-</div>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/deploy-light.png" aria-label="Enlarge screenshot: Deploy Wing screen installing Wing Companion across selected Hermes profiles"><img src="assets/screenshots/deploy-light.png" width="780" height="1688" alt="Deploy Wing screen installing Wing Companion across selected Hermes profiles" loading="lazy"></a>
 </figure>
-</article><article class="feature-story">
-<div class="feature-copy">
-<h3>Bring bots into a shared discussion</h3>
-<p>Give 2–6 bots a shared purpose, choose who responds and follow member progress in one discussion. Extend it when more rounds are needed. Hermes coordinates accepted work on your server, so it can continue after Wing closes.</p>
 </div>
-<figure class="guide-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/bot-discussion-dark.png" aria-label="Enlarge screenshot: Wing shared bot discussion"><img src="assets/screenshots/bot-discussion-dark.png" width="780" height="1688" alt="Wing shared bot discussion" loading="lazy"></a>
+<div class="a2ui-band" id="a2ui-examples">
+<div class="a2ui-band-head">
+<h3>What could you ask for?</h3>
+<p>Tap a screenshot to see how Hermes can turn a request into a set of controls for that task.</p>
 </div>
-</figure>
+<div class="a2ui-gallery">
+<article class="a2ui-card">
+<p class="a2ui-prompt">“Plan a 3-day weekend trip to Kyoto.”</p>
+<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/a2ui-trip-dark.png" aria-label="Enlarge A2UI example: Kyoto trip planner with tabs, check-in and check-out date pickers, hotel budget slider, pace chips, and must-haves"><img src="assets/screenshots/a2ui-trip-dark.png" width="740" height="1216" alt="A2UI Kyoto trip planner with tabs, date pickers, budget slider, chips, and action buttons" loading="lazy"></a></figure>
+<p class="a2ui-caption">Set dates, choose a pace, and adjust the nightly budget before Hermes drafts the itinerary.</p>
+</article>
+<article class="a2ui-card">
+<p class="a2ui-prompt">“Compare 3 boutique hotels in Kyoto under $220/night.”</p>
+<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/a2ui-compare-dark.png" aria-label="Enlarge A2UI example: 3 boutique hotel comparison cards with star ratings, prices, modal details, open map link, and direct booking buttons"><img src="assets/screenshots/a2ui-compare-dark.png" width="740" height="1058" alt="A2UI nested comparison cards for 3 Kyoto hotels with prices, star ratings, details modals, and booking actions" loading="lazy"></a></figure>
+<p class="a2ui-caption">Compare prices and ratings, open the map, and send your pick back to Hermes.</p>
+</article>
+<article class="a2ui-card">
+<p class="a2ui-prompt">“Organize Sarah’s surprise dinner &amp; invites.”</p>
+<figure><a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/a2ui-event-dark.png" aria-label="Enlarge A2UI example: Event invite card with date and time picker, searchable guest checklist, multi-line invite message, and send action"><img src="assets/screenshots/a2ui-event-dark.png" width="740" height="1188" alt="A2UI surprise dinner organizer with date and time picker, searchable guest filter, and multi-line invite editor" loading="lazy"></a></figure>
+<p class="a2ui-caption">Find guests by name, choose a time, and edit the invitation before you submit it.</p>
 </article>
 </div>
-<div class="section-more"><p>Need to finish a step yourself? Take control of the bot's desktop with your phone keyboard, touch gestures and clipboard, then hand it back with a note to continue.</p><a class="text-link" href="bots.html">Explore Bots and desktop control</a></div>
+</div>
 </section>
 <section class="work-section page-width section-space" id="details" aria-labelledby="work-title">
 <div class="section-heading">
-<h2 id="work-title">Follow and steer<br> your agent</h2>
+<h2 id="work-title">Inside Wing</h2>
 </div>
 <div class="work-explorer">
-<div class="work-navigation" role="tablist" aria-label="Explore Wing workflows">
+<div class="work-navigation" role="tablist" aria-label="Explore Wing 2.0 workflows">
             <button class="work-tab" id="tab-follow" type="button" role="tab" aria-controls="panel-follow" aria-selected="true" tabindex="0">
               <span>Live activity</span>
             </button>
-            <button class="work-tab" id="tab-steer" type="button" role="tab" aria-controls="panel-steer" aria-selected="false" tabindex="-1">
-              <span>Chat controls</span>
+            <button class="work-tab" id="tab-quotas" type="button" role="tab" aria-controls="panel-quotas" aria-selected="false" tabindex="-1">
+              <span>Provider quotas</span>
             </button>
-
+            <button class="work-tab" id="tab-plugins" type="button" role="tab" aria-controls="panel-plugins" aria-selected="false" tabindex="-1">
+              <span>Agent plugins</span>
+            </button>
+            <button class="work-tab" id="tab-library" type="button" role="tab" aria-controls="panel-library" aria-selected="false" tabindex="-1">
+              <span>Library</span>
+            </button>
 </div>
 <div class="work-stage">
 <div class="stage-tools">
@@ -144,164 +165,124 @@
 </div>
 <div class="work-panel" id="panel-follow" role="tabpanel" aria-labelledby="tab-follow" tabindex="0">
 <div class="panel-copy">
-<h3>Tool calls and<br> delegated agents</h3>
-<p>Follow reasoning and tools as an answer streams. Open Tasks or Subagents to inspect progress, or use Background to read terminal output and stop a running command. Earlier results stay in the answer's Activity.</p>
+<h3>Change course mid-answer</h3>
+<p>Open Activity to see the code Hermes ran and what came back. If it’s heading in the wrong direction, hold Send and choose Steer. Queue a message to run after the current task instead.</p>
 </div>
 <figure class="panel-image">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/activity-dark.png" aria-label="Enlarge screenshot: Wing Activity with Timeline, Tasks and Agents tabs, showing tool calls in Timeline"><img data-app-image="activity" src="assets/screenshots/activity-dark.png" width="780" height="1688" alt="Wing Activity with Timeline, Tasks and Agents tabs, showing tool calls in Timeline" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/activity-dark.png" aria-label="Enlarge screenshot: Wing Activity with Timeline, Tasks and Agents tabs, showing expanded Python code and output"><img data-app-image="activity" src="assets/screenshots/activity-dark.png" width="780" height="1688" alt="Wing Activity with Timeline, Tasks and Agents tabs, showing expanded Python code and output" loading="lazy"></a>
 </figure>
-<a class="text-link" href="live-work.html#details">Explore tool activity</a>
+<a class="text-link" href="live-work.html#details">Live work and steering</a>
 </div>
-<div class="work-panel" id="panel-steer" role="tabpanel" aria-labelledby="tab-steer" tabindex="0" hidden>
+<div class="work-panel" id="panel-quotas" role="tabpanel" aria-labelledby="tab-quotas" tabindex="0" hidden>
 <div class="panel-copy">
-<h3>Steer, queue<br> or stop a run</h3>
-<p>Change direction during a run, queue a follow-up or stop the work. Hold the send control to choose an action. Expand the queued count to review messages and their available edit, steer or cancel actions.</p>
+<h3>Will your allowance last the week?</h3>
+<p>Tap the indicator above your message. Compare how much you’ve used with how much of the week has passed, then check the next reset. Wing Companion adds a seven-day history.</p>
 </div>
 <figure class="panel-image">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/steer-dark.png" aria-label="Enlarge screenshot: Wing composer with a drafted follow-up and the held action menu with Steer selected"><img data-app-image="steer" src="assets/screenshots/steer-dark.png" width="780" height="1688" alt="Wing composer with a drafted follow-up and the held action menu with Steer selected" loading="lazy"></a>
+<a class="screenshot-link" data-screenshot href="assets/screenshots/account-dark.png" aria-label="Enlarge screenshot: Account usage with monthly and weekly quotas, burn pace, credit balance, and 7-day trend charts"><img data-app-image="account" src="assets/screenshots/account-dark.png" width="780" height="1920" alt="Account usage with monthly and weekly quotas, burn pace, credit balance, and 7-day trend charts" loading="lazy"></a>
 </figure>
-<a class="text-link" href="live-work.html#steer">Explore conversation controls</a>
+<a class="text-link" href="usage.html">Usage and provider limits</a>
 </div>
-
+<div class="work-panel" id="panel-plugins" role="tabpanel" aria-labelledby="tab-plugins" tabindex="0" hidden>
+<div class="panel-copy">
+<h3>Update several profiles at once</h3>
+<p>Choose a plugin, check the access it requests, and select the profiles that need it. Keep chatting during installation. Tap the progress card to return to the results.</p>
 </div>
-</div>
-</section>
-<section class="voice-section page-width section-space" id="voice" aria-labelledby="voice-title">
-<div class="voice-layout">
-<div class="feature-copy">
-<h2 id="voice-title">Talk to<br> your agent</h2>
-<p>Talk to your agent through <strong>GPT Live using your ChatGPT subscription</strong>. Ask Hermes to do work and hear the results while you move between apps or lock your phone. Separately billed OpenAI API access is also available.</p>
-<p>Start from an ordinary chat or a Bot Chat. A compact floating call card keeps the duration, mute, audio routing and End voice controls available as you navigate. Enter another conversation to reveal captions and a return-to-chat control; the call stays with its original chat.</p>
-<p><strong>Requires the <a href="wing-plugin.html">Wing plugin for Hermes</a></strong>, installed and enabled on your server for the chat’s profile. Updating the Android app alone does not install the plugin.</p>
-<p>Choose your GPT-Live voice in App settings and preview subscription voices offline before calling. Your selection applies to the next call.</p>
-<p class="voice-note">Available in individual chats, not group discussions. Full spoken exchanges are not yet saved to Hermes history because Hermes lacks the supported recording operation Wing needs. Delegated task results are saved normally. <a href="voice.html#history">History limitation and upstream proposals</a>.</p>
-<a class="text-link" href="voice.html">Explore live voice and setup</a>
-</div>
-<figure class="guide-shot voice-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/live-voice-dark.png" aria-label="Enlarge screenshot: Sample GPT Live conversation in Wing with its compact floating call card"><img src="assets/screenshots/live-voice-dark.png" width="780" height="1688" alt="Sample GPT Live conversation in Wing with spoken messages and the compact floating call card" loading="lazy"></a>
-</div>
+<figure class="panel-image">
+<a class="screenshot-link" data-screenshot href="assets/screenshots/plugins-dark.png" aria-label="Enlarge screenshot: Agent plugins list with Wing Companion, custom plugins, update badge, and bundled plugins"><img data-app-image="plugins" src="assets/screenshots/plugins-dark.png" width="780" height="1688" alt="Agent plugins list with Wing Companion, custom plugins, update badge, and bundled plugins" loading="lazy"></a>
 </figure>
+<a class="text-link" href="administration.html#wing-plugin">Manage agent plugins</a>
+</div>
+<div class="work-panel" id="panel-library" role="tabpanel" aria-labelledby="tab-library" tabindex="0" hidden>
+<div class="panel-copy">
+<h3>Go from a file to the original chat</h3>
+<p>Filter Library by agent or file type. Preview a PDF, share it with another app, or return to the conversation to ask for a revision. Each refresh checks up to 24 recent chats.</p>
+</div>
+<figure class="panel-image">
+<a class="screenshot-link" data-screenshot href="assets/screenshots/library-dark.png" aria-label="Enlarge screenshot: Library indexing files and links across profiles with agent filters"><img data-app-image="library" src="assets/screenshots/library-dark.png" width="780" height="1688" alt="Library indexing files and links across profiles with agent filters" loading="lazy"></a>
+</figure>
+<a class="text-link" href="files.html">Library, Chat items, and Files</a>
+</div>
+</div>
 </div>
 </section>
-<section class="page-width section-space" id="wing-plugin" aria-labelledby="plugin-title">
-<div class="section-heading"><h2 id="plugin-title">Add the Wing plugin<br> to Hermes</h2></div>
-<div class="feature-copy plugin-copy">
-<p>The open-source <strong>Wing plugin for Hermes</strong> runs on your server and adds GPT Live conversations and native email draft cards. Talk using your ChatGPT subscription, or ask Hermes to prepare an email that you review and send in your phone's email app.</p>
-<p>Install and enable it for each profile from <strong>App settings → Hermes → Wing plugin</strong>. The manager checks versions and lets you install, enable or update profiles individually. It is separate from the Android app; opening settings never installs anything automatically.</p>
-</div>
-<div class="section-more"><a class="text-link" href="wing-plugin.html">Explore the Hermes plugin and setup</a><a class="text-link" href="https://github.com/tarkilhk/wing-hermes-plugin">Plugin source on GitHub</a></div>
-</section>
-<section class="craft-section" aria-labelledby="craft-title">
+<section class="craft-section" aria-labelledby="team-title">
 <div class="page-width section-space">
-<div class="section-heading">
-<h2 id="craft-title">Markdown, code<br> and file previews</h2>
-</div>
-<div class="result-stories">
-<article class="feature-story">
-<h3>Read formatted Markdown</h3>
-<p>Read wide tables as grids with horizontal scrolling, or switch to stacked rows. Open reading mode to give the conversation more room while keeping your draft intact.</p>
-<figure class="guide-shot ">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/results-light.png" aria-label="Enlarge screenshot: A formatted Wing reply with a workshop checklist, table and quoted advice"><img src="assets/screenshots/results-light.png" width="780" height="1600" alt="A formatted Wing reply with a workshop checklist, table and quoted advice" loading="lazy"></a>
-</div>
-</figure>
+<h2 id="team-title">Bring in another bot or talk it through</h2>
+<div class="team-layout">
+<div class="team-copy">
+<article id="bots">
+<h3>Ask for a second opinion</h3>
+<p>Ask one bot to propose a rollout and another to find the risks. Hermes hosts the discussion for 2–6 bots, so they can keep working when you close Wing. Groups across servers require RoomLink and accept text only.</p>
+<a class="text-link" href="bots.html#discussion">Bots and discussions</a>
 </article>
-<div class="result-details">
-<article class="feature-story">
-<h3>Read and copy code</h3>
-<p>Read clearly formatted code with syntax highlighting for major programming languages. Copy a block with one tap.</p>
-<figure class="guide-shot detail-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/code-light.png" aria-label="Enlarge screenshot: Wing code block with copy and wrap controls"><img src="assets/screenshots/code-light.png" width="780" height="580" alt="Wing code block with copy and wrap controls" loading="lazy"></a>
-</div>
-</figure>
-</article>
-<article class="feature-story">
-<h3>Copy messages or listen to replies</h3>
-<p>Copy the whole answer without selecting it by hand, or play it aloud while you do something else.</p>
-<figure class="guide-shot detail-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/message-actions-light.png" aria-label="Enlarge screenshot: Wing reply with message copy and read-aloud actions"><img src="assets/screenshots/message-actions-light.png" width="780" height="380" alt="Wing reply with message copy and read-aloud actions" loading="lazy"></a>
-</div>
-</figure>
-</article>
-<article class="feature-story">
-<h3>Preview, save and share files</h3>
-<p>Open Markdown, PDFs, diagrams and supported media. Download files to your phone or send them to another app through Android sharing.</p>
-<figure class="guide-shot detail-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/files-light.png" aria-label="Enlarge screenshot: A workshop plan file in Wing with download and preview controls"><img src="assets/screenshots/files-light.png" width="780" height="520" alt="A workshop plan file in Wing with download and preview controls" loading="lazy"></a>
-</div>
-</figure>
+<article id="voice">
+<h3>Put your phone in your pocket</h3>
+<p>Start a GPT Live call in an ordinary chat or Bot Chat. Keep talking with the screen locked. Calls use your profile’s ChatGPT subscription, OpenAI API key, or paid Nous credits. No plugin is required.</p>
+<a class="text-link" href="voice.html">Set up voice and choose an account</a>
 </article>
 </div>
-</div>
-<div class="section-more">
-<a class="text-link" href="results.html">Explore formatting and file actions</a>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/bot-discussion-dark.png" aria-label="Enlarge screenshot: Atlas and Mira discussing a rollout in a hosted group"><img src="assets/screenshots/bot-discussion-dark.png" width="780" height="1688" alt="Atlas and Mira discussing a rollout in a hosted group" loading="lazy"></a>
+</figure>
+<figure class="guide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/live-voice-dark.png" aria-label="Enlarge screenshot: GPT Live call card with mute, audio routing, and end controls above the chat"><img src="assets/screenshots/live-voice-dark.png" width="780" height="1688" alt="GPT Live call card with mute, audio routing, and end controls above the chat" loading="lazy"></a>
+</figure>
 </div>
 </div>
 </section>
-<section class="workspace-section page-width section-space" id="health" aria-labelledby="health-title">
-<div class="section-heading">
-<h2 id="health-title">Monitor Hermes<br> health</h2>
+<section class="page-width section-space wide-story" aria-labelledby="wide-title">
+<div>
+<h2 id="wide-title">See a run beside its schedule</h2>
+<p>Unfold your phone or open Wing on a tablet or Android desktop. As the window widens, Wing can show the list of routines, the selected task, and its latest run side by side.</p>
 </div>
-<div class="feature-stories feature-pair">
-<article class="feature-story">
+<figure class="wide-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/routines-wide.png" aria-label="Enlarge screenshot: Three-pane Routines workspace showing schedules, task details, and selected run"><img src="assets/screenshots/routines-wide.png" width="2040" height="1230" alt="Three-pane Routines workspace showing schedules, task details, and selected run" loading="lazy"></a>
+</figure>
+<div class="wide-links">
+<a class="text-link" href="wing-2.html#desktop">Large-screen layouts and keyboard shortcuts</a>
+<a class="text-link" href="bots.html#screen">Control a bot’s desktop from your phone</a>
+</div>
+</section>
+<section id="analytics" class="page-width section-space operations" aria-labelledby="operations-title">
 <div class="feature-copy">
-<h3>Check the host, backend and profiles</h3>
-<p>See CPU, memory and disk usage, run backend diagnostics and read logs. Switch profiles to check model access, tools and connectors.</p>
+<h2 id="operations-title">Which server needs attention?</h2>
+<p>Open <strong>Fleet</strong> to spot a stopped gateway, a full disk, or an update waiting on active work. Tap a server to see its alerts and what you can do about them.</p>
+<a class="text-link" href="health.html">Fleet and Health</a>
+<h3>Choose what each agent can use</h3>
+<p>In <strong>Connections</strong>, sign in to a provider, connect an app, or limit an MCP server to the tools a profile needs.</p>
+<a class="text-link" href="administration.html#connections">Connections and Agent plugins</a>
 </div>
 <figure class="guide-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/health-light.png" aria-label="Enlarge screenshot: Wing Health with Alert settings, host readings, backend diagnostics and profile checks"><img src="assets/screenshots/health-light.png" width="780" height="1688" alt="Wing Health with Alert settings, host readings, backend diagnostics and profile checks" loading="lazy"></a>
-</div>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/fleet-dark.png" aria-label="Enlarge screenshot: Fleet overview comparing Atlas Home, Build Box, and Lab Node"><img src="assets/screenshots/fleet-dark.png" width="780" height="1688" alt="Fleet overview comparing Atlas Home, Build Box, and Lab Node" loading="lazy"></a>
 </figure>
-</article>
-<article class="feature-story">
-<div class="feature-copy">
-<h3>Get live health alerts</h3>
-<p>Review connection, resource and profile issues under <strong>Hermes health → Alerts</strong>. Use the header warning triangle for a quick view. Acknowledge or snooze an issue, undo either choice, or open its recovery screen.</p>
-</div>
 <figure class="guide-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/health-alerts-light.png" aria-label="Enlarge screenshot: Wing health notification showing critical memory pressure and the reading that triggered it"><img src="assets/screenshots/health-alerts-light.png" width="780" height="1688" alt="Wing health notification showing critical memory pressure and the reading that triggered it" loading="lazy"></a>
-</div>
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/connections-dark.png" aria-label="Enlarge screenshot: Unified Connections showing OAuth providers, MCP connectors with tool counts, and messaging channels"><img src="assets/screenshots/connections-dark.png" width="780" height="1688" alt="Unified Connections showing OAuth providers, MCP connectors with tool counts, and messaging channels" loading="lazy"></a>
 </figure>
-</article>
-</div>
-<p class="analytics-note">Wing checks while open or monitoring ongoing work.</p>
-<div class="section-more"><a class="text-link" href="health.html">Explore Health</a></div>
 </section>
-<section class="page-width section-space" id="administration" aria-labelledby="administration-title">
-<div class="section-heading">
-<h2 id="administration-title">Manage profile<br> settings</h2>
+<section id="guides" class="page-width section-space guide-index" aria-labelledby="guides-title">
+<h2 id="guides-title">Guides</h2>
+<nav aria-label="Wing guides">
+<div><h3>Work across chats</h3>
+<a href="workspaces.html">Profiles and projects</a>
+<a href="recents.html">Recents and Inbox</a>
+<a href="scheduled-tasks.html">Routines and schedules</a>
+<a href="bots.html">Bots, groups, and desktop control</a>
 </div>
-<article class="feature-story">
-<p>Choose model defaults, protect skills against agent edits, update installed plugins and check connector status. Schedule work in its own timezone, send results into a group, or stop a run while keeping its schedule.</p>
-<p>Add the optional <a href="wing-plugin.html">Wing plugin</a> for <a href="#voice">GPT Live conversations</a> and <a href="results.html#email">email draft cards</a> you can open and send in your phone's email app.</p>
-<figure class="guide-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/administration-dark.png" aria-label="Enlarge screenshot: Wing Administration with profile selection, settings search and grouped controls"><img src="assets/screenshots/administration-dark.png" width="780" height="1688" alt="Wing Administration with profile selection, settings search and grouped controls" loading="lazy"></a>
+<div><h3>In a conversation</h3>
+<a href="live-work.html">Live activity, steering, and approvals</a>
+<a href="voice.html">GPT Live voice and dictation</a>
+<a href="results.html">Markdown, code, email cards, and previews</a>
+<a href="files.html">Library, Chat items, Files, and exports</a>
 </div>
-</figure>
-</article>
-<div class="section-more"><a class="text-link" href="administration.html">Explore Administration</a></div>
-</section>
-<section class="analytics-section page-width section-space" id="analytics" aria-labelledby="analytics-title">
-<div class="section-heading">
-<h2 id="analytics-title">Activity and<br> token usage</h2>
+<div><h3>Manage Hermes</h3>
+<a href="administration.html">Models, Connections, skills, and plugins</a>
+<a href="wing-plugin.html">Wing Companion setup</a>
+<a href="health.html">Fleet, Health, and alerts</a>
+<a href="usage.html">Provider quotas and Hermes analytics</a>
 </div>
-<p class="analytics-description">See how active each profile is and which models account for its token usage. Compare a day, a week or a longer period.</p>
-<figure class="guide-shot analytics-shot">
-<div class="app-frame">
-<a class="screenshot-link" data-screenshot href="assets/screenshots/analytics-dark.png" aria-label="Enlarge screenshot: Wing analytics with daily activity, a model breakdown, token trends and clearly labeled cost estimates"><img src="assets/screenshots/analytics-dark.png" width="780" height="2080" alt="Wing analytics with daily activity, a model breakdown, token trends and clearly labeled cost estimates" loading="lazy"></a>
-</div>
-</figure>
-<p class="analytics-note">Cost figures are estimates. Subscription usage can show API-equivalent cost, with an explanation in the app.</p>
-<div class="section-more">
-<a class="text-link" href="usage.html">Explore analytics</a>
-</div>
+</nav>
+<a href="wing-2.html#shortcuts" class="text-link">18 shortcuts to try in Wing 2.0</a>
 </section>
 <section class="connect-section" id="connect" aria-labelledby="connect-title">
 <div class="page-width section-space">
@@ -313,25 +294,26 @@
 </div>
 <div class="connect-layout">
 <div class="download-area">
-<a class="button button-navy" href="https://github.com/tarkilhk/Wing/releases/latest">Download for Android</a>
-<p>Install a signed APK from GitHub Releases.<br> Choose <strong>arm64-v8a</strong> for most current phones.</p>
+<a class="button button-navy" href="https://github.com/tarkilhk/Wing/releases/latest">Get the signed APK</a>
+<p>Choose the <strong>arm64-v8a</strong> APK for most phones. Open the download on your device and follow the Android installation prompt.</p>
 </div>
 <div class="setup-note">
-<h3>What you need</h3>
-<p>Android 10 or newer and a reachable Hermes server with its gateway Webapp and a configured model provider.</p>
-<p>Use HTTPS or an encrypted private network for remote access. Your server and model providers may have their own costs.</p>
+<h3>Requirements</h3>
+<p>You’ll need Android 10 or newer and a Hermes server with a configured model provider. Use Hermes Cloud or your own server’s gateway Webapp.</p>
+<p>Use HTTPS or an encrypted private network for remote connections. Phone-hosted tunnels can use loopback addresses like <code>http://127.0.0.1:9119</code>.</p>
 </div>
 </div>
 <div class="questions" aria-label="Common questions">
             <details><summary>Does work continue when my phone disconnects?<svg aria-hidden="true"><use href="#plus"/></svg></summary>
-<p>Hermes can keep working while your phone is disconnected. Wing retries temporary connection failures and restores pending chats after restart. Recently loaded messages remain readable. New messages need a connection.</p></details>
+<p>Yes. Accepted runs and hosted bot discussions continue on Hermes while Wing is closed or offline. Wing retries temporary disconnects, restores pending chats after restart, and keeps recently loaded history readable.</p></details>
             <details><summary>Will I get notifications when I leave the app?<svg aria-hidden="true"><use href="#plus"/></svg></summary>
-<p>Wing can notify you about replies and input requests through live connections. Android background restrictions, force-stop and network loss can interrupt delivery. The <a href="get-started.html#good-to-know">notification guide</a> explains setup and limits.</p></details>
-            <details><summary>Can I connect with just a model-provider API key?<svg aria-hidden="true"><use href="#plus"/></svg></summary>
-<p>Wing connects to a Hermes server with its gateway Webapp and a configured model provider. See the <a href="get-started.html">setup guide</a> to connect your instance.</p></details>
+<p>Wing notifies you of replies, approvals, and Routine Inbox deliveries over live connections. Android battery restrictions, force-stop, or network loss can interrupt delivery. See the <a href="get-started.html#good-to-know">notification setup notes</a>.</p></details>
+            <details><summary>Can I connect with only a model-provider API key?<svg aria-hidden="true"><use href="#plus"/></svg></summary>
+<p>No. Wing connects to a Hermes gateway Webapp, which manages your profiles, tools, and model providers. Follow the <a href="get-started.html">connection guide</a> to get started.</p></details>
 </div>
 <div class="section-more">
-<a class="text-link" href="get-started.html">Read the connection guide</a>
+<a class="text-link" href="https://github.com/tarkilhk/Wing/compare/v1.4.2...v2.0.0">Browse all 222 commits since 1.4.2</a>
+<a class="text-link" href="get-started.html">Connection guide</a>
 <a class="text-link" href="get-started.html#connection-help">Connection troubleshooting</a>
 </div>
 </div>
@@ -341,7 +323,7 @@
   <footer class="site-footer">
 <div class="page-width footer-top">
 <a class="brand" href="#" aria-label="Back to Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
-<p>An independent, open-source client for Hermes Agent.</p>
+<p>Independent, open-source Android client for Hermes Agent.</p>
       <nav aria-label="Footer navigation">
 <a href="https://github.com/tarkilhk/Wing">Source</a>
 <a href="get-started.html">Get connected</a>
@@ -350,6 +332,7 @@
 </div>
 <div class="page-width footer-bottom">
 <a href="https://github.com/tarkilhk/Wing/blob/main/NOTICE.md">Credits and licenses</a>
+<a href="https://github.com/tarkilhk/Wing/blob/main/LICENSE">MIT license</a>
 </div>
   </footer>
 </body>

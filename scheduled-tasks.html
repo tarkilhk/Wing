@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
 <meta name="description" content="Set up recurring work on Hermes, change its instructions and review what each run returned. Tasks belong to the selected profile.">
-<title>Scheduled tasks · Wing</title>
+<meta property="og:title" content="Routines and scheduled tasks · Wing">
+<meta property="og:description" content="Set up recurring work on Hermes, change its instructions and review what each run returned. Tasks belong to the selected profile.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+<title>Routines and scheduled tasks · Wing</title>
 <link rel="icon" type="image/png" href="assets/wing.png">
+<link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <script src="script.js" defer></script>
 </head>
@@ -26,48 +34,61 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="index.html">Home</a>
-<a class="nav-link" href="workspaces.html">Features</a>
+<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
 <svg><use href="#github"/></svg></a>
 </nav>
 </header>
 </div>
-<nav class="topic-nav page-width" aria-label="Wing feature guides">
+<details class="topics page-width">
+<summary>Browse all guides</summary>
+<nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
 <a href="bots.html">Bots &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
-<a href="wing-plugin.html">Wing plugin</a>
+<a href="wing-plugin.html">Wing Companion</a>
+<a href="files.html">Library &amp; Files</a>
 <a href="results.html">Results</a>
-<a href="health.html">Health</a>
+<a href="health.html">Fleet &amp; Health</a>
 <a href="administration.html">Administration</a>
-<a href="scheduled-tasks.html" aria-current="page">Schedules</a>
+<a href="scheduled-tasks.html" aria-current="page">Routines</a>
 <a href="usage.html">Usage</a>
 <a href="get-started.html">Get connected</a>
 </nav>
+</details>
 <main id="main">
 <section class="guide-hero page-width" aria-labelledby="guide-title">
 <div>
-<h1 id="guide-title">Manage<br> scheduled tasks</h1>
+<h1 id="guide-title">Routines and<br> scheduled tasks</h1>
 </div>
 </section>
 <div class="guide-layout page-width" id="guide-content">
 <aside>
 <nav class="guide-toc" aria-label="On this page">
+<a href="#routines">See all your routines</a>
 <a href="#create">Create or edit a schedule</a>
+<a href="#delivery">Choose where the result lands</a>
 <a href="#manage">Run, pause or stop work</a>
 <a href="#runs">Review recent runs</a>
 </nav>
 </aside>
 <div class="guide-copy">
+<section id="routines" aria-labelledby="routines-title">
+<h2 id="routines-title">See all your routines</h2>
+<p>Open <strong>Routines</strong> in the main menu. Search across the profiles on this Hermes instance or select one agent. Tasks that need attention appear first, followed by running, scheduled, paused and finished work.</p>
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/routines-dark.png" aria-label="Enlarge screenshot: Routines across Home and Work with schedules and a paused forecast"><img src="assets/screenshots/routines-dark.png" width="780" height="1688" alt="Routines across Home and Work with schedules and a paused forecast" loading="lazy"></a>
+</figure>
+</section>
 <section id="create" aria-labelledby="create-title">
 <h2 id="create-title">Create or edit a schedule</h2>
 <p>Schedule a daily research brief or a one-off task for a profile. Open <strong>Scheduled tasks</strong> in Administration, start from a server template or write your own instructions, then choose when it runs.</p>
-<p>Choose the model and where results go, including a discovered bot group. Mention group members in the result when you want them to continue the work; a post without mentions is informational. <strong>Save on server</strong> stores results on Hermes.</p>
-<p>Choose a schedule timezone or use the profile default. Set a late-run window and decide whether missed work gets one catch-up run or is skipped. Run timestamps are shown in phone time.</p>
+<p>Choose the model and where results go, including a discovered bot group. Mention group members in the result when you want them to continue the work. A post without mentions is informational. <strong>Save on server</strong> stores results on Hermes.</p>
+<p>Open the advanced options to choose a schedule timezone or use the profile default. Set a late-run window and decide whether missed work gets one catch-up run or is skipped. Run timestamps are shown in phone time.</p>
 
 <figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
@@ -75,10 +96,15 @@
 </div>
 </figure>
 </section>
+<section id="delivery" aria-labelledby="delivery-title">
+<h2 id="delivery-title">Choose where the result lands</h2>
+<p>Under <strong>Results</strong>, select <strong>Hermes Inbox</strong> for an agent task. You can also send the result to another destination. To pick up the conversation later, open <a href="recents.html#inbox">Recents → Inbox</a> and reply after the run finishes.</p>
+<p>For a script-only task, choose server storage, a configured platform or a discovered group. Under <strong>Output wrapping</strong>, choose <strong>On</strong> for a header and footer, <strong>Off</strong> for just the result or <strong>Hermes default</strong> to follow the profile.</p>
+</section>
 <section id="manage" aria-labelledby="manage-title">
 <h2 id="manage-title">Run, pause or stop work</h2>
 <p>Search the list or filter by <strong>All</strong>, <strong>Active</strong>, <strong>Paused</strong> or <strong>Needs attention</strong>. Open a task to see its instructions, next run and recent history.</p>
-<p><strong>Pause schedule</strong> prevents future runs. <strong>Stop run</strong> requests cancellation of current work and leaves its schedule enabled, including while <strong>Run now</strong> is waiting. Cancellation can take time; the run history records the outcome. A paused task asks you to resume before running immediately.</p>
+<p><strong>Pause schedule</strong> prevents future runs. <strong>Stop run</strong> requests cancellation of current work and leaves its schedule enabled, including while <strong>Run now</strong> is waiting. Check the run history for the outcome. A paused task asks you to resume before running immediately.</p>
 
 <figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
@@ -122,6 +148,7 @@
 </div>
 <div class="page-width footer-bottom">
 <a href="https://github.com/tarkilhk/Wing/blob/main/NOTICE.md">Credits and licenses</a>
+<a href="https://github.com/tarkilhk/Wing/blob/main/LICENSE">MIT license</a>
 </div>
 </footer>
 </body>

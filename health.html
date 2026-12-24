@@ -5,8 +5,16 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#0c304a">
 <meta name="description" content="Check host resources, diagnostics and profiles. Inspect health alerts and set memory, disk and CPU warning and recovery thresholds.">
+<meta property="og:title" content="Hermes health · Wing">
+<meta property="og:description" content="Check host resources, diagnostics and profiles. Inspect health alerts and set memory, disk and CPU warning and recovery thresholds.">
+<meta property="og:type" content="website">
+<meta property="og:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:image" content="https://tarkilhk.github.io/Wing/assets/og-card.png">
 <title>Hermes health · Wing</title>
 <link rel="icon" type="image/png" href="assets/wing.png">
+<link rel="preload" href="assets/fonts/manrope.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="assets/fonts/source-sans-3.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="styles.css">
 <script src="script.js" defer></script>
 </head>
@@ -26,43 +34,56 @@
 <header class="site-header page-width">
 <a class="brand" href="index.html" aria-label="Wing home"><img class="brand-portrait" src="assets/wing.png" width="48" height="48" alt=""><img class="brand-wordmark" src="assets/wordmark.svg" width="104" height="52" alt="Wing"></a>
 <nav aria-label="Main navigation">
-<a class="nav-link" href="index.html">Home</a>
-<a class="nav-link" href="workspaces.html">Features</a>
+<a class="nav-link" href="wing-2.html">Wing 2.0</a>
+<a class="nav-link" href="index.html#guides">Guides</a>
 <a class="nav-link" href="get-started.html">Get connected</a>
 <a class="icon-button source-link" href="https://github.com/tarkilhk/Wing" aria-label="Wing source code on GitHub" title="Source code on GitHub">
 <svg><use href="#github"/></svg></a>
 </nav>
 </header>
 </div>
-<nav class="topic-nav page-width" aria-label="Wing feature guides">
+<details class="topics page-width">
+<summary>Browse all guides</summary>
+<nav class="topic-nav" aria-label="Wing feature guides">
 <a href="workspaces.html">Profiles &amp; projects</a>
 <a href="bots.html">Bots &amp; groups</a>
 <a href="recents.html">Recents</a>
 <a href="live-work.html">Live work</a>
 <a href="voice.html">Live voice</a>
-<a href="wing-plugin.html">Wing plugin</a>
+<a href="wing-plugin.html">Wing Companion</a>
+<a href="files.html">Library &amp; Files</a>
 <a href="results.html">Results</a>
-<a href="health.html" aria-current="page">Health</a>
+<a href="health.html" aria-current="page">Fleet &amp; Health</a>
 <a href="administration.html">Administration</a>
-<a href="scheduled-tasks.html">Schedules</a>
+<a href="scheduled-tasks.html">Routines</a>
 <a href="usage.html">Usage</a>
 <a href="get-started.html">Get connected</a>
 </nav>
+</details>
 <main id="main">
 <section class="guide-hero page-width" aria-labelledby="guide-title">
 <div>
-<h1 id="guide-title">Monitor your<br> Hermes health</h1>
+<h1 id="guide-title">Fleet and<br> Hermes health</h1>
 </div>
 </section>
 <div class="guide-layout page-width" id="guide-content">
 <aside>
 <nav class="guide-toc" aria-label="Page contents">
+<a href="#fleet">Find the server that needs attention</a>
 <a href="#checks">Check your setup</a>
 <a href="#thresholds">Choose your alerts</a>
 <a href="#alerts">Review alerts</a>
 </nav>
 </aside>
 <div class="guide-copy">
+<section id="fleet" aria-labelledby="fleet-title">
+<h2 id="fleet-title">Find the server that needs attention</h2>
+<p>Open <strong>Fleet</strong> to compare saved instances. Look for a stopped gateway, an update or a resource meter that explains why work slowed down. Open the affected server’s Health screen for details.</p>
+<p>When Hermes reports that a restart is waiting on active work, Wing shows the work and any remaining wait time. Review the interruption warning before restarting.</p>
+<figure class="guide-shot guide-inline-shot">
+  <a class="screenshot-link app-frame" data-screenshot href="assets/screenshots/fleet-light.png" aria-label="Enlarge screenshot: Fleet showing an update for Atlas Home and a stopped gateway on Build Box"><img src="assets/screenshots/fleet-light.png" width="780" height="1688" alt="Fleet showing an update for Atlas Home and a stopped gateway on Build Box" loading="lazy"></a>
+</figure>
+</section>
 <section id="checks" aria-labelledby="checks-title">
 <h2 id="checks-title">Check your setup</h2>
 <p>See CPU, memory and disk usage, run Doctor or a security audit, and read backend logs. Switch profiles to check model access, tools, connectors and scheduled tasks.</p>
@@ -75,7 +96,7 @@
 </section>
 <section id="thresholds" aria-labelledby="thresholds-title">
 <h2 id="thresholds-title">Choose your alerts</h2>
-<p>Tap the <strong>Alert settings</strong> sliders beside <strong>Alerts</strong> in Hermes health. Set host resource monitoring and profile alerts separately. Set memory, disk and CPU warning and recovery thresholds, with separate durations.</p>
+<p>Tap the <strong>Alert settings</strong> sliders in the Hermes health toolbar. Set host resource monitoring and profile alerts separately. Set memory, disk and CPU warning and recovery thresholds, with separate durations.</p>
 <figure class="guide-shot guide-inline-shot">
 <div class="app-frame">
 <a class="screenshot-link" data-screenshot href="assets/screenshots/alert-settings-light.png" aria-label="Enlarge screenshot: Wing Alert settings with host thresholds, profile alerts and notification controls"><img src="assets/screenshots/alert-settings-light.png" width="780" height="1688" alt="Wing Alert settings with host thresholds, profile alerts and notification controls" loading="lazy"></a>
@@ -85,7 +106,7 @@
 </section>
 <section id="alerts" aria-labelledby="alerts-title">
 <h2 id="alerts-title">Review alerts</h2>
-<p>Open <strong>Hermes health → Alerts</strong> to review current connection, resource, profile and background-service issues. Tap a row for its details and recovery action. The header warning triangle opens a quick view of issues needing attention.</p>
+<p>Open <strong>Hermes health → Alerts</strong> to review current connection, resource, profile and background-service issues. Findings with the same recovery steps share a card. A connector alert names the affected connector and can take you straight to it. Tap a row for its details and recovery action. The header warning triangle opens a quick view of issues needing attention.</p>
 <p>Acknowledge an issue or snooze it for 30 minutes. Use the undo or clock-arrow icon to restore attention. Acknowledged and snoozed issues remain listed in Health with their status, and these choices survive restart. A fresh successful reading clears the corresponding issue. Snooze expiry, escalation or recurrence can alert you again.</p>
 <p>Host monitoring controls CPU, memory and disk alerts. Profile monitoring has its own switch. Connection and background-service issues remain available with host monitoring off. These alerts appear within Wing. Android reply notifications have separate settings.</p>
 <figure class="guide-shot guide-inline-shot">
@@ -119,6 +140,7 @@
 </div>
 <div class="page-width footer-bottom">
 <a href="https://github.com/tarkilhk/Wing/blob/main/NOTICE.md">Credits and licenses</a>
+<a href="https://github.com/tarkilhk/Wing/blob/main/LICENSE">MIT license</a>
 </div>
 </footer>
 </body>
