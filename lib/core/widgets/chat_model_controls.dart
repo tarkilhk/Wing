@@ -18,6 +18,7 @@ const _shortEfforts = {
   'xhigh': 'XHigh',
   'max': 'Max',
   'ultra': 'Ultra',
+  'persistent': 'Persist',
 };
 const _effortBadges = {
   'none': '0',
@@ -28,7 +29,19 @@ const _effortBadges = {
   'xhigh': 'X',
   'max': '+',
   'ultra': 'U',
+  'persistent': 'P',
 };
+
+String _reasoningEffortLabel(String effort) =>
+    effort.trim().toLowerCase() == 'persistent'
+    ? 'Persistent'
+    : chatReasoningEffortLabel(effort);
+
+String _shortReasoningLabel(String effort, {required bool compact}) {
+  if (compact && effort == 'xhigh') return 'XHi';
+  if (compact && effort == 'persistent') return 'Pers';
+  return _shortEfforts[effort] ?? _reasoningEffortLabel(effort);
+}
 
 /// A small face inside a full touch target; the level menu appears only on intent.
 class ChatReasoningControl extends StatelessWidget {
@@ -55,7 +68,7 @@ class ChatReasoningControl extends StatelessWidget {
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
             visualDensity: VisualDensity.standard,
           ),
-          tooltip: 'Reasoning: ${chatReasoningEffortLabel(effort)}',
+          tooltip: 'Reasoning: ${_reasoningEffortLabel(effort)}',
           onPressed: onChanged == null || choices.isEmpty
               ? null
               : () async {
@@ -108,9 +121,9 @@ class ChatReasoningControl extends StatelessWidget {
                                         child: Semantics(
                                           selected: option == effort,
                                           label:
-                                              'Reasoning ${chatReasoningEffortLabel(option)}',
+                                              'Reasoning ${_reasoningEffortLabel(option)}',
                                           child: Tooltip(
-                                            message: chatReasoningEffortLabel(
+                                            message: _reasoningEffortLabel(
                                               option,
                                             ),
                                             child: StudioButtonPress(
@@ -142,10 +155,10 @@ class ChatReasoningControl extends StatelessWidget {
                                                   option,
                                                 ),
                                                 child: Text(
-                                                  scale > 1.3 &&
-                                                          option == 'xhigh'
-                                                      ? 'XHi'
-                                                      : _shortEfforts[option]!,
+                                                  _shortReasoningLabel(
+                                                    option,
+                                                    compact: scale > 1.3,
+                                                  ),
                                                 ),
                                               ),
                                             ),
@@ -474,13 +487,16 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
                             borderRadius: WingRadius.control,
                           ),
                           child: Text(
-                            _shortEfforts[effort]!,
+                            _shortReasoningLabel(
+                              effort,
+                              compact: MediaQuery.textScalerOf(context).scale(1) > 1.3,
+                            ),
                             style: tokens.typography.label.copyWith(
                               color: _selected == effort
                                   ? tokens.accent
                                   : tokens.onSurface,
                             ),
-                            semanticsLabel: chatReasoningEffortLabel(effort),
+                            semanticsLabel: _reasoningEffortLabel(effort),
                           ),
                         ),
                       ),
@@ -524,7 +540,7 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
     final tokens = WingTokens.of(context);
     return Semantics(
       button: true,
-      label: 'Reasoning ${chatReasoningEffortLabel(widget.effort)}',
+      label: 'Reasoning ${_reasoningEffortLabel(widget.effort)}',
       hint:
           'Tap to choose a level, or hold and slide, then release. Slide away to cancel. Keyboard: Down arrow opens levels.',
       onTap: widget.onChanged == null ? null : _openMenu,
@@ -533,7 +549,7 @@ class _ChatReasoningScrubControlState extends State<ChatReasoningScrubControl>
         if (widget.onChanged != null)
           for (final effort in _efforts)
             CustomSemanticsAction(
-              label: chatReasoningEffortLabel(effort),
+              label: _reasoningEffortLabel(effort),
             ): () =>
                 widget.onChanged?.call(effort),
       },

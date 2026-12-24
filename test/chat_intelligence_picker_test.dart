@@ -6,6 +6,7 @@ import 'package:wing/core/widgets/chat_model_controls.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/model_catalog.dart';
+import 'package:wing/core/models/model_catalog_details.dart';
 import 'package:wing/core/models/model_selection_preferences.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/presentation/chat_model_labels.dart';
@@ -573,6 +574,162 @@ void main() {
       await tester.tap(find.text('Profile defaults & routing'));
       await tester.pumpAndSettle();
       expect(openedDefaults, 1);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'U11 persistent reasoning is strictly capability-gated and normalized on switch',
+    () {
+      expect(reasoningEffortLadder.last, 'persistent');
+
+      final defaultControls = ModelControls.fromJson({
+        'reasoning': true,
+        'fast': false,
+      });
+      expect(defaultControls.persistentReasoning, isFalse);
+      expect(defaultControls.reasoningChoices, isNot(contains('persistent')));
+
+      // Even if a stray 'persistent' string appears in reasoning_efforts,
+      // non-Astra routes never expose it without persistent_reasoning == true.
+      final strayControls = ModelControls.fromJson({
+        'reasoning': true,
+        'fast': false,
+        'reasoning_efforts': ['low', 'high', 'persistent'],
+      });
+      expect(strayControls.persistentReasoning, isFalse);
+      expect(strayControls.reasoningChoices, ['none', 'low', 'high']);
+
+      final topLevelAstra = ModelControls.fromJson({
+        'reasoning': true,
+        'fast': true,
+        'can_disable_reasoning': false,
+        'reasoning_efforts': ['low', 'medium', 'high', 'xhigh', 'max'],
+        'persistent_reasoning': true,
+      });
+      expect(topLevelAstra.persistentReasoning, isTrue);
+      expect(topLevelAstra.reasoningChoices, [
+        'low',
+        'medium',
+        'high',
+        'xhigh',
+        'max',
+        'persistent',
+      ]);
+
+      final nestedCapabilityAstra = ModelControls.fromJson({
+        'reasoning': true,
+        'capabilities': {'persistent_reasoning': true},
+      });
+      expect(nestedCapabilityAstra.persistentReasoning, isTrue);
+      expect(nestedCapabilityAstra.reasoningChoices, contains('persistent'));
+
+      // Switching away from Astra clears 'persistent', preserving other levels.
+      expect(
+        topLevelAstra.normalizeEffortForModel('persistent'),
+        'persistent',
+      );
+      expect(defaultControls.normalizeEffortForModel('persistent'), isNull);
+      expect(defaultControls.normalizeEffortForModel('high'), 'high');
+      expect(
+        ModelControls.normalizeEffort('persistent', controls: null),
+        isNull,
+      );
+      expect(ModelControls.normalizeEffort('medium', controls: null), 'medium');
+      expect(
+        ModelControls.normalizeEffort('persistent', controls: topLevelAstra),
+        'persistent',
+      );
+    },
+  );
+
+  testWidgets(
+    'U11 persistent reasoning renders label, short badge, and stays hidden on non-Astra routes',
+    (tester) async {
+      final astraCatalog = ModelCatalog.fromOptions({
+        'providers': [
+          {
+            'slug': 'openai-codex',
+            'name': 'OpenAI subscription',
+            'models': ['gpt-6.3-astra', 'gpt-5.6-sol'],
+            'capabilities': {
+              'gpt-6.3-astra': {
+                'reasoning': true,
+                'fast': true,
+                'can_disable_reasoning': false,
+                'reasoning_efforts': ['low', 'medium', 'high', 'xhigh', 'max'],
+                'persistent_reasoning': true,
+              },
+              'gpt-5.6-sol': {'reasoning': true, 'fast': true},
+            },
+          },
+        ],
+      });
+      ChatIntelligenceSelection? applied;
+      await open(
+        tester,
+        rows: astraCatalog.choices,
+        apply: (value) => applied = value,
+      );
+
+      // Astra exposes Persistent with tooltip 'Persistent' and selects 'persistent'.
+      await tester.tap(find.byKey(const Key('chat-reasoning-control')));
+      await tester.pumpAndSettle();
+      final persistentButton = find.byKey(const Key('reasoning-persistent'));
+      expect(persistentButton.hitTestable(), findsOneWidget);
+      expect(find.byTooltip('Persistent'), findsOneWidget);
+      await tester.tap(persistentButton);
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Reasoning: Persistent'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byKey(const Key('chat-reasoning-control')),
+          matching: find.text('P'),
+        ),
+        findsOneWidget,
+      );
+
+      // Applying on Astra commits 'persistent'.
+      await tester.tap(find.byTooltip('Apply model settings'));
+      await tester.pumpAndSettle();
+      expect(applied?.choice.model, 'gpt-6.3-astra');
+      expect(applied?.reasoningEffort, 'persistent');
+
+      // Reopen and verify non-Astra route never offers 'persistent'.
+      await open(tester, rows: astraCatalog.choices);
+      await tester.tap(find.byKey(const Key('model-openai-codex-gpt-5.6-sol')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byKey(const Key('chat-reasoning-control')));
+      await tester.pumpAndSettle();
+      expect(find.byKey(const Key('reasoning-persistent')), findsNothing);
+      await tester.tap(find.byKey(const Key('reasoning-high')));
+      await tester.pumpAndSettle();
+
+      // Composer scrub control also labels 'persistent' cleanly.
+      final scrubWrites = <String>[];
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: Align(
+              alignment: Alignment.bottomCenter,
+              child: ChatReasoningScrubControl(
+                effort: 'persistent',
+                choices: const ['low', 'high', 'persistent'],
+                onChanged: scrubWrites.add,
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.text('P'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('composer-reasoning-control')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const Key('composer-reasoning-choice-persistent')),
+        findsOneWidget,
+      );
       expect(tester.takeException(), isNull);
     },
   );

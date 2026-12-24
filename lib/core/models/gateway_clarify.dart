@@ -1,3 +1,8 @@
+final Stopwatch _clarifyMonotonicStopwatch = Stopwatch()..start();
+
+/// Monotonic clock used to anchor clarify countdowns without wall-clock skew.
+Duration clarifyMonotonicNow() => _clarifyMonotonicStopwatch.elapsed;
+
 /// A clarification prompt keyed by Hermes' server-owned JSON-RPC request ID.
 ///
 /// The `clarify` server request accepts these params, plus `session_id`:
@@ -18,15 +23,59 @@ class GatewayClarifyRequest {
   final List<String> choices;
   final bool multiSelect;
 
+  /// Server epoch seconds when the prompt opened and when it expires.
+  final double? createdAt;
+  final double? deadlineAt;
+
+  /// Seconds remaining as of snapshot receipt, anchored to [receivedAt].
+  final double? remainingS;
+
+  /// Total gateway wait timeout in seconds, if advertised.
+  final int? timeoutS;
+
+  /// True when an earlier owner asked this clarify question before a restart.
+  final bool restored;
+
+  /// Local monotonic timestamp captured on receipt to avoid wall-clock skew.
+  final Duration? receivedAt;
+
   const GatewayClarifyRequest({
     required this.requestId,
     required this.question,
     required this.choices,
     required this.multiSelect,
     this.questionId,
+    this.createdAt,
+    this.deadlineAt,
+    this.remainingS,
+    this.timeoutS,
+    this.restored = false,
+    this.receivedAt,
   });
 
   bool get hasChoices => choices.isNotEmpty;
+  bool get hasCountdown =>
+      remainingS != null || timeoutS != null || deadlineAt != null;
+
+  /// Remaining time until the prompt's deadline, anchored to the monotonic
+  /// receipt timestamp [receivedAt] whenever [remainingS] or [timeoutS] is
+  /// present. Returns `null` when the prompt carries no deadline metadata.
+  Duration? remainingDuration({Duration? now}) {
+    final anchorSeconds = remainingS ?? timeoutS?.toDouble();
+    if (anchorSeconds != null) {
+      final elapsed = receivedAt == null
+          ? Duration.zero
+          : (now ?? clarifyMonotonicNow()) - receivedAt!;
+      final leftMs = (anchorSeconds * 1000).round() - elapsed.inMilliseconds;
+      return leftMs <= 0 ? Duration.zero : Duration(milliseconds: leftMs);
+    }
+    if (deadlineAt != null) {
+      final nowEpochS = DateTime.now().millisecondsSinceEpoch / 1000.0;
+      final leftMs = ((deadlineAt! - nowEpochS) * 1000).round();
+      return leftMs <= 0 ? Duration.zero : Duration(milliseconds: leftMs);
+    }
+    return null;
+  }
 
   /// Encodes a staged answer in Hermes' choice order, with custom text last.
   /// For a single choice, nonempty custom text takes precedence.
@@ -56,10 +105,20 @@ class GatewayClarifyRequest {
   /// `questionId`. Questions missing a usable `qid` in a batch are dropped,
   /// since the gateway cannot correlate an answer without one.
   static List<GatewayClarifyRequest> fromEventDataList(
-    Map<String, dynamic> data,
-  ) {
+    Map<String, dynamic> data, {
+    Duration? receivedAt,
+  }) {
     final requestId = data['request_id']?.toString().trim() ?? '';
     if (requestId.isEmpty) return const [];
+
+    final createdAt = _optionalDouble(data['created_at']);
+    final deadlineAt = _optionalDouble(data['deadline_at']);
+    final remainingS = _optionalDouble(data['remaining_s']);
+    final timeoutS = _optionalInt(data['timeout_s']);
+    final restored = data['restored'] == true;
+    final hasTimer =
+        remainingS != null || timeoutS != null || deadlineAt != null;
+    final stamp = receivedAt ?? (hasTimer ? clarifyMonotonicNow() : null);
 
     final rawQuestions = data['questions'];
     if (rawQuestions is List) {
@@ -77,23 +136,40 @@ class GatewayClarifyRequest {
             choices: choices,
             multiSelect:
                 rawQuestion['multi_select'] == true && choices.isNotEmpty,
+            createdAt: createdAt,
+            deadlineAt: deadlineAt,
+            remainingS: remainingS,
+            timeoutS: timeoutS,
+            restored: restored,
+            receivedAt: stamp,
           ),
         );
       }
       return requests;
     }
 
-    final flat = fromEventData(data);
+    final flat = fromEventData(data, receivedAt: stamp);
     return flat == null ? const [] : [flat];
   }
 
   /// Parses the single-question request params with their attached request ID.
-  static GatewayClarifyRequest? fromEventData(Map<String, dynamic> data) {
+  static GatewayClarifyRequest? fromEventData(
+    Map<String, dynamic> data, {
+    Duration? receivedAt,
+  }) {
     final requestId = data['request_id']?.toString().trim() ?? '';
     if (requestId.isEmpty) return null;
 
     final choices = _normalizeChoices(data['choices']);
     final question = _normalizeQuestion(data['question']?.toString());
+    final createdAt = _optionalDouble(data['created_at']);
+    final deadlineAt = _optionalDouble(data['deadline_at']);
+    final remainingS = _optionalDouble(data['remaining_s']);
+    final timeoutS = _optionalInt(data['timeout_s']);
+    final restored = data['restored'] == true;
+    final hasTimer =
+        remainingS != null || timeoutS != null || deadlineAt != null;
+    final stamp = receivedAt ?? (hasTimer ? clarifyMonotonicNow() : null);
 
     return GatewayClarifyRequest(
       requestId: requestId,
@@ -102,7 +178,24 @@ class GatewayClarifyRequest {
           : question,
       choices: choices,
       multiSelect: data['multi_select'] == true && choices.isNotEmpty,
+      createdAt: createdAt,
+      deadlineAt: deadlineAt,
+      remainingS: remainingS,
+      timeoutS: timeoutS,
+      restored: restored,
+      receivedAt: stamp,
     );
+  }
+
+  static double? _optionalDouble(Object? value) {
+    if (value is num && value.isFinite) return value.toDouble();
+    return null;
+  }
+
+  static int? _optionalInt(Object? value) {
+    if (value is int && value >= 0) return value;
+    if (value is num && value.isFinite && value >= 0) return value.round();
+    return null;
   }
 
   static List<String> _normalizeChoices(Object? rawChoices) {

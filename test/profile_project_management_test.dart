@@ -6,12 +6,16 @@ import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/chat_browser_data.dart';
 import 'dart:async';
 
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/chat_list_view.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/screens/profile_project_actions.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
+import 'package:wing/core/theme/wing_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class _ProjectHost {
@@ -614,4 +618,231 @@ void main() {
       expect(host.calls.where((call) => call.$2 == 'projects.tree'), isEmpty);
     },
   );
+
+  group('U18 shared projects delete guard and agent sharing UI', () {
+    test('parseProjectAgents and ChatBrowserData.projectAgents parse metadata', () async {
+      expect(parseProjectAgents(null), isNull);
+      expect(parseProjectAgents(['a', ' b ', '', 'a', 42]), ['a', 'b']);
+
+      host.projects['a'] = [
+        {
+          ...host.projects['a']!.single,
+          'agents': ['a', 'b'],
+        },
+      ];
+      await controller.refresh();
+      final browser = ChatBrowserData(controller);
+      addTearDown(browser.dispose);
+      expect(browser.projectAgents('a', 'project-a'), ['a', 'b']);
+    });
+
+    testWidgets(
+      'shared project delete dialog defaults to unsharing with busy lock and error recovery',
+      (tester) async {
+        final browser = ChatBrowserData(controller);
+        addTearDown(browser.dispose);
+        final session = (await browser.projectActionsFor(
+          controller.current!.scope,
+          BrowserProject.fromWire(controller.current!.projects.single),
+        ))!;
+        addTearDown(session.dispose);
+
+        var unshareCalls = 0;
+        var failUnshare = true;
+        Completer<void>? unshareGate;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => showProjectDeleteDialog(
+                      context,
+                      session,
+                      sharedAgents: const ['a', 'b'],
+                      onUnshareFromCurrentAgent: () async {
+                        unshareCalls++;
+                        await unshareGate?.future;
+                        if (failUnshare) {
+                          throw StateError('Unshare failed; retry');
+                        }
+                      },
+                    ),
+                    child: const Text('Open shared delete'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open shared delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Remove shared project?'), findsOneWidget);
+        expect(find.textContaining('shared with b'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('project-unshare-confirm')),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('project-delete-all-confirm')),
+          findsOneWidget,
+        );
+
+        // Hold unshare: dialog stays open with busy progress and blocks pop/repeat.
+        unshareGate = Completer<void>();
+        await tester.tap(find.byKey(const ValueKey('project-unshare-confirm')));
+        await tester.pump();
+        expect(unshareCalls, 1);
+        expect(find.bySemanticsLabel('Removing from this agent'), findsOneWidget);
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(find.text('Remove shared project?'), findsOneWidget);
+        await tester.tap(find.byKey(const ValueKey('project-unshare-confirm')));
+        expect(unshareCalls, 1);
+
+        // Fail unshare: inline error stays open without calling projects.delete.
+        unshareGate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Unshare failed; retry'), findsOneWidget);
+        expect(host.calls.where((c) => c.$2 == 'projects.delete'), isEmpty);
+
+        // Retry succeeds and dismisses dialog without deleting for all agents.
+        failUnshare = false;
+        unshareGate = null;
+        await tester.tap(find.byKey(const ValueKey('project-unshare-confirm')));
+        await tester.pumpAndSettle();
+        expect(find.text('Remove shared project?'), findsNothing);
+        expect(unshareCalls, 2);
+        expect(host.calls.where((c) => c.$2 == 'projects.delete'), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'shared project delete dialog offers explicit Delete for all agents',
+      (tester) async {
+        final browser = ChatBrowserData(controller);
+        addTearDown(browser.dispose);
+        final session = (await browser.projectActionsFor(
+          controller.current!.scope,
+          BrowserProject.fromWire(controller.current!.projects.single),
+        ))!;
+        addTearDown(session.dispose);
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => showProjectDeleteDialog(
+                      context,
+                      session,
+                      sharedAgents: const ['a', 'b'],
+                      onUnshareFromCurrentAgent: () async {},
+                    ),
+                    child: const Text('Open shared delete'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open shared delete'));
+        await tester.pumpAndSettle();
+
+        host.deleteGate = Completer<void>();
+        await tester.tap(
+          find.byKey(const ValueKey('project-delete-all-confirm')),
+        );
+        await tester.pump();
+        expect(
+          find.bySemanticsLabel('Deleting project for all agents'),
+          findsOneWidget,
+        );
+        host.deleteGate!.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('Remove shared project?'), findsNothing);
+        expect(host.calls.where((c) => c.$2 == 'projects.delete'), hasLength(1));
+      },
+    );
+
+    testWidgets(
+      'ProjectEditorDialog multi-select agent chips keep at least one selected and return agents',
+      (tester) async {
+        final browser = ChatBrowserData(controller);
+        addTearDown(browser.dispose);
+        final session = (await browser.projectActionsFor(
+          controller.current!.scope,
+          BrowserProject.fromWire(controller.current!.projects.single),
+        ))!;
+        addTearDown(session.dispose);
+
+        ProjectEditorResult? dialogResult;
+        List<String>? savedAgents;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () async {
+                      dialogResult = await showDialog<ProjectEditorResult>(
+                        context: context,
+                        builder: (_) => ProjectEditorDialog.edit(
+                          project: session.project!,
+                          createFolders: session.createFilesBrowser,
+                          availableAgents: const ['a', 'b', 'c'],
+                          initialAgents: const ['a'],
+                          save: (_) async {},
+                          onSaveWithAgents: (draft, agents) async {
+                            savedAgents = agents;
+                          },
+                        ),
+                      );
+                    },
+                    child: const Text('Open editor'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open editor'));
+        await tester.pumpAndSettle();
+
+        final chipA = find.byKey(const ValueKey('project-agent-chip-a'));
+        final chipB = find.byKey(const ValueKey('project-agent-chip-b'));
+        await tester.ensureVisible(chipA);
+        expect(tester.widget<FilterChip>(chipA).selected, isTrue);
+        expect(tester.widget<FilterChip>(chipB).selected, isFalse);
+
+        // Cannot deselect the last remaining agent.
+        await tester.tap(chipA);
+        await tester.pump();
+        expect(tester.widget<FilterChip>(chipA).selected, isTrue);
+
+        // Select b, then deselect a -> ['b'].
+        await tester.tap(chipB);
+        await tester.pump();
+        expect(tester.widget<FilterChip>(chipB).selected, isTrue);
+        await tester.tap(chipA);
+        await tester.pump();
+        expect(tester.widget<FilterChip>(chipA).selected, isFalse);
+
+        await tester.tap(find.byKey(const ValueKey('project-edit-confirm')));
+        await tester.pumpAndSettle();
+        expect(savedAgents, ['b']);
+        expect(dialogResult?.agents, ['b']);
+      },
+    );
+  });
 }

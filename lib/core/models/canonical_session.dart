@@ -11,6 +11,7 @@ final class CanonicalAdmission {
     required Iterable<String> controls,
     this.outcome,
     this.steering = false,
+    this.steerEvidence,
   }) : controls = Set.unmodifiable(controls);
 
   final String id, inputId, sessionId, status, text;
@@ -18,9 +19,12 @@ final class CanonicalAdmission {
   final int? generation;
   final String? outcome;
   final bool steering;
+  final String? steerEvidence;
   final Set<String> controls;
   bool get queued => status == 'queued';
   bool get unknown => status == 'unknown';
+  bool get steerConsumed => steerEvidence == 'consumed';
+  bool get steerNeedsConfirmation => steerEvidence == 'needs_confirmation';
 
   factory CanonicalAdmission.fromJson(Map value) {
     final ref = value['ref'];
@@ -37,6 +41,14 @@ final class CanonicalAdmission {
         !const {'queued', 'started', 'unknown', 'terminal'}.contains(status)) {
       throw const FormatException('Invalid Hermes admission receipt');
     }
+    final rawSteerEvidence = value['steer_evidence'];
+    final steerEvidence = const {
+      'consumed',
+      'needs_confirmation',
+      'unknown',
+    }.contains(rawSteerEvidence)
+        ? rawSteerEvidence as String
+        : null;
     return CanonicalAdmission(
       id: id,
       inputId: value['input_id'] is String ? value['input_id'] as String : '',
@@ -47,6 +59,7 @@ final class CanonicalAdmission {
       generation: value['execution_generation'] as int?,
       outcome: value['outcome'] as String?,
       steering: value['steering'] == true,
+      steerEvidence: steerEvidence,
       controls: (value['controls'] as List? ?? const []).whereType<String>(),
     );
   }

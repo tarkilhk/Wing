@@ -7,6 +7,7 @@ enum SessionGoalWaitType { until, session, pid }
 enum SessionControlAction {
   goalPause('goal.pause'),
   goalResume('goal.resume'),
+  goalEdit('goal.edit'),
   goalClear('goal.clear'),
   goalUnwait('goal.unwait'),
   loopPause('loop.pause'),
@@ -100,6 +101,12 @@ class SessionGoalWaitBarrier {
 }
 
 class SessionGoal {
+  static const String budgetPausePrefix = 'turn budget exhausted';
+
+  /// Idle threshold after which a non-waiting goal is considered stale
+  /// (matches upstream Hermes Desktop `GOAL_STALE_AFTER_MS = 6h`).
+  static const Duration staleAfter = Duration(hours: 6);
+
   final String title;
   final SessionGoalStatus status;
   final int turnsUsed;
@@ -129,6 +136,86 @@ class SessionGoal {
     this.lastReason,
     this.waitBarrier,
   });
+
+  /// True when the goal paused because it exhausted its turn budget and no
+  /// wait barrier owns the next step. Resuming grants another [maxTurns] round.
+  bool get isBudgetExhausted {
+    if (status != SessionGoalStatus.paused || waitBarrier != null) {
+      return false;
+    }
+    final reason = pausedReason?.trim().toLowerCase();
+    if (reason != null && reason.isNotEmpty) {
+      return reason.startsWith(budgetPausePrefix);
+    }
+    return maxTurns > 0 && turnsUsed >= maxTurns;
+  }
+
+  /// How long this goal has gone without activity, or null when a turn is
+  /// running, a wait barrier owns the next step, or no timestamp was supplied.
+  Duration? idleDuration({DateTime? now, bool sessionBusy = false}) {
+    if (sessionBusy || waitBarrier != null) return null;
+    final lastSeconds = updatedAt ?? createdAt;
+    if (lastSeconds == null || !lastSeconds.isFinite || lastSeconds <= 0) {
+      return null;
+    }
+    final referenceMs = (now ?? DateTime.now()).millisecondsSinceEpoch;
+    final elapsedMs = referenceMs - (lastSeconds * 1000).round();
+    return Duration(milliseconds: elapsedMs > 0 ? elapsedMs : 0);
+  }
+
+  /// Whether this goal has been idle for at least [staleAfter] at [now].
+  bool isStaleAt(DateTime now, {bool sessionBusy = false}) {
+    final idle = idleDuration(now: now, sessionBusy: sessionBusy);
+    return idle != null && idle >= staleAfter;
+  }
+
+  /// Whether this goal is currently stale relative to [DateTime.now].
+  bool get isStale => isStaleAt(DateTime.now());
+
+  /// Done goals and stale goals can be dismissed in one tap without losing
+  /// active work.
+  bool isDismissableAt(DateTime now, {bool sessionBusy = false}) =>
+      status == SessionGoalStatus.done ||
+      isStaleAt(now, sessionBusy: sessionBusy);
+
+  bool get isDismissable => isDismissableAt(DateTime.now());
+
+  /// Builds wire arguments for `goal.edit` with optimistic round guards.
+  Map<String, dynamic> editArgs(String text) =>
+      buildGoalEditArgs(this, text: text);
+
+  /// Builds wire arguments for `subgoal.add`, optionally guarded by this
+  /// goal's round identity (`expected_title` / `expected_created_at`).
+  Map<String, dynamic> addSubgoalArgs(
+    String text, {
+    bool includeRoundGuards = true,
+  }) => buildSubgoalAddArgs(
+    text,
+    expectedTitle: includeRoundGuards ? title : null,
+    expectedCreatedAt: includeRoundGuards ? createdAt : null,
+  );
+
+  /// Builds wire arguments for `goal.edit` guarded by [goal]'s title and
+  /// optional creation timestamp.
+  static Map<String, dynamic> buildGoalEditArgs(
+    SessionGoal goal, {
+    required String text,
+  }) => {
+    'text': text.trim(),
+    'expected_title': goal.title,
+    if (goal.createdAt != null) 'expected_created_at': goal.createdAt,
+  };
+
+  /// Builds wire arguments for `subgoal.add` with optional round guards.
+  static Map<String, dynamic> buildSubgoalAddArgs(
+    String text, {
+    String? expectedTitle,
+    num? expectedCreatedAt,
+  }) => {
+    'text': text.trim(),
+    'expected_title': ?expectedTitle,
+    'expected_created_at': ?expectedCreatedAt,
+  };
 }
 
 enum SessionLoopStatus { active, paused, done }

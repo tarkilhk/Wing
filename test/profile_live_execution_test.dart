@@ -1015,4 +1015,32 @@ void main() {
     expect(call('first'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'settled live execution folds completed multi-delegation runs into tasks complete',
+    (tester) async {
+      ChatToolEntry delegated(String id) => ChatToolEntry(
+        GatewayToolActivity(
+          toolId: id,
+          name: 'delegate_task',
+          phase: GatewayToolActivityPhase.completed,
+          arguments: '{"tasks":[{"goal":"Subtask $id"}]}',
+          result: '{"results":[{"task_index":0,"status":"completed"}]}',
+          durationSeconds: 0.8,
+        ),
+      );
+      await show(
+        tester,
+        [delegated('sub-1'), delegated('sub-2')],
+        running: false,
+      );
+      await tester.openLiveActivity();
+      expect(find.text('2 tasks complete'), findsOneWidget);
+      expect(find.byType(ProfileToolCall), findsNothing);
+      await tester.tap(find.text('2 tasks complete'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileToolCall), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

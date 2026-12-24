@@ -5,6 +5,111 @@ import 'user_message_content.dart';
 import 'composer_reference.dart';
 import 'transcript_notice.dart';
 
+/// Structured quote-reply metadata stored on a user row (`display_metadata.reply_to`).
+/// Mirrors upstream `agent/reply_quote.py::normalize_reply_to`.
+final class MessageReplyQuote {
+  const MessageReplyQuote({
+    required this.author,
+    required this.excerpt,
+    this.messageId,
+    this.rowId,
+  });
+
+  static const int maxExcerptLength = 2000;
+  static const int maxMessageIdLength = 256;
+
+  final String author;
+  final String excerpt;
+  final String? messageId;
+  final int? rowId;
+
+  bool get isUser => author == 'user';
+  bool get isAssistant => author == 'assistant';
+
+  static MessageReplyQuote? fromJson(Object? value) {
+    if (value is! Map) return null;
+    final author = value['author'];
+    final rawExcerpt = value['excerpt'];
+    if ((author != 'user' && author != 'assistant') ||
+        rawExcerpt is! String ||
+        rawExcerpt.trim().isEmpty) {
+      return null;
+    }
+    var excerpt = rawExcerpt.trim();
+    if (excerpt.length > maxExcerptLength) {
+      excerpt = excerpt.substring(0, maxExcerptLength);
+    }
+    String? messageId;
+    final rawMessageId = value['message_id'];
+    if (rawMessageId is String && rawMessageId.isNotEmpty) {
+      messageId = rawMessageId.length > maxMessageIdLength
+          ? rawMessageId.substring(0, maxMessageIdLength)
+          : rawMessageId;
+    }
+    int? rowId;
+    final rawRowId = value['row_id'];
+    if (rawRowId is int && rawRowId > 0) {
+      rowId = rawRowId;
+    }
+    if (messageId == null && rowId == null) return null;
+    return MessageReplyQuote(
+      author: author as String,
+      excerpt: excerpt,
+      messageId: messageId,
+      rowId: rowId,
+    );
+  }
+
+  static MessageReplyQuote? fromRow(Map<Object?, Object?> row) {
+    final metadata = row['display_metadata'];
+    if (metadata is! Map) return null;
+    return fromJson(metadata['reply_to']);
+  }
+
+  static String? normalizeExcerpt(String text) {
+    final collapsed = text.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (collapsed.isEmpty) return null;
+    return collapsed.length > maxExcerptLength
+        ? collapsed.substring(0, maxExcerptLength)
+        : collapsed;
+  }
+
+  Map<String, dynamic> toJson() => {
+    'author': author,
+    'excerpt': excerpt,
+    if (messageId != null) 'message_id': messageId,
+    if (rowId != null) 'row_id': rowId,
+  };
+
+  @override
+  bool operator ==(Object other) =>
+      other is MessageReplyQuote &&
+      author == other.author &&
+      excerpt == other.excerpt &&
+      messageId == other.messageId &&
+      rowId == other.rowId;
+
+  @override
+  int get hashCode => Object.hash(author, excerpt, messageId, rowId);
+}
+
+String? _validMessageUid(Object? value) {
+  if (value is! String) return null;
+  final trimmed = value.trim();
+  if (trimmed.isEmpty || trimmed.length > 256) return null;
+  return trimmed;
+}
+
+/// Optional server-assigned unique message identifier used to reconcile live
+/// background completion notices with hydrated history rows (`#169529`).
+String? readingMessageUid(Map<Object?, Object?> row) {
+  final direct = _validMessageUid(row['message_uid']);
+  if (direct != null) return direct;
+  final metadata = row['display_metadata'];
+  if (metadata is Map) return _validMessageUid(metadata['message_uid']);
+  return null;
+}
+
 /// Fields that describe a saved row's reading presentation, never live state.
 /// Capture is shallow: large content is validated by the snapshot encoder after
 /// it has selected the worker path, rather than walking it on the UI isolate.
@@ -13,6 +118,7 @@ Map<String, dynamic> captureReadingSnapshotMessage(Map<String, dynamic> row) =>
       for (final key in [
         'id',
         'row_id',
+        'message_uid',
         'role',
         'content',
         'text',
@@ -47,7 +153,9 @@ Map<String, dynamic> captureReadingSnapshotMessage(Map<String, dynamic> row) =>
             'display_text',
             'model_only',
             'submission_id',
+            'message_uid',
             if (row['role'] == 'user') 'typed_ask',
+            if (row['role'] == 'user') 'reply_to',
           ])
             if (metadata.containsKey(key)) key: metadata[key],
           if (metadata['content_refused'] case final Map refused)
@@ -76,6 +184,8 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
     final value = row[key];
     if (value is int || value is String) result[key] = value;
   }
+  final topMessageUid = _validMessageUid(row['message_uid']);
+  if (topMessageUid != null) result['message_uid'] = topMessageUid;
   for (final key in ['_reply_turn', '_reply_admission']) {
     final value = row[key];
     if (value is String && value.isNotEmpty && value.length <= 256) {
@@ -139,12 +249,20 @@ Map<String, dynamic> projectReadingSnapshotMessage(Map row) {
   }
   final metadata = answerMessageDisplayMetadata(Map<String, dynamic>.from(row));
   final displayMetadata = <String, dynamic>{};
+  final metadataMessageUid = _validMessageUid(metadata['message_uid']);
+  if (metadataMessageUid != null) {
+    displayMetadata['message_uid'] = metadataMessageUid;
+  }
   final submission = metadata['submission_id'];
   if (result['role'] == 'user' &&
       submission is String &&
       submission.isNotEmpty &&
       submission.length <= 256) {
     displayMetadata['submission_id'] = submission;
+  }
+  if (result['role'] == 'user') {
+    final replyTo = MessageReplyQuote.fromJson(metadata['reply_to']);
+    if (replyTo != null) displayMetadata['reply_to'] = replyTo.toJson();
   }
   final typedAsk = metadata['typed_ask'];
   if (result['role'] == 'user' &&

@@ -22,6 +22,12 @@ import '../services/chat_browser_data.dart';
 typedef ProjectFilesOpener =
     FutureOr<void> Function(WorkspaceScope scope, BrowserProject project);
 
+/// Dialog result returned by [ProjectEditorDialog] after a confirmed save.
+typedef ProjectEditorResult = ({
+  ProjectDraft draft,
+  List<String>? agents,
+});
+
 const _projectColors = <String>[
   'hsl(0 68% 58%)',
   'hsl(30 68% 58%)',
@@ -41,6 +47,12 @@ Future<void> showProjectActions(
   BuildContext context,
   BrowserActionSession session, {
   ProjectFilesOpener? onBrowseProjectFiles,
+  List<String>? sharedAgents,
+  Future<void> Function()? onUnshareFromCurrentAgent,
+  List<String>? availableAgents,
+  List<String>? initialAgents,
+  Future<void> Function(ProjectDraft draft, List<String>? agents)?
+  onSaveProjectWithAgents,
 }) async {
   final visibleChoices = [
     for (final choice in session.choices)
@@ -85,11 +97,17 @@ Future<void> showProjectActions(
     return;
   }
   if (action == BrowserAction.editProject) {
-    await showDialog<void>(
+    final resolvedAvailable = availableAgents ?? const <String>[];
+    final resolvedInitial =
+        initialAgents ?? session.projectAgents ?? [session.scope.profileName];
+    await showDialog<ProjectEditorResult>(
       context: context,
       builder: (_) => ProjectEditorDialog.edit(
         project: session.project!,
         createFolders: session.createFilesBrowser,
+        availableAgents: resolvedAvailable,
+        initialAgents: resolvedInitial,
+        onSaveWithAgents: onSaveProjectWithAgents,
         save: (draft) async {
           final saved = await session.perform(
             BrowserAction.editProject,
@@ -108,11 +126,28 @@ Future<void> showProjectActions(
     );
     return;
   }
-  await showDialog<void>(
-    context: context,
-    builder: (context) => _ProjectDeleteDialog(session: session),
+  await showProjectDeleteDialog(
+    context,
+    session,
+    sharedAgents: sharedAgents ?? session.sharedAgents,
+    onUnshareFromCurrentAgent: onUnshareFromCurrentAgent,
   );
 }
+
+/// Opens the Studio-styled project delete/unshare confirmation dialog (`U18`).
+Future<void> showProjectDeleteDialog(
+  BuildContext context,
+  BrowserActionSession session, {
+  List<String> sharedAgents = const [],
+  Future<void> Function()? onUnshareFromCurrentAgent,
+}) => showDialog<void>(
+  context: context,
+  builder: (context) => _ProjectDeleteDialog(
+    session: session,
+    sharedAgents: sharedAgents,
+    onUnshareFromCurrentAgent: onUnshareFromCurrentAgent,
+  ),
+);
 
 Widget projectAvatar(
   BuildContext context,
@@ -135,15 +170,31 @@ Widget projectAvatar(
 }
 
 class _ProjectDeleteDialog extends StatefulWidget {
-  const _ProjectDeleteDialog({required this.session});
+  const _ProjectDeleteDialog({
+    required this.session,
+    this.sharedAgents = const [],
+    this.onUnshareFromCurrentAgent,
+  });
   final BrowserActionSession session;
+  final List<String> sharedAgents;
+  final Future<void> Function()? onUnshareFromCurrentAgent;
 
   @override
   State<_ProjectDeleteDialog> createState() => _ProjectDeleteDialogState();
 }
 
 class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
-  bool get _pending => widget.session.state.submitting;
+  bool _unsharing = false;
+  String? _unshareError;
+
+  bool get _pending => widget.session.state.submitting || _unsharing;
+  String? get _error => _unshareError ?? widget.session.state.error;
+  String get _currentAgent => widget.session.scope.profileName;
+  List<String> get _otherAgents => [
+    for (final agent in widget.sharedAgents)
+      if (agent.trim().isNotEmpty && agent != _currentAgent) agent,
+  ];
+  bool get _isShared => widget.sharedAgents.length > 1;
 
   @override
   void initState() {
@@ -162,44 +213,114 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
   }
 
   Future<void> _delete() async {
+    if (_pending) return;
+    if (_unshareError != null) setState(() => _unshareError = null);
     if (await widget.session.perform(BrowserAction.delete) && mounted) {
       Navigator.pop(context);
     }
   }
 
+  Future<void> _unshare() async {
+    final action = widget.onUnshareFromCurrentAgent;
+    if (_pending || action == null) return;
+    setState(() {
+      _unsharing = true;
+      _unshareError = null;
+    });
+    try {
+      await action();
+      if (mounted) Navigator.pop(context);
+    } catch (error) {
+      if (mounted) {
+        setState(
+          () => _unshareError = error is StateError
+              ? error.message.toString()
+              : 'Could not remove this project from $_currentAgent. Try again.',
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _unsharing = false);
+    }
+  }
+
   @override
-  Widget build(BuildContext context) => PopScope(
-    canPop: !_pending,
-    child: StudioDialog(
-      scrollable: true,
-      title: const Text('Delete project?'),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            'Remove "${widget.session.title}" from Hermes? Its chats will remain in Recents and All chats. Files on the host will not be deleted.',
-          ),
-          if (widget.session.state.error case final failure?) ...[
-            const SizedBox(height: 12),
-            StudioError(failure),
+  Widget build(BuildContext context) {
+    final others = _otherAgents;
+    final shared = _isShared;
+    final colors = Theme.of(context).colorScheme;
+    return PopScope(
+      canPop: !_pending,
+      child: StudioDialog(
+        scrollable: true,
+        title: Text(shared ? 'Remove shared project?' : 'Delete project?'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            if (shared) ...[
+              Text(
+                others.isEmpty
+                    ? '"${widget.session.title}" is shared across multiple agents. Removing it from $_currentAgent keeps the project for other agents. Deleting it for all agents removes it everywhere; files on the host will not be deleted.'
+                    : '"${widget.session.title}" is shared with ${others.join(', ')}. Removing it from $_currentAgent keeps the project for ${others.join(', ')}. Deleting it for all agents removes it everywhere; files on the host will not be deleted.',
+              ),
+              const SizedBox(height: 12),
+              StudioButtonPress(
+                child: TextButton(
+                  key: const ValueKey('project-delete-all-confirm'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: colors.error,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 8,
+                    ),
+                  ),
+                  onPressed: _pending ? null : _delete,
+                  child: const Text('Delete for all agents'),
+                ),
+              ),
+            ] else
+              Text(
+                'Remove "${widget.session.title}" from Hermes? Its chats will remain in Recents and All chats. Files on the host will not be deleted.',
+              ),
+            if (_error case final failure?) ...[
+              const SizedBox(height: 12),
+              StudioError(failure),
+            ],
           ],
+        ),
+        actions: [
+          if (shared)
+            StudioFormActions(
+              onCancel: _pending ? null : () => Navigator.pop(context),
+              onConfirm:
+                  _pending || widget.onUnshareFromCurrentAgent == null
+                  ? null
+                  : _unshare,
+              confirmKey: const ValueKey('project-unshare-confirm'),
+              confirmLabel: 'Remove from this agent',
+              confirmIcon: Icons.link_off,
+              caution: !widget.session.state.submitting,
+              destructive: widget.session.state.submitting,
+              busy: _pending,
+              progressLabel: widget.session.state.submitting
+                  ? 'Deleting project for all agents'
+                  : 'Removing from this agent',
+            )
+          else
+            StudioFormActions(
+              onCancel: _pending ? null : () => Navigator.pop(context),
+              onConfirm: _pending ? null : _delete,
+              confirmKey: const ValueKey('project-delete-confirm'),
+              confirmLabel: 'Delete project',
+              confirmIcon: Icons.delete_outline,
+              destructive: true,
+              busy: _pending,
+              progressLabel: 'Deleting project',
+            ),
         ],
       ),
-      actions: [
-        StudioFormActions(
-          onCancel: _pending ? null : () => Navigator.pop(context),
-          onConfirm: _pending ? null : _delete,
-          confirmKey: const ValueKey('project-delete-confirm'),
-          confirmLabel: 'Delete project',
-          confirmIcon: Icons.delete_outline,
-          destructive: true,
-          busy: _pending,
-          progressLabel: 'Deleting project',
-        ),
-      ],
-    ),
-  );
+    );
+  }
 }
 
 class _ProjectAppearancePicker extends StatelessWidget {
@@ -296,6 +417,9 @@ class ProjectEditorDialog extends StatefulWidget {
     required this.createFolders,
     required this.save,
     required Future<String> Function() this.loadDefaultFolder,
+    this.availableAgents = const [],
+    this.initialAgents = const [],
+    this.onSaveWithAgents,
   }) : project = null;
 
   const ProjectEditorDialog.edit({
@@ -303,12 +427,19 @@ class ProjectEditorDialog extends StatefulWidget {
     required BrowserProject this.project,
     required this.createFolders,
     required this.save,
+    this.availableAgents = const [],
+    this.initialAgents = const [],
+    this.onSaveWithAgents,
   }) : loadDefaultFolder = null;
 
   final Future<String> Function()? loadDefaultFolder;
   final BrowserProject? project;
   final ServerFilesBrowser Function() createFolders;
   final Future<void> Function(ProjectDraft) save;
+  final List<String> availableAgents;
+  final List<String> initialAgents;
+  final Future<void> Function(ProjectDraft draft, List<String>? agents)?
+  onSaveWithAgents;
 
   @override
   State<ProjectEditorDialog> createState() => _ProjectEditorDialogState();
@@ -327,9 +458,43 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
   String? _folderFailure;
   late String _color = widget.project?.color ?? '';
   late String _icon = widget.project?.icon ?? 'folder-library';
+  late final List<String> _availableAgents = _dedupeAgents(
+    widget.availableAgents,
+  );
+  late final List<String> _selectedAgents = _initialSelectedAgents();
+  bool get _showsAgents => _availableAgents.length > 1;
   bool get _editing => widget.project != null;
   bool _pending = false;
   String? _failure;
+
+  static List<String> _dedupeAgents(List<String> agents) {
+    final seen = <String>{};
+    return [
+      for (final agent in agents)
+        if (agent.trim().isNotEmpty && seen.add(agent.trim())) agent.trim(),
+    ];
+  }
+
+  List<String> _initialSelectedAgents() {
+    if (_availableAgents.length <= 1) return const [];
+    final availableSet = _availableAgents.toSet();
+    final initial = [
+      for (final agent in _dedupeAgents(widget.initialAgents))
+        if (availableSet.contains(agent)) agent,
+    ];
+    return initial.isEmpty ? [_availableAgents.first] : initial;
+  }
+
+  void _toggleAgent(String agent, bool selected) {
+    if (_pending) return;
+    if (selected) {
+      if (!_selectedAgents.contains(agent)) {
+        setState(() => _selectedAgents.add(agent));
+      }
+    } else if (_selectedAgents.length > 1) {
+      setState(() => _selectedAgents.remove(agent));
+    }
+  }
 
   @override
   void initState() {
@@ -413,15 +578,28 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
       _pending = true;
       _failure = null;
     });
+    final draft = (
+      name: _name.text.trim(),
+      path: _path,
+      color: _color,
+      icon: _icon,
+      replaceFolder: !_editing || _customFolder,
+    );
+    final selectedAgents = _showsAgents
+        ? List<String>.unmodifiable(_selectedAgents)
+        : null;
     try {
-      await widget.save((
-        name: _name.text.trim(),
-        path: _path,
-        color: _color,
-        icon: _icon,
-        replaceFolder: !_editing || _customFolder,
-      ));
-      if (mounted) Navigator.pop(context);
+      if (widget.onSaveWithAgents != null) {
+        await widget.onSaveWithAgents!(draft, selectedAgents);
+      } else {
+        await widget.save(draft);
+      }
+      if (mounted) {
+        Navigator.pop<ProjectEditorResult>(context, (
+          draft: draft,
+          agents: selectedAgents,
+        ));
+      }
     } catch (error) {
       if (mounted) {
         setState(
@@ -559,6 +737,29 @@ class _ProjectEditorDialogState extends State<ProjectEditorDialog> {
               onColor: (value) => setState(() => _color = value),
               onIcon: (value) => setState(() => _icon = value),
             ),
+            if (_showsAgents) ...[
+              const SizedBox(height: 20),
+              const Text('Agents'),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final agent in _availableAgents)
+                    StudioButtonPress(
+                      child: FilterChip(
+                        key: ValueKey('project-agent-chip-$agent'),
+                        showCheckmark: false,
+                        label: Text(agent),
+                        selected: _selectedAgents.contains(agent),
+                        onSelected: _pending
+                            ? null
+                            : (selected) => _toggleAgent(agent, selected),
+                      ),
+                    ),
+                ],
+              ),
+            ],
           ],
         ),
       ),

@@ -13,6 +13,7 @@ import 'anchored_expansion_tile.dart';
 import 'package:flutter/services.dart';
 
 import '../models/chat_output.dart';
+import '../models/reading_snapshot_message.dart';
 import '../models/user_message_content.dart';
 import '../models/bots.dart';
 import '../models/transcript_message.dart';
@@ -81,6 +82,8 @@ class ProfileMessage extends StatelessWidget {
   final UserAttachmentImageLoader? loadAttachmentImage;
   final Object? videoThumbnailScope;
   final VoidCallback? onReply;
+  final MessageReplyQuote? replyTo;
+  final ValueChanged<MessageReplyQuote>? onOpenReplyTarget;
   final VoidCallback? onReadAloud;
   final bool readingAloud;
   final Widget? actions;
@@ -107,6 +110,8 @@ class ProfileMessage extends StatelessWidget {
     this.loadAttachmentImage,
     this.videoThumbnailScope,
     this.onReply,
+    this.replyTo,
+    this.onOpenReplyTarget,
     this.onReadAloud,
     this.readingAloud = false,
     this.actions,
@@ -130,6 +135,92 @@ class ProfileMessage extends StatelessWidget {
       (message.role == 'assistant' &&
           message.kind == TranscriptMessageKind.dialogue &&
           BotConversationScope.maybeOf(context)?.name != null);
+
+  Widget _replyHeader(
+    BuildContext context,
+    MessageReplyQuote reply,
+    ColorScheme colors,
+  ) {
+    final theme = Theme.of(context);
+    final author = reply.isUser ? 'You' : 'Hermes';
+    final label = 'Replying to $author';
+    final bg = Color.lerp(colors.surface, colors.primaryContainer, 0.38)!;
+    final body = Container(
+      decoration: BoxDecoration(
+        color: bg,
+        border: BorderDirectional(
+          start: BorderSide(color: colors.primary, width: 2.5),
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.reply_outlined,
+                size: 13,
+                color: colors.onPrimaryContainer.withValues(alpha: 0.72),
+              ),
+              const SizedBox(width: 4),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: colors.onPrimaryContainer.withValues(alpha: 0.78),
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 2),
+          Text(
+            reply.excerpt,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: colors.onPrimaryContainer.withValues(alpha: 0.9),
+              height: 1.3,
+            ),
+          ),
+        ],
+      ),
+    );
+    final tappable = onOpenReplyTarget != null;
+    final clipped = ClipRRect(
+      borderRadius: WingRadius.control,
+      child: Material(
+        type: MaterialType.transparency,
+        child: tappable
+            ? StudioButtonPress(
+                child: InkWell(
+                  key: ValueKey(('user-reply-header', message.id)),
+                  onTap: () => onOpenReplyTarget!(reply),
+                  child: body,
+                ),
+              )
+            : KeyedSubtree(
+                key: ValueKey(('user-reply-header', message.id)),
+                child: body,
+              ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 8, 8, 0),
+      child: Semantics(
+        button: tappable,
+        label: '$label: ${reply.excerpt}',
+        hint: tappable ? 'Jump to original message' : null,
+        child: ExcludeSemantics(child: clipped),
+      ),
+    );
+  }
 
   Widget _userBubble(
     BuildContext context,
@@ -171,6 +262,8 @@ class ProfileMessage extends StatelessWidget {
                     mainAxisSize: MainAxisSize.min,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
+                      if (replyTo case final reply?)
+                        _replyHeader(context, reply, colors),
                       if (content.isNotEmpty)
                         Padding(
                           padding: const EdgeInsets.fromLTRB(10, 10, 10, 4),
@@ -537,8 +630,11 @@ class ProfileMessage extends StatelessWidget {
       if (onReply != null)
         StudioButtonPress(
           child: IconButton(
+            key: message.id != null
+                ? ValueKey('reply-message-${message.id}')
+                : null,
             tooltip: 'Reply to message',
-            style: compactActionStyle,
+            style: user || botBubble ? compactActionStyle : null,
             onPressed: streaming ? null : onReply,
             icon: const Icon(Icons.reply_outlined, size: 18),
           ),

@@ -170,13 +170,16 @@ class SessionSourceCue extends StatelessWidget {
   }
 }
 
-/// Muted, icon-only cue for a server-confirmed forked chat (`parentSessionId`).
+/// Muted, icon-only cue for a server-confirmed forked chat (`parentSessionId`)
+/// and optional saved branch point (`forkAfterRowId`).
 ///
 /// Renders nothing when [parentSessionId] is null or blank.
 class SessionForkCue extends StatelessWidget {
   const SessionForkCue({
     super.key,
     required this.parentSessionId,
+    this.forkAfterRowId,
+    this.onTap,
     this.color,
     this.size = 14,
   });
@@ -184,23 +187,53 @@ class SessionForkCue extends StatelessWidget {
   static const tooltipLabel = 'Has parent chat';
 
   final String? parentSessionId;
+  final int? forkAfterRowId;
+  final void Function(String parentSessionId, int? forkAfterRowId)? onTap;
   final Color? color;
   final double size;
 
   static bool isVisible(String? parentSessionId) =>
       parentSessionId != null && parentSessionId.trim().isNotEmpty;
 
+  static int? parseForkAfterRowId(Object? raw) =>
+      raw is int && raw > 0 ? raw : null;
+
+  int? get effectiveForkAfterRowId => parseForkAfterRowId(forkAfterRowId);
+
   @override
   Widget build(BuildContext context) {
     if (!isVisible(parentSessionId)) return const SizedBox.shrink();
+    final resolvedParent = parentSessionId!.trim();
+    final rowId = effectiveForkAfterRowId;
     final resolvedColor = color ?? WingTokens.of(context).muted;
+    final icon = Icon(WingIcons.fork, size: size, color: resolvedColor);
+    if (onTap == null) {
+      return Tooltip(
+        message: tooltipLabel,
+        excludeFromSemantics: true,
+        child: Semantics(
+          label: tooltipLabel,
+          child: ExcludeSemantics(child: icon),
+        ),
+      );
+    }
+    final actionLabel = rowId != null
+        ? 'Open parent chat at branch point'
+        : 'Open parent chat';
     return Tooltip(
-      message: tooltipLabel,
+      message: actionLabel,
       excludeFromSemantics: true,
       child: Semantics(
-        label: tooltipLabel,
+        button: true,
+        label: actionLabel,
         child: ExcludeSemantics(
-          child: Icon(WingIcons.fork, size: size, color: resolvedColor),
+          child: StudioButtonPress(
+            child: InkWell(
+              borderRadius: WingRadius.control,
+              onTap: () => onTap!(resolvedParent, rowId),
+              child: Padding(padding: const EdgeInsets.all(4), child: icon),
+            ),
+          ),
         ),
       ),
     );

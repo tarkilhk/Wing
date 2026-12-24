@@ -4,6 +4,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
+import '../models/reading_snapshot_message.dart';
 import '../services/composer_attachment_picker.dart';
 import '../theme/wing_theme.dart';
 import 'adaptive_conversation_composer.dart';
@@ -60,6 +61,8 @@ class ConversationComposer extends StatelessWidget {
     required this.primaryAction,
     this.controls = const [],
     this.beforeField = const [],
+    this.replyingTo,
+    this.onClearReply,
     this.dock,
     this.editing = false,
     this.onAttach,
@@ -72,6 +75,8 @@ class ConversationComposer extends StatelessWidget {
   final List<Widget> controls;
   final FocusNode focusNode;
   final List<Widget> beforeField;
+  final MessageReplyQuote? replyingTo;
+  final VoidCallback? onClearReply;
   final Widget? dock;
   final bool editing;
   final ComposerAttachCallback? onAttach;
@@ -103,6 +108,8 @@ class ConversationComposer extends StatelessWidget {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
+                  if (replyingTo case final reply?)
+                    _ComposerReplyBar(reply: reply, onClear: onClearReply),
                   ...beforeField,
                   AdaptiveConversationComposer(
                     field: field,
@@ -216,6 +223,84 @@ class ConversationComposerField extends StatelessWidget {
         return KeyEventResult.ignored;
       },
       child: textField,
+    );
+  }
+}
+
+class _ComposerReplyBar extends StatelessWidget {
+  const _ComposerReplyBar({required this.reply, this.onClear});
+
+  final MessageReplyQuote reply;
+  final VoidCallback? onClear;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final author = reply.isUser ? 'You' : 'Hermes';
+    return Padding(
+      key: const ValueKey('composer-reply-bar'),
+      padding: const EdgeInsets.fromLTRB(4, 0, 4, 6),
+      child: ClipRRect(
+        borderRadius: WingRadius.control,
+        child: DecoratedBox(
+          decoration: BoxDecoration(
+            color: colors.surfaceContainerHighest.withValues(alpha: 0.45),
+            border: BorderDirectional(
+              start: BorderSide(color: colors.primary, width: 2.5),
+            ),
+          ),
+          child: Padding(
+            padding: const EdgeInsetsDirectional.fromSTEB(10, 4, 2, 4),
+            child: Row(
+              children: [
+                Icon(
+                  Icons.reply_outlined,
+                  size: 16,
+                  color: colors.onSurfaceVariant,
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Replying to $author',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.labelMedium?.copyWith(
+                          color: colors.onSurfaceVariant,
+                        ),
+                      ),
+                      Text(
+                        reply.excerpt,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: colors.onSurface,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                StudioButtonPress(
+                  child: IconButton(
+                    key: const ValueKey('composer-reply-cancel'),
+                    tooltip: 'Cancel reply',
+                    onPressed: onClear,
+                    style: IconButton.styleFrom(
+                      minimumSize: const Size(40, 40),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    icon: const Icon(Icons.close, size: 18),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
     );
   }
 }

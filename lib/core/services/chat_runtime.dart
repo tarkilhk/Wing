@@ -136,12 +136,15 @@ class ChatRuntime {
   int? _failureGeneration;
   ChatMainActivity _main = ChatMainActivity.working;
   bool _compacting = false;
+  String? _diagnosticStatus;
   GatewayToolActivity? _mainTool;
   final _tools = <GatewayToolActivity>[];
   final _activity = <ChatActivityEntry>[];
   int _reasoningOrdinal = 0;
   final _approvals = GatewayApprovalQueue();
   final _approvalCorrelations = <String, Object>{};
+  final _expiredApprovalRules = <ExpiredApprovalRule>[];
+  static const _maxExpiredApprovalRules = 8;
   bool _approvalResponding = false;
   Object? _answeringApproval;
   ChatQuestions? _serverQuestions;
@@ -207,10 +210,12 @@ class ChatRuntime {
     openingError: _openingError,
     mainActivity: _main,
     compacting: _compacting,
+    diagnosticStatus: _diagnosticStatus,
     mainToolActivity: _mainTool,
     toolActivities: _tools,
     activityEntries: _activity,
     approvals: _approvals.requests.map(_approval),
+    expiredApprovalRules: _expiredApprovalRules,
     approvalPosition: _approvals.position,
     approvalTotal: _approvals.total,
     approvalResponding: _approvalResponding,
@@ -284,6 +289,7 @@ class ChatRuntime {
     _approvals.requests,
     _approvals.total,
     _approvalResponding,
+    _expiredApprovalRules.map((r) => r.requestId).toList(),
     _questions?.nativeGeneration,
     _questions?.questions
         .map(
@@ -293,6 +299,7 @@ class ChatRuntime {
             q.question,
             q.choices,
             q.multiSelect,
+            q.restored,
           ],
         )
         .toList(),
@@ -313,10 +320,7 @@ class ChatRuntime {
   Map<String, dynamic> _approvalWire(Map<String, dynamic> raw) {
     final id = raw['request_id'];
     final combined = raw;
-    final parsed = GatewayApprovalRequest.fromEventData({
-      ...combined,
-      if (combined['execution_generation'] is int) 'kind': 'command',
-    });
+    final parsed = GatewayApprovalRequest.fromEventData(combined);
     return {
       'request_id': id,
       'prompt_id': combined['prompt_id'],
@@ -325,12 +329,48 @@ class ChatRuntime {
       'command': parsed.command,
       'description': parsed.description,
       'allow_permanent': parsed.allowPermanent,
+      if (combined.containsKey('allow_session'))
+        'allow_session': combined['allow_session'],
       'smart_denied': parsed.smartDenied,
       'choices': parsed.choices.map((v) => v.wireValue).toList(growable: false),
       'server_request_id': combined['server_request_id'],
       if (combined['mobile_push_event_id'] is String)
         'mobile_push_event_id': combined['mobile_push_event_id'],
     };
+  }
+
+  void _retainExpiredApprovalRule(Map<String, dynamic> raw) {
+    final parsed = GatewayApprovalRequest.fromEventData(raw);
+    final proposal = parsed.ruleProposal;
+    final requestId = raw['request_id'];
+    if (proposal == null || requestId is! String || requestId.isEmpty) return;
+    _expiredApprovalRules.removeWhere((item) => item.requestId == requestId);
+    _expiredApprovalRules.add(
+      ExpiredApprovalRule(
+        requestId: requestId,
+        command: parsed.command,
+        description: parsed.description,
+        proposal: proposal,
+        expiredAt: DateTime.now(),
+      ),
+    );
+    while (_expiredApprovalRules.length > _maxExpiredApprovalRules) {
+      _expiredApprovalRules.removeAt(0);
+    }
+    _events++;
+  }
+
+  void dismissExpiredApprovalRule(String requestId) {
+    if (_closed) return;
+    final before = _expiredApprovalRules.length;
+    _expiredApprovalRules.removeWhere((item) => item.requestId == requestId);
+    if (_expiredApprovalRules.length != before) _events++;
+  }
+
+  void clearExpiredApprovalRules() {
+    if (_closed || _expiredApprovalRules.isEmpty) return;
+    _expiredApprovalRules.clear();
+    _events++;
   }
 
   bool _owns(ChatRuntimeRead capture) =>
@@ -362,6 +402,7 @@ class ChatRuntime {
   void observeEvent(String type, Map<String, dynamic> data) {
     if (_closed) return;
     final wasCompacting = _compacting;
+    final wasDiagnostic = _diagnosticStatus;
     final compressionStatus =
         type == 'status.update' &&
         const {
@@ -373,6 +414,13 @@ class ChatRuntime {
     if (compressionStatus) {
       _compacting =
           data['kind'] == 'compacting' || data['kind'] == 'compressing';
+      _diagnosticStatus = null;
+    } else if (type == 'status.update') {
+      final rawText = data['text'];
+      if (rawText is String) {
+        final trimmed = rawText.trim();
+        _diagnosticStatus = trimmed.isEmpty ? null : trimmed;
+      }
     } else if (const {
           'message.start',
           'message.delta',
@@ -391,6 +439,7 @@ class ChatRuntime {
       // Retire only on stock completion or evidence that the main work resumed.
       // Child progress and a running heartbeat do not finish compression.
       _compacting = false;
+      _diagnosticStatus = null;
     }
     final relevant = switch (type) {
       'session.info' => const [
@@ -433,7 +482,10 @@ class ChatRuntime {
       'error' => true,
       _ => false,
     };
-    if (relevant || compressionStatus || wasCompacting != _compacting) {
+    if (relevant ||
+        compressionStatus ||
+        wasCompacting != _compacting ||
+        wasDiagnostic != _diagnosticStatus) {
       _events++;
     }
   }
@@ -453,6 +505,8 @@ class ChatRuntime {
           : ChatExecution.running;
       _main = ChatMainActivity.working;
       _compacting = false;
+      _diagnosticStatus = null;
+      _expiredApprovalRules.clear();
       _mainTool = null;
       _tools.clear();
       _activity.clear();
@@ -550,6 +604,8 @@ class ChatRuntime {
       _retireToolProgress();
       _sealReasoning();
       _compacting = false;
+      _diagnosticStatus = null;
+      _expiredApprovalRules.clear();
       _execution = ChatExecution.failed;
       _error = error;
       _failure = null;
@@ -568,6 +624,8 @@ class ChatRuntime {
     _retireToolProgress();
     _sealReasoning();
     _compacting = false;
+    _diagnosticStatus = null;
+    _expiredApprovalRules.clear();
     _execution = failed
         ? ChatExecution.failed
         : cancelled
@@ -624,6 +682,7 @@ class ChatRuntime {
   void observeText(String text) {
     if (!_closed && text.isNotEmpty) {
       _sealReasoning();
+      _diagnosticStatus = null;
       _main = ChatMainActivity.writing;
     }
   }
@@ -665,6 +724,7 @@ class ChatRuntime {
     if (_closed) return;
     final update = GatewayReasoningUpdate.fromGatewayEvent(type, data);
     if (update == null) return;
+    _diagnosticStatus = null;
     final last = _activity.lastOrNull;
     final current = last is ChatReasoningEntry && last.running ? last : null;
     final available = type == 'reasoning.available';
@@ -728,6 +788,7 @@ class ChatRuntime {
       return merged;
     }
     _sealReasoning();
+    _diagnosticStatus = null;
     // Argument generation announces a name, not a call identity or a start.
     if (type == 'tool.generating') {
       _mainTool = update;
@@ -773,6 +834,7 @@ class ChatRuntime {
       _retireToolProgress();
       _sealReasoning();
       _compacting = false;
+      _diagnosticStatus = null;
       if (observation.executionActive) _execution = ChatExecution.completed;
     }
   }
@@ -891,11 +953,13 @@ class ChatRuntime {
     _turn++;
     _execution = ChatExecution.idle;
     _compacting = false;
+    _diagnosticStatus = null;
     _recovery = ChatRecovery.ready;
     _error = null;
     _failureGeneration = null;
     _approvals.clear();
     _approvalCorrelations.clear();
+    _expiredApprovalRules.clear();
     _serverQuestions = null;
     _nativeClarifications.clear();
     _nativeGeneration = null;
@@ -910,20 +974,23 @@ class ChatRuntime {
   }
 
   /// Native waiters are generation-bound and independent of JSON-RPC requests.
+  /// Restored clarify prompts (`restored: true`) carry an earlier owner's lost
+  /// generation and are admitted without advancing or wiping current prompts.
   bool receiveNativePrompt(Map<String, dynamic> prompt) {
     final kind = prompt['kind'], id = prompt['prompt_id'];
     final generation = prompt['execution_generation'];
+    final restored = kind == 'clarify' && prompt['restored'] == true;
     if (_closed ||
         id is! String ||
         id.isEmpty ||
         generation is! int ||
         generation < 0 ||
         !{'approval', 'clarify'}.contains(kind) ||
-        generation < (_nativeGeneration ?? generation) ||
+        (!restored && generation < (_nativeGeneration ?? generation)) ||
         _settledNativePrompts.contains((kind as String, id, generation))) {
       return false;
     }
-    if (_nativeGeneration != generation) {
+    if (!restored && _nativeGeneration != generation) {
       reconcileNativePrompts(const [], generation);
     }
     if (kind == 'approval') {
@@ -947,7 +1014,12 @@ class ChatRuntime {
     return true;
   }
 
-  void settleNativePrompt(String kind, String id, int generation) {
+  void settleNativePrompt(
+    String kind,
+    String id,
+    int generation, {
+    String? reason,
+  }) {
     if (_closed) return;
     _settledNativePrompts.add((kind, id, generation));
     if (kind == 'approval') {
@@ -959,6 +1031,9 @@ class ChatRuntime {
           )
           .firstOrNull;
       if (raw == null) return;
+      if (reason == 'timeout') {
+        _retainExpiredApprovalRule(raw);
+      }
       _settleQuestion(_approvalHistoryId(raw), HermesQuestionStatus.closed);
       final correlation = _approvalCorrelations.remove(id);
       _approvals.remove(id);
@@ -988,21 +1063,36 @@ class ChatRuntime {
     }
     final prompts = value
         .whereType<Map>()
-        .where(
-          (p) =>
-              p['execution_generation'] == generation &&
-              p['prompt_id'] is String &&
-              {'approval', 'clarify'}.contains(p['kind']),
-        )
+        .where((p) {
+          final promptGen = p['execution_generation'];
+          final kind = p['kind'];
+          if (p['prompt_id'] is! String ||
+              !{'approval', 'clarify'}.contains(kind) ||
+              promptGen is! int ||
+              promptGen < 0) {
+            return false;
+          }
+          if (promptGen == generation) return true;
+          return kind == 'clarify' &&
+              p['restored'] == true &&
+              promptGen <= generation;
+        })
         .map((p) => Map<String, dynamic>.from(p))
         .toList();
-    final ids = {for (final p in prompts) (p['kind'], p['prompt_id'])};
+    final ids = {
+      for (final p in prompts)
+        (p['kind'], p['prompt_id'], p['execution_generation']),
+    };
     for (final raw
         in _approvals.requests
             .where((r) => r['execution_generation'] is int)
             .toList()) {
       if (raw['execution_generation'] != generation ||
-          !ids.contains(('approval', raw['prompt_id']))) {
+          !ids.contains((
+            'approval',
+            raw['prompt_id'],
+            raw['execution_generation'],
+          ))) {
         settleNativePrompt(
           'approval',
           raw['request_id'] as String,
@@ -1011,8 +1101,11 @@ class ChatRuntime {
       }
     }
     for (final previous in _nativeClarifications.values.toList()) {
-      if (previous.nativeGeneration == generation &&
-          ids.contains(('clarify', previous.pending?.requestId))) {
+      if (ids.contains((
+        'clarify',
+        previous.pending?.requestId,
+        previous.nativeGeneration,
+      ))) {
         continue;
       }
       settleNativePrompt(
@@ -1063,6 +1156,10 @@ class ChatRuntime {
             )))
           {
             ...row,
+            if (row['approval_kind'] == null &&
+                row['kind'] is String &&
+                row['kind'] != 'approval')
+              'approval_kind': row['kind'],
             'kind': 'approval',
             'prompt_id': row['request_id'],
             'execution_generation': generation,
@@ -1086,7 +1183,8 @@ class ChatRuntime {
       }
     }
     for (final previous in _nativeClarifications.values.toList()) {
-      if (previous.nativeGeneration != generation) {
+      if (previous.nativeGeneration != generation &&
+          previous.pending?.restored != true) {
         settleNativePrompt(
           'clarify',
           previous.pending!.requestId,
@@ -1452,10 +1550,14 @@ class ChatRuntime {
       HermesQuestionStatus.cancellation(data['reason']),
     );
     if (method == 'approval') {
+      final isTimeout = data['reason'] == 'timeout';
       for (final raw
           in _approvals.requests
               .where((r) => r['server_request_id'] == id)
               .toList()) {
+        if (isTimeout) {
+          _retainExpiredApprovalRule(raw);
+        }
         final rid = raw['request_id'] as String;
         _approvals.remove(rid);
         _approvalCorrelations.remove(rid);
@@ -1538,7 +1640,10 @@ class ChatRuntime {
     final changed = runtime != _runtimeId;
     final wasActive = observation.executionActive;
     if (changed) replaceRuntime(runtime);
-    if (result['running'] == false) _compacting = false;
+    if (result['running'] == false) {
+      _compacting = false;
+      _diagnosticStatus = null;
+    }
     _resume++;
     _main = ChatMainActivity.working;
     _mainTool = null;

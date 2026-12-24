@@ -184,6 +184,15 @@ bool _isTaskSnapshot(String text) {
   ].any((marker) => body.startsWith(marker) && body.length > marker.length);
 }
 
+/// Producer-owned background completion notices that begin a new assistant
+/// turn rather than continuing an earlier human prompt (`#173933`).
+bool isTurnStartingNotice(Map<String, dynamic> message) =>
+    message['role'] == 'user' &&
+    const {
+      'process_complete',
+      'async_delegation_complete',
+    }.contains(message['display_kind']);
+
 bool isAnswerPrompt(Map<String, dynamic> message) =>
     message['role'] == 'user' &&
     message['display_kind'] == null &&
@@ -194,6 +203,50 @@ bool isHumanAnswerPrompt(Map<String, dynamic> message) =>
     isAnswerPrompt(message) &&
     !isHiddenAnswerMessage(message) &&
     userMessageDelivery(answerMessageDisplayText(message)) == null;
+
+/// Index of the turn-starting row (human prompt or producer notice) that
+/// initiated the turn containing [index], or 0 when no turn starter precedes it.
+int answerTurnStartIndex(List<Map<String, dynamic>> messages, int index) {
+  if (messages.isEmpty) return 0;
+  final clamped = index.clamp(0, messages.length - 1);
+  for (var i = clamped; i >= 0; i--) {
+    final row = messages[i];
+    if (isTurnStartingNotice(row) || isAnswerPrompt(row)) return i;
+  }
+  return 0;
+}
+
+/// Slice of [messages] belonging to the turn containing [index], stopping at
+/// turn-starting producer notice boundaries (`#173933`) as well as user prompts.
+List<Map<String, dynamic>> answerTurnSlice(
+  List<Map<String, dynamic>> messages,
+  int index,
+) {
+  if (index < 0 || index >= messages.length) return const [];
+  final start = answerTurnStartIndex(messages, index);
+  var end = messages.length;
+  for (var i = start + 1; i < messages.length; i++) {
+    final row = messages[i];
+    if (isTurnStartingNotice(row) || isAnswerPrompt(row)) {
+      end = i;
+      break;
+    }
+  }
+  return messages.sublist(start, end);
+}
+
+/// Whether the assistant answer at [index] can be regenerated/retried.
+/// Explicitly disabled when the immediately preceding turn-starter is a
+/// producer notice (`process_complete` or `async_delegation_complete`) or
+/// non-human delivery (`#173933`).
+bool canRegenerateAnswerAt(List<Map<String, dynamic>> messages, int index) {
+  final target = AnswerTarget.at(messages, index);
+  if (target == null || !target.canRegenerate) return false;
+  final start = answerTurnStartIndex(messages, index);
+  if (start < 0 || start >= messages.length) return false;
+  final starter = messages[start];
+  return !isTurnStartingNotice(starter) && isHumanAnswerPrompt(starter);
+}
 
 int? answerMessageId(Map<String, dynamic> message) {
   final id = message['row_id'] ?? message['id'];
@@ -230,6 +283,8 @@ class AnswerTarget {
   final int? userRowId;
   const AnswerTarget(this.userOrdinal, this.prompt, {this.userRowId});
 
+  bool get canRegenerate => userOrdinal >= 0;
+
   static AnswerTarget? at(List<Map<String, dynamic>> messages, int index) {
     if (index < 0 ||
         index >= messages.length ||
@@ -238,15 +293,21 @@ class AnswerTarget {
       return null;
     }
     var ordinal = -1;
-    var prompt = '';
-    int? rowId;
+    var activeOrdinal = -1;
+    var activePrompt = '';
+    int? activeRowId;
     for (final message in messages.take(index + 1)) {
-      if (isAnswerPrompt(message)) {
+      if (isTurnStartingNotice(message)) {
+        activeOrdinal = -1;
+        activePrompt = '';
+        activeRowId = null;
+      } else if (isAnswerPrompt(message)) {
         ordinal++;
-        prompt = answerMessageText(message);
-        rowId = message['row_id'] is int ? message['row_id'] as int : null;
+        activeOrdinal = ordinal;
+        activePrompt = answerMessageText(message);
+        activeRowId = message['row_id'] is int ? message['row_id'] as int : null;
       }
     }
-    return AnswerTarget(ordinal, prompt, userRowId: rowId);
+    return AnswerTarget(activeOrdinal, activePrompt, userRowId: activeRowId);
   }
 }

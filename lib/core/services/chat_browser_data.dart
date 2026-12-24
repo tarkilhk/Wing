@@ -27,6 +27,51 @@ typedef _BrowserSources = ({
   Set<ProfileSessionKey> chats,
 });
 
+/// Parses optional server-confirmed `agents` list on project metadata (`U18`).
+List<String>? parseProjectAgents(Object? raw) {
+  if (raw is! List) return null;
+  final seen = <String>{};
+  final result = <String>[];
+  for (final item in raw) {
+    if (item is! String) continue;
+    final trimmed = item.trim();
+    if (trimmed.isNotEmpty && seen.add(trimmed)) {
+      result.add(trimmed);
+    }
+  }
+  return List.unmodifiable(result);
+}
+
+/// Scope-bound undo token emitted after archiving a chat (`U24a`).
+/// Cleared automatically when the active connection or profile changes.
+final class ArchivedChatUndo {
+  const ArchivedChatUndo({
+    required this.connectionId,
+    required this.profileName,
+    required this.sessionId,
+    required this.title,
+  });
+
+  final String connectionId;
+  final String profileName;
+  final String sessionId;
+  final String title;
+
+  bool matchesScope(WorkspaceScope scope) =>
+      scope.connectionId == connectionId && scope.profileName == profileName;
+
+  @override
+  bool operator ==(Object other) =>
+      other is ArchivedChatUndo &&
+      connectionId == other.connectionId &&
+      profileName == other.profileName &&
+      sessionId == other.sessionId &&
+      title == other.title;
+
+  @override
+  int get hashCode => Object.hash(connectionId, profileName, sessionId, title);
+}
+
 enum BrowserChoiceDecoration { status, profile, project, home }
 
 /// Passive menu facts; the selected command carries its domain intent.
@@ -497,7 +542,67 @@ final class ChatBrowserData extends ChangeNotifier {
   Object? _workspaceRevision;
   String? _notice;
   String? get notice => _notice;
+  ArchivedChatUndo? _pendingArchiveUndo;
+  ArchivedChatUndo? get pendingArchiveUndo => _pendingArchiveUndo;
   bool get busy => _running;
+
+  void _recordArchiveUndo(ArchivedChatUndo undo) {
+    if (_disposed) return;
+    _pendingArchiveUndo = undo;
+    _notify();
+  }
+
+  void clearArchiveUndo([ArchivedChatUndo? undo]) {
+    if (_disposed || _pendingArchiveUndo == null) return;
+    if (undo != null && _pendingArchiveUndo != undo) return;
+    _pendingArchiveUndo = null;
+    _notify();
+  }
+
+  /// Reverses a scoped archive mutation if the active connection and profile
+  /// still match [undo]. Clears stale undo records without writing.
+  Future<bool> undoArchive(ArchivedChatUndo undo) async {
+    if (_disposed) return false;
+    final currentScope = _controller.current?.scope;
+    if (currentScope == null ||
+        _controller.switching ||
+        !undo.matchesScope(currentScope)) {
+      clearArchiveUndo(undo);
+      return false;
+    }
+    if (_pendingArchiveUndo == undo) {
+      _pendingArchiveUndo = null;
+      _notify();
+    }
+    try {
+      await _controller.mutateSession(
+        ProfileSessionKey(currentScope, undo.sessionId),
+        changes: const {'archived': false},
+        canDispatch: () =>
+            !_disposed &&
+            !_controller.switching &&
+            _controller.current?.scope == currentScope,
+      );
+      return !_disposed;
+    } catch (error) {
+      if (!_disposed) {
+        _notice = error is StateError
+            ? error.message.toString()
+            : 'Could not restore the archived chat. Please retry.';
+        _notify();
+      }
+      return false;
+    }
+  }
+
+  /// Optional server-confirmed agent/profile list sharing [projectId] on
+  /// [profile], or null when project metadata omits `agents`.
+  List<String>? projectAgents(String profile, String projectId) {
+    final row = _projectRows(profile)
+        .where((project) => project['id'] == projectId)
+        .firstOrNull;
+    return parseProjectAgents(row?['agents']);
+  }
   Future<bool> run(Future<void> Function() command) async {
     if (_disposed || _running) return false;
     _running = true;
@@ -930,6 +1035,14 @@ final class ChatBrowserData extends ChangeNotifier {
 
   void _controllerChanged() {
     if (_disposed) return;
+    final activeScope = _controller.current?.scope;
+    if (_pendingArchiveUndo != null &&
+        (activeScope == null ||
+            !_pendingArchiveUndo!.matchesScope(activeScope))) {
+      _pendingArchiveUndo = null;
+      _notify();
+      if (_disposed) return;
+    }
     for (final action in _actions.toList()) {
       if (!identical(_controller.current, action._resource) ||
           _controller.switching) {
@@ -2164,6 +2277,7 @@ final class ChatBrowserData extends ChangeNotifier {
     _generation++;
     _searchGeneration++;
     _openGeneration++;
+    _pendingArchiveUndo = null;
     _botAppearanceOwner?.dispose();
     _botAppearances.clear();
     if (_notifications == 0) {
@@ -2191,6 +2305,15 @@ final class BrowserActionSession extends ChangeNotifier {
                   ? (_resource.selectedProject?['id'] as String?)
                   : null);
     final all = rawProjects.map(BrowserProject.fromWire).toList();
+    final capturedProjectRow = project == null
+        ? null
+        : rawProjects.where((row) => row['id'] == project!.id).firstOrNull;
+    projectAgents = parseProjectAgents(capturedProjectRow?['agents']);
+    final seenAgents = <String>{};
+    availableAgents = List.unmodifiable([
+      for (final profile in _browser.workspace.profiles)
+        if (seenAgents.add(profile.name)) profile.name,
+    ]);
     currentProject = all
         .where(
           (item) =>
@@ -2276,6 +2399,9 @@ final class BrowserActionSession extends ChangeNotifier {
   late final List<BrowserActionChoice> choices;
   late final List<BrowserProject> projects;
   late final BrowserProject? currentProject;
+  late final List<String>? projectAgents;
+  late final List<String> availableAgents;
+  List<String> get sharedAgents => projectAgents ?? const [];
   bool get canRemoveProject =>
       currentProject != null && !currentProject!.isHome;
   BrowserActionState _state = const BrowserActionState();
@@ -2391,6 +2517,7 @@ final class BrowserActionSession extends ChangeNotifier {
     String icon = '',
     String? path,
     BrowserProject? target,
+    List<String>? agents,
   }) async {
     if (_state.submitting || _state.generatingTitle) return false;
     if (!_active) {
@@ -2532,6 +2659,21 @@ final class BrowserActionSession extends ChangeNotifier {
             delete: action == BrowserAction.delete,
             canDispatch: () => _active,
           );
+          if (action == BrowserAction.archive && _active) {
+            if (changes['archived'] == true) {
+              _browser._recordArchiveUndo(
+                ArchivedChatUndo(
+                  connectionId: scope.connectionId,
+                  profileName: scope.profileName,
+                  sessionId: row.id,
+                  title: title,
+                ),
+              );
+            } else if (_browser.pendingArchiveUndo?.sessionId == row.id &&
+                _browser.pendingArchiveUndo?.matchesScope(scope) == true) {
+              _browser.clearArchiveUndo();
+            }
+          }
         }
       }
       final active = _active;

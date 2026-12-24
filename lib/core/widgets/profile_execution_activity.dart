@@ -1,4 +1,5 @@
 import '../models/chat_output.dart';
+import '../models/tool_payload.dart';
 import 'dart:math' as math;
 import 'dart:typed_data';
 
@@ -25,20 +26,66 @@ class ProfileExecutionActivity extends StatelessWidget {
   const ProfileExecutionActivity({
     super.key,
     required this.entries,
+    this.settled,
     this.loadImage,
     this.onOpenResource,
     this.onShareResource,
   });
   final List<ChatActivityEntry> entries;
+  final bool? settled;
   final Future<Uint8List> Function(String)? loadImage;
   final Future<void> Function(ChatOutput)? onOpenResource;
   final Future<void> Function(ChatOutput)? onShareResource;
 
+  bool get _isSettled =>
+      settled ??
+      !entries.any(
+        (entry) => switch (entry) {
+          ChatToolEntry(:final activity) => !activity.isTerminal,
+          ChatReasoningEntry(:final running) => running,
+          ChatRequestEntry() => false,
+        },
+      );
+
   @override
-  Widget build(BuildContext context) => Column(
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [
-      for (final entry in entries)
+  Widget build(BuildContext context) {
+    final children = <Widget>[];
+    final canFoldDelegations = _isSettled;
+    var index = 0;
+    while (index < entries.length) {
+      final entry = entries[index];
+      if (canFoldDelegations && entry is ChatToolEntry) {
+        final firstCount = _completedDelegatedTaskCount(entry.activity);
+        if (firstCount > 0) {
+          final run = <ChatToolEntry>[entry];
+          var taskCount = firstCount;
+          var next = index + 1;
+          while (next < entries.length) {
+            final candidate = entries[next];
+            if (candidate is! ChatToolEntry) break;
+            final count = _completedDelegatedTaskCount(candidate.activity);
+            if (count <= 0) break;
+            run.add(candidate);
+            taskCount += count;
+            next++;
+          }
+          if (taskCount >= 2) {
+            children.add(
+              _CompletedDelegatedTasksRow(
+                key: ValueKey(('delegated-tasks-fold', run.first.identity)),
+                entries: run,
+                taskCount: taskCount,
+                loadImage: loadImage,
+                onOpenResource: onOpenResource,
+                onShareResource: onShareResource,
+              ),
+            );
+            index = next;
+            continue;
+          }
+        }
+      }
+      children.add(
         switch (entry) {
           ChatToolEntry(:final activity) => ProfileLiveToolActivity(
             key: ValueKey(('activity-tool', entry.identity)),
@@ -59,6 +106,89 @@ class ProfileExecutionActivity extends StatelessWidget {
             availableText: entry.availableText,
           ),
         },
+      );
+      index++;
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: children,
+    );
+  }
+}
+
+int _completedDelegatedTaskCount(GatewayToolActivity activity) {
+  if (activity.name != 'delegate_task' || !activity.isTerminal) return 0;
+  final output = decodeToolPayload(activity.result);
+  if (output is Map) {
+    final status = output['status'];
+    if (status == 'dispatched' ||
+        output['success'] == false ||
+        output['ok'] == false ||
+        output['isError'] == true ||
+        output['error'] != null ||
+        const ['failed', 'error', 'timeout', 'interrupted'].contains(status)) {
+      return 0;
+    }
+    final results = output['results'] ?? output['inline_results'];
+    if (results is List) {
+      final rows = results.whereType<Map>().toList();
+      if (rows.isNotEmpty) {
+        return rows.every((row) => row['status'] == 'completed')
+            ? rows.length
+            : 0;
+      }
+    }
+  }
+  return 1;
+}
+
+class _CompletedDelegatedTasksRow extends StatelessWidget {
+  const _CompletedDelegatedTasksRow({
+    super.key,
+    required this.entries,
+    required this.taskCount,
+    this.loadImage,
+    this.onOpenResource,
+    this.onShareResource,
+  });
+
+  final List<ChatToolEntry> entries;
+  final int taskCount;
+  final Future<Uint8List> Function(String)? loadImage;
+  final Future<void> Function(ChatOutput)? onOpenResource;
+  final Future<void> Function(ChatOutput)? onShareResource;
+
+  @override
+  Widget build(BuildContext context) => CompactActivityRow(
+    icon: Icon(
+      ProfileToolCall.iconFor('delegate_task'),
+      color: WingTokens.of(context).muted,
+      size: 16,
+    ),
+    title: Text(
+      '$taskCount tasks complete',
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: const TextStyle(
+        fontSize: 14,
+        fontWeight: FontWeight.w500,
+        height: 1.3,
+      ),
+    ),
+    time: ActivityTime(
+      durationSeconds: entries.length == 1
+          ? entries.single.activity.durationSeconds
+          : null,
+    ),
+    details: [
+      for (final entry in entries)
+        ProfileLiveToolActivity(
+          key: ValueKey(('activity-tool', entry.identity)),
+          activities: [entry.activity],
+          loadImage: loadImage,
+          onOpenResource: onOpenResource,
+          onShareResource: onShareResource,
+        ),
     ],
   );
 }

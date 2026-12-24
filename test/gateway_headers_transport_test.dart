@@ -11,6 +11,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/dashboard_read_transport.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/services/versions_controller.dart';
@@ -1120,6 +1121,246 @@ void main() {
       expect(await gateway.call('session.list', {'profile': 'work'}), {
         'sessions': <Object>[],
       });
+    },
+  );
+
+  test(
+    'DashboardReadTransport caches ETags on conditional endpoints and synthesizes 200 on 304',
+    () async {
+      final seenIfNoneMatch = <String, List<String?>>{};
+      var sessionsVersion = 1;
+      final transport = DashboardReadTransport(
+        MockClient((request) async {
+          final key = request.url.path;
+          seenIfNoneMatch
+              .putIfAbsent(key, () => [])
+              .add(request.headers['If-None-Match']);
+          if (key == '/api/sessions') {
+            final currentEtag = '"sessions-v$sessionsVersion"';
+            if (request.headers['If-None-Match'] == currentEtag) {
+              return http.Response(
+                '',
+                304,
+                headers: {
+                  'etag': currentEtag,
+                  'set-cookie': 'hermes_session_at=rotated; Path=/',
+                },
+              );
+            }
+            return http.Response(
+              jsonEncode({'version': sessionsVersion, 'sessions': ['s1']}),
+              200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'etag': currentEtag,
+              },
+            );
+          }
+          final staticEtag = '"etag-$key"';
+          if (request.headers['If-None-Match'] == staticEtag) {
+            return http.Response('', 304, headers: {'etag': staticEtag});
+          }
+          return http.Response(
+            jsonEncode({'path': key}),
+            200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'etag': staticEtag,
+            },
+          );
+        }),
+        timeout: const Duration(seconds: 5),
+        scopeIdentity: 'conn-1',
+      );
+      addTearDown(transport.close);
+
+      for (final path in [
+        '/api/sessions',
+        '/api/sessions/chat-42',
+        '/api/sessions/chat-42/messages',
+        '/api/projects/tree',
+        '/api/profiles/projects/tree',
+      ]) {
+        final uri = Uri.parse('https://hermes.example$path?profile=default');
+        final first = await transport.request('GET', uri, headers: const {});
+        expect(first.statusCode, 200);
+        final second = await transport.request('GET', uri, headers: const {});
+        expect(second.statusCode, 200);
+        expect(second.body, first.body);
+        expect(second.headers['content-type'], contains('application/json'));
+        if (path == '/api/sessions') {
+          expect(
+            second.headers['set-cookie'],
+            'hermes_session_at=rotated; Path=/',
+          );
+        }
+        expect(seenIfNoneMatch[path], [null, isNotNull]);
+      }
+
+      // Server mutation invalidates ETag: client sends old ETag, receives fresh
+      // 200 with new ETag, and reuses the new cached body on subsequent 304.
+      sessionsVersion = 2;
+      final sessionsUri = Uri.parse(
+        'https://hermes.example/api/sessions?profile=default',
+      );
+      final refreshed = await transport.request(
+        'GET',
+        sessionsUri,
+        headers: const {},
+      );
+      expect(refreshed.statusCode, 200);
+      expect(jsonDecode(refreshed.body)['version'], 2);
+      final cachedV2 = await transport.request(
+        'GET',
+        sessionsUri,
+        headers: const {},
+      );
+      expect(cachedV2.statusCode, 200);
+      expect(jsonDecode(cachedV2.body)['version'], 2);
+      expect(seenIfNoneMatch['/api/sessions'], [
+        null,
+        '"sessions-v1"',
+        '"sessions-v1"',
+        '"sessions-v2"',
+      ]);
+    },
+  );
+
+  test(
+    'DashboardReadTransport isolates ETag cache across scope, auth, profile, LRU, and clearCache',
+    () async {
+      final seenRequests = <(String uri, String? auth, String? inm)>[];
+      final transport = DashboardReadTransport(
+        MockClient((request) async {
+          final auth = request.headers['Authorization'];
+          final inm = request.headers['If-None-Match'];
+          seenRequests.add((request.url.toString(), auth, inm));
+          final profile = request.url.queryParameters['profile'] ?? 'default';
+          final tag = '"tag-$profile-${auth ?? 'none'}"';
+          if (inm == tag) {
+            return http.Response('', 304, headers: {'etag': tag});
+          }
+          return http.Response(
+            jsonEncode({'profile': profile, 'auth': auth}),
+            200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'etag': tag,
+            },
+          );
+        }),
+        timeout: const Duration(seconds: 5),
+        maxCacheEntries: 2,
+      );
+      addTearDown(transport.close);
+
+      final defaultUri = Uri.parse(
+        'https://hermes.example/api/sessions?profile=default',
+      );
+      final workUri = Uri.parse(
+        'https://hermes.example/api/sessions?profile=work',
+      );
+
+      // Same URI under different scope identities never collide.
+      final connA = await transport.request(
+        'GET',
+        defaultUri,
+        headers: const {'Authorization': 'Bearer tok-1'},
+        scopeIdentity: 'conn-a',
+      );
+      final connB = await transport.request(
+        'GET',
+        defaultUri,
+        headers: const {'Authorization': 'Bearer tok-1'},
+        scopeIdentity: 'conn-b',
+      );
+      expect(connA.statusCode, 200);
+      expect(connB.statusCode, 200);
+      expect(seenRequests[0].$3, isNull);
+      expect(seenRequests[1].$3, isNull);
+      expect(transport.cachedEntryCount, 2);
+
+      // Different auth header on same scope never reuses cached entry, and
+      // evicts the least-recently-used entry under maxCacheEntries=2.
+      await transport.request(
+        'GET',
+        defaultUri,
+        headers: const {'Authorization': 'Bearer tok-2'},
+        scopeIdentity: 'conn-b',
+      );
+      expect(seenRequests[2].$3, isNull);
+      expect(transport.cachedEntryCount, 2);
+
+      // Different profile query never collides with default profile.
+      final workRes = await transport.request(
+        'GET',
+        workUri,
+        headers: const {'Authorization': 'Bearer tok-2'},
+        scopeIdentity: 'conn-b',
+      );
+      expect(jsonDecode(workRes.body)['profile'], 'work');
+      expect(seenRequests[3].$3, isNull);
+
+      // Scope switch clears cached entries.
+      transport.setScopeIdentity('conn-c');
+      expect(transport.cachedEntryCount, 0);
+
+      // clearCache removes entries explicitly.
+      await transport.request('GET', workUri, headers: const {});
+      expect(transport.cachedEntryCount, 1);
+      transport.clearCache();
+      expect(transport.cachedEntryCount, 0);
+    },
+  );
+
+  test(
+    'DashboardReadTransport does not cache non-eligible endpoints or non-GET methods',
+    () async {
+      final seenIfNoneMatch = <String?>[];
+      final transport = DashboardReadTransport(
+        MockClient((request) async {
+          seenIfNoneMatch.add(request.headers['If-None-Match']);
+          return http.Response(
+            jsonEncode({'ok': true}),
+            200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'etag': '"non-eligible"',
+            },
+          );
+        }),
+        timeout: const Duration(seconds: 5),
+        scopeIdentity: 'conn-1',
+      );
+      addTearDown(transport.close);
+
+      for (final path in [
+        '/api/profiles',
+        '/api/status',
+        '/api/sessions/stats',
+        '/api/sessions/search',
+        '/api/sessions/chat-1/mutation-snapshot',
+        '/api/config',
+      ]) {
+        final uri = Uri.parse('https://hermes.example$path');
+        await transport.request('GET', uri, headers: const {});
+        await transport.request('GET', uri, headers: const {});
+      }
+      await transport.request(
+        'POST',
+        Uri.parse('https://hermes.example/api/sessions'),
+        headers: const {},
+        body: '{}',
+      );
+      await transport.request(
+        'POST',
+        Uri.parse('https://hermes.example/api/sessions'),
+        headers: const {},
+        body: '{}',
+      );
+
+      expect(transport.cachedEntryCount, 0);
+      expect(seenIfNoneMatch.every((v) => v == null), isTrue);
     },
   );
 }

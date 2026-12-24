@@ -98,6 +98,12 @@ class ChatQuestions {
              question: q.question,
              choices: List.unmodifiable(q.choices),
              multiSelect: q.multiSelect,
+             createdAt: q.createdAt,
+             deadlineAt: q.deadlineAt,
+             remainingS: q.remainingS,
+             timeoutS: q.timeoutS,
+             restored: q.restored,
+             receivedAt: q.receivedAt,
            ),
          ),
        ),
@@ -144,9 +150,12 @@ class ChatRuntimeObservation {
     required this.decisionError,
     required this.decisionErrorRequestId,
     this.failure,
+    this.diagnosticStatus,
+    Iterable<ExpiredApprovalRule> expiredApprovalRules = const [],
   }) : activityEntries = List.unmodifiable(activityEntries),
        toolActivities = List.unmodifiable(toolActivities),
-       approvals = List.unmodifiable(approvals);
+       approvals = List.unmodifiable(approvals),
+       expiredApprovalRules = List.unmodifiable(expiredApprovalRules);
   final String runtimeId;
   final ChatExecution execution;
   final ChatRecovery recovery;
@@ -174,6 +183,14 @@ class ChatRuntimeObservation {
   final String? decisionError;
   final String? decisionErrorRequestId;
   final TurnFailure? failure;
+
+  /// Non-compression diagnostic status line from `status.update` (e.g. offline wait).
+  final String? diagnosticStatus;
+
+  /// Bounded list of recently expired approvals carrying a saveable rule proposal.
+  final List<ExpiredApprovalRule> expiredApprovalRules;
+  ExpiredApprovalRule? get expiredApprovalRule =>
+      expiredApprovalRules.lastOrNull;
   ChatApproval? get approval => approvals.firstOrNull;
   GatewayClarifyRequest? get pendingQuestion => questions?.pending;
   String? get tool => mainToolActivity?.name;

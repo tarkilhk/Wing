@@ -7,6 +7,7 @@ import 'health_alerts_session.dart';
 import 'health_alert_incident_store.dart';
 import 'profile_workspace_controller.dart';
 import 'profile_workspace_registry.dart';
+import 'provider_recovery.dart';
 
 /// Application lifetime and aggregate only. Connection sessions own incidents;
 /// the existing monitoring service determines whether background work is alive.
@@ -33,6 +34,11 @@ class HealthAlertsCoordinator extends ChangeNotifier {
   final _sessions = <ProfileWorkspaceController, HealthAlertsSession>{};
   final _listeners = <ProfileWorkspaceController, VoidCallback>{};
   final _activeOwners = <ProfileWorkspaceController>{};
+  final _liveProviderAuth =
+      <(String connectionIdentity, String profile, String provider), ProviderAuthHealth>{};
+  final _liveProviderAuthAlerts =
+      <(String connectionIdentity, String profile, String provider), HealthAlert>{};
+  int _liveProviderAuthOccurrence = 0;
   bool _foreground = true, _closed = false;
   Set<String>? _lastConfiguration;
   Iterable<ProfileWorkspaceController> get _savedOwners =>
@@ -42,7 +48,10 @@ class HealthAlertsCoordinator extends ChangeNotifier {
             true,
       );
   List<HealthAlert> get alerts {
-    final result = _sessions.values.expand((s) => s.alerts).toList();
+    final result = <HealthAlert>[
+      ..._sessions.values.expand((s) => s.alerts),
+      if (settings.settings.profile) ..._liveProviderAuthAlerts.values,
+    ];
     result.sort((a, b) {
       final severity = b.severity.index.compareTo(a.severity.index);
       return severity != 0 ? severity : a.id.compareTo(b.id);
@@ -104,6 +113,11 @@ class HealthAlertsCoordinator extends ChangeNotifier {
       session.removeListener(_changed);
       session.dispose();
     }
+    final activeIdentities = {for (final owner in owners) owner.connectionIdentity};
+    _liveProviderAuth.removeWhere((key, _) => !activeIdentities.contains(key.$1));
+    _liveProviderAuthAlerts.removeWhere(
+      (key, _) => !activeIdentities.contains(key.$1),
+    );
     final configured = registry.configuredIdentities;
     if (configured != null && !identical(configured, _lastConfiguration)) {
       _lastConfiguration = configured;
@@ -215,9 +229,179 @@ class HealthAlertsCoordinator extends ChangeNotifier {
     notifyListeners();
   }
 
-  ProfileWorkspaceController? ownerFor(HealthAlert alert) => _sessions.keys
-      .where((owner) => owner.connectionIdentity == alert.connectionIdentity)
-      .firstOrNull;
+  ProfileWorkspaceController? ownerFor(HealthAlert alert) =>
+      _sessions.keys
+          .where((owner) => owner.connectionIdentity == alert.connectionIdentity)
+          .firstOrNull ??
+      _savedOwners
+          .where((owner) => owner.connectionIdentity == alert.connectionIdentity)
+          .firstOrNull;
+
+  ProfileWorkspaceController? _savedOwnerForId(String connectionId) {
+    for (final owner in _savedOwners) {
+      if (owner.connection.id == connectionId ||
+          owner.connectionIdentity == connectionId) {
+        return owner;
+      }
+    }
+    return null;
+  }
+
+  /// Ingests a live `provider.auth.changed` event for [connectionId].
+  /// `stale` events immediately raise or update a profile-scoped OAuth alert;
+  /// `healthy` or `absent` events immediately clear it without waiting for
+  /// polling. Events for retired connections or older timestamps are ignored.
+  void recordProviderAuthChanged(
+    String connectionId,
+    ProviderAuthHealth health, {
+    String? profileName,
+  }) {
+    if (_closed) return;
+    final owner = _savedOwnerForId(connectionId);
+    if (owner == null) return;
+    final effectiveProfile =
+        (health.profile != null && health.profile!.trim().isNotEmpty)
+            ? health.profile!.trim()
+            : (profileName != null && profileName.trim().isNotEmpty)
+            ? profileName.trim()
+            : health.normalizedProfile;
+    final slug = normalizeProviderAuthSlug(health.provider);
+    final key = (owner.connectionIdentity, effectiveProfile, slug);
+    final existing = _liveProviderAuth[key];
+    if (existing != null && health.checkedAt.isBefore(existing.checkedAt)) {
+      return;
+    }
+    final scoped = health.withProfile(effectiveProfile);
+    _liveProviderAuth[key] = scoped;
+    if (scoped.isStale) {
+      final previous = _liveProviderAuthAlerts[key];
+      final detail =
+          scoped.detail ??
+          'OAuth credentials are stale. Refresh or sign in again.';
+      _liveProviderAuthAlerts[key] = HealthAlert(
+        id: '${owner.connectionIdentity}:profile:$effectiveProfile:provider-auth:$slug',
+        connectionIdentity: owner.connectionIdentity,
+        connectionLabel: owner.connection.label,
+        scope: HealthAlertScope.profile,
+        profileName: effectiveProfile,
+        destination: 'Access and connectors',
+        title: '${scoped.providerLabel} sign-in',
+        detail: detail,
+        severity: HealthAlertSeverity.critical,
+        observedAt: scoped.checkedAt,
+        occurrence: previous?.occurrence ?? ++_liveProviderAuthOccurrence,
+        acknowledged: previous?.acknowledged ?? false,
+        snoozedUntil: previous?.snoozedUntil,
+      );
+    } else {
+      _liveProviderAuthAlerts.remove(key);
+    }
+    _changed();
+  }
+
+  /// Replaces live OAuth provider health observations for one profile from a
+  /// `provider.auth.status` snapshot without disturbing sibling profiles.
+  void syncProviderAuthSnapshot(
+    String connectionId,
+    String profileName,
+    Iterable<ProviderAuthHealth> items,
+  ) {
+    if (_closed) return;
+    final owner = _savedOwnerForId(connectionId);
+    if (owner == null) return;
+    final effectiveProfile =
+        profileName.trim().isEmpty ? 'default' : profileName.trim();
+    final seen = <(String, String, String)>{};
+    for (final item in items) {
+      final itemProfile =
+          (item.profile != null && item.profile!.trim().isNotEmpty)
+              ? item.profile!.trim()
+              : effectiveProfile;
+      if (itemProfile != effectiveProfile) continue;
+      final slug = normalizeProviderAuthSlug(item.provider);
+      final key = (owner.connectionIdentity, effectiveProfile, slug);
+      seen.add(key);
+      final existing = _liveProviderAuth[key];
+      if (existing != null && item.checkedAt.isBefore(existing.checkedAt)) {
+        continue;
+      }
+      final scoped = item.withProfile(effectiveProfile);
+      _liveProviderAuth[key] = scoped;
+      if (scoped.isStale) {
+        final previous = _liveProviderAuthAlerts[key];
+        _liveProviderAuthAlerts[key] = HealthAlert(
+          id: '${owner.connectionIdentity}:profile:$effectiveProfile:provider-auth:$slug',
+          connectionIdentity: owner.connectionIdentity,
+          connectionLabel: owner.connection.label,
+          scope: HealthAlertScope.profile,
+          profileName: effectiveProfile,
+          destination: 'Access and connectors',
+          title: '${scoped.providerLabel} sign-in',
+          detail:
+              scoped.detail ??
+              'OAuth credentials are stale. Refresh or sign in again.',
+          severity: HealthAlertSeverity.critical,
+          observedAt: scoped.checkedAt,
+          occurrence: previous?.occurrence ?? ++_liveProviderAuthOccurrence,
+          acknowledged: previous?.acknowledged ?? false,
+          snoozedUntil: previous?.snoozedUntil,
+        );
+      } else {
+        _liveProviderAuthAlerts.remove(key);
+      }
+    }
+    _liveProviderAuth.removeWhere(
+      (key, _) =>
+          key.$1 == owner.connectionIdentity &&
+          key.$2 == effectiveProfile &&
+          !seen.contains(key),
+    );
+    _liveProviderAuthAlerts.removeWhere(
+      (key, _) =>
+          key.$1 == owner.connectionIdentity &&
+          key.$2 == effectiveProfile &&
+          !seen.contains(key),
+    );
+    _changed();
+  }
+
+  /// Latest live OAuth observation recorded for `(connectionId, profileName, provider)`.
+  ProviderAuthHealth? providerAuthHealth(
+    String connectionId,
+    String profileName,
+    String provider,
+  ) {
+    final owner = _savedOwnerForId(connectionId);
+    if (owner == null) return null;
+    final effectiveProfile =
+        profileName.trim().isEmpty ? 'default' : profileName.trim();
+    return _liveProviderAuth[(
+      owner.connectionIdentity,
+      effectiveProfile,
+      normalizeProviderAuthSlug(provider),
+    )];
+  }
+
+  /// All currently stale live OAuth observations for [connectionId], optionally
+  /// filtered to [profileName].
+  List<ProviderAuthHealth> staleProviderAuthFor(
+    String connectionId, {
+    String? profileName,
+  }) {
+    final owner = _savedOwnerForId(connectionId);
+    if (owner == null) return const [];
+    final filterProfile =
+        profileName == null || profileName.trim().isEmpty
+            ? null
+            : profileName.trim();
+    return List.unmodifiable([
+      for (final entry in _liveProviderAuth.entries)
+        if (entry.key.$1 == owner.connectionIdentity &&
+            (filterProfile == null || entry.key.$2 == filterProfile) &&
+            entry.value.isStale)
+          entry.value,
+    ]);
+  }
 
   /// Forward a completed background observation from its exact connection
   /// owner. Late completions from a retired owner are ignored.
@@ -248,14 +432,97 @@ class HealthAlertsCoordinator extends ChangeNotifier {
 
   bool get saving => _sessions.values.any((session) => session.saving);
   String? error(HealthAlert alert) => _sessions[ownerFor(alert)]?.error;
-  Future<void> acknowledge(HealthAlertGroup group) async =>
-      _sessions[ownerFor(group.lead)]?.acknowledge(group.findings);
-  Future<void> snooze(HealthAlertGroup group) async =>
-      _sessions[ownerFor(group.lead)]?.snooze(group.findings);
-  Future<void> unacknowledge(HealthAlertGroup group) async =>
-      _sessions[ownerFor(group.lead)]?.unacknowledge(group.findings);
-  Future<void> unsnooze(HealthAlertGroup group) async =>
-      _sessions[ownerFor(group.lead)]?.unsnooze(group.findings);
+
+  bool _applyLiveProviderAuthSilencing(
+    Iterable<HealthAlert> findings,
+    HealthAlertSilencing? Function(HealthAlert current) choose,
+  ) {
+    var updated = false;
+    for (final finding in findings) {
+      for (final entry in _liveProviderAuthAlerts.entries.toList()) {
+        final current = entry.value;
+        if (current.id == finding.id &&
+            current.occurrence == finding.occurrence) {
+          final next = choose(current);
+          if (next != null) {
+            _liveProviderAuthAlerts[entry.key] = current.copyWith(
+              silencing: next,
+            );
+            updated = true;
+          }
+        }
+      }
+    }
+    if (updated) _changed();
+    return updated;
+  }
+
+  Future<void> acknowledge(HealthAlertGroup group) async {
+    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
+    final sessionFindings = group.findings
+        .where((f) => !liveIds.contains(f.id))
+        .toList();
+    _applyLiveProviderAuthSilencing(
+      group.findings,
+      (current) => current.acknowledged
+          ? null
+          : (acknowledged: true, snoozedUntil: null),
+    );
+    if (sessionFindings.isNotEmpty) {
+      await _sessions[ownerFor(group.lead)]?.acknowledge(sessionFindings);
+    }
+  }
+
+  Future<void> snooze(HealthAlertGroup group) async {
+    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
+    final sessionFindings = group.findings
+        .where((f) => !liveIds.contains(f.id))
+        .toList();
+    final time = now;
+    _applyLiveProviderAuthSilencing(
+      group.findings,
+      (current) => current.remindsAt(time)
+          ? (acknowledged: false, snoozedUntil: time.add(const Duration(minutes: 30)))
+          : null,
+    );
+    if (sessionFindings.isNotEmpty) {
+      await _sessions[ownerFor(group.lead)]?.snooze(sessionFindings);
+    }
+  }
+
+  Future<void> unacknowledge(HealthAlertGroup group) async {
+    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
+    final sessionFindings = group.findings
+        .where((f) => !liveIds.contains(f.id))
+        .toList();
+    _applyLiveProviderAuthSilencing(
+      group.findings,
+      (current) => current.acknowledged
+          ? (acknowledged: false, snoozedUntil: null)
+          : null,
+    );
+    if (sessionFindings.isNotEmpty) {
+      await _sessions[ownerFor(group.lead)]?.unacknowledge(sessionFindings);
+    }
+  }
+
+  Future<void> unsnooze(HealthAlertGroup group) async {
+    final liveIds = {for (final a in _liveProviderAuthAlerts.values) a.id};
+    final sessionFindings = group.findings
+        .where((f) => !liveIds.contains(f.id))
+        .toList();
+    final time = now;
+    _applyLiveProviderAuthSilencing(
+      group.findings,
+      (current) => !current.acknowledged && !current.remindsAt(time)
+          ? (acknowledged: false, snoozedUntil: null)
+          : null,
+    );
+    if (sessionFindings.isNotEmpty) {
+      await _sessions[ownerFor(group.lead)]?.unsnooze(sessionFindings);
+    }
+  }
+
   @override
   void dispose() {
     _closed = true;
@@ -270,6 +537,8 @@ class HealthAlertsCoordinator extends ChangeNotifier {
     }
     _sessions.clear();
     _activeOwners.clear();
+    _liveProviderAuth.clear();
+    _liveProviderAuthAlerts.clear();
     super.dispose();
   }
 }

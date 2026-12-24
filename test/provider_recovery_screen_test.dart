@@ -16,6 +16,7 @@ import 'package:wing/core/models/provider_access.dart';
 import 'package:wing/core/models/provider_recovery.dart';
 import 'package:wing/core/services/profile_quota_session.dart';
 import 'package:wing/core/services/provider_recovery.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/screens/administration/admin_provider_detail.dart';
 import 'package:wing/core/screens/administration/provider_recovery_routes.dart';
 import 'package:wing/core/theme/wing_theme.dart';
@@ -797,6 +798,256 @@ void main() {
             tester,
             'codex-quota-expanded-${brightness.name}-${scale.toInt()}',
           );
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'live stale OAuth recovery banner offers icon-only refresh with immediate feedback and clears on healthy',
+    (tester) async {
+      observation = {
+        'id': 'openai-codex',
+        'name': 'ChatGPT / Codex',
+        'flow': 'device_code',
+        'disconnectable': true,
+        'status': {
+          'logged_in': true,
+          'source': 'hermes-auth-store',
+          'has_refresh_token': true,
+          'expires_at': '2020-01-01T00:00:00Z',
+        },
+      };
+      final refreshGate = Completer<Map<String, dynamic>>();
+      var refreshCalls = 0;
+      final staleHealth = ProviderAuthHealth(
+        provider: 'openai-codex',
+        providerLabel: 'ChatGPT / Codex',
+        status: ProviderAuthHealthStatus.stale,
+        cliCommand: 'hermes auth add openai-codex',
+        checkedAt: DateTime.utc(2026, 12, 24, 2, 0),
+        reason: 'api_rejected_401',
+        detail: 'Session token needs refresh.',
+        profile: 'personal',
+      );
+      await show(
+        tester,
+        providerRecoveryPage(
+          profile: fixture.server.profile('personal'),
+          providerId: 'openai-codex',
+          liveAuthHealth: staleHealth,
+          onRefreshAuth: (provider, {profile}) {
+            refreshCalls++;
+            expect(provider, 'openai-codex');
+            expect(profile, 'personal');
+            return refreshGate.future;
+          },
+        ),
+      );
+
+      final banner = find.byKey(
+        const ValueKey('provider-auth-recovery-banner-openai-codex'),
+      );
+      final refreshBtn = find.byKey(
+        const ValueKey('provider-auth-refresh-openai-codex'),
+      );
+      final signInBtn = find.byKey(
+        const ValueKey('provider-auth-signin-openai-codex'),
+      );
+      expect(banner, findsOneWidget);
+      expect(refreshBtn, findsOneWidget);
+      expect(signInBtn, findsOneWidget);
+      // Icon-only actions: no visible label text inside the banner buttons.
+      expect(
+        find.descendant(of: banner, matching: find.text('Refresh')),
+        findsNothing,
+      );
+      expect(
+        find.descendant(of: banner, matching: find.text('Sign in')),
+        findsNothing,
+      );
+
+      await tester.tap(refreshBtn);
+      await tester.pump();
+      // Immediate component progress cue, single cue (no header StudioLoading),
+      // and repeat taps / Sign in are locked while pending.
+      expect(
+        find.descendant(
+          of: refreshBtn,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+      expect(find.byType(StudioLoading), findsNothing);
+      expect(tester.widget<IconButton>(refreshBtn).onPressed, isNull);
+      expect(tester.widget<IconButton>(signInBtn).onPressed, isNull);
+      await tester.tap(refreshBtn);
+      await tester.pump();
+      expect(refreshCalls, 1);
+
+      refreshGate.complete({
+        'health': {
+          'provider': 'openai-codex',
+          'provider_label': 'ChatGPT / Codex',
+          'status': 'healthy',
+          'cli_command': 'hermes auth add openai-codex',
+          'checked_at': 1766534500.0,
+          'profile': 'personal',
+        },
+      });
+      await tester.pumpAndSettle();
+      expect(banner, findsNothing);
+    },
+  );
+
+  testWidgets(
+    'live OAuth refresh staying stale or unsupported retains Sign in and surfaces detail',
+    (tester) async {
+      var signInTaps = 0;
+      var mode = 'stale';
+      final stale = ProviderAuthHealth(
+        provider: 'anthropic',
+        providerLabel: 'Claude',
+        status: ProviderAuthHealthStatus.stale,
+        cliCommand: 'claude /login',
+        checkedAt: DateTime.utc(2026, 12, 24, 2, 0),
+        detail: 'Token expired.',
+        profile: 'personal',
+      );
+      final store = ProviderAuthHealthStore(
+        refreshRpc: (provider, {profile}) async {
+          if (mode == 'unsupported') {
+            throw JsonRpcError(
+              'provider.auth.refresh',
+              'Unknown method',
+              code: -32601,
+              reason: 'method_not_found',
+            );
+          }
+          return {
+            'health': {
+              'provider': provider,
+              'provider_label': 'Claude',
+              'status': 'stale',
+              'cli_command': 'claude /login',
+              'checked_at': 1766534500.0,
+              'detail': 'Refresh token rejected by provider.',
+              'profile': 'personal',
+            },
+          };
+        },
+      );
+      addTearDown(store.dispose);
+
+      await show(
+        tester,
+        Scaffold(
+          body: ProviderAuthRecoveryBanner(
+            health: stale,
+            onRefreshAuth: () =>
+                store.refreshProviderAuth('anthropic', profile: 'personal'),
+            onSignIn: () async => signInTaps++,
+          ),
+        ),
+      );
+
+      final refreshBtn = find.byKey(
+        const ValueKey('provider-auth-refresh-anthropic'),
+      );
+      final signInBtn = find.byKey(
+        const ValueKey('provider-auth-signin-anthropic'),
+      );
+      await tester.tap(refreshBtn);
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Refresh token rejected by provider.'),
+        findsOneWidget,
+      );
+      expect(find.byIcon(Icons.check), findsNothing);
+      expect(tester.widget<IconButton>(signInBtn).onPressed, isNotNull);
+
+      mode = 'unsupported';
+      await tester.tap(refreshBtn);
+      await tester.pumpAndSettle();
+      expect(refreshBtn, findsNothing);
+      expect(signInBtn, findsOneWidget);
+      await tester.tap(signInBtn);
+      await tester.pumpAndSettle();
+      expect(signInTaps, 1);
+    },
+  );
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'ProviderAuthRecoveryBanner stays readable with reduced motion ${brightness.name} $scale',
+        (tester) async {
+          final gate = Completer<ProviderAuthRefreshOutcome>();
+          addTearDown(() {
+            if (!gate.isCompleted) {
+              gate.complete(
+                const ProviderAuthRefreshOutcome(
+                  status: ProviderAuthRefreshOutcomeStatus.stale,
+                ),
+              );
+            }
+          });
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          await tester.pumpWidget(
+            MaterialApp(
+              debugShowCheckedModeBanner: false,
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(context).copyWith(
+                  textScaler: TextScaler.linear(scale),
+                  disableAnimations: true,
+                ),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: Padding(
+                  padding: const EdgeInsets.all(16),
+                  child: ProviderAuthRecoveryBanner(
+                    health: ProviderAuthHealth(
+                      provider: 'nous',
+                      providerLabel: 'Nous Portal',
+                      status: ProviderAuthHealthStatus.stale,
+                      cliCommand: 'hermes auth add nous',
+                      checkedAt: DateTime.utc(2026, 12, 24, 2, 0),
+                      detail: 'OAuth login expired on this profile.',
+                      profile: 'personal',
+                    ),
+                    onRefreshAuth: () => gate.future,
+                    onSignIn: () async {},
+                  ),
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          final refreshBtn = find.byKey(
+            const ValueKey('provider-auth-refresh-nous'),
+          );
+          await tester.tap(refreshBtn);
+          await tester.pump();
+          final ring = tester.widget<CircularProgressIndicator>(
+            find.descendant(
+              of: refreshBtn,
+              matching: find.byType(CircularProgressIndicator),
+            ),
+          );
+          expect(ring.value, 0.75);
+          expect(tester.takeException(), isNull);
+          gate.complete(
+            const ProviderAuthRefreshOutcome(
+              status: ProviderAuthRefreshOutcomeStatus.stale,
+            ),
+          );
+          await tester.pumpAndSettle();
           expect(tester.takeException(), isNull);
         },
       );

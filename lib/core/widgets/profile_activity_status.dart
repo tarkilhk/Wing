@@ -62,6 +62,10 @@ class ProfileActivityStatus extends StatelessWidget {
       const summary = 'Summarizing conversation…';
       return children > 0 ? '$summary · $childLabel active' : summary;
     }
+    if (runtime.diagnosticStatus case final diagnostic?
+        when diagnostic.isNotEmpty) {
+      return children > 0 ? '$diagnostic · $childLabel active' : diagnostic;
+    }
     if (runtime.commandRunning) return 'Running command…';
     if (runtime.execution != ChatExecution.running) {
       if (children > 0) return 'Waiting for $childLabel…';
@@ -134,7 +138,13 @@ class ProfileActivityStatus extends StatelessWidget {
               ),
             ) ==
             null) {
-      leading = Icon(Icons.chat_bubble_outline, size: 18, color: color);
+      leading = Icon(
+        runtime.diagnosticStatus != null
+            ? Icons.info_outline
+            : Icons.chat_bubble_outline,
+        size: 18,
+        color: color,
+      );
     } else {
       leading = ProfileChatIndicator(
         runtime: runtime,
@@ -159,7 +169,7 @@ class ProfileActivityStatus extends StatelessWidget {
       child: ConversationActivityStatus(
         label: text,
         leading: leading,
-        wrap: runtime.compacting,
+        wrap: runtime.compacting || runtime.diagnosticStatus != null,
       ),
     );
   }

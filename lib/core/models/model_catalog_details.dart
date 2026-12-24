@@ -74,6 +74,7 @@ const reasoningEffortLadder = [
   'xhigh',
   'max',
   'ultra',
+  'persistent',
 ];
 
 /// Picker control availability reported for one model route.
@@ -84,24 +85,53 @@ class ModelControls {
     required this.ultrafast,
     required this.canDisableReasoning,
     this.declaredReasoningEfforts,
+    this.persistentReasoning = false,
   });
   final bool reasoning;
   final bool fast;
   final bool ultrafast;
   final bool canDisableReasoning;
   final List<String>? declaredReasoningEfforts;
+  final bool persistentReasoning;
 
   List<String> get reasoningChoices => [
     if (reasoning)
       for (final effort in reasoningEffortLadder)
         if (effort == 'none'
             ? canDisableReasoning
+            : effort == 'persistent'
+            ? persistentReasoning
             : declaredReasoningEfforts?.contains(effort) ?? true)
           effort,
   ];
 
+  /// Clears `'persistent'` when switching to a model/route that does not
+  /// advertise [persistentReasoning] (or does not support reasoning).
+  String? normalizeEffortForModel(String? effort) {
+    if (effort == null) return null;
+    if (effort.trim().toLowerCase() == 'persistent' &&
+        (!reasoning || !persistentReasoning)) {
+      return null;
+    }
+    return effort;
+  }
+
+  /// Clears `'persistent'` whenever [controls] is absent or does not advertise
+  /// [persistentReasoning].
+  static String? normalizeEffort(String? effort, {ModelControls? controls}) {
+    if (effort == null) return null;
+    if (controls == null) {
+      return effort.trim().toLowerCase() == 'persistent' ? null : effort;
+    }
+    return controls.normalizeEffortForModel(effort);
+  }
+
   static ModelControls fromJson(Map<dynamic, dynamic> control) {
     final declared = control['reasoning_efforts'];
+    final capabilities = control['capabilities'];
+    final persistent =
+        control['persistent_reasoning'] == true ||
+        (capabilities is Map && capabilities['persistent_reasoning'] == true);
     return ModelControls(
       reasoning: control['reasoning'] == true,
       fast: control['fast'] == true,
@@ -110,6 +140,7 @@ class ModelControls {
       declaredReasoningEfforts: declared is List && declared.isNotEmpty
           ? List.unmodifiable(declared.whereType<String>())
           : null,
+      persistentReasoning: persistent,
     );
   }
 }

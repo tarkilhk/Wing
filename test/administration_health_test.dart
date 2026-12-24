@@ -1,15 +1,20 @@
 import 'package:wing/core/models/administration_operation.dart';
+import 'package:wing/core/models/health_alert.dart';
 import 'package:wing/core/models/health_finding.dart';
 import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/administration_health.dart';
 import 'package:wing/core/services/administration_overview.dart';
 import 'package:wing/core/services/administration_repository.dart';
 import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/services/server_connection_status.dart';
 import 'package:wing/core/services/profile_diagnostics_controller.dart';
+import 'package:wing/core/services/ws_client.dart';
+import 'support/health_alerts_fixture.dart';
 
 void main() {
   test(
@@ -661,6 +666,175 @@ void main() {
       await health.diagnosticOperation('ops/security-audit')!.refresh();
       expect(health.serverCheckIncomplete, isFalse);
       expect(health.serverCheckedAt, now);
+    },
+  );
+
+  test(
+    'ProviderAuthHealth parses wire payloads and ProviderAuthHealthStore isolates profiles and handles refresh',
+    () async {
+      final parsed = ProviderAuthHealth.fromJson({
+        'provider': 'openai-codex',
+        'provider_label': 'ChatGPT / Codex',
+        'status': 'stale',
+        'cli_command': 'hermes auth add openai-codex',
+        'checked_at': 1766534400.0,
+        'reason': 'refresh_rejected',
+        'detail': 'Refresh token was revoked.',
+        'profile': 'work',
+      });
+      expect(parsed.provider, 'openai-codex');
+      expect(parsed.providerLabel, 'ChatGPT / Codex');
+      expect(parsed.isStale, isTrue);
+      expect(parsed.normalizedProfile, 'work');
+      expect(parsed.reason, 'refresh_rejected');
+      expect(parsed.detail, 'Refresh token was revoked.');
+      expect(parsed.matchesProviderId('openai-codex'), isTrue);
+
+      final claudeHealth = ProviderAuthHealth.fromJson({
+        'provider': 'anthropic',
+        'provider_label': 'Claude',
+        'status': 'healthy',
+        'cli_command': 'claude /login',
+        'checked_at': 1766534400.0,
+      });
+      expect(claudeHealth.normalizedProfile, 'default');
+      expect(claudeHealth.matchesProviderId('claude-code'), isTrue);
+      expect(
+        () => ProviderAuthHealth.fromJson({'provider': 'nous', 'status': 'bogus'}),
+        throwsFormatException,
+      );
+
+      final refreshCalls = <(String provider, String? profile)>[];
+      var refreshMode = 'healthy';
+      final store = ProviderAuthHealthStore(
+        refreshRpc: (provider, {profile}) async {
+          refreshCalls.add((provider, profile));
+          if (refreshMode == 'unsupported') {
+            throw JsonRpcError(
+              'provider.auth.refresh',
+              'Unknown method',
+              code: -32601,
+              reason: 'method_not_found',
+            );
+          }
+          return {
+            'health': {
+              'provider': provider,
+              'provider_label': 'ChatGPT / Codex',
+              'status': refreshMode,
+              'cli_command': 'hermes auth add openai-codex',
+              'checked_at': 1766534460.0,
+              if (refreshMode == 'stale') 'detail': 'Still expired.',
+              if (profile != null && profile != 'default') 'profile': profile,
+            },
+          };
+        },
+      );
+      addTearDown(store.dispose);
+
+      store.recordChanged(parsed);
+      expect(store.staleForProfile('work'), hasLength(1));
+      expect(store.staleForProfile('default'), isEmpty);
+
+      final outcome = await store.refreshProviderAuth(
+        'openai-codex',
+        profile: 'work',
+      );
+      expect(outcome.isHealthy, isTrue);
+      expect(refreshCalls, [('openai-codex', 'work')]);
+      expect(store.staleForProfile('work'), isEmpty);
+      expect(store.healthFor('work', 'openai-codex')?.isHealthy, isTrue);
+
+      refreshMode = 'unsupported';
+      final unsupported = await store.refreshProviderAuth(
+        'nous',
+        profile: 'default',
+      );
+      expect(unsupported.isUnsupported, isTrue);
+      expect(store.supportsRefresh, isFalse);
+    },
+  );
+
+  test(
+    'HealthAlertsCoordinator.recordProviderAuthChanged raises stale OAuth alert immediately and clears on healthy without cross-profile bleed',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
+      final fixture = HealthAlertsFixture(prefs);
+      addTearDown(fixture.dispose);
+
+      final t1 = DateTime.utc(2026, 12, 24, 2, 0, 0);
+      final t2 = t1.add(const Duration(seconds: 30));
+      final staleWork = ProviderAuthHealth(
+        provider: 'openai-codex',
+        providerLabel: 'ChatGPT / Codex',
+        status: ProviderAuthHealthStatus.stale,
+        cliCommand: 'hermes auth add openai-codex',
+        checkedAt: t1,
+        reason: 'api_rejected_401',
+        detail: 'Access token rejected.',
+        profile: 'work',
+      );
+      final staleDefault = ProviderAuthHealth(
+        provider: 'anthropic',
+        providerLabel: 'Claude',
+        status: ProviderAuthHealthStatus.stale,
+        cliCommand: 'claude /login',
+        checkedAt: t1,
+        reason: 'expired_no_refresh',
+        detail: 'Claude login expired.',
+      );
+
+      fixture.coordinator.recordProviderAuthChanged('server', staleWork);
+      fixture.coordinator.recordProviderAuthChanged('server', staleDefault);
+
+      expect(
+        fixture.coordinator.alerts.where((a) => a.profileName == 'work'),
+        hasLength(1),
+      );
+      expect(
+        fixture.coordinator.alerts.where((a) => a.profileName == 'default'),
+        hasLength(1),
+      );
+      final workAlert = fixture.coordinator.alerts.singleWhere(
+        (a) => a.profileName == 'work',
+      );
+      expect(workAlert.scope, HealthAlertScope.profile);
+      expect(workAlert.destination, 'Access and connectors');
+      expect(workAlert.detail, 'Access token rejected.');
+      expect(fixture.coordinator.attentionGroups, hasLength(2));
+
+      // Clearing work profile clears only work; default remains raised.
+      fixture.coordinator.recordProviderAuthChanged(
+        'server',
+        ProviderAuthHealth(
+          provider: 'openai-codex',
+          providerLabel: 'ChatGPT / Codex',
+          status: ProviderAuthHealthStatus.healthy,
+          cliCommand: 'hermes auth add openai-codex',
+          checkedAt: t2,
+          profile: 'work',
+        ),
+      );
+      expect(
+        fixture.coordinator.alerts.where((a) => a.profileName == 'work'),
+        isEmpty,
+      );
+      expect(
+        fixture.coordinator.alerts.where((a) => a.profileName == 'default'),
+        hasLength(1),
+      );
+
+      // Out-of-order older stale event cannot revive cleared alert.
+      fixture.coordinator.recordProviderAuthChanged('server', staleWork);
+      expect(
+        fixture.coordinator.alerts.where((a) => a.profileName == 'work'),
+        isEmpty,
+      );
+
+      // Unknown connection ID is ignored.
+      fixture.coordinator.recordProviderAuthChanged('unknown-conn', staleWork);
+      expect(fixture.coordinator.alerts, hasLength(1));
     },
   );
 }

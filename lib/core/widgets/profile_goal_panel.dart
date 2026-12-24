@@ -16,11 +16,23 @@ import '../services/profile_supervision_session.dart';
 class ProfileGoalPanel extends StatefulWidget {
   final ProfileSupervisionSession session;
   final bool initiallyExpanded;
+  final Future<bool> Function(SessionGoal goal, String text)? onEditGoal;
+  final Future<void> Function(SessionGoal goal)? onContinueGoal;
+  final Future<void> Function(SessionGoal goal)? onDismissStaleGoal;
+  final Future<void> Function(SessionControlAction action)? onControl;
+  final bool sessionBusy;
+  final DateTime Function()? now;
 
   const ProfileGoalPanel({
     super.key,
     required this.session,
     this.initiallyExpanded = false,
+    this.onEditGoal,
+    this.onContinueGoal,
+    this.onDismissStaleGoal,
+    this.onControl,
+    this.sessionBusy = false,
+    this.now,
   });
 
   @override
@@ -29,6 +41,9 @@ class ProfileGoalPanel extends StatefulWidget {
 
 class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
   bool _requested = false;
+  late bool _expanded = widget.initiallyExpanded;
+  bool _continuing = false;
+  bool _dismissing = false;
   final _criterionDraft = TextEditingController();
   final _editors = <GoalCriterionEditor>{};
 
@@ -84,9 +99,66 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
 
   Future<void> _run(SessionControlAction action) async {
     try {
-      await widget.session.control(action);
+      if (widget.onControl != null) {
+        await widget.onControl!(action);
+      } else {
+        await widget.session.control(action);
+      }
     } catch (_) {
       // The controller retains the error and notice for the panel.
+    }
+  }
+
+  DateTime _now() => (widget.now ?? DateTime.now)();
+
+  Future<void> _editGoal(SessionGoal goal) async {
+    final onEditGoal = widget.onEditGoal;
+    if (onEditGoal == null) return;
+    final session = widget.session;
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _EditGoalDialog(
+        session: session,
+        goal: goal,
+        onSave: (text) => onEditGoal(goal, text),
+      ),
+    );
+  }
+
+  Future<void> _continueGoal(SessionGoal goal) async {
+    if (_continuing) return;
+    setState(() => _continuing = true);
+    try {
+      if (widget.onContinueGoal != null) {
+        await widget.onContinueGoal!(goal);
+      } else if (widget.onControl != null) {
+        await widget.onControl!(SessionControlAction.goalResume);
+      } else {
+        await widget.session.control(SessionControlAction.goalResume);
+      }
+    } catch (_) {
+      // The controller retains the error and notice for the panel.
+    } finally {
+      if (mounted) setState(() => _continuing = false);
+    }
+  }
+
+  Future<void> _dismissStaleGoal(SessionGoal goal) async {
+    if (_dismissing) return;
+    setState(() => _dismissing = true);
+    try {
+      if (widget.onDismissStaleGoal != null) {
+        await widget.onDismissStaleGoal!(goal);
+      } else if (widget.onControl != null) {
+        await widget.onControl!(SessionControlAction.goalClear);
+      } else {
+        await widget.session.control(SessionControlAction.goalClear);
+      }
+    } catch (_) {
+      // The controller retains the error and notice for the panel.
+    } finally {
+      if (mounted) setState(() => _dismissing = false);
     }
   }
 
@@ -230,7 +302,7 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
       ),
     );
     if (confirmed == true && mounted && identical(widget.session, session)) {
-      await session.control(SessionControlAction.goalClear);
+      await _run(SessionControlAction.goalClear);
     }
   }
 
@@ -242,17 +314,57 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
       final snapshot = chat.sessionControl;
       final goal = snapshot?.goal;
       final working =
+          _continuing ||
+          _dismissing ||
           chat.actionBusy ||
           chat.sessionControlLoading ||
           chat.sessionControlWorking;
       final error = chat.sessionControlError;
+      final freshSnapshot =
+          snapshot != null &&
+          goal != null &&
+          error == null &&
+          !chat.sessionControlLoading;
+      final stale =
+          freshSnapshot &&
+          goal.isStaleAt(_now(), sessionBusy: widget.sessionBusy);
+      final showCollapsedContinue =
+          !_expanded && freshSnapshot && goal.isBudgetExhausted;
+      final showCollapsedDismiss = !_expanded && stale;
+      final collapsedTrailing = showCollapsedContinue || showCollapsedDismiss
+          ? Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (showCollapsedContinue)
+                  ActivityDetailAction(
+                    key: const ValueKey('goal-continue-action'),
+                    busy: _continuing,
+                    onPressed: working ? null : () => _continueGoal(goal),
+                    icon: Icons.play_arrow,
+                    label: goal.maxTurns > 0
+                        ? 'Continue goal (+${goal.maxTurns} turns)'
+                        : 'Continue goal',
+                  ),
+                if (showCollapsedDismiss)
+                  ActivityDetailAction(
+                    key: const ValueKey('goal-dismiss-stale-action'),
+                    busy: _dismissing,
+                    onPressed: working ? null : () => _dismissStaleGoal(goal),
+                    icon: Icons.close,
+                    label: 'Dismiss stale goal',
+                  ),
+              ],
+            )
+          : null;
       return ProfileTranscriptDisclosure(
         key: ValueKey(('goal', chat.key)),
         initiallyExpanded: widget.initiallyExpanded,
         maintainState: false,
         icon: Icons.track_changes_outlined,
         label: 'Goal',
-        summary: Text(_summary(goal, chat.sessionControlNotice)),
+        summary: Text(_summary(goal, chat.sessionControlNotice, stale: stale)),
+        trailing: collapsedTrailing,
+        onExpansionChanged: (expanded) => setState(() => _expanded = expanded),
         childrenPadding: EdgeInsets.zero,
         children: [
           if (error != null)
@@ -286,11 +398,29 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
                       : goal.status == SessionGoalStatus.paused
                       ? Icons.pause_circle_outline
                       : Icons.check_circle_outline,
-                  contextFacts: ['${goal.turnsUsed}/${goal.maxTurns} turns'],
+                  contextFacts: [
+                    '${goal.turnsUsed}/${goal.maxTurns} turns',
+                    if (stale) 'Stale',
+                  ],
                   actions: [
                     _GoalActions(
+                      goal: goal,
                       actions: chat.goalActions,
                       disabled: working,
+                      stale: stale,
+                      continuing: _continuing,
+                      dismissing: _dismissing,
+                      onEdit:
+                          widget.onEditGoal != null &&
+                              goal.status != SessionGoalStatus.done
+                          ? () => _editGoal(goal)
+                          : null,
+                      onContinue: goal.isBudgetExhausted
+                          ? () => _continueGoal(goal)
+                          : null,
+                      onDismissStale: stale
+                          ? () => _dismissStaleGoal(goal)
+                          : null,
                       onAction: _run,
                       onClear: _clear,
                     ),
@@ -318,9 +448,17 @@ class _ProfileGoalPanelState extends State<ProfileGoalPanel> {
     },
   );
 
-  static String _summary(SessionGoal? goal, String? notice) {
+  static String _summary(
+    SessionGoal? goal,
+    String? notice, {
+    bool stale = false,
+  }) {
     if (goal == null) return notice ?? 'Server state';
-    return '${_statusLabel(goal.status)} · ${goal.turnsUsed}/${goal.maxTurns} turns';
+    return [
+      _statusLabel(goal.status),
+      '${goal.turnsUsed}/${goal.maxTurns} turns',
+      if (stale) 'Stale',
+    ].join(' · ');
   }
 
   static String _statusLabel(SessionGoalStatus status) => switch (status) {
@@ -605,15 +743,164 @@ class _CriteriaSection extends StatelessWidget {
   );
 }
 
+class _EditGoalDialog extends StatefulWidget {
+  final ProfileSupervisionSession session;
+  final SessionGoal goal;
+  final Future<bool> Function(String text) onSave;
+
+  const _EditGoalDialog({
+    required this.session,
+    required this.goal,
+    required this.onSave,
+  });
+
+  @override
+  State<_EditGoalDialog> createState() => _EditGoalDialogState();
+}
+
+class _EditGoalDialogState extends State<_EditGoalDialog> {
+  late final TextEditingController _draft;
+  bool _saving = false;
+  String? _error;
+
+  @override
+  void initState() {
+    super.initState();
+    _draft = TextEditingController(text: widget.goal.title);
+  }
+
+  @override
+  void dispose() {
+    _draft.dispose();
+    super.dispose();
+  }
+
+  bool _sameRound(SessionGoal? live) {
+    if (live == null || live.status == SessionGoalStatus.done) return false;
+    if (live.title != widget.goal.title) return false;
+    return widget.goal.createdAt == null ||
+        live.createdAt == null ||
+        live.createdAt == widget.goal.createdAt;
+  }
+
+  bool _canSave(SessionGoal? live) {
+    final trimmed = _draft.text.trim();
+    return trimmed.isNotEmpty &&
+        trimmed != widget.goal.title.trim() &&
+        widget.session.active &&
+        _sameRound(live);
+  }
+
+  Future<void> _save() async {
+    if (_saving) return;
+    final trimmed = _draft.text.trim();
+    if (!_canSave(widget.session.state.sessionControl?.goal)) return;
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    try {
+      final accepted = await widget.onSave(trimmed);
+      if (!mounted) return;
+      if (accepted) {
+        Navigator.pop(context);
+      } else {
+        setState(
+          () => _error = 'Goal could not be updated. Review it and try again.',
+        );
+      }
+    } catch (error) {
+      if (!mounted) return;
+      setState(
+        () => _error = error is StateError
+            ? error.message.toString()
+            : 'Goal could not be updated. Review it and try again.',
+      );
+    } finally {
+      if (mounted) setState(() => _saving = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: widget.session,
+    builder: (context, _) {
+      final state = widget.session.state;
+      final live = state.sessionControl?.goal;
+      final roundChanged = !widget.session.active || !_sameRound(live);
+      final working =
+          _saving ||
+          state.actionBusy ||
+          state.sessionControlLoading ||
+          state.sessionControlWorking;
+      final errorText = roundChanged
+          ? 'Goal changed. Close this dialog and review the goal.'
+          : _error;
+      return PopScope(
+        canPop: !working,
+        child: StudioDialog(
+          scrollable: true,
+          title: const Text('Edit goal'),
+          content: viewportSelection(
+            TextField(
+              key: const ValueKey('goal-edit-draft'),
+              controller: _draft,
+              enabled: !working,
+              autofocus: true,
+              minLines: 2,
+              maxLines: 6,
+              textInputAction: TextInputAction.newline,
+              decoration: InputDecoration(
+                labelText: 'Objective',
+                hintText: 'Describe the goal objective',
+                errorText: errorText,
+                alignLabelWithHint: true,
+                border: const OutlineInputBorder(
+                  borderRadius: WingRadius.control,
+                ),
+              ),
+              onChanged: (_) => setState(() {}),
+              selectionWidthStyle: .tight,
+            ),
+          ),
+          actions: [
+            StudioFormActions(
+              onCancel: working ? null : () => Navigator.pop(context),
+              onConfirm: working || !_canSave(live) ? null : _save,
+              confirmLabel: 'Save goal',
+              busy: _saving,
+              progressLabel: 'Saving goal',
+            ),
+          ],
+        ),
+      );
+    },
+  );
+}
+
 class _GoalActions extends StatelessWidget {
+  final SessionGoal goal;
   final List<SessionControlAction> actions;
   final bool disabled;
+  final bool stale;
+  final bool continuing;
+  final bool dismissing;
+  final Future<void> Function()? onEdit;
+  final Future<void> Function()? onContinue;
+  final Future<void> Function()? onDismissStale;
   final Future<void> Function(SessionControlAction) onAction;
   final Future<void> Function() onClear;
 
   const _GoalActions({
+    required this.goal,
     required this.actions,
     required this.disabled,
+    required this.stale,
+    required this.continuing,
+    required this.dismissing,
+    required this.onEdit,
+    required this.onContinue,
+    required this.onDismissStale,
     required this.onAction,
     required this.onClear,
   });
@@ -623,6 +910,13 @@ class _GoalActions extends StatelessWidget {
     spacing: 0,
     runSpacing: 0,
     children: [
+      if (onEdit != null)
+        ActivityDetailAction(
+          key: const ValueKey('goal-edit-action'),
+          onPressed: disabled ? null : onEdit,
+          icon: Icons.edit_outlined,
+          label: 'Edit goal',
+        ),
       if (actions.contains(SessionControlAction.goalPause))
         ActivityDetailAction(
           onPressed: disabled
@@ -633,11 +927,14 @@ class _GoalActions extends StatelessWidget {
         ),
       if (actions.contains(SessionControlAction.goalResume))
         ActivityDetailAction(
+          busy: continuing && onContinue != null,
           onPressed: disabled
               ? null
-              : () => onAction(SessionControlAction.goalResume),
+              : onContinue ?? () => onAction(SessionControlAction.goalResume),
           icon: Icons.play_arrow,
-          label: 'Resume',
+          label: onContinue != null && goal.maxTurns > 0
+              ? 'Continue goal (+${goal.maxTurns} turns)'
+              : 'Resume',
         ),
       if (actions.contains(SessionControlAction.goalUnwait))
         ActivityDetailAction(
@@ -647,11 +944,20 @@ class _GoalActions extends StatelessWidget {
           icon: Icons.play_circle_outline,
           label: 'Resume now',
         ),
-      ActivityDetailAction(
-        onPressed: disabled ? null : onClear,
-        icon: Icons.delete_outline,
-        label: 'Clear',
-      ),
+      if (stale && onDismissStale != null)
+        ActivityDetailAction(
+          key: const ValueKey('goal-dismiss-stale-action'),
+          busy: dismissing,
+          onPressed: disabled ? null : onDismissStale,
+          icon: Icons.close,
+          label: 'Dismiss stale goal',
+        )
+      else
+        ActivityDetailAction(
+          onPressed: disabled ? null : onClear,
+          icon: Icons.delete_outline,
+          label: 'Clear',
+        ),
     ],
   );
 }

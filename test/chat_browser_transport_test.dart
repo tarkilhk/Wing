@@ -1991,4 +1991,78 @@ void main() {
       expect(controller.recentChats().single.clientName, isNull);
     },
   );
+
+  test(
+    'DashboardClient sends If-None-Match and reuses cached /api/sessions body on 304 per profile',
+    () async {
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final wireStatuses = <(String profile, String? ifNoneMatch, int status)>[];
+      final sub = server.listen((request) async {
+        if (request.uri.path == '/api/sessions') {
+          final profile = request.uri.queryParameters['profile'] ?? 'default';
+          final etag = '"sessions-$profile-v1"';
+          final inm = request.headers.value('if-none-match');
+          if (inm == etag) {
+            wireStatuses.add((profile, inm, 304));
+            request.response
+              ..statusCode = HttpStatus.notModified
+              ..headers.set('etag', etag);
+            await request.response.close();
+            return;
+          }
+          wireStatuses.add((profile, inm, 200));
+          request.response
+            ..statusCode = HttpStatus.ok
+            ..headers.contentType = ContentType.json
+            ..headers.set('etag', etag)
+            ..write(
+              jsonEncode({
+                'sessions': [
+                  {'id': '$profile-chat-1', 'profile': profile},
+                ],
+                'offset': 0,
+                'limit': 20,
+                'total': 1,
+              }),
+            );
+          await request.response.close();
+          return;
+        }
+        request.response.statusCode = HttpStatus.notFound;
+        await request.response.close();
+      });
+      final client = DashboardClient(
+        host: '127.0.0.1',
+        port: server.port,
+        proxied: true,
+      );
+      addTearDown(() async {
+        client.close();
+        await sub.cancel();
+        await server.close(force: true);
+      });
+
+      final firstPersonal = await client.apiGet(
+        'sessions',
+        queryParameters: {'profile': 'personal'},
+      );
+      final secondPersonal = await client.apiGet(
+        'sessions',
+        queryParameters: {'profile': 'personal'},
+      );
+      final firstWork = await client.apiGet(
+        'sessions',
+        queryParameters: {'profile': 'work'},
+      );
+
+      expect((firstPersonal['sessions'] as List).single['id'], 'personal-chat-1');
+      expect(secondPersonal, equals(firstPersonal));
+      expect((firstWork['sessions'] as List).single['id'], 'work-chat-1');
+      expect(wireStatuses, [
+        ('personal', null, 200),
+        ('personal', '"sessions-personal-v1"', 304),
+        ('work', null, 200),
+      ]);
+    },
+  );
 }

@@ -18,9 +18,13 @@ import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/models/queued_prompt_draft.dart';
+import 'package:wing/core/models/reading_snapshot_message.dart';
+import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/models/user_message_content.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/conversation_composer.dart';
+import 'package:wing/core/widgets/conversation_reading_scope.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/studio_error.dart';
@@ -2026,4 +2030,155 @@ void main() {
       expect(host.calls.where((call) => call.$1 == 'prompt.submit'), isEmpty);
     },
   );
+
+  group('U15 quote-reply bubble and composer bar', () {
+    for (final brightness in Brightness.values) {
+      for (final scale in [1.0, 2.0]) {
+        testWidgets(
+          'renders tappable quote header and Reply action (${brightness.name} $scale)',
+          (tester) async {
+            tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+            tester.view.devicePixelRatio = 1;
+            addTearDown(tester.view.reset);
+
+            const quote = MessageReplyQuote(
+              author: 'assistant',
+              excerpt: 'Here is the migration plan for step 2 and rollback.',
+              messageId: 'msg-10',
+              rowId: 10,
+            );
+            MessageReplyQuote? jumpedTo;
+            var userReplies = 0;
+            var assistantReplies = 0;
+
+            final userMsg = TranscriptMessage.fromRow({
+              'id': 12,
+              'role': 'user',
+              'content': 'Let us proceed with step 2.',
+            });
+            final assistantMsg = TranscriptMessage.fromRow({
+              'id': 13,
+              'role': 'assistant',
+              'content': 'Starting step 2 now.',
+            });
+
+            await tester.pumpWidget(
+              MaterialApp(
+                theme: wingTheme(brightness),
+                builder: (context, child) => MediaQuery(
+                  data: MediaQuery.of(
+                    context,
+                  ).copyWith(textScaler: TextScaler.linear(scale)),
+                  child: child!,
+                ),
+                home: Scaffold(
+                  body: ListView(
+                    padding: const EdgeInsets.all(16),
+                    children: [
+                      ProfileMessage(
+                        message: userMsg,
+                        replyTo: quote,
+                        onOpenReplyTarget: (target) => jumpedTo = target,
+                        onReply: () => userReplies++,
+                      ),
+                      ProfileMessage(
+                        message: assistantMsg,
+                        onReply: () => assistantReplies++,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            );
+            await tester.pumpAndSettle();
+
+            final header = find.byKey(
+              const ValueKey<(String, Object?)>(('user-reply-header', 12)),
+            );
+            expect(header, findsOneWidget);
+            expect(find.text('Replying to Hermes'), findsOneWidget);
+            expect(find.text(quote.excerpt), findsOneWidget);
+
+            await tester.tap(header);
+            await tester.pump();
+            expect(jumpedTo, quote);
+
+            await tester.tap(find.byKey(const ValueKey('reply-message-12')));
+            await tester.tap(find.byKey(const ValueKey('reply-message-13')));
+            await tester.pump();
+            expect(userReplies, 1);
+            expect(assistantReplies, 1);
+            expect(tester.takeException(), isNull);
+          },
+        );
+      }
+    }
+
+    testWidgets(
+      'ConversationComposer shows and dismisses compact reply bar',
+      (tester) async {
+        final controllerText = TextEditingController();
+        final focusNode = FocusNode();
+        addTearDown(controllerText.dispose);
+        addTearDown(focusNode.dispose);
+
+        MessageReplyQuote? activeReply = const MessageReplyQuote(
+          author: 'user',
+          excerpt: 'Check the staging database logs first.',
+          rowId: 7,
+        );
+        var cleared = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: ConversationReadingScope(
+              builder: (_) => StatefulBuilder(
+                builder: (context, setState) => Scaffold(
+                  body: Align(
+                    alignment: Alignment.bottomCenter,
+                    child: ConversationComposer(
+                      replyingTo: activeReply,
+                      onClearReply: () {
+                        cleared++;
+                        setState(() => activeReply = null);
+                      },
+                      field: ConversationComposerField(
+                        controller: controllerText,
+                        focusNode: focusNode,
+                        hintText: 'Message Hermes',
+                      ),
+                      focusNode: focusNode,
+                      primaryAction: IconButton(
+                        tooltip: 'Send',
+                        onPressed: () {},
+                        icon: const Icon(Icons.arrow_upward),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+
+        expect(find.byKey(const ValueKey('composer-reply-bar')), findsOneWidget);
+        expect(find.text('Replying to You'), findsOneWidget);
+        expect(
+          find.text('Check the staging database logs first.'),
+          findsOneWidget,
+        );
+        final dismiss = find.byKey(const ValueKey('composer-reply-cancel'));
+        expect(dismiss, findsOneWidget);
+        expect(find.byTooltip('Cancel reply'), findsOneWidget);
+
+        await tester.tap(dismiss);
+        await tester.pumpAndSettle();
+        expect(cleared, 1);
+        expect(find.byKey(const ValueKey('composer-reply-bar')), findsNothing);
+        expect(tester.takeException(), isNull);
+      },
+    );
+  });
 }

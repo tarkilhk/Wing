@@ -2,14 +2,20 @@ import 'package:flutter/material.dart';
 import '../widgets/studio_form_actions.dart' show StudioFormHeader;
 import '../widgets/studio_loading.dart';
 import '../models/bots.dart';
+import '../models/chat_runtime.dart';
+import '../models/health_alert.dart';
+import '../models/profile_live_activity.dart';
 import '../services/bots_session.dart';
 import '../services/profile_workspace_controller.dart';
+import '../services/server_connection_status.dart';
 import '../services/workspace_recents_session.dart';
 import '../widgets/recent_identity_card.dart';
 import '../widgets/selection_viewport.dart';
 import '../widgets/studio_error.dart';
 import '../theme/wing_theme.dart';
 export 'administration/administration_content.dart';
+
+enum _RecentsSegment { all, attention, inbox }
 
 class WorkspaceActivityContent extends StatefulWidget {
   const WorkspaceActivityContent({
@@ -23,6 +29,10 @@ class WorkspaceActivityContent extends StatefulWidget {
     this.selectedIdentity,
     this.onNewChat,
     this.onItemSecondaryTap,
+    this.unreadBotGroups,
+    this.healthAlerts = const [],
+    this.onOpenHealthAlert,
+    this.attentionCoverageCaption,
   });
   final WorkspaceRecentsSession recents;
   ProfileWorkspaceController get controller => recents.controller;
@@ -36,6 +46,10 @@ class WorkspaceActivityContent extends StatefulWidget {
   final VoidCallback? onNewChat;
   final void Function(WorkspaceRecentItem item, Offset globalPosition)?
   onItemSecondaryTap;
+  final List<BotGroup>? unreadBotGroups;
+  final List<HealthAlertGroup> healthAlerts;
+  final ValueChanged<HealthAlertGroup>? onOpenHealthAlert;
+  final String? attentionCoverageCaption;
   @override
   State<WorkspaceActivityContent> createState() =>
       _WorkspaceActivityContentState();
@@ -47,7 +61,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   final ScrollController _scrollController = ScrollController();
   bool _opening = false;
   bool _refreshing = false;
-  bool _inboxOnly = false;
+  _RecentsSegment _segment = _RecentsSegment.all;
   String _filterQuery = '';
   void _attach() {
     _session = widget.recents;
@@ -157,7 +171,161 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
     return contains(item.messagePreview);
   }
 
-  Widget _tabChips(int inboxUnread) => Wrap(
+  bool _matchesAlertFilter(HealthAlertGroup group, String query) {
+    bool contains(String? value) =>
+        value != null && value.toLowerCase().contains(query);
+    return contains(group.lead.title) ||
+        contains(group.lead.detail) ||
+        contains(group.lead.profileName) ||
+        contains(group.lead.connectionLabel);
+  }
+
+  List<WorkspaceRecentItem> _attentionRecentItems(
+    List<WorkspaceRecentItem> allItems,
+  ) {
+    final result = <WorkspaceRecentItem>[];
+    final seenGroups = <String>{};
+    for (final item in allItems) {
+      if (item.group case final group?) {
+        if (group.blocked || item.unread) {
+          seenGroups.add(group.key);
+          result.add(item);
+        }
+        continue;
+      }
+      final chat = item.chat;
+      if (chat == null) continue;
+      final failed =
+          widget.controller.browserChat(chat.key)?.runtime.execution ==
+          ChatExecution.failed;
+      if (chat.state == ProfileLiveActivityState.needsInput || failed) {
+        result.add(item);
+      }
+    }
+    for (final group in widget.unreadBotGroups ?? const <BotGroup>[]) {
+      if (seenGroups.add(group.key)) {
+        result.add(WorkspaceRecentItem.group(group, true));
+      }
+    }
+    return List<WorkspaceRecentItem>.unmodifiable(result);
+  }
+
+  String _attentionCoverageText() {
+    if (widget.attentionCoverageCaption case final custom?
+        when custom.trim().isNotEmpty) {
+      return custom.trim();
+    }
+    final profiles = widget.controller.discovery?.profiles.length ?? 0;
+    final parts = <String>[
+      profiles > 0
+          ? 'Observed across $profiles ${profiles == 1 ? 'profile' : 'profiles'}'
+          : 'Observed on this connection',
+      if (widget.controller.recentsProfileErrors.isNotEmpty)
+        'some profiles could not be checked',
+      if (widget.controller.connectionStatus.transportAvailability ==
+          ConnectionAvailability.unavailable)
+        'offline snapshot'
+      else
+        'pull to refresh for latest',
+    ];
+    return parts.join(' · ');
+  }
+
+  Widget _attentionCoverageBanner(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    return Padding(
+      key: const ValueKey('recents-attention-coverage'),
+      padding: const EdgeInsets.only(bottom: WingSpacing.sm),
+      child: Text(
+        _attentionCoverageText(),
+        style: Theme.of(
+          context,
+        ).textTheme.bodySmall?.copyWith(color: tokens.muted),
+      ),
+    );
+  }
+
+  Widget _healthAlertCard(BuildContext context, HealthAlertGroup group) {
+    final tokens = WingTokens.of(context);
+    final lead = group.lead;
+    final critical = lead.severity == HealthAlertSeverity.critical;
+    final tone = critical ? tokens.danger : tokens.warning;
+    final meta = [
+      lead.connectionLabel,
+      if (lead.profileName case final profile? when profile.isNotEmpty) profile,
+      if (lead.lastKnown) 'Last known',
+    ].join(' · ');
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Material(
+        key: ValueKey('attention-health-alert-${group.id}'),
+        color: tokens.raised,
+        shape: RoundedRectangleBorder(
+          borderRadius: WingRadius.card,
+          side: BorderSide(color: tone.withValues(alpha: 0.5)),
+        ),
+        clipBehavior: Clip.antiAlias,
+        child: StudioButtonPress(
+          child: InkWell(
+            onTap: widget.onOpenHealthAlert == null
+                ? null
+                : () => widget.onOpenHealthAlert!(group),
+            child: Padding(
+              padding: const EdgeInsets.all(12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    critical
+                        ? Icons.error_outline
+                        : Icons.warning_amber_outlined,
+                    size: 20,
+                    color: tone,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          lead.title,
+                          style: Theme.of(context).textTheme.titleSmall
+                              ?.copyWith(
+                                fontWeight: FontWeight.w600,
+                                color: tokens.onSurface,
+                              ),
+                        ),
+                        if (lead.detail.isNotEmpty) ...[
+                          const SizedBox(height: 2),
+                          Text(
+                            lead.detail,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(color: tokens.muted),
+                          ),
+                        ],
+                        if (meta.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Text(
+                            meta,
+                            style: Theme.of(context).textTheme.labelSmall
+                                ?.copyWith(color: tokens.muted),
+                          ),
+                        ],
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _tabChips(int inboxUnread, int attentionCount) => Wrap(
     spacing: WingSpacing.sm,
     runSpacing: WingSpacing.sm,
     children: [
@@ -166,9 +334,27 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           key: const ValueKey('recents-tab-all'),
           showCheckmark: false,
           label: const Text('All recent'),
-          selected: !_inboxOnly,
+          selected: _segment == _RecentsSegment.all,
           onSelected: (_) {
-            if (_inboxOnly) setState(() => _inboxOnly = false);
+            if (_segment != _RecentsSegment.all) {
+              setState(() => _segment = _RecentsSegment.all);
+            }
+          },
+        ),
+      ),
+      StudioButtonPress(
+        child: ChoiceChip(
+          key: const ValueKey('recents-tab-attention'),
+          showCheckmark: false,
+          avatar: const Icon(Icons.notifications_outlined, size: 18),
+          label: Text(
+            attentionCount > 0 ? 'Attention ($attentionCount)' : 'Attention',
+          ),
+          selected: _segment == _RecentsSegment.attention,
+          onSelected: (_) {
+            if (_segment != _RecentsSegment.attention) {
+              setState(() => _segment = _RecentsSegment.attention);
+            }
           },
         ),
       ),
@@ -178,9 +364,11 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           showCheckmark: false,
           avatar: const Icon(Icons.inbox_outlined, size: 18),
           label: Text(inboxUnread > 0 ? 'Inbox ($inboxUnread)' : 'Inbox'),
-          selected: _inboxOnly,
+          selected: _segment == _RecentsSegment.inbox,
           onSelected: (_) {
-            if (!_inboxOnly) setState(() => _inboxOnly = true);
+            if (_segment != _RecentsSegment.inbox) {
+              setState(() => _segment = _RecentsSegment.inbox);
+            }
           },
         ),
       ),
@@ -239,13 +427,25 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
       padding: const EdgeInsets.symmetric(vertical: 48),
       child: Column(
         children: [
-          Icon(_inboxOnly ? Icons.inbox_outlined : Icons.history, size: 40),
+          Icon(
+            switch (_segment) {
+              _RecentsSegment.inbox => Icons.inbox_outlined,
+              _RecentsSegment.attention => Icons.notifications_none_outlined,
+              _RecentsSegment.all => Icons.history,
+            },
+            size: 40,
+          ),
           const SizedBox(height: 16),
           Text(
-            _inboxOnly ? 'No routine results yet' : 'No recent chats',
+            switch (_segment) {
+              _RecentsSegment.inbox => 'No routine results yet',
+              _RecentsSegment.attention => 'Nothing needs attention',
+              _RecentsSegment.all => 'No recent chats',
+            },
             textAlign: TextAlign.center,
           ),
-          if (_inboxOnly && widget.onOpenRoutines != null) ...[
+          if (_segment == _RecentsSegment.inbox &&
+              widget.onOpenRoutines != null) ...[
             const SizedBox(height: 12),
             StudioButtonPress(
               child: IconButton.outlined(
@@ -264,7 +464,9 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
   Widget _buildDesktopSplit(
     BuildContext context, {
     required List<WorkspaceRecentItem> items,
+    required List<HealthAlertGroup> alerts,
     required int inboxUnread,
+    required int attentionCount,
     required DateTime now,
     required bool loadingActive,
     required String loadingLabel,
@@ -283,6 +485,14 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
             items.where((item) => _matchesFilter(item, normalizedQuery)),
           )
         : items;
+    final visibleAlerts = hasFilter
+        ? alerts
+              .where((alert) => _matchesAlertFilter(alert, normalizedQuery))
+              .toList(growable: false)
+        : alerts;
+    final showAttention = _segment == _RecentsSegment.attention;
+    final emptyVisible =
+        visibleItems.isEmpty && (!showAttention || visibleAlerts.isEmpty);
     return Material(
       type: MaterialType.transparency,
       child: StudioLoadingFrame(
@@ -347,7 +557,7 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _tabChips(inboxUnread),
+                    _tabChips(inboxUnread, attentionCount),
                     const SizedBox(height: WingSpacing.sm),
                     viewportSelection(
                       TextField(
@@ -422,12 +632,16 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
                       WingSpacing.md,
                     ),
                     children: [
+                      if (showAttention) _attentionCoverageBanner(context),
                       if (_session.catalog.error case final error?)
                         _errorBanner(error),
-                      if (visibleItems.isEmpty &&
+                      if (emptyVisible &&
                           _session.contentAvailable &&
                           _session.catalog.error == null)
                         _emptyState(filtered: hasFilter),
+                      if (showAttention)
+                        for (final alert in visibleAlerts)
+                          _healthAlertCard(context, alert),
                       for (final item in visibleItems)
                         cardBuilder(item, visibleItems),
                     ],
@@ -459,7 +673,15 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
         ? const <WorkspaceRecentItem>[]
         : rawAllItems;
     final inboxItems = _session.inboxItems();
-    final items = _inboxOnly ? inboxItems : allItems;
+    final attentionItems = _attentionRecentItems(allItems);
+    final attentionAlerts = widget.healthAlerts;
+    final attentionCount = attentionItems.length + attentionAlerts.length;
+    final items = switch (_segment) {
+      _RecentsSegment.all => allItems,
+      _RecentsSegment.attention => attentionItems,
+      _RecentsSegment.inbox => inboxItems,
+    };
+    final showAttention = _segment == _RecentsSegment.attention;
     final inboxUnread = _session.inboxUnreadCount;
     final now = DateTime.now();
     final colors = controller.appPreferences.profileColorsFor(
@@ -512,7 +734,9 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
           return _buildDesktopSplit(
             context,
             items: items,
+            alerts: showAttention ? attentionAlerts : const [],
             inboxUnread: inboxUnread,
+            attentionCount: attentionCount,
             now: now,
             loadingActive: loadingActive,
             loadingLabel: loadingLabel,
@@ -532,14 +756,19 @@ class _WorkspaceActivityContentState extends State<WorkspaceActivityContent> {
               children: [
                 Padding(
                   padding: const EdgeInsets.only(bottom: 12),
-                  child: _tabChips(inboxUnread),
+                  child: _tabChips(inboxUnread, attentionCount),
                 ),
+                if (showAttention) _attentionCoverageBanner(context),
                 if (_session.catalog.error case final error?)
                   _errorBanner(error),
                 if (items.isEmpty &&
+                    (!showAttention || attentionAlerts.isEmpty) &&
                     _session.contentAvailable &&
                     _session.catalog.error == null)
                   _emptyState(filtered: false),
+                if (showAttention)
+                  for (final alert in attentionAlerts)
+                    _healthAlertCard(context, alert),
                 for (final item in items)
                   buildCard(item, items, compactDesktop: false),
               ],

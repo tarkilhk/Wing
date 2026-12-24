@@ -1,6 +1,8 @@
+import 'package:wing/core/models/gateway_clarify.dart';
 import 'package:wing/core/screens/profile_transcript.dart';
 import 'package:wing/core/models/transcript_presentation.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/services/chat_runtime.dart';
 import 'package:wing/core/services/transcript_reading.dart';
 import 'dart:io';
 import 'dart:ui' as ui;
@@ -15,6 +17,8 @@ import 'package:wing/core/presentation/tool_call_presentation.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/models/transcript_timeline.dart';
 import 'package:wing/core/widgets/activity_display_scope.dart';
+import 'package:wing/core/widgets/gateway_clarify_dialog.dart';
+import 'package:wing/core/widgets/profile_activity_status.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'package:wing/core/widgets/profile_tool_call.dart';
@@ -379,4 +383,97 @@ void main() {
     expect(find.byTooltip('Copy Command'), findsNothing);
     expect(find.byType(TextField), findsNothing);
   });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'clarify dialog renders live countdown and restored cue cleanly ($brightness/$scale)',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          var clock = const Duration(seconds: 100);
+          final request = GatewayClarifyRequest.fromEventData({
+            'request_id': 'clarify-restored-1',
+            'question': 'Proceed with migration?',
+            'choices': ['Proceed', 'Pause'],
+            'remaining_s': 180,
+            'restored': true,
+          }, receivedAt: clock)!;
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: GatewayClarifyDialog(
+                  requests: [request],
+                  monotonicNow: () => clock,
+                  onRespond: (_) async {},
+                  onSkip: () async {},
+                ),
+              ),
+            ),
+          );
+          await tester.pump();
+
+          expect(find.byKey(const Key('clarify-restored-cue')), findsOneWidget);
+          expect(find.text('Restored after reconnect'), findsOneWidget);
+          expect(find.byKey(const Key('clarify-countdown')), findsOneWidget);
+          expect(find.text('3:00 left'), findsOneWidget);
+
+          clock += const Duration(seconds: 1);
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.text('2:59 left'), findsOneWidget);
+
+          clock += const Duration(seconds: 179);
+          await tester.pump(const Duration(seconds: 1));
+          expect(find.text('Expired'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'ProfileActivityStatus surfaces diagnostic status even when execution is in transcript and clears on delta',
+    (tester) async {
+      final runtime = ChatRuntime(runtimeId: 'sess-status');
+      addTearDown(runtime.dispose);
+      runtime.beginTurn(submitting: false);
+      runtime.observeEvent('status.update', {
+        'kind': 'status',
+        'text': 'Waiting for network — host unreachable',
+      });
+
+      Widget buildStatus() => MaterialApp(
+        theme: wingTheme(Brightness.light),
+        home: Scaffold(
+          body: ProfileActivityStatus(
+            runtime: runtime.observation,
+            subagents: const [],
+            unconfirmedSubagentIds: const {},
+            saving: false,
+            executionInTranscript: true,
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(buildStatus());
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Waiting for network — host unreachable'), findsOneWidget);
+
+      runtime.observeEvent('message.delta', {'content': 'Resumed'});
+      await tester.pumpWidget(buildStatus());
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(find.text('Waiting for network — host unreachable'), findsNothing);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

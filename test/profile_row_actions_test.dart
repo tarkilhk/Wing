@@ -2897,6 +2897,52 @@ void main() {
       expect(controller.current!.quarantinedSessions, contains('newest'));
     },
   );
+
+  group('U24a scoped Archive Undo', () {
+    test(
+      'archiving records ArchivedChatUndo and undoArchive restores the chat',
+      () async {
+        final session = browser.chatActionsFor(key());
+        addTearDown(session.dispose);
+
+        expect(browser.pendingArchiveUndo, isNull);
+        expect(await session.perform(BrowserAction.archive), isTrue);
+
+        final undo = browser.pendingArchiveUndo;
+        expect(undo, isNotNull);
+        expect(undo!.connectionId, controller.current!.scope.connectionId);
+        expect(undo.profileName, 'personal');
+        expect(undo.sessionId, 'newest');
+        expect(undo.title, session.title);
+
+        host.updates.clear();
+        expect(await browser.undoArchive(undo), isTrue);
+        expect(browser.pendingArchiveUndo, isNull);
+        expect(host.updates, hasLength(1));
+        expect(host.updates.single.$1, 'personal');
+        expect(host.updates.single.$3['archived'], isFalse);
+      },
+    );
+
+    test(
+      'profile change clears pendingArchiveUndo and blocks stale undo writes',
+      () async {
+        final session = browser.chatActionsFor(key());
+        addTearDown(session.dispose);
+
+        expect(await session.perform(BrowserAction.archive), isTrue);
+        final staleUndo = browser.pendingArchiveUndo;
+        expect(staleUndo, isNotNull);
+
+        await controller.navigateProfile('work');
+        expect(browser.pendingArchiveUndo, isNull);
+
+        host.updates.clear();
+        expect(await browser.undoArchive(staleUndo!), isFalse);
+        expect(host.updates, isEmpty);
+      },
+    );
+  });
 }
 
 class _RenameActionsFixture extends ProfileActionsFixture {

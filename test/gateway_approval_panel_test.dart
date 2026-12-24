@@ -653,4 +653,295 @@ void main() {
     expect(chat.runtime.approvalResponding, isFalse);
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets(
+    'batched schedule approval toggles StudioSelectionTiles, gates Allow on non-empty selection, and passes sorted include',
+    (tester) async {
+      final request = GatewayApprovalRequest.fromEventData({
+        'kind': 'approval',
+        'approval_kind': 'schedule',
+        'description': 'Create two recurring routines',
+        'pattern_key': 'cron_create',
+        'choices': ['once', 'session', 'always', 'deny'],
+        'jobs': [
+          {
+            'index': 1,
+            'name': 'Friday status',
+            'summary': 'Every Friday at 17:00',
+          },
+          {
+            'index': 2,
+            'name': 'Monday triage',
+            'summary': 'Every Monday at 09:00',
+          },
+        ],
+      });
+      GatewayApprovalChoice? pickedChoice;
+      List<int>? pickedInclude;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(
+            body: GatewayApprovalPanel(
+              request: request,
+              onRespond: (_, _) {},
+              onRespondWithInclude: (choice, _, include) {
+                pickedChoice = choice;
+                pickedInclude = include;
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Schedule these routines?'), findsOneWidget);
+      expect(find.text('Create two recurring routines'), findsOneWidget);
+      expect(find.text('Hermes request details'), findsNothing);
+      expect(find.text('2 of 2 selected'), findsOneWidget);
+
+      // Uncheck job 2.
+      await tester.tap(find.byKey(const ValueKey('approval-job-2')));
+      await tester.pumpAndSettle();
+      expect(find.text('1 of 2 selected'), findsOneWidget);
+      expect(
+        tester.widget<IconButton>(_decisionButton('Allow')).onPressed,
+        isNotNull,
+      );
+
+      // Uncheck job 1 -> 0 selected disables Allow, keeps Reject enabled.
+      await tester.tap(find.byKey(const ValueKey('approval-job-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Select at least one routine to allow'), findsOneWidget);
+      expect(
+        tester.widget<IconButton>(_decisionButton('Allow')).onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<IconButton>(_decisionButton('Reject')).onPressed,
+        isNotNull,
+      );
+
+      // Re-select job 2 and Allow -> include: [2].
+      await tester.tap(find.byKey(const ValueKey('approval-job-2')));
+      await tester.pumpAndSettle();
+      await tester.tap(_decisionButton('Allow'));
+      await tester.pumpAndSettle();
+      expect(pickedChoice, GatewayApprovalChoice.once);
+      expect(pickedInclude, [2]);
+
+      // Reject sends null include.
+      await tester.tap(_decisionButton('Reject'));
+      await tester.pumpAndSettle();
+      expect(pickedChoice, GatewayApprovalChoice.deny);
+      expect(pickedInclude, isNull);
+    },
+  );
+
+  testWidgets('schedule_edit card renders prose description directly', (
+    tester,
+  ) async {
+    final request = GatewayApprovalRequest.fromEventData({
+      'kind': 'schedule_edit',
+      'description': 'Move Friday status from 17:00 to 16:30',
+      'edit': {'schedule': '30 16 * * 5'},
+      'choices': ['once', 'deny'],
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: wingTheme(Brightness.light),
+        home: Scaffold(
+          body: GatewayApprovalPanel(
+            request: request,
+            onRespond: (_, _) {},
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Change this routine?'), findsOneWidget);
+    expect(
+      find.text('Move Friday status from 17:00 to 16:30'),
+      findsOneWidget,
+    );
+    expect(find.text('Hermes request details'), findsNothing);
+    expect(_decisionButton('Allow'), findsOneWidget);
+    expect(_decisionButton('Reject'), findsOneWidget);
+  });
+
+  for (final brightness in Brightness.values) {
+    for (final scale in [1.0, 2.0]) {
+      testWidgets(
+        'richer approval metadata renders runs_on, unavailable boundary, effect, and why while keeping actions reachable ($brightness/$scale)',
+        (tester) async {
+          tester.view.physicalSize = Size(scale == 1 ? 390 : 320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final localOnly = GatewayApprovalRequest.fromEventData({
+            'command': 'ls -la',
+            'runs_on': 'local',
+            'choices': ['once', 'deny'],
+          });
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              home: Scaffold(
+                body: GatewayApprovalPanel(
+                  request: localOnly,
+                  onRespond: (_, _) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.byKey(const Key('approval-runs-on')), findsNothing);
+
+          final rich = GatewayApprovalRequest.fromEventData({
+            'command': 'send_mail --to team@example.org',
+            'runs_on': 'docker',
+            'why': 'Matched profile rule: external_send',
+            'boundary': {
+              'host': 'tool_host',
+              'availability': 'unavailable',
+              'mounts': {
+                'scope': 'listed',
+                'source': 'verified',
+                'paths': ['/workspace'],
+                'host_access': false,
+              },
+              'network': {'policy': 'off', 'source': 'configured'},
+            },
+            'effect': {
+              'action': 'send',
+              'recipients': ['alice@example.org', 'bob@example.org'],
+              'account': 'ops@example.org',
+              'reversible': false,
+              'unreadable': ['bcc'],
+            },
+            'choices': ['once', 'deny'],
+          });
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: TextScaler.linear(scale)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: GatewayApprovalPanel(
+                  request: rich,
+                  onRespond: (_, _) {},
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+
+          expect(find.byKey(const Key('approval-runs-on')), findsOneWidget);
+          expect(find.byKey(const Key('approval-boundary')), findsOneWidget);
+          expect(
+            find.byKey(const Key('approval-boundary-unavailable')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const Key('approval-effect')), findsOneWidget);
+          expect(
+            find.byKey(const Key('approval-effect-unreadable')),
+            findsOneWidget,
+          );
+          expect(find.byKey(const Key('approval-why')), findsOneWidget);
+          expect(find.textContaining('alice@example.org'), findsOneWidget);
+          expect(find.textContaining('ops@example.org'), findsOneWidget);
+          expect(find.text('Cannot be undone.'), findsOneWidget);
+
+          // Primary Allow and Reject controls remain visible and hit-testable.
+          final allow = _decisionButton('Approve once');
+          final reject = _decisionButton('Reject');
+          expect(allow.hitTestable(), findsOneWidget);
+          expect(reject.hitTestable(), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  }
+
+  testWidgets(
+    'ExpiredApprovalRuleCard shows held saving progress, error recovery, and dismiss',
+    (tester) async {
+      final rule = ExpiredApprovalRule(
+        requestId: 'req-expired-1',
+        command: 'rm -rf build/cache',
+        description: 'Delete build cache',
+        proposal: GatewayApprovalRuleProposal(
+          kind: 'command_patterns',
+          scope: 'profile',
+          patternKeys: const ['rm_rf'],
+        ),
+        expiredAt: DateTime(2026, 12, 24),
+      );
+      var saveCount = 0;
+      var dismissCount = 0;
+      var saving = false;
+      String? error;
+      late StateSetter update;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(
+            body: StatefulBuilder(
+              builder: (context, setState) {
+                update = setState;
+                return ExpiredApprovalRuleCard(
+                  rule: rule,
+                  saving: saving,
+                  error: error,
+                  onSaveRule: () {
+                    saveCount++;
+                    setState(() {
+                      saving = true;
+                      error = null;
+                    });
+                  },
+                  onDismiss: () => dismissCount++,
+                );
+              },
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Approval timed out'), findsOneWidget);
+      expect(find.text('rm -rf build/cache'), findsOneWidget);
+
+      await tester.tap(_decisionButton('Save rule for next time'));
+      await tester.pump();
+      expect(saveCount, 1);
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+      expect(
+        tester
+            .widget<IconButton>(_decisionButton('Save rule for next time'))
+            .onPressed,
+        isNull,
+      );
+      expect(
+        tester.widget<IconButton>(_decisionButton('Dismiss')).onPressed,
+        isNull,
+      );
+
+      update(() {
+        saving = false;
+        error = 'Rule expired on server.';
+      });
+      await tester.pumpAndSettle();
+      expect(find.text('Rule expired on server.'), findsOneWidget);
+      await tester.tap(_decisionButton('Dismiss'));
+      await tester.pump();
+      expect(dismissCount, 1);
+    },
+  );
 }

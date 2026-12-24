@@ -7,6 +7,7 @@ import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' as ui;
 import 'helpers/pump_markdown_widget.dart';
@@ -16,7 +17,9 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/answer_versions.dart';
+import 'package:wing/core/models/canonical_session.dart';
 import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/reading_snapshot_message.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
@@ -2132,4 +2135,181 @@ fixture-value-amber-729
       expect(find.byIcon(Icons.chevron_right), findsNothing);
     },
   );
+
+  group('U06 model foundations', () {
+    for (final noticeKind in ['process_complete', 'async_delegation_complete']) {
+      test(
+        'disables regenerate and stops turn slicing at $noticeKind notice',
+        () {
+          final rows = <Map<String, dynamic>>[
+            {'role': 'user', 'text': 'First human prompt', 'row_id': 1},
+            {'role': 'assistant', 'text': 'First answer', 'row_id': 2},
+            {
+              'role': 'user',
+              'display_kind': noticeKind,
+              'text': 'Background work finished',
+              'row_id': 3,
+            },
+            {'role': 'assistant', 'text': 'Notice follow-up reply', 'row_id': 4},
+            {'role': 'user', 'text': 'Second human prompt', 'row_id': 5},
+            {'role': 'assistant', 'text': 'Second answer', 'row_id': 6},
+          ];
+
+          expect(isTurnStartingNotice(rows[0]), isFalse);
+          expect(isTurnStartingNotice(rows[2]), isTrue);
+
+          final first = AnswerTarget.at(rows, 1)!;
+          expect(first.userOrdinal, 0);
+          expect(first.userRowId, 1);
+          expect(first.canRegenerate, isTrue);
+          expect(canRegenerateAnswerAt(rows, 1), isTrue);
+
+          final afterNotice = AnswerTarget.at(rows, 3)!;
+          expect(afterNotice.userOrdinal, -1);
+          expect(afterNotice.userRowId, isNull);
+          expect(afterNotice.canRegenerate, isFalse);
+          expect(canRegenerateAnswerAt(rows, 3), isFalse);
+
+          final afterSecondHuman = AnswerTarget.at(rows, 5)!;
+          expect(afterSecondHuman.userOrdinal, 1);
+          expect(afterSecondHuman.userRowId, 5);
+          expect(afterSecondHuman.canRegenerate, isTrue);
+          expect(canRegenerateAnswerAt(rows, 5), isTrue);
+
+          expect(answerTurnStartIndex(rows, 1), 0);
+          expect(answerTurnStartIndex(rows, 3), 2);
+          expect(answerTurnStartIndex(rows, 5), 4);
+          expect(answerTurnSlice(rows, 1).map((r) => r['row_id']), [1, 2]);
+          expect(answerTurnSlice(rows, 3).map((r) => r['row_id']), [3, 4]);
+          expect(answerTurnSlice(rows, 5).map((r) => r['row_id']), [5, 6]);
+        },
+      );
+    }
+
+    test('CanonicalAdmission.fromJson parses optional steer_evidence', () {
+      Map<String, dynamic> receipt({Object? steerEvidence}) => {
+        'admission_id': 'adm-1',
+        'input_id': 'sub-1',
+        'ref': {'session_id': 'rt-1'},
+        'sequence': 4,
+        'status': 'terminal',
+        'text': 'Steer note',
+        'steering': true,
+        'controls': const <String>[],
+        'steer_evidence': ?steerEvidence,
+      };
+
+      final consumed = CanonicalAdmission.fromJson(
+        receipt(steerEvidence: 'consumed'),
+      );
+      expect(consumed.steerEvidence, 'consumed');
+      expect(consumed.steerConsumed, isTrue);
+      expect(consumed.steerNeedsConfirmation, isFalse);
+
+      final needsConfirm = CanonicalAdmission.fromJson(
+        receipt(steerEvidence: 'needs_confirmation'),
+      );
+      expect(needsConfirm.steerEvidence, 'needs_confirmation');
+      expect(needsConfirm.steerConsumed, isFalse);
+      expect(needsConfirm.steerNeedsConfirmation, isTrue);
+
+      final unknown = CanonicalAdmission.fromJson(
+        receipt(steerEvidence: 'unknown'),
+      );
+      expect(unknown.steerEvidence, 'unknown');
+
+      final omitted = CanonicalAdmission.fromJson(receipt());
+      expect(omitted.steerEvidence, isNull);
+
+      final malformed = CanonicalAdmission.fromJson(
+        receipt(steerEvidence: 'fabricated'),
+      );
+      expect(malformed.steerEvidence, isNull);
+    });
+
+    test(
+      'reading snapshot preserves message_uid and validated reply_to metadata',
+      () {
+        Map<String, dynamic> roundtrip(Map<String, dynamic> row) =>
+            Map<String, dynamic>.from(
+              jsonDecode(
+                    jsonEncode(
+                      projectReadingSnapshotMessage(
+                        captureReadingSnapshotMessage(row),
+                      ),
+                    ),
+                  )
+                  as Map,
+            );
+
+        final userWithReply = roundtrip({
+          'id': 12,
+          'row_id': 12,
+          'message_uid': 'uid-user-12',
+          'role': 'user',
+          'content': 'Can you expand on point 2?',
+          'display_metadata': {
+            'submission_id': 'sub-12',
+            'reply_to': {
+              'author': 'assistant',
+              'excerpt': '  Point 2 covers retry backoff.  ',
+              'message_id': 'msg-11',
+              'row_id': 11,
+              'ignored': 'secret',
+            },
+          },
+        });
+        expect(userWithReply['message_uid'], 'uid-user-12');
+        expect(readingMessageUid(userWithReply), 'uid-user-12');
+        final parsedReply = MessageReplyQuote.fromRow(userWithReply);
+        expect(
+          parsedReply,
+          const MessageReplyQuote(
+            author: 'assistant',
+            excerpt: 'Point 2 covers retry backoff.',
+            messageId: 'msg-11',
+            rowId: 11,
+          ),
+        );
+        expect(jsonEncode(userWithReply), isNot(contains('secret')));
+
+        final noticeWithMetadataUid = roundtrip({
+          'id': 14,
+          'role': 'user',
+          'display_kind': 'process_complete',
+          'content': 'Done',
+          'display_metadata': {
+            'message_uid': 'turn-bg-14',
+            'display_text': 'Background build finished',
+          },
+        });
+        expect(readingMessageUid(noticeWithMetadataUid), 'turn-bg-14');
+
+        // Malformed reply_to (no target id or wrong role) is stripped cleanly.
+        final missingTarget = roundtrip({
+          'role': 'user',
+          'content': 'Hello',
+          'display_metadata': {
+            'reply_to': {'author': 'assistant', 'excerpt': 'No anchor'},
+          },
+        });
+        expect(MessageReplyQuote.fromRow(missingTarget), isNull);
+        expect(missingTarget.containsKey('display_metadata'), isFalse);
+
+        final assistantReply = roundtrip({
+          'role': 'assistant',
+          'content': 'Reply',
+          'display_metadata': {
+            'reply_to': {
+              'author': 'user',
+              'excerpt': 'Ignored on assistant',
+              'row_id': 1,
+            },
+          },
+        });
+        expect(MessageReplyQuote.fromRow(assistantReply), isNull);
+        expect(assistantReply.containsKey('display_metadata'), isFalse);
+      },
+    );
+  });
 }

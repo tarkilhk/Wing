@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../models/gateway_clarify.dart';
 import '../theme/wing_theme.dart';
@@ -17,6 +18,7 @@ class GatewayClarifyDialog extends StatefulWidget {
     required this.onSkip,
     this.answeredIds = const {},
     this.lockedAnswers = const {},
+    this.monotonicNow,
     super.key,
   });
   final List<GatewayClarifyRequest> requests;
@@ -24,6 +26,7 @@ class GatewayClarifyDialog extends StatefulWidget {
   final Map<String, String> lockedAnswers;
   final Future<void> Function(Map<String, String?> answers) onRespond;
   final Future<void> Function() onSkip;
+  final Duration Function()? monotonicNow;
 
   @override
   State<GatewayClarifyDialog> createState() => _GatewayClarifyDialogState();
@@ -37,8 +40,75 @@ class _GatewayClarifyDialogState extends State<GatewayClarifyDialog>
   bool _submitting = false;
   String? _error;
   final _errorAnchor = GlobalKey();
+  Timer? _countdownTimer;
   String _id(GatewayClarifyRequest q) => q.questionId ?? q.requestId;
   bool _locked(GatewayClarifyRequest q) => widget.answeredIds.contains(_id(q));
+
+  Duration? _currentRemaining() {
+    final now = (widget.monotonicNow ?? clarifyMonotonicNow)();
+    Duration? shortest;
+    for (final q in widget.requests) {
+      final remaining = q.remainingDuration(now: now);
+      if (remaining == null) continue;
+      if (shortest == null || remaining < shortest) shortest = remaining;
+    }
+    return shortest;
+  }
+
+  void _syncCountdownTimer() {
+    final remaining = _currentRemaining();
+    if (remaining == null || remaining == Duration.zero) {
+      _countdownTimer?.cancel();
+      _countdownTimer = null;
+      return;
+    }
+    _countdownTimer ??= Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) {
+        _countdownTimer?.cancel();
+        _countdownTimer = null;
+        return;
+      }
+      final next = _currentRemaining();
+      if (next == null || next == Duration.zero) {
+        _countdownTimer?.cancel();
+        _countdownTimer = null;
+      }
+      setState(() {});
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _syncCountdownTimer();
+  }
+
+  @override
+  void didUpdateWidget(covariant GatewayClarifyDialog oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    _syncCountdownTimer();
+  }
+
+  @override
+  void dispose() {
+    _countdownTimer?.cancel();
+    super.dispose();
+  }
+
+  static String _formatRemaining(Duration remaining) {
+    final totalSeconds = (remaining.inMilliseconds / 1000).ceil();
+    if (totalSeconds <= 0) return 'Expired';
+    final hours = totalSeconds ~/ 3600;
+    final minutes = (totalSeconds % 3600) ~/ 60;
+    final seconds = totalSeconds % 60;
+    if (hours > 0) {
+      return '${hours}h ${minutes.toString().padLeft(2, '0')}m left';
+    }
+    if (minutes > 0) {
+      return '$minutes:${seconds.toString().padLeft(2, '0')} left';
+    }
+    return '${seconds}s left';
+  }
 
   Future<void> _respond({bool skip = false}) async {
     if (_submitting) return;
@@ -74,6 +144,8 @@ class _GatewayClarifyDialogState extends State<GatewayClarifyDialog>
   Widget build(BuildContext context) {
     super.build(context);
     final theme = Theme.of(context);
+    final remaining = _currentRemaining();
+    final restored = widget.requests.any((q) => q.restored);
     final ready = widget.requests
         .where((q) => !_locked(q))
         .every(
@@ -107,12 +179,53 @@ class _GatewayClarifyDialogState extends State<GatewayClarifyDialog>
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
-                  Text(
-                    'Your input',
-                    style: theme.textTheme.labelLarge?.copyWith(
-                      color: theme.colorScheme.primary,
-                    ),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 4,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    alignment: WrapAlignment.spaceBetween,
+                    children: [
+                      Text(
+                        'Your input',
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: theme.colorScheme.primary,
+                        ),
+                      ),
+                      if (remaining != null)
+                        Text(
+                          _formatRemaining(remaining),
+                          key: const Key('clarify-countdown'),
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: remaining == Duration.zero
+                                ? theme.colorScheme.error
+                                : theme.colorScheme.onSurfaceVariant,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                    ],
                   ),
+                  if (restored) ...[
+                    const SizedBox(height: 4),
+                    Row(
+                      key: const Key('clarify-restored-cue'),
+                      children: [
+                        Icon(
+                          Icons.history_rounded,
+                          size: 14,
+                          color: theme.colorScheme.onSurfaceVariant,
+                        ),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            'Restored after reconnect',
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ],
                   const SizedBox(height: 12),
                   for (
                     var index = 0;

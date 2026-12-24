@@ -1,6 +1,9 @@
+import 'package:wing/core/models/gateway_approval.dart';
+import 'package:wing/core/models/gateway_clarify.dart';
 import 'package:wing/core/models/hermes_question.dart';
 import 'package:wing/core/models/chat_runtime.dart';
 import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/chat_runtime.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'dart:async';
 
@@ -486,4 +489,324 @@ void main() {
       );
     },
   );
+
+  group('U01/U12/U07/U24c ChatRuntime contracts', () {
+    test(
+      'canonical approval preserves approval_kind, jobs, edit, why, pattern_key, runs_on, boundary, effect, and rule_proposal',
+      () {
+        final runtime = ChatRuntime(runtimeId: 'sess-1');
+        addTearDown(runtime.dispose);
+
+        final admitted = runtime.receiveNativePrompt({
+          'kind': 'approval',
+          'approval_kind': 'schedule',
+          'prompt_id': 'sched-1',
+          'execution_generation': 3,
+          'command': '<schedule>',
+          'description': 'Send Friday summary',
+          'pattern_key': 'cron_create',
+          'why': 'Proactive routine consent',
+          'runs_on': 'docker',
+          'boundary': {
+            'host': 'tool_host',
+            'availability': 'verified',
+            'mounts': {'scope': 'host', 'source': 'verified'},
+            'network': {'policy': 'on', 'source': 'configured'},
+          },
+          'effect': {
+            'action': 'send',
+            'recipients': ['team@example.org'],
+            'account': 'bot@example.org',
+            'reversible': false,
+            'unreadable': ['attachments'],
+          },
+          'rule_proposal': {
+            'kind': 'command_patterns',
+            'scope': 'profile',
+            'pattern_keys': ['cron_create'],
+          },
+          'jobs': [
+            {
+              'index': 1,
+              'name': 'Friday summary',
+              'summary': 'Fridays at 17:00',
+              'schedule': '0 17 * * 5',
+            },
+            {
+              'index': 2,
+              'name': 'Monday check',
+              'summary': 'Mondays at 09:00',
+            },
+          ],
+          'edit': {'schedule': '0 17 * * 5'},
+          'choices': ['once', 'session', 'always', 'deny'],
+        });
+
+        expect(admitted, isTrue);
+        final approval = runtime.observation.approval!;
+        expect(approval.request.kind, GatewayApprovalKind.schedule);
+        expect(approval.request.jobs, hasLength(2));
+        expect(approval.request.jobs[0].schedule, '0 17 * * 5');
+        expect(approval.request.edit, {'schedule': '0 17 * * 5'});
+        expect(approval.request.why, 'Proactive routine consent');
+        expect(approval.request.patternKey, 'cron_create');
+        expect(approval.request.runsOn, 'docker');
+        expect(approval.request.boundary?.availability, 'verified');
+        expect(approval.request.effect?.recipients, ['team@example.org']);
+        expect(approval.request.ruleProposal?.patternKeys, ['cron_create']);
+
+        expect(approval.request.answer('once', include: [2, 1]), {
+          'choice': 'once',
+          'include': [1, 2],
+        });
+        expect(
+          () => approval.request.answer('once', include: const []),
+          throwsArgumentError,
+        );
+        expect(approval.request.answer('deny', include: [1]), {
+          'choice': 'deny',
+        });
+
+        // Replay with missing metadata must not inherit stale fields.
+        runtime.receiveApproval({
+          'request_id': 'sched-1',
+          'kind': 'command',
+          'command': 'echo clean',
+          'choices': ['once', 'deny'],
+        });
+        final replayed = runtime.observation.approval!;
+        expect(replayed.request.kind, GatewayApprovalKind.command);
+        expect(replayed.request.jobs, isEmpty);
+        expect(replayed.request.runsOn, isNull);
+        expect(replayed.request.boundary, isNull);
+        expect(replayed.request.effect, isNull);
+        expect(replayed.request.ruleProposal, isNull);
+      },
+    );
+
+    test(
+      'reconcileNativeApprovals preserves schedule_edit kind from approval.pending',
+      () {
+        final runtime = ChatRuntime(runtimeId: 'sess-pending');
+        addTearDown(runtime.dispose);
+
+        final ok = runtime.reconcileNativeApprovals(
+          runtime.captureApprovalRead(),
+          [
+            {
+              'request_id': 'edit-1',
+              'kind': 'schedule_edit',
+              'description': 'Change cron to 08:00',
+              'choices': ['once', 'deny'],
+            },
+          ],
+          2,
+        );
+        expect(ok, isTrue);
+        expect(
+          runtime.observation.approval!.request.kind,
+          GatewayApprovalKind.scheduleEdit,
+        );
+      },
+    );
+
+    test(
+      'timeout cancel retains bounded ExpiredApprovalRule and clears on dismiss, turn settle, or runtime replacement',
+      () {
+        final runtime = ChatRuntime(runtimeId: 'sess-expired');
+        addTearDown(runtime.dispose);
+
+        runtime.receiveApproval({
+          'request_id': 'cmd-1',
+          'server_request_id': 'srq-1',
+          'command': 'rm -rf tmp',
+          'description': 'Clean temp dir',
+          'rule_proposal': {
+            'kind': 'command_patterns',
+            'scope': 'profile',
+            'pattern_keys': ['rm_rf'],
+          },
+          'choices': ['once', 'always', 'deny'],
+        });
+        runtime.cancelRequest({
+          'id': 'srq-1',
+          'method': 'approval',
+          'reason': 'timeout',
+        });
+        expect(runtime.observation.approval, isNull);
+        expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-1');
+        expect(
+          runtime.observation.expiredApprovalRule?.proposal.patternKeys,
+          ['rm_rf'],
+        );
+
+        // Dismiss removes it.
+        runtime.dismissExpiredApprovalRule('cmd-1');
+        expect(runtime.observation.expiredApprovalRule, isNull);
+
+        // Non-timeout cancel does not retain an expired rule.
+        runtime.receiveApproval({
+          'request_id': 'cmd-2',
+          'server_request_id': 'srq-2',
+          'command': 'rm -rf tmp',
+          'rule_proposal': {
+            'kind': 'command_patterns',
+            'scope': 'profile',
+            'pattern_keys': ['rm_rf'],
+          },
+          'choices': ['once', 'always', 'deny'],
+        });
+        runtime.cancelRequest({
+          'id': 'srq-2',
+          'method': 'approval',
+          'reason': 'cancelled',
+        });
+        expect(runtime.observation.expiredApprovalRule, isNull);
+
+        // Bounded retention (8 max) and cleared on turn settle.
+        for (var i = 1; i <= 10; i++) {
+          runtime.receiveApproval({
+            'request_id': 'cmd-$i',
+            'server_request_id': 'srq-$i',
+            'command': 'cmd $i',
+            'rule_proposal': {
+              'kind': 'command_patterns',
+              'scope': 'profile',
+              'pattern_keys': ['k$i'],
+            },
+            'choices': ['once', 'always', 'deny'],
+          });
+          runtime.cancelRequest({
+            'id': 'srq-$i',
+            'method': 'approval',
+            'reason': 'timeout',
+          });
+        }
+        expect(runtime.observation.expiredApprovalRules, hasLength(8));
+        expect(
+          runtime.observation.expiredApprovalRules.first.requestId,
+          'cmd-3',
+        );
+        expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-10');
+
+        runtime.completeTurn(failed: false, cancelled: false, error: null);
+        expect(runtime.observation.expiredApprovalRules, isEmpty);
+      },
+    );
+
+    test(
+      'restored clarify prompts from earlier generations are admitted and settled cleanly while restored approvals are rejected',
+      () {
+        final runtime = ChatRuntime(runtimeId: 'sess-restored');
+        addTearDown(runtime.dispose);
+
+        // Advance native generation to 5.
+        runtime.reconcileNativePrompts(const [], 5);
+
+        // Restored approval from older generation MUST be rejected.
+        expect(
+          runtime.receiveNativePrompt({
+            'kind': 'approval',
+            'prompt_id': 'old-approval',
+            'execution_generation': 2,
+            'restored': true,
+            'command': 'rm -rf /',
+            'choices': ['once', 'deny'],
+          }),
+          isFalse,
+        );
+        expect(runtime.observation.approval, isNull);
+
+        // Restored clarify from older generation MUST be admitted.
+        expect(
+          runtime.receiveNativePrompt({
+            'kind': 'clarify',
+            'prompt_id': 'clarify-old',
+            'execution_generation': 2,
+            'restored': true,
+            'question': 'Continue deploy?',
+            'choices': ['Yes', 'No'],
+            'remaining_s': 180,
+            'timeout_s': 300,
+            'created_at': 1000.0,
+            'deadline_at': 1300.0,
+          }),
+          isTrue,
+        );
+        final questions = runtime.observation.questions!;
+        expect(questions.nativeGeneration, 2);
+        expect(questions.pending!.restored, isTrue);
+        expect(questions.pending!.remainingS, 180.0);
+        expect(questions.pending!.timeoutS, 300);
+        expect(questions.pending!.createdAt, 1000.0);
+        expect(questions.pending!.deadlineAt, 1300.0);
+        expect(questions.pending!.receivedAt, isNotNull);
+
+        // Settle clears it cleanly by its own generation.
+        runtime.settleNativePrompt('clarify', 'clarify-old', 2);
+        expect(runtime.observation.questions, isNull);
+      },
+    );
+
+    test(
+      'GatewayClarifyRequest counts down monotonically from remaining_s without clock skew',
+      () {
+        const start = Duration(seconds: 500);
+        final request = GatewayClarifyRequest.fromEventData({
+          'request_id': 'c-timer',
+          'question': 'Pick one',
+          'remaining_s': 120.0,
+          'deadline_at': 100.0, // deliberately skewed epoch
+          'restored': true,
+        }, receivedAt: start)!;
+
+        expect(
+          request.remainingDuration(now: start),
+          const Duration(seconds: 120),
+        );
+        expect(
+          request.remainingDuration(now: start + const Duration(seconds: 45)),
+          const Duration(seconds: 75),
+        );
+        expect(
+          request.remainingDuration(now: start + const Duration(seconds: 150)),
+          Duration.zero,
+        );
+      },
+    );
+
+    test(
+      'non-compression status.update stores diagnosticStatus and clears on delta, tool, or turn end',
+      () {
+        final runtime = ChatRuntime(runtimeId: 'sess-diag');
+        addTearDown(runtime.dispose);
+
+        runtime.beginTurn(submitting: false);
+        runtime.observeEvent('status.update', {
+          'kind': 'status',
+          'text': 'Waiting for network — retrying…',
+        });
+        expect(runtime.observation.compacting, isFalse);
+        expect(
+          runtime.observation.diagnosticStatus,
+          'Waiting for network — retrying…',
+        );
+
+        runtime.observeEvent('message.delta', {'content': 'Back online'});
+        expect(runtime.observation.diagnosticStatus, isNull);
+
+        runtime.observeEvent('status.update', {
+          'kind': 'process',
+          'text': 'Resuming interrupted turn…',
+        });
+        expect(
+          runtime.observation.diagnosticStatus,
+          'Resuming interrupted turn…',
+        );
+
+        runtime.completeTurn(failed: false, cancelled: false, error: null);
+        expect(runtime.observation.diagnosticStatus, isNull);
+      },
+    );
+  });
 }

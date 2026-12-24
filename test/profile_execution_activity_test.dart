@@ -18,8 +18,13 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/app_preferences.dart';
 import 'package:wing/core/models/gateway_activity.dart';
 import 'package:wing/core/models/gateway_todo.dart';
+import 'package:wing/core/models/session_control.dart';
+import 'package:wing/core/services/profile_supervision_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/activity_display_scope.dart';
+import 'package:wing/core/widgets/compact_activity_row.dart';
+import 'package:wing/core/widgets/profile_goal_panel.dart';
+import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/transcript_reading.dart';
@@ -1915,4 +1920,456 @@ void main() {
       });
     }
   }
+
+  test('U17 SessionGoal models goal.edit guards, budget pause, and staleness', () {
+    expect(SessionControlAction.goalEdit.wireValue, 'goal.edit');
+    const contract = SessionGoalContract(
+      outcome: 'Ship',
+      verification: 'Tests',
+      constraints: 'Small',
+      boundaries: 'Client',
+      stopWhen: 'Green',
+    );
+    final budgetPaused = SessionGoal(
+      title: 'Verify rollout',
+      status: SessionGoalStatus.paused,
+      turnsUsed: 10,
+      maxTurns: 10,
+      contract: contract,
+      subgoals: const [],
+      gates: const [],
+      createdAt: 1700000000,
+      updatedAt: 1700000100,
+      pausedReason: 'turn budget exhausted (10/10)',
+    );
+    expect(budgetPaused.isBudgetExhausted, isTrue);
+    expect(budgetPaused.editArgs('  New objective  '), {
+      'text': 'New objective',
+      'expected_title': 'Verify rollout',
+      'expected_created_at': 1700000000,
+    });
+    expect(budgetPaused.addSubgoalArgs('  Check logs '), {
+      'text': 'Check logs',
+      'expected_title': 'Verify rollout',
+      'expected_created_at': 1700000000,
+    });
+    expect(
+      budgetPaused.addSubgoalArgs('Check logs', includeRoundGuards: false),
+      {'text': 'Check logs'},
+    );
+
+    final manualPaused = SessionGoal(
+      title: 'Verify rollout',
+      status: SessionGoalStatus.paused,
+      turnsUsed: 10,
+      maxTurns: 10,
+      contract: contract,
+      subgoals: const [],
+      gates: const [],
+      pausedReason: 'Paused by user',
+    );
+    expect(manualPaused.isBudgetExhausted, isFalse);
+
+    final referenceNow = DateTime.fromMillisecondsSinceEpoch(
+      (1700000100 + 6 * 3600) * 1000,
+      isUtc: true,
+    );
+    expect(budgetPaused.isStaleAt(referenceNow), isTrue);
+    expect(budgetPaused.isStaleAt(referenceNow, sessionBusy: true), isFalse);
+    expect(
+      budgetPaused.isStaleAt(
+        referenceNow.subtract(const Duration(minutes: 1)),
+      ),
+      isFalse,
+    );
+
+    final waiting = SessionGoal(
+      title: 'Wait on job',
+      status: SessionGoalStatus.paused,
+      turnsUsed: 10,
+      maxTurns: 10,
+      contract: contract,
+      subgoals: const [],
+      gates: const [],
+      updatedAt: 1700000100,
+      pausedReason: 'turn budget exhausted (10/10)',
+      waitBarrier: SessionGoalWaitBarrier.pid(target: 42, reason: 'Running'),
+    );
+    expect(waiting.isBudgetExhausted, isFalse);
+    expect(waiting.isStaleAt(referenceNow), isFalse);
+  });
+
+  testWidgets(
+    'U17 ProfileGoalPanel supports in-place edit, collapsed +N continue, and stale dismiss',
+    (tester) async {
+      final base = host.gateway(chat.key.workspace);
+      var currentTitle = 'Ship the release';
+      var currentStatus = 'paused';
+      const currentPausedReason = 'turn budget exhausted (8/8)';
+      const currentUpdatedAt = 1700000000;
+      var failRead = false;
+      final recordedActions = <SessionControlAction>[];
+      final continued = <SessionGoal>[];
+      final edited = <(SessionGoal, String)>[];
+
+      final controlController = ProfileWorkspaceController(
+        connectionIdentity: 'goal-u17-test',
+        access: ConnectionAccess(
+          connection: controller.connection,
+          dashboardOAuth: null,
+        ),
+        preferences: controller.preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: (scope) => ProfileGateway(
+          loadClientIdentity: loadTestWingClientIdentity,
+          scope: scope,
+          discover: base.discover,
+          get: base.read,
+          rpc: (method, params) async {
+            if (method == 'session.control.read') {
+              if (failRead) throw StateError('offline');
+              return {
+                'control': {
+                  'goal': {
+                    'title': currentTitle,
+                    'status': currentStatus,
+                    'turns_used': 8,
+                    'max_turns': 8,
+                    'created_at': 1699999000,
+                    'updated_at': currentUpdatedAt,
+                    'paused_reason': currentPausedReason,
+                    'contract': {
+                      'outcome': 'Release ready',
+                      'verification': 'Checks pass',
+                      'constraints': 'Small',
+                      'boundaries': 'Client',
+                      'stop_when': 'Done',
+                    },
+                    'subgoals': const <String>[],
+                    'gates': const <Object>[],
+                  },
+                  'revision': 'rev-1',
+                  'updated_at': 1700000000,
+                },
+              };
+            }
+            return base.call(method, params);
+          },
+        ),
+      );
+      addTearDown(controlController.dispose);
+      await controlController.initialize();
+      final goalChat = await controlController.createChat(
+        canDispatch: () => true,
+      );
+      final supervision = ProfileSupervisionSession(
+        controller: controlController,
+        chat: goalChat,
+      );
+      addTearDown(supervision.dispose);
+
+      // 7 hours after updatedAt -> stale AND budget-exhausted.
+      final staleNow = DateTime.fromMillisecondsSinceEpoch(
+        (1700000000 + 7 * 3600) * 1000,
+        isUtc: true,
+      );
+
+      Completer<bool>? heldEdit;
+      Future<void> pumpPanel({
+        bool initiallyExpanded = false,
+        bool sessionBusy = false,
+      }) async {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  ProfileGoalPanel(
+                    session: supervision,
+                    initiallyExpanded: initiallyExpanded,
+                    sessionBusy: sessionBusy,
+                    now: () => staleNow,
+                    onEditGoal: (goal, text) async {
+                      edited.add((goal, text));
+                      final pending = heldEdit;
+                      if (pending != null) return pending.future;
+                      return true;
+                    },
+                    onContinueGoal: (goal) async => continued.add(goal),
+                    onControl: (action) async => recordedActions.add(action),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+
+      // Collapsed budget-paused & stale goal shows icon-only Continue (+8) and Dismiss.
+      await pumpPanel();
+      expect(
+        find.byKey(const ValueKey('goal-continue-action')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Continue goal (+8 turns)'), findsOneWidget);
+      expect(
+        find.byKey(const ValueKey('goal-dismiss-stale-action')),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Dismiss stale goal'), findsOneWidget);
+
+      await tester.tap(find.byKey(const ValueKey('goal-continue-action')));
+      await tester.pumpAndSettle();
+      expect(continued, hasLength(1));
+      expect(continued.single.title, 'Ship the release');
+
+      // Tapping stale Dismiss invokes one-tap goal.clear (no confirm dialog).
+      await tester.tap(find.byKey(const ValueKey('goal-dismiss-stale-action')));
+      await tester.pumpAndSettle();
+      expect(recordedActions, [SessionControlAction.goalClear]);
+      expect(find.text('Clear goal?'), findsNothing);
+
+      // When sessionBusy is true, stale Dismiss is suppressed.
+      await pumpPanel(sessionBusy: true);
+      expect(
+        find.byKey(const ValueKey('goal-dismiss-stale-action')),
+        findsNothing,
+      );
+
+      // When expanded, Edit opens StudioDialog + StudioFormActions(busy: true)
+      // and preserves draft on error.
+      await pumpPanel(sessionBusy: false);
+      await tester.tap(find.text('Goal'));
+      await tester.pumpAndSettle();
+      await tester.ensureVisible(find.byTooltip('Edit goal'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Edit goal'));
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioDialog), findsOneWidget);
+      expect(find.byType(StudioFormActions), findsOneWidget);
+
+      final draft = find.byKey(const ValueKey('goal-edit-draft'));
+      await tester.enterText(draft, 'Ship Wing 2.1.0 cleanly');
+      await tester.pump();
+
+      heldEdit = Completer<bool>();
+      await tester.tap(find.byTooltip('Save goal'));
+      await tester.pump();
+      expect(
+        tester
+            .widget<StudioFormActions>(find.byType(StudioFormActions))
+            .busy,
+        isTrue,
+      );
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+
+      // Simulate server refusal -> dialog remains open with draft intact.
+      heldEdit.complete(false);
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioDialog), findsOneWidget);
+      expect(
+        tester.widget<TextField>(draft).controller!.text,
+        'Ship Wing 2.1.0 cleanly',
+      );
+      expect(
+        find.text('Goal could not be updated. Review it and try again.'),
+        findsOneWidget,
+      );
+
+      // Retry succeeds and closes dialog cleanly.
+      heldEdit = Completer<bool>()..complete(true);
+      await tester.tap(find.byTooltip('Save goal'));
+      await tester.pumpAndSettle();
+      expect(find.byType(StudioDialog), findsNothing);
+      expect(edited.map((entry) => entry.$2), [
+        'Ship Wing 2.1.0 cleanly',
+        'Ship Wing 2.1.0 cleanly',
+      ]);
+
+      // On read error, stale Dismiss must not be offered.
+      failRead = true;
+      await supervision.refreshControl();
+      await tester.tap(find.text('Goal'));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('goal-dismiss-stale-action')),
+        findsNothing,
+      );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'U24c ProfileExecutionActivity folds settled multi-delegation runs into CompactActivityRow',
+    (tester) async {
+      ChatToolEntry delegate(
+        String id, {
+        GatewayToolActivityPhase phase = GatewayToolActivityPhase.completed,
+        String? result,
+      }) => ChatToolEntry(
+        GatewayToolActivity(
+          toolId: id,
+          name: 'delegate_task',
+          phase: phase,
+          arguments: '{"tasks":[{"goal":"Task $id"}]}',
+          result: result ?? '{"results":[{"task_index":0,"status":"completed"}]}',
+          durationSeconds: 1.2,
+        ),
+      );
+
+      final readBefore = ChatToolEntry(
+        const GatewayToolActivity(
+          toolId: 'read-1',
+          name: 'read_file',
+          phase: GatewayToolActivityPhase.completed,
+          arguments: '{"path":"README.md"}',
+          result: 'ok',
+        ),
+      );
+      final writeAfter = ChatToolEntry(
+        const GatewayToolActivity(
+          toolId: 'write-1',
+          name: 'write_file',
+          phase: GatewayToolActivityPhase.completed,
+          arguments: '{"path":"OUT.md"}',
+          result: 'ok',
+        ),
+      );
+
+      // Settled turn with 2 completed delegated tasks folds behind "2 tasks complete".
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                ProfileExecutionActivity(
+                  entries: [
+                    readBefore,
+                    delegate('d1'),
+                    delegate('d2'),
+                    writeAfter,
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2 tasks complete'), findsOneWidget);
+      expect(find.byType(CompactActivityRow), findsNWidgets(3));
+      expect(find.byType(ProfileToolCall), findsNWidgets(2));
+      expect(
+        tester.getTopLeft(find.text('Read file')).dy,
+        lessThan(tester.getTopLeft(find.text('2 tasks complete')).dy),
+      );
+      expect(
+        tester.getTopLeft(find.text('2 tasks complete')).dy,
+        lessThan(tester.getTopLeft(find.text('Edited file')).dy),
+      );
+
+      // Expanding reveals both underlying ProfileToolCall rows.
+      await tester.tap(find.text('2 tasks complete'));
+      await tester.pumpAndSettle();
+      expect(find.byType(ProfileToolCall), findsNWidgets(4));
+
+      // Single batch delegate_task completing 3 tasks folds behind "3 tasks complete".
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                ProfileExecutionActivity(
+                  entries: [
+                    delegate(
+                      'batch',
+                      result:
+                          '{"results":['
+                          '{"task_index":0,"status":"completed"},'
+                          '{"task_index":1,"status":"completed"},'
+                          '{"task_index":2,"status":"completed"}'
+                          ']}',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('3 tasks complete'), findsOneWidget);
+
+      // Running / unsettled turn does NOT fold.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                ProfileExecutionActivity(
+                  settled: false,
+                  entries: [delegate('d1'), delegate('d2')],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('2 tasks complete'), findsNothing);
+      expect(find.byType(ProfileToolCall), findsNWidgets(2));
+
+      // Single completed task or failed/dispatched delegation does NOT fold.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                ProfileExecutionActivity(
+                  entries: [
+                    delegate('only-one'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('tasks complete'), findsNothing);
+      expect(find.byType(ProfileToolCall), findsOneWidget);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                ProfileExecutionActivity(
+                  entries: [
+                    delegate('ok'),
+                    delegate(
+                      'failed',
+                      result: '{"results":[{"task_index":0,"status":"failed"}]}',
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('tasks complete'), findsNothing);
+      expect(find.byType(ProfileToolCall), findsNWidgets(2));
+      expect(tester.takeException(), isNull);
+    },
+  );
 }
