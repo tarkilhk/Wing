@@ -13140,6 +13140,36 @@
       "provenance": "tracked"
     },
     {
+      "path": "website/assets/og-card.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/a2ui-compare-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/a2ui-event-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/a2ui-trip-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/account-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/account-light.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
       "path": "website/assets/screenshots/activity-dark.png",
       "area": "website",
       "provenance": "tracked"
@@ -13150,32 +13180,12 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/administration-dark.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/administration-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/agents-dark.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
       "path": "website/assets/screenshots/agents-light.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
       "path": "website/assets/screenshots/alert-settings-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/alert-thresholds-light.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13210,17 +13220,12 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/chats-dark.png",
+      "path": "website/assets/screenshots/briefing-light.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/chats-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/code-dark.png",
+      "path": "website/assets/screenshots/chat-actions-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13250,17 +13255,17 @@
       "provenance": "tracked"
     },
     {
+      "path": "website/assets/screenshots/connections-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
       "path": "website/assets/screenshots/conversation-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/conversation-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/files-dark.png",
+      "path": "website/assets/screenshots/deploy-light.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13270,12 +13275,17 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/health-alerts-light.png",
+      "path": "website/assets/screenshots/fleet-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/health-dark.png",
+      "path": "website/assets/screenshots/fleet-light.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/health-alerts-light.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13285,12 +13295,17 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/health-profile-dark.png",
+      "path": "website/assets/screenshots/inbox-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/health-profile-light.png",
+      "path": "website/assets/screenshots/library-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/library-light.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13305,16 +13320,6 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/live-voice-settings-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/message-actions-dark.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
       "path": "website/assets/screenshots/message-actions-light.png",
       "area": "website",
       "provenance": "tracked"
@@ -13325,12 +13330,12 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/navigator-light.png",
+      "path": "website/assets/screenshots/plugins-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/profiles-dark.png",
+      "path": "website/assets/screenshots/plugins-light.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13341,11 +13346,6 @@
     },
     {
       "path": "website/assets/screenshots/projects-dark.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/projects-light.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13365,22 +13365,22 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/recents-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
       "path": "website/assets/screenshots/recents-stack-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/results-dark.png",
+      "path": "website/assets/screenshots/results-light.png",
       "area": "website",
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/results-light.png",
+      "path": "website/assets/screenshots/routines-dark.png",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/assets/screenshots/routines-wide.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13415,27 +13415,7 @@
       "provenance": "tracked"
     },
     {
-      "path": "website/assets/screenshots/steer-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
       "path": "website/assets/screenshots/tool-dark.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/tool-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/welcome-light.png",
-      "area": "website",
-      "provenance": "tracked"
-    },
-    {
-      "path": "website/assets/screenshots/workspace-view-dark.png",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13456,6 +13436,11 @@
     },
     {
       "path": "website/bots.html",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/files.html",
       "area": "website",
       "provenance": "tracked"
     },
@@ -13511,6 +13496,11 @@
     },
     {
       "path": "website/voice.html",
+      "area": "website",
+      "provenance": "tracked"
+    },
+    {
+      "path": "website/wing-2.html",
       "area": "website",
       "provenance": "tracked"
     },

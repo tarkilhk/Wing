@@ -4,6 +4,162 @@ User-facing changes for Wing. Download published APKs from [GitHub Releases](htt
 
 ## Unreleased
 
+## [2.0.0] - 2026-12-24
+
+Wing 2.0 lets you reply to a scheduled report, find its files across chats,
+and change direction while Hermes is still working. With Wing Companion,
+Hermes can build a form or a set of choices right in your conversation.
+
+[Take the illustrated tour](https://tarkilhk.github.io/Wing/wing-2.html) · [Try 18 shortcuts](https://tarkilhk.github.io/Wing/wing-2.html#shortcuts) · [Browse all 222 commits since 1.4.2](https://github.com/tarkilhk/Wing/compare/v1.4.2...v2.0.0)
+
+### Before you update
+
+- **Install the signed APK** for Android 10 or newer. Choose **arm64-v8a** for
+  most phones. Connect to a current Hermes gateway Webapp. An existing tunnel
+  on the phone can use a loopback address such as `http://127.0.0.1:9119`.
+- **Check your voice account.** GPT Live now runs through Hermes without a
+  plugin. In **Administration → Profile → Voice → Live voice (GPT-Live)**,
+  Auto tries your ChatGPT subscription, then your OpenAI API key, then paid
+  Nous credits. Wing tells you when it switches. Choose a specific account
+  to prevent a switch to another billing method.
+- **Update [Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) separately.**
+  The APK leaves server plugins unchanged. Use **Hermes administration →
+  Agent plugins** for interactive cards, email drafts, and seven-day usage
+  charts. Check card permissions in each profile.
+
+### Interactive answers and voice
+
+- **A2UI forms and cards.** Compare hotels, choose dates, or edit an invitation
+  in a private chat. Wing renders all 18 A2UI v1.0 components. Your confirmed
+  answers stay in the conversation. Enable `conversation.cards` and `wing_a2ui`.
+- **Email drafts.** Enable card permission and `wing_email` to review a draft
+  in Wing. Open it in your Android mail app to edit and send. Hermes needs
+  no access to your mailbox.
+- **Profile voice settings.** Voice and model choices now follow the selected
+  account. The ChatGPT subscription uses the Codex live model. The phone’s
+  separate voice picker and offline samples are gone. Spoken messages stay
+  on the phone until Wing restarts. Hermes saves tasks you delegate and their results.
+
+### Routines and Inbox
+
+- **All routines on one server.** Search across profiles or choose one agent.
+  See what needs attention, what’s running, and what’s scheduled. Inspect run
+  history, set a time zone, and decide how to handle missed runs.
+- **Reply to a report.** Choose Hermes Inbox as a destination on its own or
+  alongside another destination. Open the result in **Recents → Inbox** and
+  ask a follow-up when the run finishes. Choose whether each delivery includes
+  a header and footer or follows the profile setting.
+- **Unread deliveries** stay in Inbox beyond 24 hours. Read status syncs with
+  the Hermes Webapp. Turn on **Routine Inbox** notifications for new results
+  while connected. Reading or dismissing one reply leaves newer notices and
+  approvals in place.
+
+### Library, files, and capture
+
+- **Library** finds files, images, and links across recent chats. Search by
+  name, path, chat, or agent. Each refresh scans up to 24 recent chats.
+  Jump straight to the message that produced a file.
+- **Chat items** replaces Outputs. Start with the last 500 saved messages
+  and load older items on demand. Answers also recognize Hermes file previews.
+- **Files** lets you browse folders from a project or chat, create directories,
+  upload, download, delete, and edit UTF-8 text on Hermes. Wing checks for
+  changes before saving. Back retraces your steps.
+- **Export chat** saves or shares Markdown or plain text, optionally including
+  tool summaries. Refresh the preview if the conversation changes.
+- **Read and share.** Open PDFs and SVGs directly. Pan zoomed images without
+  changing slides. Hold or right-click a web link and choose **Copy URL** to
+  copy the address without opening it.
+- **Camera and recent media.** Tap **+** to take a photo or record video with
+  sound and optional HD. Hold a thumbnail to select several items in order.
+  The Android picker works without granting access to your photo library.
+  Review interrupted captures from **Shared draft ready → Review**.
+- **Larger attachments.** Ordinary drafts allow up to 40 attachments and
+  128 MiB total. Wing sends files as Hermes attachments. The old 16 MiB
+  generic file cap and filename exclusions are gone. Image, group, server,
+  and provider limits still apply.
+
+### Follow and steer work
+
+- **Jump between turns.** Drag along the right edge to preview a turn or
+  scroll through a long reply. Chats shows source and branch icons. Use
+  **Chat actions → Delete** to remove a conversation after confirmation.
+- **Edit a prompt mid-answer.** Check which later turns will be removed.
+  Wing stops the active reply before resending. You can also edit queued
+  messages. Refused requests keep their explanations in history.
+- **Pause follow-ups.** Stop holds both the phone queue and work already
+  queued on Hermes. Resume in order. Hermes can release its hold on a new
+  prompt or a gateway restart. `/stop` also targets verified processes in the chat.
+- **Commands and skills** follow the chat’s Hermes catalog. Paths and unknown
+  slash names stay plain text. Queue or steer skills, refresh the list while
+  typing, and confirm `/reload mcp` in chat. Fixed a conflict blocking `/compress`.
+- **Access requests** show the exact folder or site and requested permissions.
+  Reject with a reason, allow for this sandbox session, or save a rule when
+  offered. Grants from notifications open Wing for review.
+- **Activity** offers Curated, Technical, and Minimal views. Toggle inline diffs,
+  timestamps, and collapsed thinking. Load full saved output without rerunning
+  a tool and read older pages of a child agent’s transcript. Git review shows
+  read-only diffs, line references, and linked pull requests.
+
+### Bots and groups
+
+- **Across servers.** Bring 2–6 bots together when their servers have reachable
+  RoomLink endpoints. Mixed-server groups support text only. Retry an individual
+  join without recreating the room.
+- **Follow a teammate.** Change local members while idle and expand a reply
+  to see reported tool activity. In Bot Chat, open **Background** to follow a
+  teammate request and jump to the conversation waiting for your approval.
+
+### Models, quotas, and usage
+
+- **Usage → Providers** shows reported allowances, reset times, spending pace,
+  account balances, and model shares. Wing Companion adds seven-day trends,
+  including Google AI Ultra readings. **Usage → Hermes** keeps historical
+  tokens and cost estimates separate.
+- **Account usage.** Tap the quota indicator above a draft to check that chat’s
+  account. Choose when the indicator appears in App settings. Fixed credit
+  balances showing as spending and incorrect peaks around quota resets.
+- **Model choices.** Star favorites on your phone and revisit the last five
+  confirmed choices. Configure the profile default, fallback chain, subagent,
+  and helper models separately. **Next turn** marks a pending switch. Review
+  cost and context warnings before confirming. The context ring distinguishes
+  cache timing from space used.
+
+### Connections and administration
+
+- **Connections** brings providers, apps, messaging, and MCP tools together.
+  Sign in through a browser or device code, manage provider keys, approve or
+  revoke messaging pairings, and open a suggested task as an editable draft.
+- **Tool access.** Allow all or selected tools for each MCP connector and
+  profile, including plugin connectors. Toggling reloads tools. A successful
+  connector test clears stale failure alerts.
+- **Agent plugins.** Browse the Market or install from Git. Review bundled
+  skills, requested access, and scan findings. Wing asks before proceeding
+  with a caution and blocks dangerous findings.
+- **Update multiple profiles.** Install, sync, or remove plugins across selected
+  profiles. Follow progress from another screen and return to individual results.
+  Wing Companion offers the official Hermes catalog and GitHub main channels.
+- **Skills and settings.** Lock skills against agent edits, check Skill Hub
+  updates, choose conversation styles, inspect memory providers, and manage
+  profile archives. Set Maximum turns or Subagent iterations to zero for
+  unlimited runs.
+
+### Fleet, wide screens, and reliability
+
+- **Fleet** shows gateway status, active work, alerts, resource use, and updates
+  across saved servers. Check waiting work during restarts. Follow installation
+  logs and cancel pending self-hosted updates when offered.
+- **Health** groups alerts by where to resolve them and names affected connectors.
+  Alert settings moved to the toolbar. Removing a server clears its alerts.
+- **Adaptive layouts.** On foldables, tablets, and Android desktops, widen the
+  window to see a conversation beside the list. Routines, Library, Bots,
+  Administration, and Fleet can add a third pane. Use **Ctrl+B** for the
+  sidebar, **Ctrl+.** for the detail pane, and **Ctrl+Enter** to send.
+- **Faster startup and recovery.** Wing prioritizes the active profile, reuses
+  previews and avatars, and transfers less data when reopening image-heavy
+  chats. Pull down to refresh browsing screens. Fixed stalled reconnects,
+  interrupted two-finger swipes, stale project grouping, slow chat deletion
+  feedback, and camera orientation.
+
 ## [1.4.2] - 2026-11-25
 
 **Wing 1.4.2 requires Android 10 or newer.**

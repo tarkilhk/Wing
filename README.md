@@ -1,193 +1,71 @@
 <p align="center">
   <a href="https://tarkilhk.github.io/Wing/">
-    <img src="docs/images/wing-readme-hero-tagline.png" alt="Wing: Your agent, with you. Visit the Wing website." width="1000">
+    <img src="docs/images/wing-readme-hero-tagline.png" alt="Wing. Your agent, with you" width="1000">
   </a>
 </p>
 
 # Wing for Android
 
-Wing is an open-source Android companion for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Work with your agent from your phone while it runs on your server.
+Wing is a free, open-source Android app for [Hermes Agent](https://github.com/NousResearch/hermes-agent). Start a task on your phone, put it away, and let Hermes work on your server. When you come back, you can see what it tried, answer a question, or send the finished report.
 
-[**Download Wing**](https://github.com/tarkilhk/Wing/releases/latest) · [**Explore Wing**](https://tarkilhk.github.io/Wing/)
+[**Download the signed APK**](https://github.com/tarkilhk/Wing/releases/latest) · [Explore Wing 2.0](https://tarkilhk.github.io/Wing/wing-2.html) · [Read the changelog](CHANGELOG.md) · [All 222 commits since 1.4.2](https://github.com/tarkilhk/Wing/compare/v1.4.2...v2.0.0)
 
-Requires Android 10 or newer and a Hermes server you can reach from your phone.
+## Try it in one conversation
 
-## Switch between profiles and projects
+1. Install Wing on **Android 10 or newer**. Choose the **arm64-v8a** APK for most phones.
+2. Tap **Connect your agent**. Sign in to Hermes Cloud or enter your [self-hosted Hermes gateway Webapp address](docs/SELF_HOSTING.md). Check the connection, name it, and choose a profile with a model provider.
+3. Ask “Plan five weeknight dinners and make a shopping list.” While Hermes works, type “Keep each meal under 20 minutes,” hold Send, and choose **Steer**.
 
-Tap a profile to focus its chats, or combine profiles in one view. Choose projects, group and sort conversations, and select the details you want to see. Wing remembers your view for each connection.
+[Connection help](docs/GETTING_STARTED.md) · [Follow and steer a task](https://tarkilhk.github.io/Wing/live-work.html) · [Talk to Hermes](https://tarkilhk.github.io/Wing/voice.html)
 
-<p align="center">
-  <a href="https://tarkilhk.github.io/Wing/workspaces.html">
-    <img src="website/assets/screenshots/profiles-light.png" alt="Wing profile switcher with the personal profile selected and the Profile filter open" width="260">
-  </a>
-</p>
+## Plan a trip with interactive cards
 
-[Profile switching and view controls](https://tarkilhk.github.io/Wing/workspaces.html)
-
-## Multitask with Recents
-
-Find running chats and conversations waiting for your input across profiles. From any chat or group discussion, swipe sideways with two fingers to switch, or pinch into a card stack and tap another conversation. Unread cues help you spot new replies while working elsewhere. Pull down to refresh Recents, or tap Retry when a read fails.
+With **Wing Companion**, Hermes can build an interactive **A2UI** card inside a private chat. Pick your dates and budget, compare hotels, or edit an invitation. Submit your choices to the same conversation and find them there when you return.
 
 <p align="center">
-  <a href="https://tarkilhk.github.io/Wing/recents.html">
-    <img src="website/assets/screenshots/recents-stack-dark.png" alt="Wing Recents card stack with conversation previews for switching chats" width="260">
-  </a>
+  <a href="https://tarkilhk.github.io/Wing/#a2ui-examples"><img src="website/assets/screenshots/a2ui-trip-dark.png" width="31%" alt="A2UI Kyoto trip planner with tabs, date pickers, budget slider, and chips"></a>
+  <a href="https://tarkilhk.github.io/Wing/#a2ui-examples"><img src="website/assets/screenshots/a2ui-compare-dark.png" width="31%" alt="A2UI nested hotel comparison cards with star ratings, prices, details modals, and booking buttons"></a>
+  <a href="https://tarkilhk.github.io/Wing/#a2ui-examples"><img src="website/assets/screenshots/a2ui-event-dark.png" width="31%" alt="A2UI surprise dinner organizer with date-and-time picker, searchable guest checklist, and multi-line invite editor"></a>
 </p>
 
-[Explore Recents and gestures](https://tarkilhk.github.io/Wing/recents.html)
+[Wing Companion](https://github.com/tarkilhk/wing-hermes-plugin) is a free plugin you install on Hermes from **Hermes administration → Agent plugins**. Alongside **interactive cards**, it adds **email drafts** you review and send in your Android mail app and **seven days of quota history** for supported providers. [Set it up for your profiles](docs/WING_PLUGIN.md).
 
-## Bots and group discussions
+## Wake up to a report you can question
 
-Find bots across your saved connections and return to each bot's continuing chat. Pin favorites and give each one a distinct name and appearance. Bring 2–6 bots into a shared discussion with a shared purpose and routing choices. Follow member progress and extend a discussion when it needs more rounds. Hermes coordinates the work on your server, so it can continue after Wing closes.
+Schedule a weekday briefing in **Routines** and send it to **Hermes Inbox**. Open the result in **Recents** and ask “What changed since yesterday?” The original report is already in the conversation. Forgot who made the file? Search **Library** across recent chats and jump back to its source.
 
 <p align="center">
-  <a href="https://tarkilhk.github.io/Wing/bots.html">
-    <img src="website/assets/screenshots/bots-dark.png" alt="Wing Bots roster with distinct avatars, a pinned bot and working or needs-input states" width="260">
-  </a>
+  <a href="https://tarkilhk.github.io/Wing/scheduled-tasks.html"><img src="website/assets/screenshots/routines-dark.png" width="30%" alt="Cross-profile Routines schedule list"></a>
+  <a href="https://tarkilhk.github.io/Wing/recents.html"><img src="website/assets/screenshots/inbox-dark.png" width="30%" alt="Hermes Inbox deliveries in Recents"></a>
+  <a href="https://tarkilhk.github.io/Wing/files.html"><img src="website/assets/screenshots/library-dark.png" width="30%" alt="Library search across profiles and recent chats"></a>
 </p>
 
-[Explore Bots](https://tarkilhk.github.io/Wing/bots.html)
+## Work across conversations
 
-## Take over your agent's desktop
+- **Switch chats with two fingers.** Swipe sideways to move between recent conversations. Pinch inward to browse a [stack of chat previews](https://tarkilhk.github.io/Wing/recents.html#switch).
+- **Check the work behind an answer.** Open Activity to read tool output or a subagent’s conversation. Edit a running prompt, queue a follow-up, or answer an approval.
+- **Talk while you’re on the move.** Start [GPT Live](docs/VOICE.md) in a chat or Bot Chat and keep talking with the screen locked. Calls use your profile’s ChatGPT subscription, OpenAI API key, or paid Nous credits. No plugin is required.
+- **Get a second opinion.** Ask one bot to plan and another to check its assumptions. Hermes hosts [discussions with 2–6 bots](https://tarkilhk.github.io/Wing/bots.html). Cross-server groups need RoomLink and support text only.
+- **Take over a bot’s desktop.** With [Hermes Bot Screen](https://tarkilhk.github.io/Wing/bots.html#screen) configured, finish a step yourself and hand back control with a note.
 
-Open a bot's screen, take control and use your phone's keyboard, touch gestures or clipboard to finish a step yourself. Keep the conversation beside the desktop, then hand control back with a note asking the agent to continue. Requires a configured Hermes Bot Screen.
+## Know which account or server needs attention
 
-[Explore desktop control](https://tarkilhk.github.io/Wing/bots.html#screen)
-
-## Live work
-
-Follow reasoning and timed tool runs as an answer streams. Open Tasks or Subagents to inspect progress, or use Background to read terminal output and stop a running command. Open a subagent to read its work and preview or share its files. Steer or stop a run, expand the queued count to manage follow-ups, or branch from a saved answer once the chat is idle. Add server files with @ and choose skills with / while composing.
+Tap the quota indicator above your message to check the account you’re using and when its limits reset. In **Connections**, choose which apps and tools each profile can use. Update **Agent plugins** across several profiles at once. Open [Fleet](https://tarkilhk.github.io/Wing/health.html) to see which server needs an update or is running low on disk.
 
 <p align="center">
-  <a href="https://tarkilhk.github.io/Wing/live-work.html">
-    <img src="website/assets/screenshots/activity-dark.png" alt="Wing Activity with Timeline, Tasks and Agents tabs, and an expanded tool call showing its code and output" width="260">
-  </a>
+  <a href="https://tarkilhk.github.io/Wing/usage.html"><img src="website/assets/screenshots/account-dark.png" width="30%" alt="Account usage with live quotas, burn pace, credits, and 7-day trends"></a>
+  <a href="https://tarkilhk.github.io/Wing/administration.html#connections"><img src="website/assets/screenshots/connections-dark.png" width="30%" alt="Unified Connections with OAuth providers, MCP connectors, and messaging"></a>
+  <a href="https://tarkilhk.github.io/Wing/administration.html#wing-plugin"><img src="website/assets/screenshots/plugins-dark.png" width="30%" alt="Agent plugins manager with Wing Companion and update badges"></a>
 </p>
 
-[Explore live work](https://tarkilhk.github.io/Wing/live-work.html)
+## Give a task more room
 
-## Talk to your agent
+Wing adapts to the window on foldables, tablets, Chromebooks, and Android desktops. Open a run beside its schedule, or preview a file without leaving the search results. With a keyboard, press **Ctrl+Enter** to send.
 
-Talk to your agent through **GPT Live using your ChatGPT subscription**. Ask
-Hermes to do work and hear the results while you move between apps or lock your
-phone. Separately billed OpenAI API access is also available. Start from
-an ordinary chat or a Bot Chat using the waveform beside the message microphone.
-A compact floating call card keeps the duration and controls available as you
-navigate. Enter another conversation to reveal captions and a return-to-chat
-control; the call stays with its original chat. Group discussions do not offer
-live voice.
-
-**Requires the [Wing plugin for Hermes](docs/WING_PLUGIN.md)** installed and
-enabled on your server for that profile. Updating the Android app does not
-install the server plugin.
-
-<p align="center">
-  <a href="https://tarkilhk.github.io/Wing/voice.html">
-    <img src="website/assets/screenshots/live-voice-dark.png" alt="Sample GPT Live conversation in Wing with spoken messages and the compact floating call card" width="260">
-  </a>
-</p>
-
-Full GPT Live conversations are not yet saved to Hermes history or memory because
-Hermes does not yet expose the supported recording operation Wing needs for
-externally spoken turns. Delegated task results are saved normally. Follow
-[the upstream request](https://github.com/NousResearch/hermes-agent/issues/121045)
-and [the related persistence PR](https://github.com/NousResearch/hermes-agent/pull/87053)
-(still unmerged when checked on 9 November 2026).
-
-Choose a GPT-Live voice in App settings, with separate saved choices for
-subscription and API calls. Preview subscription voices offline before calling;
-API voice previews are not available yet. Changes apply to your next call.
-
-[Explore live voice and setup](https://tarkilhk.github.io/Wing/voice.html)
-
-## Add the Wing plugin to Hermes
-
-The **Wing plugin for Hermes** is a separate, open-source server plugin that adds
-GPT Live conversations and email draft cards to Wing. Open **App settings → Hermes
-→ Wing plugin** to install, enable or update it for each profile where you want
-these features. Check the result for any required restart and start a new chat
-to use newly enabled tools. Ordinary chats, dictation and read-aloud work without it.
-
-[Explore the plugin and setup](https://tarkilhk.github.io/Wing/wing-plugin.html) · [Plugin source](https://github.com/tarkilhk/wing-hermes-plugin)
-
-## Draft an email, then send it from your phone
-
-With the Wing plugin's email tool enabled, ask Hermes for a draft. Review its
-recipients, subject and body in a native card, then open it in your chosen email
-app to edit and send. Ask for revisions without changing older cards. No email
-account connection to Hermes or voice subscription is required.
-
-[Email draft cards](docs/WING_PLUGIN.md#draft-an-email)
-
-## Answers and files
-
-Read wide tables as grids, with horizontal scrolling when needed, or switch to stacked rows. Open reading mode or turn the phone sideways for more room. Copy highlighted code or whole replies, listen to answers, and preview, save or share files. Hold a web link to select its label or choose where to open it. Edit an earlier message, or restore its checkpoint after confirming removal of later history.
-
-<p align="center">
-  <a href="https://tarkilhk.github.io/Wing/results.html">
-    <img src="website/assets/screenshots/results-light.png" alt="Wing answer with formatted Markdown, a table, code controls and an output file to download or preview" width="260">
-  </a>
-</p>
-
-[Explore answers and files](https://tarkilhk.github.io/Wing/results.html)
-
-## Administration
-
-Manage models, instructions, skills, connectors and scheduled tasks for each profile. Complete supported connector requests from a chat, and use Versions & updates to follow an accepted Hermes update through reconnects and restarts.
-
-<p align="center">
-  <a href="https://tarkilhk.github.io/Wing/administration.html">
-    <img src="website/assets/screenshots/administration-dark.png" alt="Wing Administration with profile switching, model settings, agent instructions, skills, connectors and scheduled tasks" width="260">
-  </a>
-</p>
-
-[Explore Administration](https://tarkilhk.github.io/Wing/administration.html)
-
-## Scheduled work
-
-Schedule recurring or one-off work on Hermes, set its timezone and missed-run policy, and deliver results to a bot group. Stop a current run without disabling its schedule and inspect recent runs. When a task fails, open an investigation chat with the responsible profile.
-
-[Explore scheduled tasks](https://tarkilhk.github.io/Wing/scheduled-tasks.html)
-
-## Health
-
-Check host resources, backend diagnostics and profiles. Review connection, resource and profile issues in **Hermes health → Alerts**, or tap the header warning triangle for a quick view. Acknowledge or snooze an issue and undo either choice from its details.
-
-<p align="center">
-  <a href="https://tarkilhk.github.io/Wing/health.html">
-    <img src="website/assets/screenshots/health-light.png" alt="Wing Health with Alert settings, host resources, server diagnostics and profile checks" width="260">
-  </a>
-</p>
-
-[Explore Health](https://tarkilhk.github.io/Wing/health.html)
-
-## Analytics
-
-Compare activity, token usage and estimated cost across all profiles on an instance, or focus on one profile, model or time period.
-
-<p align="center">
-  <a href="https://tarkilhk.github.io/Wing/usage.html">
-    <img src="website/assets/screenshots/analytics-dark.png" alt="Hermes analytics showing daily activity, token totals, model breakdowns and token trends" width="260">
-  </a>
-</p>
-
-[Explore Analytics](https://tarkilhk.github.io/Wing/usage.html)
-
-## Install and connect
-
-1. Download the signed APK from the [latest release](https://github.com/tarkilhk/Wing/releases/latest). Choose **arm64-v8a** for most current phones.
-2. Follow the [connection guide](https://tarkilhk.github.io/Wing/get-started.html) to connect to the Hermes gateway Webapp, choose a profile and send your first message.
-
-For server and proxy configuration, see [self-hosting](docs/SELF_HOSTING.md). Your Hermes setup needs a configured model provider; your server and providers may have their own costs.
+[![Three-pane Routines workspace showing schedules, task details, and selected run](website/assets/screenshots/routines-wide.png)](https://tarkilhk.github.io/Wing/wing-2.html#desktop)
 
 ## Help and contribute
 
-For recurring connection or recovery problems, open **App settings → About → Diagnostic logs** and tap Share. Wing prepares the ZIP on your phone, even offline. See the [diagnostics guide](https://tarkilhk.github.io/Wing/get-started.html#diagnostics) and [privacy policy](PRIVACY.md#local-diagnostic-logs) before sharing.
+For recurring issues, export a diagnostic ZIP from **App settings → About → Diagnostic logs**. Check the [privacy details](PRIVACY.md#local-diagnostic-logs) before sharing it.
 
-[Report an issue](https://github.com/tarkilhk/Wing/issues) · [Contributing](CONTRIBUTING.md) · [User guides](docs/README.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md)
-
-## Support Wing
-
-[Sponsor on GitHub](https://github.com/sponsors/tarkilhk) · [Buy me a coffee](https://ko-fi.com/tarkil)
-
-[MIT license](LICENSE) · [Third-party notices](NOTICE.md)
+[User guides](docs/README.md) · [Known limitations](docs/KNOWN_LIMITATIONS.md) · [Issues](https://github.com/tarkilhk/Wing/issues) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md) · [Privacy](PRIVACY.md) · [MIT license](LICENSE) · [Notices](NOTICE.md) · [Sponsor on GitHub](https://github.com/sponsors/tarkilhk) · [Ko-fi](https://ko-fi.com/tarkil)

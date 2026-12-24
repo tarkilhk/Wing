@@ -145,8 +145,17 @@ async function checkScreenshotViewer(page, label, all = false) {
   await page.keyboard.press('Enter');
   await page.locator('.screenshot-viewer[open]').waitFor({ state: 'visible' });
   assert.equal(await page.locator('.viewer-image').evaluate(el => el.getAnimations().length), 0, `${label}: keyboard opens without movement`);
+  // WebKit may deliver the native cancel event after keyboard.press resolves.
+  // Observe the viewer immediately after its own handler, in the same event.
+  const cancellation = await page.locator('.screenshot-viewer[open]').evaluateHandle(dialog => {
+    const state = { closed: false };
+    dialog.addEventListener('cancel', () => { state.closed = !dialog.open; }, { once: true });
+    return state;
+  });
   await page.keyboard.press('Escape');
-  assert.equal(await page.locator('.screenshot-viewer[open]').count(), 0, `${label}: Escape closes immediately`);
+  await page.locator('.screenshot-viewer[open]').waitFor({ state: 'hidden', timeout: 1500 });
+  assert.ok(await cancellation.evaluate(state => state.closed), `${label}: Escape closes immediately`);
+  await cancellation.dispose();
   await page.emulateMedia({ reducedMotion: 'reduce' });
   await clickThumbnail(thumbnail);
   await page.locator('.screenshot-viewer[open]').waitFor({ state: 'visible' });
@@ -171,6 +180,12 @@ async function checkReadingOrder(page, label) {
   });
   assert.deepEqual(failures, [], `${label}: further reading follows screenshots`);
 }
+
+const workflows = ['follow', 'quotas', 'plugins', 'library'];
+const guides = [
+  'workspaces', 'bots', 'recents', 'live-work', 'results', 'health', 'administration',
+  'scheduled-tasks', 'usage', 'get-started', 'voice', 'wing-plugin', 'files', 'wing-2',
+];
 
 async function review(engineName) {
   const browser = await playwright[engineName].launch(launchOptions(engineName));
@@ -198,7 +213,7 @@ async function review(engineName) {
     for (const theme of ['dark', 'light']) {
       await page.locator(`[data-theme="${theme}"]`).click();
       await loadedImages(page);
-      for (const name of ['follow', 'steer']) {
+      for (const name of workflows) {
         await page.locator(`#tab-${name}`).click();
         assert.equal(await page.locator('[role="tabpanel"]:visible').count(), 1);
         assert.equal(await page.locator(`#tab-${name}`).getAttribute('aria-selected'), 'true');
@@ -219,7 +234,7 @@ async function review(engineName) {
     }
   }
 
-  assert.equal(await page.locator('#analytics img[src*="analytics"]').count(), 1, 'Analytics has its own illustrated homepage section');
+  assert.equal(await page.locator('#analytics img[src*="fleet"]').count(), 1, 'Fleet has its own illustrated homepage section');
   assert.equal(await page.locator('#panel-follow img').getAttribute('data-app-image'), 'activity', 'Activity is the first workflow example');
   await checkScreenshotViewer(page, `${engineName} homepage`, true);
   await page.setViewportSize({ width: 390, height: 844 });
@@ -227,11 +242,11 @@ async function review(engineName) {
   await page.setViewportSize({ width: 1440, height: 1000 });
   await page.locator('#tab-follow').focus();
   await page.keyboard.press('ArrowRight');
-  assert.equal(await page.locator('#tab-steer').getAttribute('aria-selected'), 'true');
-  assert.equal(await page.evaluate(() => document.activeElement.id), 'tab-steer');
+  assert.equal(await page.locator('#tab-quotas').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'tab-quotas');
   assert.equal(await page.locator('.work-stage').getAttribute('data-pointer-change'), 'false', 'Keyboard changes do not animate');
   await page.keyboard.press('End');
-  assert.equal(await page.locator('#tab-steer').getAttribute('aria-selected'), 'true');
+  assert.equal(await page.locator('#tab-library').getAttribute('aria-selected'), 'true');
   await page.keyboard.press('Home');
   assert.equal(await page.locator('#tab-follow').getAttribute('aria-selected'), 'true');
   for (const question of await page.locator('details').all()) {
@@ -252,16 +267,17 @@ async function review(engineName) {
   const motion = await page.locator('.hero-phone').evaluate(el => getComputedStyle(el).animationName);
   assert.equal(motion, 'none');
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.locator('#tab-steer').click();
-  await page.screenshot({ path: resolve(output, `${engineName}-steer.png`), fullPage: true });
+  await page.locator('#tab-quotas').click();
+  await page.screenshot({ path: resolve(output, `${engineName}-quotas.png`), fullPage: true });
   await page.locator('#workspaces').screenshot({ path: resolve(output, `${engineName}-workspaces-section.png`) });
-  for (const name of ['workspaces', 'bots', 'recents', 'live-work', 'results', 'health', 'administration', 'scheduled-tasks', 'usage', 'get-started']) {
+  for (const name of guides) {
     const result = await page.goto(new URL(`${name}.html`, baseUrl).href);
     assert.equal(result.status(), 200, `${name}: loads`);
     await page.addStyleTag({ content: 'html { scroll-behavior: auto !important; }' });
     await loadedImages(page);
     assert.equal(await page.locator('h1').count(), 1, `${name}: one main title`);
-    assert.equal(await page.locator('.topic-nav [aria-current="page"]').count(), 1, `${name}: current feature guide`);
+    const navigation = name === 'wing-2' ? '.site-header' : '.topic-nav';
+    assert.equal(await page.locator(`${navigation} [aria-current="page"]`).getAttribute('href'), `${name}.html`, `${name}: current page`);
     await checkLocalLinks(page);
     await checkContrast(page);
     for (const width of [320, 390, 768, 1024, 1440]) {
@@ -287,10 +303,10 @@ async function review(engineName) {
   const staticBrowser = await playwright[engineName].launch(launchOptions(engineName));
   const staticPage = await staticBrowser.newPage({ javaScriptEnabled: false, viewport: { width: 390, height: 844 } });
   await staticPage.goto(baseUrl);
-  assert.equal(await staticPage.locator('[role="tabpanel"]:visible').count(), 2, 'All workflows remain readable without JavaScript');
+  assert.equal(await staticPage.locator('[role="tabpanel"]:visible').count(), workflows.length, 'All workflows remain readable without JavaScript');
   await checkLayout(staticPage, `${engineName} JavaScript disabled`);
   await staticBrowser.close();
-  return `${engineName}: 20 homepage viewport/theme/workflow combinations; ten guides at five widths; local links and cross-page anchors; keyboard tabs; disclosures; text contrast; 200% text on every page; reduced motion; screenshot enlargement, return, outside click, Escape, keyboard focus and interruption; section reading order; no-JavaScript reading.`;
+  return `${engineName}: ${5 * 2 * workflows.length} homepage viewport/theme/workflow combinations; ${guides.length} guides and tour pages at five widths; local links and cross-page anchors; keyboard tabs; disclosures; text contrast; 200% text on every page; reduced motion; screenshot enlargement, return, outside click, Escape, keyboard focus and interruption; section reading order; no-JavaScript reading.`;
 }
 
 (async () => {

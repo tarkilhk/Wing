@@ -22,9 +22,10 @@ For an existing tunnel on the phone, loopback addresses such as
 
 Choose a profile, create a chat and send a short message. Reopen the chat to see its saved history. From there, try [chat controls, files, voice and more](FEATURES.md).
 
-For live voice conversations and email draft cards, [set up the optional Wing
-plugin](WING_PLUGIN.md) in the profiles where you want those features. It is a
-separate server installation; the Android update alone does not enable it.
+For [GPT Live calls](VOICE.md), choose an account in **Administration → Profile
+→ Voice**. For interactive forms, email draft cards, and seven-day quota
+history, [set up Wing Companion](WING_PLUGIN.md) on Hermes. The Android
+update alone does not install the plugin.
 
 If a saved profile is unavailable, Chats offers the available profiles directly.
 On a short screen or with enlarged text, scroll below the filters to reach these
