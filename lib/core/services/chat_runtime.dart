@@ -101,7 +101,9 @@ class ChatRuntimeAnswer {
 /// One execution/recovery/input writer. It owns no gateway, transcript, draft
 /// store or secret response value. Transport admission remains with the workspace.
 class ChatRuntime {
-  ChatRuntime({required this._runtimeId});
+  ChatRuntime({required this._runtimeId, DateTime Function()? now})
+    : _now = now ?? DateTime.now;
+  final DateTime Function() _now;
   String _runtimeId;
   final _questionHistory = <String, HermesQuestion>{};
   void Function(HermesQuestion)? onQuestion;
@@ -145,6 +147,18 @@ class ChatRuntime {
   final _approvalCorrelations = <String, Object>{};
   final _expiredApprovalRules = <ExpiredApprovalRule>[];
   static const _maxExpiredApprovalRules = 8;
+  static const _expiredApprovalRuleTtl = Duration(minutes: 30);
+  static const _sparseApprovalDisclosureFields = <String>[
+    'runs_on',
+    'boundary',
+    'effect',
+    'why',
+    'edit',
+    'jobs',
+    'approval_kind',
+    'pattern_key',
+    'rule_proposal',
+  ];
   bool _approvalResponding = false;
   Object? _answeringApproval;
   ChatQuestions? _serverQuestions;
@@ -215,7 +229,7 @@ class ChatRuntime {
     toolActivities: _tools,
     activityEntries: _activity,
     approvals: _approvals.requests.map(_approval),
-    expiredApprovalRules: _expiredApprovalRules,
+    expiredApprovalRules: _freshExpiredApprovalRules(),
     approvalPosition: _approvals.position,
     approvalTotal: _approvals.total,
     approvalResponding: _approvalResponding,
@@ -289,7 +303,7 @@ class ChatRuntime {
     _approvals.requests,
     _approvals.total,
     _approvalResponding,
-    _expiredApprovalRules.map((r) => r.requestId).toList(),
+    _freshExpiredApprovalRules().map((r) => r.requestId).toList(),
     _questions?.nativeGeneration,
     _questions?.questions
         .map(
@@ -319,7 +333,42 @@ class ChatRuntime {
   ]);
   Map<String, dynamic> _approvalWire(Map<String, dynamic> raw) {
     final id = raw['request_id'];
-    final combined = raw;
+    final promptId = raw['prompt_id'];
+    final generation = raw['execution_generation'];
+    Map<String, dynamic> combined = raw;
+    if (generation is int) {
+      final existing = _approvals.requests.where((r) {
+        if (r['execution_generation'] != generation) return false;
+        if (id is String && id.isNotEmpty && r['request_id'] == id) return true;
+        if (promptId is String &&
+            promptId.isNotEmpty &&
+            r['prompt_id'] == promptId) {
+          return true;
+        }
+        return false;
+      }).firstOrNull;
+      if (existing != null) {
+        Map<String, dynamic>? merged;
+        for (final field in _sparseApprovalDisclosureFields) {
+          if (field == 'approval_kind') {
+            final incomingKind =
+                raw['approval_kind'] ??
+                (raw['kind'] is String && raw['kind'] != 'approval'
+                    ? raw['kind']
+                    : null);
+            if (incomingKind == null && existing['approval_kind'] != null) {
+              merged ??= Map<String, dynamic>.of(raw);
+              merged['approval_kind'] = existing['approval_kind'];
+            }
+          } else if ((!raw.containsKey(field) || raw[field] == null) &&
+              existing[field] != null) {
+            merged ??= Map<String, dynamic>.of(raw);
+            merged[field] = existing[field];
+          }
+        }
+        if (merged != null) combined = merged;
+      }
+    }
     final parsed = GatewayApprovalRequest.fromEventData(combined);
     return {
       'request_id': id,
@@ -339,7 +388,30 @@ class ChatRuntime {
     };
   }
 
+  bool _isExpiredApprovalRuleFresh(ExpiredApprovalRule rule, DateTime now) =>
+      now.difference(rule.expiredAt) < _expiredApprovalRuleTtl;
+
+  List<ExpiredApprovalRule> _freshExpiredApprovalRules() {
+    if (_expiredApprovalRules.isEmpty) return const [];
+    final now = _now();
+    return [
+      for (final item in _expiredApprovalRules)
+        if (_isExpiredApprovalRuleFresh(item, now)) item,
+    ];
+  }
+
+  void _pruneExpiredApprovalRules() {
+    if (_expiredApprovalRules.isEmpty) return;
+    final now = _now();
+    final before = _expiredApprovalRules.length;
+    _expiredApprovalRules.removeWhere(
+      (item) => !_isExpiredApprovalRuleFresh(item, now),
+    );
+    if (_expiredApprovalRules.length != before) _events++;
+  }
+
   void _retainExpiredApprovalRule(Map<String, dynamic> raw) {
+    _pruneExpiredApprovalRules();
     final parsed = GatewayApprovalRequest.fromEventData(raw);
     final proposal = parsed.ruleProposal;
     final requestId = raw['request_id'];
@@ -351,7 +423,7 @@ class ChatRuntime {
         command: parsed.command,
         description: parsed.description,
         proposal: proposal,
-        expiredAt: DateTime.now(),
+        expiredAt: _now(),
       ),
     );
     while (_expiredApprovalRules.length > _maxExpiredApprovalRules) {
@@ -506,7 +578,7 @@ class ChatRuntime {
       _main = ChatMainActivity.working;
       _compacting = false;
       _diagnosticStatus = null;
-      _expiredApprovalRules.clear();
+      _pruneExpiredApprovalRules();
       _mainTool = null;
       _tools.clear();
       _activity.clear();
@@ -605,7 +677,7 @@ class ChatRuntime {
       _sealReasoning();
       _compacting = false;
       _diagnosticStatus = null;
-      _expiredApprovalRules.clear();
+      _pruneExpiredApprovalRules();
       _execution = ChatExecution.failed;
       _error = error;
       _failure = null;
@@ -625,7 +697,7 @@ class ChatRuntime {
     _sealReasoning();
     _compacting = false;
     _diagnosticStatus = null;
-    _expiredApprovalRules.clear();
+    _pruneExpiredApprovalRules();
     _execution = failed
         ? ChatExecution.failed
         : cancelled
@@ -1161,7 +1233,7 @@ class ChatRuntime {
                 row['kind'] != 'approval')
               'approval_kind': row['kind'],
             'kind': 'approval',
-            'prompt_id': row['request_id'],
+            'prompt_id': row['prompt_id'] ?? row['request_id'],
             'execution_generation': generation,
           },
     ];

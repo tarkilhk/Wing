@@ -9,10 +9,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/chat_browser_preferences.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/screens/profile_project_actions.dart';
+import 'package:wing/core/screens/profile_workspace_browser.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/deleted_chat_recovery_notice.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'profile_connection_identity_test.dart' show identityTestConnection;
@@ -815,6 +819,105 @@ void main() {
       expect(openedProject?.id, 'personal-project');
       expect(openedProject?.directory, '/mobile');
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'browser project delete always runs fresh membership lookup even with stale single-profile cache (H1)',
+    (tester) async {
+      // Seed stale single-profile cached membership on the project list row.
+      host.personalProject['agents'] = ['personal'];
+      await tester.runAsync(() async {
+        await appPreferences.chooseBrowserPreferences(
+          'project-actions',
+          BrowserPreferenceIntent.grouping(ChatGrouping.project),
+        );
+        await controller.refresh();
+      });
+
+      var readCalls = 0;
+      var failRead = false;
+      var liveAgents = <String>['personal', 'work'];
+
+      await tester.binding.setSurfaceSize(const Size(390, 844));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.light),
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context).copyWith(disableAnimations: true),
+            child: child!,
+          ),
+          home: ProfileWorkspaceBrowser(
+            onOpenBotChat: (_) {},
+            createData: () => ChatBrowserData(controller),
+            connectionLabel: controller.connection.label,
+            connectionIcon: controller.connection.icon,
+            connectionStatus: controller.connectionStatus,
+            createColors: controller.createProfileColors,
+            deletionRecovery: DeletedChatRecoveryNotice(
+              presentation: controller.deletedDraftCleanupPresentation,
+            ),
+            newProject: (_) async {},
+            onReadProjectAgents: (scope, projectId) async {
+              readCalls++;
+              if (failRead) throw TimeoutException('Membership read timed out');
+              return List<String>.of(liveAgents);
+            },
+            onUnshareProject: (scope, projectId, {required canDispatch}) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      final projectHeader = find.byKey(
+        const ValueKey('project-personal-personal-project'),
+      );
+      expect(projectHeader, findsOneWidget);
+      final menuButton = find.descendant(
+        of: projectHeader,
+        matching: find.byTooltip('Project actions'),
+      );
+
+      // 1. Stale single-profile cache does NOT bypass fresh lookup revealing 'work'.
+      await tester.tap(menuButton);
+      await tester.pumpAndSettle();
+      expect(readCalls, 1);
+      await tester.tap(find.byKey(const ValueKey('project-action-delete')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove shared project?'), findsOneWidget);
+      expect(find.textContaining('shared with work'), findsOneWidget);
+      await tester.tap(find.byTooltip('Cancel'));
+      await tester.pumpAndSettle();
+
+      // 2. Lookup timeout disables global delete and offers retry.
+      failRead = true;
+      await tester.tap(menuButton);
+      await tester.pumpAndSettle();
+      expect(readCalls, 2);
+      await tester.tap(find.byKey(const ValueKey('project-action-delete')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('project-membership-retry')),
+        findsOneWidget,
+      );
+      expect(
+        tester
+            .widget<IconButton>(
+              find.byKey(const ValueKey('project-delete-confirm')),
+            )
+            .onPressed,
+        isNull,
+      );
+      expect(host.calls.where((c) => c.$2 == 'projects.delete'), isEmpty);
+
+      // Retrying after recovery reveals the shared project.
+      failRead = false;
+      await tester.tap(find.byTooltip('Retry membership check'));
+      await tester.pumpAndSettle();
+      expect(readCalls, 3);
+      expect(find.text('Remove shared project?'), findsOneWidget);
+      expect(find.textContaining('shared with work'), findsOneWidget);
     },
   );
 }

@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/models/composer_reference.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/reading_snapshot_message.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -387,7 +388,7 @@ void main() {
   );
 
   test(
-    'audio/video attachments stage via media.attach_bytes / media-upload + media.attach with file.attach fallback, slash commands carry or retain drafts, and quote-reply forwards reply_to (U14, U15)',
+    'explicit attachment negotiation (C1), direct large HTTP media staging (H6), attachment-aware slash.exec (H4), and quote-reply transport (U14, U15)',
     () async {
       expect(isSupportedAttachmentAudioName('memo.m4a'), isTrue);
       expect(isSupportedAttachmentAudioName('voice.opus'), isTrue);
@@ -412,10 +413,17 @@ void main() {
         ..writeAsBytesSync(List<int>.filled(maxInlineMediaAttachBytes + 1024, 3));
       final fallbackAudio = File('${tmpDir.path}/fallback.mp3')
         ..writeAsBytesSync(List<int>.filled(32, 9));
+      final reviewClip = File('${tmpDir.path}/review.m4a')
+        ..writeAsBytesSync(List<int>.filled(48, 5));
 
       final rpcCalls = <(String, Map<String, dynamic>)>[];
       final postCalls = <(String, Map<String, dynamic>)>[];
       var rejectMediaMethods = false;
+      var canonicalAttachmentsNegotiated = false;
+      final serverStagedImages = <Map<String, dynamic>>[];
+      final deliveredPlainSubmitMedia = <List<Map<String, dynamic>>>[];
+      var reviewAttachmentsUsed = true;
+      var refuseReviewAttachments = false;
       var aroundRowIds = <int>[];
       late ProfileGateway gw;
 
@@ -498,6 +506,16 @@ void main() {
             rpc: (method, params) async {
               rpcCalls.add((method, Map<String, dynamic>.from(params)));
               switch (method) {
+                case 'runtime.describe':
+                  // Stock Hermes session_controls.py:783 refuses non-empty params.
+                  expect(params, isEmpty);
+                  canonicalAttachmentsNegotiated = true;
+                  return {
+                    'instance_id': 'inst-1',
+                    'profile_id': '/p',
+                    'authority_epoch': 1,
+                    'capabilities': ['slash-exec-attachments-v1'],
+                  };
                 case 'projects.tree':
                   return {'projects': []};
                 case 'session.create':
@@ -524,19 +542,24 @@ void main() {
                       reason: 'method_not_found',
                     );
                   }
+                  final staged = {
+                    'path': '/srv/images/staged_${params['filename']}',
+                    'mime': 'audio/mp4',
+                  };
+                  // Mirror stock Hermes session_images.py:21!
+                  if (!canonicalAttachmentsNegotiated) {
+                    serverStagedImages.add(staged);
+                  }
                   return {
                     'attached': true,
                     'kind': 'audio',
-                    'path': '/srv/images/staged_note.m4a',
-                    'mime': 'audio/mp4',
+                    'path': staged['path'],
+                    'mime': staged['mime'],
                   };
                 case 'media.attach':
-                  return {
-                    'attached': true,
-                    'kind': 'video',
-                    'path': params['path'],
-                    'mime': 'video/mp4',
-                  };
+                  fail(
+                    'Canonical sessions must never call legacy sidecar media.attach',
+                  );
                 case 'file.attach':
                   return {
                     'attached': true,
@@ -545,27 +568,60 @@ void main() {
                 case 'commands.catalog':
                   return {
                     'pairs': [
+                      ['/btw', 'Side question'],
                       ['/review', 'Review code'],
+                      ['/refine', 'Refine session'],
                       ['/status', 'Show status'],
                     ],
                     'commands': {
-                      '/review': {'desktop': 'send'},
+                      '/btw': {'desktop': 'exec'},
+                      '/review': {'desktop': 'exec'},
+                      '/refine': {'desktop': 'exec'},
                       '/status': {'desktop': 'exec'},
                     },
                     'warning': '',
                   };
                 case 'command.dispatch':
-                  if (params['name'] == 'review') {
-                    return {
-                      'type': 'send',
-                      'message': 'Please review these changes',
-                      'display': '/review',
-                    };
+                  if (params['name'] == 'review' ||
+                      params['name'] == 'refine') {
+                    throw JsonRpcError(
+                      'command.dispatch',
+                      'not a quick/plugin/bundle/skill command: ${params['name']}',
+                      code: 4018,
+                    );
                   }
                   return {'type': 'exec', 'output': 'All green'};
                 case 'slash.exec':
+                  final cmd = (params['command'] as String? ?? '').trim();
+                  if (cmd.startsWith('/review') || cmd.startsWith('/refine')) {
+                    if (refuseReviewAttachments) {
+                      throw JsonRpcError(
+                        'slash.exec',
+                        '/review does not take attachments',
+                        code: 4001,
+                        reason: 'invalid_params',
+                      );
+                    }
+                    return {
+                      'type': 'exec',
+                      'output': reviewAttachmentsUsed
+                          ? 'Review started.'
+                          : 'Nothing to review yet.',
+                      'attachments_used': reviewAttachmentsUsed,
+                    };
+                  }
                   return {'type': 'exec', 'output': 'Status OK'};
+                case 'prompt.btw':
+                  return {'task_id': 'side-1'};
                 case 'prompt.submit':
+                  if (params['attachments'] == null) {
+                    // Mirror stock Hermes session_controls.py:1209!
+                    deliveredPlainSubmitMedia.add(
+                      canonicalAttachmentsNegotiated
+                          ? const []
+                          : List<Map<String, dynamic>>.from(serverStagedImages),
+                    );
+                  }
                   return {
                     'admission_id': 'adm-${rpcCalls.length}',
                     'input_id': params['submission_id'],
@@ -588,8 +644,22 @@ void main() {
       await controller.initialize();
       final chat = await controller.createChat(canDispatch: () => true);
 
-      // 1. Small audio clip uses media.attach_bytes + prompt.submit attachments,
-      // AND quote-reply forwards reply_to + stamps optimistic row.
+      // 1. C1 + U14 + U15: runtime.describe negotiates explicit attachments
+      // before staging media.attach_bytes; side question with clip followed by
+      // plain text-only prompt.submit never leaks staged media.
+      await controller.addAttachments(chat, [
+        (path: smallAudio.path, name: 'confidential.m4a'),
+      ]);
+      await chat.composer.editText('/btw summarize this recording');
+      await controller.send(chat);
+      final describeIdx = rpcCalls.indexWhere((c) => c.$1 == 'runtime.describe');
+      final attachIdx = rpcCalls.indexWhere((c) => c.$1 == 'media.attach_bytes');
+      expect(describeIdx, greaterThanOrEqualTo(0));
+      expect(attachIdx, greaterThan(describeIdx));
+      expect(rpcCalls.any((c) => c.$1 == 'prompt.btw'), isTrue);
+      expect(serverStagedImages, isEmpty);
+
+      // Next plain text-only prompt omits `attachments` and receives zero leaked media.
       const quote = MessageReplyQuote(
         author: 'assistant',
         excerpt: 'Original answer excerpt',
@@ -597,24 +667,18 @@ void main() {
       );
       controller.setReplyingTo(chat, quote);
       expect(controller.replyingTo(chat), quote);
-      await controller.addAttachments(chat, [
-        (path: smallAudio.path, name: 'note.m4a'),
-      ]);
-      chat.composer.editText('Listen to this');
+      chat.composer.editText('Plain follow-up');
       await controller.send(chat);
 
       expect(controller.replyingTo(chat), isNull);
-      expect(rpcCalls.any((c) => c.$1 == 'media.attach_bytes'), isTrue);
       final submit1 = rpcCalls.lastWhere((c) => c.$1 == 'prompt.submit').$2;
-      expect(submit1['attachments'], [
-        {'path': '/srv/images/staged_note.m4a', 'mime': 'audio/mp4'},
-      ]);
+      expect(submit1.containsKey('attachments'), isFalse);
+      expect(deliveredPlainSubmitMedia.single, isEmpty);
       expect(submit1['reply_to'], quote.toJson());
-      final optimisticRow = chat.reading.messages.last;
-      expect(
-        MessageReplyQuote.fromRow(optimisticRow),
-        quote,
+      final optimisticRow = chat.reading.messages.lastWhere(
+        (m) => m['role'] == 'user',
       );
+      expect(MessageReplyQuote.fromRow(optimisticRow), quote);
 
       // Settle turn so next sends run immediately.
       chat.reading.retireReply();
@@ -628,8 +692,8 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      // 2. Large video (> 4 MiB) uploads via POST /api/chat/media-upload +
-      // media.attach instead of inline WS media.attach_bytes.
+      // 2. H6: Large video (> 4 MiB) uploads via POST /api/chat/media-upload
+      // and submits directly in prompt.submit `attachments` with NO media.attach!
       await controller.addAttachments(chat, [
         (path: largeVideo.path, name: 'large.mp4'),
       ]);
@@ -639,7 +703,7 @@ void main() {
         postCalls.any((c) => c.$1.startsWith('chat/media-upload')),
         isTrue,
       );
-      expect(rpcCalls.any((c) => c.$1 == 'media.attach'), isTrue);
+      expect(rpcCalls.any((c) => c.$1 == 'media.attach'), isFalse);
       final submit2 = rpcCalls.lastWhere((c) => c.$1 == 'prompt.submit').$2;
       expect(submit2['attachments'], [
         {'path': '/srv/images/uploaded_large.mp4', 'mime': 'video/mp4'},
@@ -655,20 +719,58 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 20));
 
-      // 3. Fallback to file.attach when server returns -32601 on media.attach_bytes.
-      rejectMediaMethods = true;
+      // 3. H4: Attachment-aware slash.exec for /review and /refine honoring
+      // attachments_used + refusal + non-attachment /status retention.
       await controller.addAttachments(chat, [
-        (path: fallbackAudio.path, name: 'fallback.mp3'),
+        (path: reviewClip.path, name: 'review.m4a'),
       ]);
-      // Output-only slash command retains staged attachment in composer!
+      // Output-only non-attachment command retains staged attachment in composer.
       chat.composer.editText('/status');
       await controller.send(chat);
       expect(chat.composer.observation.attachments, hasLength(1));
 
-      // Prompt-invoking slash command (/review) uploads staged attachment!
-      chat.composer.editText('/review');
+      // /review returning attachments_used: false keeps attachment in composer.
+      reviewAttachmentsUsed = false;
+      chat.composer.editText('/review check timing');
+      await controller.send(chat);
+      final reviewUnusedCall = rpcCalls.lastWhere((c) => c.$1 == 'slash.exec').$2;
+      expect(reviewUnusedCall['command'], '/review check timing');
+      expect(reviewUnusedCall['attachments'], [
+        {'path': '/srv/images/staged_review.m4a', 'mime': 'audio/mp4'},
+      ]);
+      expect(chat.composer.observation.attachments, hasLength(1));
+      expect(chat.composer.observation.queue, isEmpty);
+
+      // /review refusal keeps attachment in composer and does not strand sends.
+      refuseReviewAttachments = true;
+      chat.composer.editText('/review refused');
+      await controller.send(chat);
+      expect(chat.composer.observation.attachments, hasLength(1));
+      expect(chat.composer.observation.queue, isEmpty);
+
+      // /review returning attachments_used: true consumes attachment cleanly.
+      refuseReviewAttachments = false;
+      reviewAttachmentsUsed = true;
+      chat.composer.editText('/review now');
+      await controller.send(chat);
+      final reviewUsedCall = rpcCalls.lastWhere((c) => c.$1 == 'slash.exec').$2;
+      expect(reviewUsedCall['attachments'], [
+        {'path': '/srv/images/staged_review.m4a', 'mime': 'audio/mp4'},
+      ]);
+      expect(chat.composer.observation.attachments, isEmpty);
+
+      // Fallback to file.attach when server returns -32601 on media.attach_bytes;
+      // /refine passes empty attachments: [] alongside @file: ref in command text.
+      rejectMediaMethods = true;
+      await controller.addAttachments(chat, [
+        (path: fallbackAudio.path, name: 'fallback.mp3'),
+      ]);
+      chat.composer.editText('/refine focus');
       await controller.send(chat);
       expect(rpcCalls.any((c) => c.$1 == 'file.attach'), isTrue);
+      final refineCall = rpcCalls.lastWhere((c) => c.$1 == 'slash.exec').$2;
+      expect(refineCall['command'], contains('@file:/srv/uploads/fallback.mp3'));
+      expect(refineCall['attachments'], isEmpty);
       expect(chat.composer.observation.attachments, isEmpty);
 
       // 4. jumpToMessage loads off-window row via /messages/around.
@@ -714,6 +816,367 @@ void main() {
         replyTo: quote,
       );
       expect(capturedReplace.single['reply_to'], quote.toJson());
+    },
+  );
+
+  test(
+    'side-question and steering lifecycles settle exactly once on pre-dispatch errors, post-dispatch timeouts, and missing task_id (H5)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+
+      final tmpDir = await Directory.systemTemp.createTemp('wing_h5_');
+      addTearDown(() async {
+        if (await tmpDir.exists()) await tmpDir.delete(recursive: true);
+      });
+      final cacheDir = Directory('${tmpDir.path}/cache')..createSync();
+      final clip = File('${tmpDir.path}/clip.m4a')
+        ..writeAsBytesSync(List<int>.filled(32, 4));
+
+      var sideMode = 'timeout';
+      var steerMode = 'timeout';
+      var refLookupFails = false;
+      late ProfileGateway gw;
+
+      final controller = ProfileWorkspaceController(
+        connectionIdentity: 'h5-test',
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'host',
+            label: 'Host',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        attachmentService: AttachmentDraftService(
+          cacheDirectoryProvider: () async => cacheDir,
+        ),
+        gatewayFactory: (WorkspaceScope scope) {
+          gw = ProfileGateway(
+            loadClientIdentity: loadTestWingClientIdentity,
+            scope: scope,
+            discover: () async => const ProfileDiscovery(
+              profiles: [HermesProfile(name: 'default')],
+              currentName: 'default',
+              activeName: 'default',
+            ),
+            get: (endpoint, query) async {
+              if (endpoint == 'sessions') {
+                return {'offset': 0, 'limit': 50, 'total': 0, 'sessions': []};
+              }
+              if (endpoint.endsWith('/messages')) {
+                return {
+                  'session_id': 'rt-h5',
+                  'messages': [],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 50,
+                    'returned': 0,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              return {};
+            },
+            rpc: (method, params) async {
+              switch (method) {
+                case 'runtime.describe':
+                  return {'capabilities': ['slash-exec-attachments-v1']};
+                case 'projects.tree':
+                  return {'projects': []};
+                case 'session.create':
+                case 'session.resume':
+                  final snap = {
+                    ...canonicalSnapshotFields,
+                    'session_id': 'rt-h5',
+                    'stored_session_id': 'rt-h5',
+                    'replay_epoch': 'epoch',
+                    'execution_generation': 1,
+                    'last_sequence': 1,
+                    'status': 'idle',
+                    'running': false,
+                    'info': {'profile_name': 'default'},
+                  };
+                  gw.canonical.snapshot(snap);
+                  return snap;
+                case 'media.attach_bytes':
+                  return {
+                    'attached': true,
+                    'kind': 'audio',
+                    'path': '/srv/images/staged_clip.m4a',
+                    'mime': 'audio/mp4',
+                  };
+                case 'commands.catalog':
+                  return {
+                    'pairs': [
+                      ['/btw', 'Side question'],
+                    ],
+                    'commands': {},
+                    'warning': '',
+                  };
+                case 'session.context_breakdown':
+                  if (refLookupFails) {
+                    throw StateError('Reference lookup crashed');
+                  }
+                  return {};
+                case 'prompt.btw':
+                  if (sideMode == 'timeout') {
+                    throw JsonRpcError(
+                      'prompt.btw',
+                      'Timeout',
+                      reason: 'request_timeout',
+                    );
+                  }
+                  if (sideMode == 'missing_task_id') {
+                    return {'ok': true};
+                  }
+                  return {'task_id': 'side-ok'};
+                case 'session.steer':
+                  if (steerMode == 'timeout') {
+                    throw JsonRpcError(
+                      'session.steer',
+                      'Timeout',
+                      reason: 'request_timeout',
+                    );
+                  }
+                  if (steerMode == 'refused') {
+                    throw JsonRpcError(
+                      'session.steer',
+                      'invalid params',
+                      code: 4001,
+                      reason: 'invalid_params',
+                    );
+                  }
+                  return {'status': 'queued', 'submission_id': 'steer-ok'};
+                case 'prompt.submit':
+                  return {
+                    'admission_id': 'adm-1',
+                    'input_id': params['submission_id'],
+                    'ref': {'session_id': 'rt-h5', 'profile_id': '/p'},
+                    'sequence': 2,
+                    'status': 'started',
+                    'text': params['text'],
+                    'execution_generation': 1,
+                    'controls': ['steer', 'replace'],
+                  };
+                default:
+                  return {};
+              }
+            },
+          );
+          return gw;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final chat = await controller.createChat(canDispatch: () => true);
+
+      // 1. Pre-dispatch error during reference preparation settles definitelyUnsent
+      // and never strands the composer.
+      refLookupFails = true;
+      await controller.addAttachments(chat, [
+        (path: clip.path, name: 'clip.m4a'),
+      ]);
+      await chat.composer.editText(
+        '/btw @file:/work/missing.txt explain',
+        reference: const ComposerReference(
+          kind: ComposerReferenceKind.file,
+          token: '@file:/work/missing.txt',
+          target: '/work/missing.txt',
+        ),
+      );
+      await controller.send(chat);
+      // Composer is NOT stranded: sending is false and queue entry is definitelyUnsent (not uncertain).
+      expect(chat.composer.observation.sending, isFalse);
+      expect(chat.composer.observation.queue, hasLength(1));
+      expect(chat.composer.observation.queue.single.submissionUncertain, isFalse);
+      await controller.removeQueuedPrompt(
+        chat,
+        chat.composer.observation.queue.single.id,
+      );
+      refLookupFails = false;
+
+      // 2. Missing task_id on prompt.btw settles as uncertain (NEVER accepted!).
+      sideMode = 'missing_task_id';
+      await controller.addAttachments(chat, [
+        (path: clip.path, name: 'clip.m4a'),
+      ]);
+      await chat.composer.editText('/btw missing ack');
+      await controller.send(chat);
+      expect(chat.composer.observation.sending, isFalse);
+      expect(chat.composer.observation.queue, hasLength(1));
+      expect(chat.composer.observation.queue.single.submissionUncertain, isTrue);
+      await controller.removeQueuedPrompt(
+        chat,
+        chat.composer.observation.queue.single.id,
+      );
+
+      // 3. Post-dispatch timeout on prompt.btw settles as uncertain (NOT definitelyUnsent).
+      sideMode = 'timeout';
+      await controller.addAttachments(chat, [
+        (path: clip.path, name: 'clip.m4a'),
+      ]);
+      await chat.composer.editText('/btw timed out question');
+      await controller.send(chat);
+      expect(chat.composer.observation.sending, isFalse);
+      expect(chat.composer.observation.queue, hasLength(1));
+      expect(chat.composer.observation.queue.single.submissionUncertain, isTrue);
+      await controller.removeQueuedPrompt(
+        chat,
+        chat.composer.observation.queue.single.id,
+      );
+      await controller.reconnect(controller.current!.scope);
+
+      // 4. Steer timeout with attachment settles as uncertain (NOT definitelyUnsent)
+      // and leaves composer unstranded.
+      // Start a real running turn so chat.runtime.canSteer is true.
+      await chat.composer.editText('Start turn to steer');
+      await controller.send(chat);
+      steerMode = 'timeout';
+      await controller.addAttachments(chat, [
+        (path: clip.path, name: 'clip.m4a'),
+      ]);
+      await expectLater(
+        controller.steer(chat, 'steer with clip'),
+        throwsA(isA<JsonRpcError>()),
+      );
+      expect(chat.composer.observation.sending, isFalse);
+      expect(chat.composer.observation.steering, isFalse);
+      expect(chat.composer.observation.queue, hasLength(1));
+      expect(chat.composer.observation.queue.single.submissionUncertain, isTrue);
+    },
+  );
+
+  test(
+    'queued reply preserves QueuedPromptDraft.replyTo across editing and dispatch (M4)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+
+      final submittedPayloads = <Map<String, dynamic>>[];
+      late ProfileGateway gw;
+
+      final controller = ProfileWorkspaceController(
+        connectionIdentity: 'm4-test',
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'host',
+            label: 'Host',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: (WorkspaceScope scope) {
+          gw = ProfileGateway(
+            loadClientIdentity: loadTestWingClientIdentity,
+            scope: scope,
+            discover: () async => const ProfileDiscovery(
+              profiles: [HermesProfile(name: 'default')],
+              currentName: 'default',
+              activeName: 'default',
+            ),
+            get: (endpoint, query) async {
+              if (endpoint == 'sessions') {
+                return {'offset': 0, 'limit': 50, 'total': 0, 'sessions': []};
+              }
+              if (endpoint.endsWith('/messages')) {
+                return {
+                  'session_id': 'rt-m4',
+                  'messages': [],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 50,
+                    'returned': 0,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              return {};
+            },
+            rpc: (method, params) async {
+              switch (method) {
+                case 'projects.tree':
+                  return {'projects': []};
+                case 'session.create':
+                case 'session.resume':
+                  final snap = {
+                    ...canonicalSnapshotFields,
+                    'session_id': 'rt-m4',
+                    'stored_session_id': 'rt-m4',
+                    'replay_epoch': 'epoch',
+                    'execution_generation': 1,
+                    'last_sequence': 1,
+                    'status': 'running',
+                    'running': true,
+                    'info': {'profile_name': 'default'},
+                  };
+                  gw.canonical.snapshot(snap);
+                  return snap;
+                case 'prompt.submit':
+                  submittedPayloads.add(Map<String, dynamic>.from(params));
+                  return {
+                    'admission_id': 'adm-q-${submittedPayloads.length}',
+                    'input_id': params['submission_id'],
+                    'ref': {'session_id': 'rt-m4', 'profile_id': '/p'},
+                    'sequence': submittedPayloads.length + 1,
+                    'status': 'queued',
+                    'text': params['text'],
+                    'execution_generation': 1,
+                    'controls': ['steer', 'replace'],
+                  };
+                default:
+                  return {};
+              }
+            },
+          );
+          return gw;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final chat = await controller.createChat(canDispatch: () => true);
+
+      const quote = MessageReplyQuote(
+        author: 'assistant',
+        excerpt: 'Quoted line for queued reply',
+        rowId: 55,
+      );
+      // Pause queue so the queued reply stays local while we edit it.
+      await chat.composer.pause();
+      controller.setReplyingTo(chat, quote);
+      await chat.composer.editText('Queued follow-up');
+      await controller.queuePrompt(chat, 'Queued follow-up');
+      expect(controller.replyingTo(chat), isNull);
+      final queuedId = chat.composer.observation.queue.single.id;
+      expect(chat.composer.queuedReplyTo(queuedId), quote);
+
+      // Edit the queued reply locally and confirm replyTo is retained.
+      await controller.beginQueuedPromptEdit(chat, queuedId);
+      controller.updateQueuedPromptEdit(chat, 'Edited queued follow-up');
+      await controller.saveQueuedPromptEdit(chat);
+      expect(chat.composer.queuedReplyTo(queuedId), quote);
+
+      // Resume queue and verify prompt.submit forwards reply_to!
+      await controller.resumeQueue(chat);
+      expect(submittedPayloads, hasLength(1));
+      expect(submittedPayloads.single['text'], 'Edited queued follow-up');
+      expect(submittedPayloads.single['reply_to'], quote.toJson());
     },
   );
 }

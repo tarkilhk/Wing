@@ -611,9 +611,144 @@ void main() {
     );
 
     test(
-      'timeout cancel retains bounded ExpiredApprovalRule and clears on dismiss, turn settle, or runtime replacement',
+      'reconcileNativeApprovals preserves previously observed security context for same request and generation while updating membership and choices',
       () {
-        final runtime = ChatRuntime(runtimeId: 'sess-expired');
+        final runtime = ChatRuntime(runtimeId: 'sess-h9');
+        addTearDown(runtime.dispose);
+
+        expect(
+          runtime.receiveNativePrompt({
+            'kind': 'approval',
+            'prompt_id': 'req-1',
+            'execution_generation': 4,
+            'command': 'rm -rf /tmp/one',
+            'description': 'Remove temp one',
+            'runs_on': 'docker',
+            'why': 'First dangerous cleanup',
+            'choices': ['once', 'session', 'always', 'deny'],
+          }),
+          isTrue,
+        );
+        expect(
+          runtime.receiveNativePrompt({
+            'kind': 'approval',
+            'approval_kind': 'schedule',
+            'prompt_id': 'req-2',
+            'execution_generation': 4,
+            'command': 'send-report',
+            'description': 'Send weekly summary',
+            'pattern_key': 'send_report',
+            'why': 'Sends external email to team',
+            'runs_on': 'modal',
+            'boundary': {
+              'host': 'tool_host',
+              'availability': 'verified',
+              'mounts': {'scope': 'workspace', 'source': 'verified'},
+              'network': {'policy': 'on', 'source': 'configured'},
+            },
+            'effect': {
+              'action': 'send',
+              'recipients': ['alice@example.org'],
+              'account': 'bot@example.org',
+              'reversible': false,
+              'unreadable': ['attachments'],
+            },
+            'jobs': [
+              {
+                'index': 1,
+                'name': 'Weekly summary',
+                'summary': 'Fridays at 17:00',
+                'schedule': '0 17 * * 5',
+              },
+            ],
+            'edit': {'schedule': '0 17 * * 5'},
+            'rule_proposal': {
+              'kind': 'command_patterns',
+              'scope': 'profile',
+              'pattern_keys': ['send_report'],
+            },
+            'choices': ['once', 'session', 'always', 'deny'],
+          }),
+          isTrue,
+        );
+        expect(runtime.observation.approvals, hasLength(2));
+
+        // Resolve req-1 and reconcile with a sparse approval.pending snapshot
+        // containing only req-2 (omitting rich disclosure fields, narrowing choices).
+        final answer = runtime.beginApprovalAnswer('req-1', 'once');
+        runtime.finishApprovalAnswer(answer, 'req-1', accepted: true);
+        final reconciled = runtime.reconcileNativeApprovals(
+          runtime.captureApprovalRead(),
+          [
+            {
+              'request_id': 'req-2',
+              'command': 'send-report',
+              'description': 'Send weekly summary',
+              'choices': ['once', 'deny'],
+            },
+          ],
+          4,
+        );
+        expect(reconciled, isTrue);
+        expect(runtime.observation.approvals, hasLength(1));
+        final surviving = runtime.observation.approval!;
+        expect(surviving.requestId, 'req-2');
+        expect(surviving.request.choices, [
+          GatewayApprovalChoice.once,
+          GatewayApprovalChoice.deny,
+        ]);
+        expect(surviving.request.kind, GatewayApprovalKind.schedule);
+        expect(surviving.request.runsOn, 'modal');
+        expect(surviving.request.boundary?.host, 'tool_host');
+        expect(surviving.request.boundary?.availability, 'verified');
+        expect(surviving.request.effect?.action, 'send');
+        expect(surviving.request.effect?.recipients, ['alice@example.org']);
+        expect(surviving.request.why, 'Sends external email to team');
+        expect(surviving.request.patternKey, 'send_report');
+        expect(surviving.request.edit, {'schedule': '0 17 * * 5'});
+        expect(surviving.request.jobs, hasLength(1));
+        expect(surviving.request.jobs.single.name, 'Weekly summary');
+        expect(surviving.request.ruleProposal?.patternKeys, ['send_report']);
+
+        // A sparse snapshot in a newer execution_generation must NOT inherit
+        // disclosure fields from the retired generation.
+        expect(
+          runtime.reconcileNativeApprovals(
+            runtime.captureApprovalRead(),
+            [
+              {
+                'request_id': 'req-2',
+                'command': 'echo fresh',
+                'description': 'Fresh generation command',
+                'choices': ['once', 'deny'],
+              },
+            ],
+            5,
+          ),
+          isTrue,
+        );
+        final nextGen = runtime.observation.approval!;
+        expect(nextGen.nativeGeneration, 5);
+        expect(nextGen.request.kind, GatewayApprovalKind.command);
+        expect(nextGen.request.runsOn, isNull);
+        expect(nextGen.request.boundary, isNull);
+        expect(nextGen.request.effect, isNull);
+        expect(nextGen.request.why, isNull);
+        expect(nextGen.request.edit, isNull);
+        expect(nextGen.request.jobs, isEmpty);
+        expect(nextGen.request.patternKey, isNull);
+        expect(nextGen.request.ruleProposal, isNull);
+      },
+    );
+
+    test(
+      'timeout cancel retains bounded ExpiredApprovalRule across turn settlement and clears on dismiss, runtime replacement, or TTL expiry',
+      () {
+        var now = DateTime.utc(2026, 12, 24, 12, 0, 0);
+        final runtime = ChatRuntime(
+          runtimeId: 'sess-expired',
+          now: () => now,
+        );
         addTearDown(runtime.dispose);
 
         runtime.receiveApproval({
@@ -640,7 +775,15 @@ void main() {
           ['rm_rf'],
         );
 
-        // Dismiss removes it.
+        // Surviving turn settlement (completeTurn, failTurn, and beginTurn).
+        runtime.completeTurn(failed: false, cancelled: false, error: null);
+        expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-1');
+        runtime.failTurn('Turn timed out');
+        expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-1');
+        runtime.beginTurn(submitting: false);
+        expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-1');
+
+        // Explicit dismiss (also used after saving) removes it.
         runtime.dismissExpiredApprovalRule('cmd-1');
         expect(runtime.observation.expiredApprovalRule, isNull);
 
@@ -663,7 +806,7 @@ void main() {
         });
         expect(runtime.observation.expiredApprovalRule, isNull);
 
-        // Bounded retention (8 max) and cleared on turn settle.
+        // Bounded retention (8 max) survives turn settlement.
         for (var i = 1; i <= 10; i++) {
           runtime.receiveApproval({
             'request_id': 'cmd-$i',
@@ -690,6 +833,33 @@ void main() {
         expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-10');
 
         runtime.completeTurn(failed: false, cancelled: false, error: null);
+        expect(runtime.observation.expiredApprovalRules, hasLength(8));
+        runtime.failTurn('Later failure');
+        expect(runtime.observation.expiredApprovalRules, hasLength(8));
+
+        // 30-minute TTL retires stale proposals automatically.
+        now = now.add(const Duration(minutes: 31));
+        expect(runtime.observation.expiredApprovalRules, isEmpty);
+
+        // Runtime replacement (session retirement) clears fresh proposals.
+        runtime.receiveApproval({
+          'request_id': 'cmd-retire',
+          'server_request_id': 'srq-retire',
+          'command': 'git push',
+          'rule_proposal': {
+            'kind': 'command_patterns',
+            'scope': 'profile',
+            'pattern_keys': ['git_push'],
+          },
+          'choices': ['once', 'always', 'deny'],
+        });
+        runtime.cancelRequest({
+          'id': 'srq-retire',
+          'method': 'approval',
+          'reason': 'timeout',
+        });
+        expect(runtime.observation.expiredApprovalRule?.requestId, 'cmd-retire');
+        runtime.replaceRuntime('sess-next');
         expect(runtime.observation.expiredApprovalRules, isEmpty);
       },
     );

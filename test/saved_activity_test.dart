@@ -752,6 +752,81 @@ void main() {
           ToolEffectDisposition.notSent,
         );
         expect(
+          detectToolEffectDisposition({
+            'results': [
+              {
+                'name': 'connectors__gmail__send_email',
+                'error': {
+                  'code': 'AUTH_REFUSED',
+                  'message': 'Not sent: the connector gateway refused the sign-in.',
+                },
+              },
+              {
+                'name': 'connectors__slack__post_message',
+                'error': {
+                  'code': 'BATCH_STOPPED',
+                  'message': 'Not sent: an earlier call in the batch was rejected.',
+                },
+              },
+            ],
+          }),
+          ToolEffectDisposition.notSent,
+        );
+        expect(
+          detectToolEffectDisposition({
+            'results': [
+              {
+                'name': 'connectors__gmail__send_email',
+                'ok': true,
+                'result': {'id': 'msg-1'},
+              },
+              {
+                'name': 'connectors__slack__post_message',
+                'error': {
+                  'code': 'AUTH_REFUSED',
+                  'message': 'Not sent: the connector gateway refused the sign-in.',
+                },
+              },
+            ],
+          }),
+          ToolEffectDisposition.partial,
+        );
+        expect(
+          detectToolEffectDisposition({
+            'results': [
+              {
+                'name': 'connectors__gmail__send_email',
+                'ok': true,
+                'result': {'id': 'msg-1'},
+              },
+              {
+                'name': 'connectors__slack__post_message',
+                'error': {
+                  'code': 'OUTCOME_UNKNOWN',
+                  'message': 'STOPPED: outcome is unknown.',
+                },
+              },
+              {
+                'name': 'connectors__linear__create_issue',
+                'error': {
+                  'code': 'BATCH_STOPPED',
+                  'message': 'Not sent: an earlier call in the batch stopped.',
+                },
+              },
+            ],
+          }),
+          ToolEffectDisposition.outcomeUnknown,
+        );
+        expect(
+          detectToolEffectDisposition({
+            'results': [
+              {'task_index': 0, 'status': 'completed'},
+              {'task_index': 1, 'status': 'failed', 'error': 'boom'},
+            ],
+          }),
+          isNull,
+        );
+        expect(
           detectToolEffectDisposition({'ok': true, 'result': 'Sent'}),
           isNull,
         );
@@ -760,7 +835,7 @@ void main() {
 
     for (final brightness in Brightness.values) {
       testWidgets(
-        'ProfileToolCall renders Outcome unknown and Not sent pills cleanly (${brightness.name}, 200% text)',
+        'ProfileToolCall renders Outcome unknown, Partially sent, and Not sent pills cleanly (${brightness.name}, 200% text)',
         (tester) async {
           tester.view.physicalSize = const Size(320, 844);
           tester.view.devicePixelRatio = 1;
@@ -776,6 +851,25 @@ void main() {
               },
             }),
           );
+          final partialCall = ToolCallPresentation.saved(
+            call('tool_call', {
+              'results': [
+                {
+                  'name': 'connectors__gmail__send_email',
+                  'ok': true,
+                  'result': {'id': 'msg-1'},
+                },
+                {
+                  'name': 'connectors__slack__post_message',
+                  'error': {
+                    'code': 'AUTH_REFUSED',
+                    'message':
+                        'Not sent: the connector gateway refused the sign-in.',
+                  },
+                },
+              ],
+            }),
+          );
           final notSentCall = ToolCallPresentation.saved(
             call('connectors__slack__post_message', {
               'error': {
@@ -787,6 +881,9 @@ void main() {
           );
           expect(unknownCall.outcome, ToolCallOutcome.warning);
           expect(unknownCall.dispositionLabel, 'Outcome unknown');
+          expect(partialCall.outcome, ToolCallOutcome.warning);
+          expect(partialCall.dispositionLabel, 'Partially sent');
+          expect(partialCall.dispositionLabel, isNot('Not sent'));
           expect(notSentCall.outcome, ToolCallOutcome.error);
           expect(notSentCall.dispositionLabel, 'Not sent');
 
@@ -803,6 +900,7 @@ void main() {
                 body: ListView(
                   children: [
                     ProfileToolCall(call: unknownCall),
+                    ProfileToolCall(call: partialCall),
                     ProfileToolCall(call: notSentCall),
                   ],
                 ),
@@ -811,6 +909,7 @@ void main() {
           );
           await tester.pumpAndSettle();
           expect(find.text('Outcome unknown'), findsOneWidget);
+          expect(find.text('Partially sent'), findsOneWidget);
           expect(find.text('Not sent'), findsOneWidget);
           expect(tester.takeException(), isNull);
         },

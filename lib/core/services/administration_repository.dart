@@ -147,6 +147,8 @@ class AdministrationRepository {
   final _hostedConnectorStatuses =
       <String, Map<String, HostedConnectorStatus>>{};
   final _hostedConnectorPolicies = <String, HostedConnectorPolicy>{};
+  final _hostedConnectorListGenerations = <String, int>{};
+  final _hostedConnectorPolicyGenerations = <String, int>{};
   final DateTime Function() _inventoryClock;
   ConnectorInventory? _connectorInventory;
   ConnectorInventory get connectorInventory =>
@@ -474,6 +476,8 @@ class AdministrationRepository {
       _providerCliExtras.clear();
       _hostedConnectorStatuses.clear();
       _hostedConnectorPolicies.clear();
+      _hostedConnectorListGenerations.clear();
+      _hostedConnectorPolicyGenerations.clear();
       _usageAnalytics?.close();
       _connectorInventory?.dispose();
       _closeModelCatalogs();
@@ -675,39 +679,45 @@ class ProfileAdministration {
     return (catalog: catalog, accounts: accounts);
   }
 
+  int _nextConnectorListGeneration() =>
+      server._hostedConnectorListGenerations[name] =
+          (server._hostedConnectorListGenerations[name] ?? 0) + 1;
+
+  int _nextConnectorPolicyGeneration() =>
+      server._hostedConnectorPolicyGenerations[name] =
+          (server._hostedConnectorPolicyGenerations[name] ?? 0) + 1;
+
   Future<void> _readHostedPolicyBestEffort() async {
     try {
-      final results = await Future.wait<Object>([
+      await Future.wait<Object>([
         readHostedConnectorList(),
         readHostedConnectorPolicy(),
       ]);
-      if (server._closed) return;
-      final list = results[0] as HostedConnectorList;
-      final policy = results[1] as HostedConnectorPolicy;
-      if (list.available) {
-        server._hostedConnectorStatuses[name] = list.bySlug;
-      }
-      server._hostedConnectorPolicies[name] = policy;
     } catch (_) {
       // Pre-v1.1.0 servers or profiles without connector policy stay usable.
     }
   }
 
   Future<HostedConnectorList> readHostedConnectorList() async {
+    final generation = _nextConnectorListGeneration();
     final result = await rpc('connectors.list', {
       'owner': {'type': 'account'},
     });
     final list = HostedConnectorList.decode(result);
-    if (!server._closed && list.available) {
+    if (!server._closed &&
+        list.available &&
+        server._hostedConnectorListGenerations[name] == generation) {
       server._hostedConnectorStatuses[name] = list.bySlug;
     }
     return list;
   }
 
   Future<HostedConnectorPolicy> readHostedConnectorPolicy() async {
+    final generation = _nextConnectorPolicyGeneration();
     final result = await rpc('connectors.policy.get');
     final policy = HostedConnectorPolicy.decode(result);
-    if (!server._closed) {
+    if (!server._closed &&
+        server._hostedConnectorPolicyGenerations[name] == generation) {
       server._hostedConnectorPolicies[name] = policy;
     }
     return policy;
@@ -718,6 +728,8 @@ class ProfileAdministration {
     required bool enabled,
     required String expectedRevision,
   }) async {
+    final generation = _nextConnectorPolicyGeneration();
+    _nextConnectorListGeneration();
     final result = await rpc('connectors.policy.set', {
       'change': {
         'type': 'connector',
@@ -727,13 +739,153 @@ class ProfileAdministration {
       'expected_revision': expectedRevision,
     }, true);
     final updated = HostedConnectorPolicyUpdate.decode(result);
-    if (!server._closed) {
+    if (!server._closed &&
+        server._hostedConnectorPolicyGenerations[name] == generation) {
       server._hostedConnectorPolicies[name] = HostedConnectorPolicy(
         revision: updated.revision,
         effectiveMode: updated.effectiveMode,
       );
     }
     return updated;
+  }
+
+  /// Single profile-scoped owner for per-agent hosted connector policy toggles
+  /// (`connectors.policy.set`) and `POLICY_CONFLICT` reconciliation.
+  ///
+  /// Generation counters fence overlapping full-list/policy reads so an older
+  /// read cannot overwrite newer reconciled state. State is marked verified on
+  /// conflict only when both authoritative reconciliation reads succeed.
+  Future<HostedConnectorPolicyToggleResult> toggleHostedConnectorWithReconcile(
+    String connector, {
+    required bool enabled,
+    HostedConnectorPolicy? currentPolicy,
+    bool Function()? canDispatch,
+  }) async {
+    bool active() => !server._closed && (canDispatch?.call() ?? true);
+    server.retain();
+    var dispatched = false, acknowledged = false;
+    try {
+      var policy = currentPolicy ?? cachedHostedConnectorPolicy;
+      if (policy == null) {
+        policy = await readHostedConnectorPolicy();
+        if (!active()) {
+          return const HostedConnectorPolicyToggleResult.retired();
+        }
+      }
+      await requireProfile();
+      if (!active()) {
+        return const HostedConnectorPolicyToggleResult.retired();
+      }
+      await gateway.connect();
+      if (!active()) {
+        return const HostedConnectorPolicyToggleResult.retired();
+      }
+      // Fence any earlier overlapping list/policy reads before dispatch.
+      final policyGeneration = _nextConnectorPolicyGeneration();
+      _nextConnectorListGeneration();
+      dispatched = true;
+      final result = await gateway.call('connectors.policy.set', {
+        'change': {
+          'type': 'connector',
+          'connector': connector,
+          'enabled': enabled,
+        },
+        'expected_revision': policy.revision,
+      });
+      if (result['ok'] == false) {
+        throw AdministrationFailure.rejected(result);
+      }
+      final updated = HostedConnectorPolicyUpdate.decode(result);
+      acknowledged = true;
+      final nextPolicy = HostedConnectorPolicy(
+        revision: updated.revision,
+        effectiveMode: updated.effectiveMode,
+      );
+      if (!server._closed &&
+          server._hostedConnectorPolicyGenerations[name] == policyGeneration) {
+        server._hostedConnectorPolicies[name] = nextPolicy;
+      }
+      final list = await readHostedConnectorList();
+      return HostedConnectorPolicyToggleResult(
+        succeeded: true,
+        verified: true,
+        conflict: false,
+        reconciled: false,
+        policy: cachedHostedConnectorPolicy ?? nextPolicy,
+        connectorStatuses: list.available
+            ? list.bySlug
+            : cachedHostedConnectorStatuses,
+      );
+    } catch (failure) {
+      final reason = failure is JsonRpcError ? failure.reason : null;
+      if (!acknowledged && reason == 'POLICY_CONFLICT') {
+        try {
+          final refreshed = await Future.wait<Object>([
+            readHostedConnectorPolicy(),
+            readHostedConnectorList(),
+          ]);
+          final latestPolicy = refreshed[0] as HostedConnectorPolicy;
+          final latestList = refreshed[1] as HostedConnectorList;
+          if (!latestList.available) {
+            throw const FormatException('Hosted connector list unavailable');
+          }
+          return HostedConnectorPolicyToggleResult(
+            succeeded: false,
+            verified: true,
+            conflict: true,
+            reconciled: true,
+            policy: latestPolicy,
+            connectorStatuses: latestList.bySlug,
+            error:
+                'App access changed elsewhere. The latest state is loaded — try again.',
+          );
+        } catch (_) {
+          return const HostedConnectorPolicyToggleResult(
+            succeeded: false,
+            verified: false,
+            conflict: true,
+            reconciled: false,
+            error:
+                'App access changed elsewhere, and refreshing the latest state failed. Refresh before trying again.',
+          );
+        }
+      }
+      final rejected =
+          !acknowledged &&
+          failure is JsonRpcError &&
+          const {
+            'INVALID_PARAMS',
+            'INVALID_POLICY',
+            'NEEDS_NOUS_AUTH',
+            'NOT_OWNER',
+            'CONNECTOR_NOT_FOUND',
+            'FORBIDDEN_SCOPE',
+            'ORG_REQUIRED',
+            'ORG_ACCESS_DENIED',
+            'POLICY_UNAVAILABLE',
+          }.contains(reason);
+      final verified = !dispatched || rejected;
+      final error = switch (reason) {
+        'NEEDS_NOUS_AUTH' => 'Sign in to Nous for this profile, then retry.',
+        'NOT_OWNER' || 'FORBIDDEN_SCOPE' || 'ORG_ACCESS_DENIED' =>
+          'This profile cannot change app access for this organization.',
+        'ORG_REQUIRED' =>
+          'Select an organization in your Nous account before continuing.',
+        _ =>
+          verified
+              ? administrationError(failure)
+              : 'The result could not be confirmed. Refresh before trying again.',
+      };
+      return HostedConnectorPolicyToggleResult(
+        succeeded: false,
+        verified: verified,
+        conflict: false,
+        reconciled: false,
+        error: error,
+      );
+    } finally {
+      server.release();
+    }
   }
 
   Future<List<ProviderCliAccount>> readCliLoginAccounts(
@@ -957,6 +1109,38 @@ class ProfileAdministration {
       dispatchAllowed = false;
     }
   }
+}
+
+class HostedConnectorPolicyToggleResult {
+  const HostedConnectorPolicyToggleResult({
+    required this.succeeded,
+    required this.verified,
+    required this.conflict,
+    required this.reconciled,
+    this.retired = false,
+    this.policy,
+    this.connectorStatuses,
+    this.error,
+  });
+
+  const HostedConnectorPolicyToggleResult.retired()
+    : succeeded = false,
+      verified = false,
+      conflict = false,
+      reconciled = false,
+      retired = true,
+      policy = null,
+      connectorStatuses = null,
+      error = null;
+
+  final bool succeeded;
+  final bool verified;
+  final bool conflict;
+  final bool reconciled;
+  final bool retired;
+  final HostedConnectorPolicy? policy;
+  final Map<String, HostedConnectorStatus>? connectorStatuses;
+  final String? error;
 }
 
 class SettingsEditRetired implements Exception {

@@ -54,6 +54,8 @@ Widget profileConnectionsPage(
   return AdminAppConnectionsPage(
     key: ValueKey(profile.scope),
     onOpenDraft: onOpenDraft,
+    authHealthStore: authHealthStore,
+    onRefreshAuth: onRefreshAuth,
     createSession: () =>
         AppConnectionsSession(profile, initialFilter: initialFilter),
     createPairingSession: () => MessagingPairingSession(profile),

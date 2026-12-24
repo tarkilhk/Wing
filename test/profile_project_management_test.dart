@@ -15,6 +15,7 @@ import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
@@ -927,6 +928,211 @@ void main() {
           isFalse,
         );
         expect(host.projects['b']!.any((p) => p['id'] == 'project-a'), isTrue);
+      },
+    );
+
+    test(
+      'lookupProjectMembership distinguishes authoritative, unsupported, and transient failures (H1)',
+      () async {
+        final auth = await lookupProjectMembership(() async => ['a', 'b']);
+        expect(auth.isAuthoritative, isTrue);
+        expect(auth.isShared, isTrue);
+        expect(auth.agents, ['a', 'b']);
+
+        final single = await lookupProjectMembership(() async => ['a']);
+        expect(single.isAuthoritative, isTrue);
+        expect(single.isShared, isFalse);
+
+        final omitted = await lookupProjectMembership(() async => null);
+        expect(omitted.isUnsupported, isTrue);
+        expect(omitted.isUnknown, isFalse);
+
+        final unsupportedCode = await lookupProjectMembership(
+          () async => throw JsonRpcError(
+            'projects.get',
+            'Method not found',
+            code: -32601,
+          ),
+        );
+        expect(unsupportedCode.isUnsupported, isTrue);
+
+        final unsupportedReason = await lookupProjectMembership(
+          () async => throw JsonRpcError(
+            'projects.get',
+            'not found',
+            reason: 'method_not_found',
+          ),
+        );
+        expect(unsupportedReason.isUnsupported, isTrue);
+
+        final timedOut = await lookupProjectMembership(
+          () async => throw TimeoutException('Request timed out'),
+        );
+        expect(timedOut.isUnknown, isTrue);
+        expect(timedOut.error, contains('timed out'));
+
+        final transientRpc = await lookupProjectMembership(
+          () async => throw JsonRpcError(
+            'projects.get',
+            'Internal server error',
+            code: -32000,
+          ),
+        );
+        expect(transientRpc.isUnknown, isTrue);
+        expect(transientRpc.error, isNotEmpty);
+      },
+    );
+
+    testWidgets(
+      'unknown membership disables global deletion and unlocks via inline retry (H1)',
+      (tester) async {
+        final browser = ChatBrowserData(controller);
+        addTearDown(browser.dispose);
+        final session = (await browser.projectActionsFor(
+          controller.current!.scope,
+          BrowserProject.fromWire(controller.current!.projects.single),
+        ))!;
+        addTearDown(session.dispose);
+
+        var attempts = 0;
+        Completer<ProjectMembershipLookup>? retryGate;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => showProjectDeleteDialog(
+                      context,
+                      session,
+                      membershipUnknown: true,
+                      membershipError:
+                          'Could not verify which agents share this project before the request timed out. Retry before deleting.',
+                      onVerifyMembership: () {
+                        attempts++;
+                        return retryGate!.future;
+                      },
+                      onUnshareFromCurrentAgent: () async {},
+                    ),
+                    child: const Text('Open unknown delete'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open unknown delete'));
+        await tester.pumpAndSettle();
+
+        expect(find.text('Delete project?'), findsOneWidget);
+        expect(
+          find.textContaining('Global deletion is disabled'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('project-membership-retry')),
+          findsOneWidget,
+        );
+        final deleteBtn = find.byKey(const ValueKey('project-delete-confirm'));
+        expect(tester.widget<IconButton>(deleteBtn).onPressed, isNull);
+        await tester.tap(deleteBtn);
+        await tester.pump();
+        expect(host.calls.where((c) => c.$2 == 'projects.delete'), isEmpty);
+
+        // Retry held: locks dismissal and shows inline busy cue.
+        retryGate = Completer<ProjectMembershipLookup>();
+        await tester.tap(find.byTooltip('Retry membership check'));
+        await tester.pump();
+        expect(attempts, 1);
+        await tester.binding.handlePopRoute();
+        await tester.pump();
+        expect(find.text('Delete project?'), findsOneWidget);
+
+        // First retry fails again: stays unknown with global delete disabled.
+        retryGate.complete(
+          const ProjectMembershipLookup.unknown('Still unreachable.'),
+        );
+        await tester.pumpAndSettle();
+        expect(find.text('Still unreachable.'), findsOneWidget);
+        expect(tester.widget<IconButton>(deleteBtn).onPressed, isNull);
+
+        // Second retry succeeds with shared agents: transitions to shared remove dialog.
+        retryGate = Completer<ProjectMembershipLookup>()
+          ..complete(ProjectMembershipLookup.authoritative(const ['a', 'b']));
+        await tester.tap(find.byTooltip('Retry membership check'));
+        await tester.pumpAndSettle();
+        expect(attempts, 2);
+        expect(find.text('Remove shared project?'), findsOneWidget);
+        expect(find.textContaining('shared with b'), findsOneWidget);
+        expect(
+          find.byKey(const ValueKey('project-unshare-confirm')),
+          findsOneWidget,
+        );
+        expect(host.calls.where((c) => c.$2 == 'projects.delete'), isEmpty);
+      },
+    );
+
+    testWidgets(
+      'confirming unshared delete re-verifies membership and rejects global delete when newly shared (H1)',
+      (tester) async {
+        final browser = ChatBrowserData(controller);
+        addTearDown(browser.dispose);
+        final session = (await browser.projectActionsFor(
+          controller.current!.scope,
+          BrowserProject.fromWire(controller.current!.projects.single),
+        ))!;
+        addTearDown(session.dispose);
+
+        var verifyCalls = 0;
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.light),
+            home: Builder(
+              builder: (context) => Scaffold(
+                body: Center(
+                  child: TextButton(
+                    onPressed: () => showProjectDeleteDialog(
+                      context,
+                      session,
+                      sharedAgents: const ['a'],
+                      onVerifyMembership: () async {
+                        verifyCalls++;
+                        return ProjectMembershipLookup.authoritative(
+                          const ['a', 'b'],
+                        );
+                      },
+                      onUnshareFromCurrentAgent: () async {},
+                    ),
+                    child: const Text('Open stale unshared delete'),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+
+        await tester.tap(find.text('Open stale unshared delete'));
+        await tester.pumpAndSettle();
+        expect(find.text('Delete project?'), findsOneWidget);
+
+        await tester.tap(find.byKey(const ValueKey('project-delete-confirm')));
+        await tester.pumpAndSettle();
+
+        expect(verifyCalls, 1);
+        expect(host.calls.where((c) => c.$2 == 'projects.delete'), isEmpty);
+        expect(find.text('Remove shared project?'), findsOneWidget);
+        expect(
+          find.textContaining('now shared with b'),
+          findsOneWidget,
+        );
+        expect(
+          find.byKey(const ValueKey('project-unshare-confirm')),
+          findsOneWidget,
+        );
       },
     );
   });

@@ -7,6 +7,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/attachment_draft.dart';
 import '../models/queued_prompt_draft.dart';
+import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
 
 class _DraftWrites {
   final tails = <String, Future<void>>{};
@@ -328,6 +329,7 @@ class ComposerDraftStore {
     if (prompt.submissionId != null) 'submission_id': prompt.submissionId,
     if (prompt.submissionPayload != null)
       'submission_payload': prompt.submissionPayload,
+    if (prompt.replyTo != null) 'reply_to': prompt.replyTo!.toJson(),
     'references': prompt.references.map((r) => r.toJson()).toList(),
     'attachments': prompt.attachments.map(_encodeAttachment).toList(),
     if (prompt.submissionUncertain) 'submission_uncertain': true,
@@ -369,6 +371,9 @@ class ComposerDraftStore {
                       record['submission_payload'] as Map,
                     )
                   : null,
+              replyTo: forNewSession
+                  ? null
+                  : MessageReplyQuote.fromJson(record['reply_to']),
             ),
           );
         }

@@ -268,7 +268,6 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     final generation = _generation;
     final operation = _submitOperation = Object();
     var dispatchActive = true;
-    var dispatched = false;
     _timer?.cancel();
     _submitting = true;
     _error = null;
@@ -285,7 +284,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         {'profile': profile.name},
         {'session_id': owned.id, 'code': validated},
         () => dispatchActive && _owns(generation) && identical(owned, _session),
-        () => dispatched = true,
+        () {},
       );
       final outcome = owned.outcomeFromSubmit(response);
       if (outcome.status == ProviderDeviceStatus.approved) {
@@ -332,7 +331,6 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         await _closeListener();
       } else if (outcome.status == ProviderDeviceStatus.pending) {
         _error = null;
-        _schedule();
       } else {
         _generation++;
         _callbackAccepted = true;
@@ -344,9 +342,6 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     } catch (failure) {
       if (_owns(generation) && identical(owned, _session)) {
         _error = administrationError(failure, writing: true);
-        if (dispatched && pending) {
-          _schedule();
-        }
       }
       return false;
     } finally {
@@ -356,6 +351,12 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         _submitOperation = null;
         if (!_disposed) {
           _submitting = false;
+          if (_owns(generation) &&
+              identical(owned, _session) &&
+              pending &&
+              !_pollBlocked) {
+            _schedule();
+          }
           _changed();
         }
       }

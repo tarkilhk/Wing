@@ -11,6 +11,7 @@ import '../models/composer_work.dart';
 import '../models/deleted_draft_cleanup.dart';
 import '../models/profile_session_key.dart';
 import '../models/queued_prompt_draft.dart';
+import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
 import '../models/user_message_content.dart';
 import 'android_share_intent_service.dart';
 import 'attachment_draft_service.dart';
@@ -39,10 +40,12 @@ class _SubmissionWork {
     required this.value,
     required this.queue,
     required this.consume,
+    this.consumeAttachments = false,
   });
   QueuedPromptDraft value;
   final _QueueEntry? queue;
   final bool consume;
+  final bool consumeAttachments;
 }
 
 /// An issued capture can edit only its owning composer's exact text revision.
@@ -52,6 +55,26 @@ final class ComposerVoiceDraft {
   final int _textRevision;
   final String text;
   ProfileSessionKey get key => _owner.key;
+}
+
+/// Atomic snapshot of steering input captured under one composer revision.
+final class ComposerSteerCapture {
+  ComposerSteerCapture({
+    required this.revision,
+    required this.text,
+    Iterable<ComposerReference> references = const [],
+    Iterable<ComposerAttachmentObservation> attachments = const [],
+    this.consumesDraft = false,
+  }) : references = List.unmodifiable(references),
+       attachments = List.unmodifiable(attachments);
+
+  final int revision;
+  final String text;
+  final List<ComposerReference> references;
+  final List<ComposerAttachmentObservation> attachments;
+  final bool consumesDraft;
+
+  bool get hasAttachments => attachments.isNotEmpty;
 }
 
 enum ComposerChange { text, work, status, retention }
@@ -175,6 +198,14 @@ class ComposerSession {
       .firstOrNull
       ?.admission;
 
+  /// Returns the immutable reply quote bound to queued entry [id], if any.
+  MessageReplyQuote? queuedReplyTo(ComposerQueueId id) =>
+      _findEntry(id)?.value.replyTo;
+
+  /// Returns the immutable reply quote bound to active submission [ticket], if any.
+  MessageReplyQuote? submissionReplyTo(ComposerSubmission ticket) =>
+      _submissions[ticket]?.value.replyTo;
+
   /// A server snapshot replaces only accepted work. Local unsent preparations
   /// remain separate; matching input identity retires uncertain local copies.
   void observePending(
@@ -201,6 +232,7 @@ class ComposerSession {
         text: prepared?.message ?? row.text,
         references: prepared?.references ?? const [],
         submissionId: row.inputId,
+        replyTo: previous[row.id]?.value.replyTo,
       );
       _serverQueue.add(item);
     }
@@ -621,13 +653,15 @@ class ComposerSession {
                 : !blocked && hasDraft && (!slash || _submissions.isEmpty)
                 ? null
                 : ComposerUnavailableReason.currentTurn,
-            ComposerAction.steer: blocked || _steering || _preparing != 0
+            ComposerAction.steer:
+                blocked ||
+                    _steering ||
+                    _preparing != 0 ||
+                    (_files.isNotEmpty && _submissions.isNotEmpty)
                 ? ComposerUnavailableReason.steering
                 : !runtime.canSteer
                 ? ComposerUnavailableReason.needsRunningTurn
-                : _files.isNotEmpty
-                ? ComposerUnavailableReason.textOnly
-                : text.isEmpty || slash
+                : !hasDraft || slash
                 ? ComposerUnavailableReason.textRequired
                 : null,
             ComposerAction.stop:
@@ -1223,10 +1257,12 @@ class ComposerSession {
     String rawText, {
     bool fromSend = false,
     int? draftRevision,
+    MessageReplyQuote? replyTo,
   }) => _enqueue(
     rawText,
     fromSend: fromSend,
     consumeMatchingDraft: draftRevision == null || draftRevision == _revision,
+    replyTo: replyTo,
   );
 
   /// Independent surfaces cannot consume the chat draft, even for identical text.
@@ -1234,12 +1270,14 @@ class ComposerSession {
     String text, {
     String? voiceContext,
     String? submissionId,
+    MessageReplyQuote? replyTo,
   }) => _enqueue(
     text,
     fromSend: false,
     consumeMatchingDraft: false,
     voiceContext: voiceContext,
     submissionId: submissionId,
+    replyTo: replyTo,
   );
 
   Future<void> _enqueue(
@@ -1248,6 +1286,7 @@ class ComposerSession {
     required bool consumeMatchingDraft,
     String? voiceContext,
     String? submissionId,
+    MessageReplyQuote? replyTo,
   }) async {
     _ensure();
     if (_preparing != 0) {
@@ -1295,6 +1334,7 @@ class ComposerSession {
         ),
         attachments: files,
         submissionUncertain: moved && uncertain,
+        replyTo: replyTo,
       ),
       authoredAfterFailure: freshSend && _runtime().failedOrCancelled,
       releasesServerHold: freshSend && _serverQueueHeld
@@ -1399,7 +1439,19 @@ class ComposerSession {
     await cancelEdit();
   }
 
-  Future<void> editQueued(ComposerQueueId id, String rawText) async {
+  Future<void> updateQueued(
+    ComposerQueueId id,
+    String rawText, {
+    MessageReplyQuote? replyTo,
+    bool clearReplyTo = false,
+  }) => editQueued(id, rawText, replyTo: replyTo, clearReplyTo: clearReplyTo);
+
+  Future<void> editQueued(
+    ComposerQueueId id,
+    String rawText, {
+    MessageReplyQuote? replyTo,
+    bool clearReplyTo = false,
+  }) async {
     _ensure();
     if (_draining || _saving) {
       throw StateError('This queued message has changed. Reopen the queue.');
@@ -1428,6 +1480,7 @@ class ComposerSession {
       attachments: original.attachments,
       submissionUncertain:
           original.submissionUncertain && text == original.text.trim(),
+      replyTo: clearReplyTo ? null : (replyTo ?? original.replyTo),
     );
     _changed();
     try {
@@ -1562,6 +1615,8 @@ class ComposerSession {
     String? prompt,
     ComposerQueueId? queued,
     bool preserveComposer = false,
+    bool captureAttachments = false,
+    MessageReplyQuote? replyTo,
   }) async {
     _ensure();
     if (_submissions.isNotEmpty || _saving || _preparing != 0) {
@@ -1570,7 +1625,7 @@ class ComposerSession {
     final item = queued == null ? null : _entry(queued);
     final files =
         item?.value.attachments ??
-        (preserveComposer
+        ((preserveComposer && !captureAttachments)
             ? <AttachmentDraft>[]
             : List<AttachmentDraft>.of(_files));
     final text = prompt ?? item?.value.text ?? _text;
@@ -1578,6 +1633,7 @@ class ComposerSession {
       text,
       item?.value.references ?? _references,
     );
+    final effectiveReplyTo = replyTo ?? item?.value.replyTo;
     final submissionId = item?.value.submissionId ?? const Uuid().v4();
     final ticket = ComposerSubmission(
       submissionId: submissionId,
@@ -1593,9 +1649,11 @@ class ComposerSession {
         text: text,
         references: references,
         attachments: files,
+        replyTo: effectiveReplyTo,
       ),
       queue: item,
       consume: queued == null && !preserveComposer,
+      consumeAttachments: queued == null && (!preserveComposer || captureAttachments),
     );
     if (queued == null && !preserveComposer) {
       _textRevision++;
@@ -1720,6 +1778,7 @@ class ComposerSession {
       references: work.value.references,
       attachments: work.value.attachments,
       submissionUncertain: true,
+      replyTo: work.value.replyTo,
     );
     if (work.queue != null) work.queue!.value = work.value;
     await _persist();
@@ -1736,9 +1795,9 @@ class ComposerSession {
     final accepted = delivery == ComposerDelivery.accepted;
     if (accepted) {
       if (work.queue != null) _queue.remove(work.queue);
-      if (work.consume) {
+      if (work.consume || work.consumeAttachments) {
         _files.removeWhere(work.value.attachments.contains);
-        _uncertain = false;
+        if (work.consume) _uncertain = false;
       }
     } else {
       final value = QueuedPromptDraft(
@@ -1749,6 +1808,7 @@ class ComposerSession {
         references: work.value.references,
         attachments: work.value.attachments,
         submissionUncertain: delivery == ComposerDelivery.uncertain,
+        replyTo: work.value.replyTo,
       );
       if (work.consume) {
         _files.removeWhere(value.attachments.contains);
@@ -1756,7 +1816,8 @@ class ComposerSession {
         _paused = true;
       } else if (work.queue != null) {
         work.queue!.value = value;
-      } else if (delivery == ComposerDelivery.uncertain) {
+      } else if (delivery == ComposerDelivery.uncertain &&
+          !work.consumeAttachments) {
         _queue.insert(0, _QueueEntry(value));
         _paused = true;
       }
@@ -1780,31 +1841,98 @@ class ComposerSession {
     if (accepted) await _attachments.removeAll(work.value.attachments);
   }
 
-  Future<bool> steerText(
-    String requestedText,
-    Future<bool> Function(String) send,
-  ) async {
-    _ensure();
-    final text = requestedText.trim(), revision = _textRevision;
-    final consumesDraft = text == _text.trim();
-    if (text.isEmpty ||
+  /// Whether steering [requestedText] (together with any staged attachments when
+  /// [includeAttachments] is true) is currently admissible.
+  bool canSteer(String requestedText, {bool includeAttachments = true}) {
+    if (_closed || _transferring) return false;
+    final runtime = _runtime();
+    if (runtime.switching ||
+        runtime.changingAnswer ||
+        runtime.changingIntelligence ||
+        !runtime.connected ||
+        runtime.attachmentBlocked ||
+        !runtime.canSteer) {
+      return false;
+    }
+    final text = requestedText.trim();
+    final hasAttachments = includeAttachments && _files.isNotEmpty;
+    if ((text.isEmpty && !hasAttachments) ||
         _isImmediateCommand(text) ||
         _steering ||
-        _files.isNotEmpty ||
+        _saving ||
+        _preparing != 0 ||
+        _editing != null ||
+        (hasAttachments && _submissions.isNotEmpty)) {
+      return false;
+    }
+    return true;
+  }
+
+  /// Unified attachment-aware steering admission for both composer Steer and
+  /// `/steer <text>` (with or without staged attachments).
+  ///
+  /// Captures [requestedText], retained references, and staged attachments
+  /// atomically under one composer revision before invoking [send].
+  Future<bool> steer(
+    String requestedText,
+    Future<bool> Function(ComposerSteerCapture capture) send, {
+    bool includeAttachments = true,
+  }) async {
+    _ensure();
+    final text = requestedText.trim();
+    final capturedFiles = includeAttachments
+        ? List<AttachmentDraft>.of(_files)
+        : const <AttachmentDraft>[];
+    final hasAttachments = capturedFiles.isNotEmpty;
+    if ((text.isEmpty && !hasAttachments) ||
+        _isImmediateCommand(text) ||
+        _steering ||
+        _saving ||
+        _preparing != 0 ||
+        _editing != null ||
+        (hasAttachments && _submissions.isNotEmpty) ||
         !_runtime().canSteer) {
       return false;
     }
+    final capturedRevision = _revision;
+    final capturedTextRevision = _textRevision;
+    final consumesDraft = text == _text.trim();
+    final capturedReferences = retainComposerReferences(text, _references);
+    final capture = ComposerSteerCapture(
+      revision: capturedRevision,
+      text: text,
+      references: capturedReferences,
+      attachments: capturedFiles.map(_file),
+      consumesDraft: consumesDraft || hasAttachments,
+    );
     _steering = true;
     _changed();
     try {
-      final accepted = await send(text);
-      if (accepted && consumesDraft && revision == _textRevision) {
-        _textRevision++;
-        _text = '';
-        _references = const [];
-        _uncertain = false;
-        _revision++;
-        await _persist();
+      final accepted = await send(capture);
+      if (accepted) {
+        final shouldClearText =
+            consumesDraft && capturedTextRevision == _textRevision;
+        final remainingFiles = [
+          for (final file in capturedFiles)
+            if (_files.contains(file)) file,
+        ];
+        final shouldClearFiles = remainingFiles.isNotEmpty;
+        if (shouldClearText || shouldClearFiles) {
+          if (shouldClearText) {
+            _textRevision++;
+            _text = '';
+            _references = const [];
+            _uncertain = false;
+          }
+          if (shouldClearFiles) {
+            _files.removeWhere(remainingFiles.contains);
+          }
+          _revision++;
+          await _persist();
+          if (shouldClearFiles) {
+            await _attachments.removeAll(remainingFiles);
+          }
+        }
       }
       return accepted;
     } finally {
@@ -1812,6 +1940,11 @@ class ComposerSession {
       _changed();
     }
   }
+
+  Future<bool> steerText(
+    String requestedText,
+    Future<bool> Function(String) send,
+  ) => steer(requestedText, (capture) => send(capture.text));
 
   Future<bool> steerQueued(
     ComposerQueueId id,
@@ -1856,6 +1989,7 @@ class ComposerSession {
       references: retainComposerReferences(text, references),
       attachments: original.attachments,
       submissionUncertain: true,
+      replyTo: original.replyTo,
     );
     _changed();
     try {

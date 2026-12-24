@@ -127,6 +127,93 @@ final class RemoteFileConflictException implements Exception {
   String toString() => message;
 }
 
+/// Tracks an already-open document or preview identity across workspace renames
+/// without redirecting unrelated future lookups for recreated paths.
+final class ServerFileDocumentHandle extends ChangeNotifier {
+  ServerFileDocumentHandle._(this._session, this._path);
+
+  final ServerFilesWorkspaceSession _session;
+  String _path;
+  bool _closed = false;
+
+  String get path => _path;
+  bool get closed => _closed;
+
+  void _applyRename(String oldPath, String newPath) {
+    if (_closed) return;
+    final updated = _remapRenamedPath(_path, oldPath, newPath);
+    if (updated != null && updated != _path) {
+      _path = updated;
+      notifyListeners();
+    }
+  }
+
+  Future<ServerReferenceEntry?> stat() {
+    _requireOpen();
+    return _session.statFile(_path);
+  }
+
+  Future<RemoteFileStatCheck> checkChanged(RemoteFileFingerprint? baseline) {
+    _requireOpen();
+    return _session.checkFileChanged(_path, baseline);
+  }
+
+  Future<EditableTextDocument> readTextForEdit() {
+    _requireOpen();
+    return _session.readTextForEdit(_path);
+  }
+
+  Future<ServerReferenceEntry?> saveTextEdit(
+    String content,
+    RemoteFileFingerprint? baseline,
+  ) {
+    _requireOpen();
+    return _session.saveTextEdit(_path, content, baseline);
+  }
+
+  Future<RemoteTextPreview> readText() {
+    _requireOpen();
+    return _session.readText(_path);
+  }
+
+  Future<RemoteFileDownload> download() {
+    _requireOpen();
+    return _session.download(_path);
+  }
+
+  void close() => dispose();
+
+  @override
+  void dispose() {
+    if (_closed) return;
+    _closed = true;
+    _session._releaseDocumentHandle(this);
+    super.dispose();
+  }
+
+  void _requireOpen() {
+    if (_closed) {
+      throw StateError('This open file handle is closed.');
+    }
+  }
+
+  static String? _remapRenamedPath(
+    String currentPath,
+    String oldPath,
+    String newPath,
+  ) {
+    if (currentPath == oldPath) return newPath;
+    final prefix = oldPath.endsWith('/') ? oldPath : '$oldPath/';
+    if (currentPath.startsWith(prefix)) {
+      final normalizedNew = newPath.endsWith('/')
+          ? newPath.substring(0, newPath.length - 1)
+          : newPath;
+      return '$normalizedNew/${currentPath.substring(prefix.length)}';
+    }
+    return null;
+  }
+}
+
 /// Coordinates stock server directory browsing, uploads, deletion, preview
 /// reads, changed-file stat checks, and conflict-checked in-place text edits.
 final class ServerFilesWorkspaceSession extends ChangeNotifier {
@@ -174,7 +261,8 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   int _operationToken = 0;
   String? _operationLabel;
   String? _actionError;
-  final Map<String, String> _renamedPaths = <String, String>{};
+  final Set<ServerFileDocumentHandle> _documentHandles =
+      <ServerFileDocumentHandle>{};
 
   bool get _active => !_disposed && _isCurrent();
 
@@ -183,7 +271,6 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   List<ServerReferenceEntry> get folders => _browser.folders;
   List<ServerReferenceEntry> get files => _browser.files;
   Set<String> get changedPaths => _browser.changedPaths;
-  Map<String, String> get renamedPaths => Map.unmodifiable(_renamedPaths);
   String? get displayedPath => _browser.displayedPath;
   String? get error => _actionError ?? _browser.error;
   bool get loading => _browser.busy;
@@ -225,28 +312,25 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   bool get canWriteText => _repository.canWriteText;
 
-  /// Resolves [path] through any renames performed in this workspace session
-  /// so open previews and editors track the updated server path.
-  String resolvePath(String path) {
-    var current = path;
-    for (var hop = 0; hop < 16; hop++) {
-      final exact = _renamedPaths[current];
-      if (exact != null && exact != current) {
-        current = exact;
-        continue;
-      }
-      String? next;
-      for (final mapping in _renamedPaths.entries) {
-        final prefix = '${mapping.key}/';
-        if (current.startsWith(prefix)) {
-          next = '${mapping.value}/${current.substring(prefix.length)}';
-          break;
-        }
-      }
-      if (next == null || next == current) break;
-      current = next;
+  /// Opens a tracked document/preview handle for [path] so already-open views
+  /// or editors follow subsequent renames in this workspace session, while
+  /// fresh path operations always target their literal server path.
+  ServerFileDocumentHandle openDocument(String path) {
+    _requireActive();
+    final handle = ServerFileDocumentHandle._(this, path);
+    _documentHandles.add(handle);
+    return handle;
+  }
+
+  void _releaseDocumentHandle(ServerFileDocumentHandle handle) {
+    _documentHandles.remove(handle);
+  }
+
+  void _reconcileOpenDocuments(String oldPath, String newPath) {
+    if (oldPath == newPath || _documentHandles.isEmpty) return;
+    for (final handle in _documentHandles.toList(growable: false)) {
+      handle._applyRename(oldPath, newPath);
     }
-    return current;
   }
 
   Future<void> _loadRenameCapability() async {
@@ -371,7 +455,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
         canDispatch: () => _active,
       );
       if (!_active) return null;
-      _renamedPaths[entry.path] = renamedPath;
+      _reconcileOpenDocuments(entry.path, renamedPath);
       _browser.clearChangedPath(entry.path);
       _mutating = false;
       _operationLabel = 'Refreshing files';
@@ -502,9 +586,8 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   Future<ServerReferenceEntry?> statFile(String path) async {
     _requireActive();
-    final targetPath = resolvePath(path);
     final entry = await _repository.stat(
-      targetPath,
+      path,
       sessionId: storedSessionId,
     );
     _requireActive();
@@ -516,9 +599,8 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     RemoteFileFingerprint? baseline,
   ) async {
     _requireActive();
-    final targetPath = resolvePath(path);
     final latest = await _repository.statMetadata(
-      targetPath,
+      path,
       sessionId: storedSessionId,
     );
     _requireActive();
@@ -543,18 +625,17 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   Future<EditableTextDocument> readTextForEdit(String path) async {
     _requireActive();
-    final targetPath = resolvePath(path);
     ServerFileStat? metadata;
     try {
       metadata = await _repository.statMetadata(
-        targetPath,
+        path,
         sessionId: storedSessionId,
       );
     } catch (_) {
       metadata = null;
     }
     _requireActive();
-    final preview = await _remoteFiles.readText(targetPath);
+    final preview = await _remoteFiles.readText(path);
     _requireActive();
     if (preview.binary) {
       throw StateError('Binary files cannot be edited as text.');
@@ -579,10 +660,9 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     if (!canWriteText) {
       throw StateError('Server file editing is unavailable.');
     }
-    final targetPath = resolvePath(path);
     if (baseline != null) {
       final latest = await _repository.statMetadata(
-        targetPath,
+        path,
         sessionId: storedSessionId,
       );
       _requireActive();
@@ -600,7 +680,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
       }
     }
     await _repository.writeText(
-      path: targetPath,
+      path: path,
       content: content,
       sessionId: storedSessionId,
       canDispatch: () => _active,
@@ -608,7 +688,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     _requireActive();
     ServerReferenceEntry? updated;
     try {
-      updated = await _repository.stat(targetPath, sessionId: storedSessionId);
+      updated = await _repository.stat(path, sessionId: storedSessionId);
     } catch (_) {
       updated = null;
     }
@@ -620,14 +700,14 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   Future<RemoteTextPreview> readText(String path) async {
     _requireActive();
-    final preview = await _remoteFiles.readText(resolvePath(path));
+    final preview = await _remoteFiles.readText(path);
     _requireActive();
     return preview;
   }
 
   Future<RemoteFileDownload> download(String path) async {
     _requireActive();
-    final file = await _remoteFiles.download(resolvePath(path));
+    final file = await _remoteFiles.download(path);
     _requireActive();
     return file;
   }
@@ -686,6 +766,9 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   void dispose() {
     if (_disposed) return;
     _disposed = true;
+    for (final handle in _documentHandles.toList(growable: false)) {
+      handle.close();
+    }
     _browser.removeListener(_browserChanged);
     _browser.dispose();
     if (ownsRemoteFiles) {

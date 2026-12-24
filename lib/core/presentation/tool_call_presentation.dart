@@ -69,6 +69,7 @@ final class ToolCallPresentation {
   /// Concise semantic pill label for settled connector failure dispositions.
   String? get dispositionLabel => switch (effectDisposition) {
     ToolEffectDisposition.outcomeUnknown => 'Outcome unknown',
+    ToolEffectDisposition.partial => 'Partially sent',
     ToolEffectDisposition.notSent => 'Not sent',
     null => null,
   };
@@ -262,6 +263,11 @@ final class ToolCallPresentation {
           outcome = ToolCallOutcome.warning;
           if (status == 'Completed' || status == 'Failed') {
             status = 'Outcome unknown';
+          }
+        case ToolEffectDisposition.partial:
+          outcome = ToolCallOutcome.warning;
+          if (status == 'Completed' || status == 'Failed') {
+            status = 'Partially sent';
           }
         case ToolEffectDisposition.notSent:
           outcome = ToolCallOutcome.error;

@@ -48,6 +48,9 @@ Future<void> showProjectActions(
   BrowserActionSession session, {
   ProjectFilesOpener? onBrowseProjectFiles,
   List<String>? sharedAgents,
+  bool membershipUnknown = false,
+  String? membershipError,
+  Future<ProjectMembershipLookup> Function()? onVerifyMembership,
   Future<void> Function()? onUnshareFromCurrentAgent,
   List<String>? availableAgents,
   List<String>? initialAgents,
@@ -130,6 +133,9 @@ Future<void> showProjectActions(
     context,
     session,
     sharedAgents: sharedAgents ?? session.sharedAgents,
+    membershipUnknown: membershipUnknown,
+    membershipError: membershipError,
+    onVerifyMembership: onVerifyMembership,
     onUnshareFromCurrentAgent: onUnshareFromCurrentAgent,
   );
 }
@@ -139,12 +145,18 @@ Future<void> showProjectDeleteDialog(
   BuildContext context,
   BrowserActionSession session, {
   List<String> sharedAgents = const [],
+  bool membershipUnknown = false,
+  String? membershipError,
+  Future<ProjectMembershipLookup> Function()? onVerifyMembership,
   Future<void> Function()? onUnshareFromCurrentAgent,
 }) => showDialog<void>(
   context: context,
   builder: (context) => _ProjectDeleteDialog(
     session: session,
     sharedAgents: sharedAgents,
+    membershipUnknown: membershipUnknown,
+    membershipError: membershipError,
+    onVerifyMembership: onVerifyMembership,
     onUnshareFromCurrentAgent: onUnshareFromCurrentAgent,
   ),
 );
@@ -173,10 +185,16 @@ class _ProjectDeleteDialog extends StatefulWidget {
   const _ProjectDeleteDialog({
     required this.session,
     this.sharedAgents = const [],
+    this.membershipUnknown = false,
+    this.membershipError,
+    this.onVerifyMembership,
     this.onUnshareFromCurrentAgent,
   });
   final BrowserActionSession session;
   final List<String> sharedAgents;
+  final bool membershipUnknown;
+  final String? membershipError;
+  final Future<ProjectMembershipLookup> Function()? onVerifyMembership;
   final Future<void> Function()? onUnshareFromCurrentAgent;
 
   @override
@@ -184,17 +202,21 @@ class _ProjectDeleteDialog extends StatefulWidget {
 }
 
 class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
+  late List<String> _sharedAgents = List<String>.of(widget.sharedAgents);
+  late bool _membershipUnknown = widget.membershipUnknown;
+  late String? _membershipError = widget.membershipError;
+  bool _verifying = false;
   bool _unsharing = false;
   String? _unshareError;
 
-  bool get _pending => widget.session.state.submitting || _unsharing;
+  bool get _pending => widget.session.state.submitting || _unsharing || _verifying;
   String? get _error => _unshareError ?? widget.session.state.error;
   String get _currentAgent => widget.session.scope.profileName;
   List<String> get _otherAgents => [
-    for (final agent in widget.sharedAgents)
+    for (final agent in _sharedAgents)
       if (agent.trim().isNotEmpty && agent != _currentAgent) agent,
   ];
-  bool get _isShared => widget.sharedAgents.length > 1;
+  bool get _isShared => !_membershipUnknown && _sharedAgents.length > 1;
 
   @override
   void initState() {
@@ -212,9 +234,91 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
     super.dispose();
   }
 
+  Future<void> _verifyMembership() async {
+    final verify = widget.onVerifyMembership;
+    if (_pending || verify == null) return;
+    setState(() {
+      _verifying = true;
+      _unshareError = null;
+    });
+    try {
+      final result = await verify();
+      if (!mounted) return;
+      setState(() {
+        if (result.isUnknown) {
+          _membershipUnknown = true;
+          _membershipError = result.error;
+        } else {
+          _membershipUnknown = false;
+          _membershipError = null;
+          _sharedAgents = List<String>.of(result.agents);
+        }
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _membershipUnknown = true;
+        _membershipError = describeProjectMembershipError(error);
+      });
+    } finally {
+      if (mounted) setState(() => _verifying = false);
+    }
+  }
+
   Future<void> _delete() async {
-    if (_pending) return;
+    if (_pending || _membershipUnknown) return;
     if (_unshareError != null) setState(() => _unshareError = null);
+    final verify = widget.onVerifyMembership;
+    if (verify != null) {
+      final wasShared = _isShared;
+      final previousAgents = Set<String>.of(_sharedAgents);
+      setState(() => _verifying = true);
+      final ProjectMembershipLookup fresh;
+      try {
+        fresh = await verify();
+      } catch (error) {
+        if (!mounted) return;
+        setState(() {
+          _verifying = false;
+          _membershipUnknown = true;
+          _membershipError = describeProjectMembershipError(error);
+        });
+        return;
+      }
+      if (!mounted) return;
+      if (fresh.isUnknown) {
+        setState(() {
+          _verifying = false;
+          _membershipUnknown = true;
+          _membershipError = fresh.error;
+        });
+        return;
+      }
+      if (fresh.isShared &&
+          (!wasShared ||
+              fresh.agents.any((agent) => !previousAgents.contains(agent)))) {
+        final others = [
+          for (final agent in fresh.agents)
+            if (agent.trim().isNotEmpty && agent != _currentAgent) agent,
+        ];
+        setState(() {
+          _verifying = false;
+          _membershipUnknown = false;
+          _membershipError = null;
+          _sharedAgents = List<String>.of(fresh.agents);
+          _unshareError = others.isEmpty
+              ? 'This project is now shared across multiple agents. Review the options before deleting.'
+              : 'This project is now shared with ${others.join(', ')}. Review the options before deleting.';
+        });
+        return;
+      }
+      setState(() {
+        _verifying = false;
+        _membershipUnknown = false;
+        _membershipError = null;
+        _sharedAgents = List<String>.of(fresh.agents);
+      });
+    }
     if (await widget.session.perform(BrowserAction.delete) && mounted) {
       Navigator.pop(context);
     }
@@ -247,7 +351,9 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
   Widget build(BuildContext context) {
     final others = _otherAgents;
     final shared = _isShared;
+    final unknown = _membershipUnknown;
     final colors = Theme.of(context).colorScheme;
+    final deletingOrVerifying = widget.session.state.submitting || _verifying;
     return PopScope(
       canPop: !_pending,
       child: StudioDialog(
@@ -257,7 +363,27 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            if (shared) ...[
+            if (unknown) ...[
+              Text(
+                'Could not verify whether "${widget.session.title}" is shared with other agents. Global deletion is disabled until current membership is verified.',
+              ),
+              const SizedBox(height: 12),
+              if (widget.onVerifyMembership != null)
+                StudioRetryNotice(
+                  key: const ValueKey('project-membership-retry'),
+                  message:
+                      _membershipError ??
+                      'Could not verify which agents share this project. Retry before deleting.',
+                  onRetry: _verifyMembership,
+                  busy: _verifying,
+                  tooltip: 'Retry membership check',
+                )
+              else
+                StudioError(
+                  _membershipError ??
+                      'Could not verify which agents share this project. Retry before deleting.',
+                ),
+            ] else if (shared) ...[
               Text(
                 others.isEmpty
                     ? '"${widget.session.title}" is shared across multiple agents. Removing it from $_currentAgent keeps the project for other agents. Deleting it for all agents removes it everywhere; files on the host will not be deleted.'
@@ -282,14 +408,25 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
               Text(
                 'Remove "${widget.session.title}" from Hermes? Its chats will remain in Recents and All chats. Files on the host will not be deleted.',
               ),
-            if (_error case final failure?) ...[
-              const SizedBox(height: 12),
-              StudioError(failure),
-            ],
+            if (!unknown)
+              if (_error case final failure?) ...[
+                const SizedBox(height: 12),
+                StudioError(failure),
+              ],
           ],
         ),
         actions: [
-          if (shared)
+          if (unknown)
+            StudioFormActions(
+              onCancel: _pending ? null : () => Navigator.pop(context),
+              onConfirm: null,
+              confirmKey: const ValueKey('project-delete-confirm'),
+              confirmLabel: 'Delete project',
+              confirmIcon: Icons.delete_outline,
+              destructive: true,
+              busy: false,
+            )
+          else if (shared)
             StudioFormActions(
               onCancel: _pending ? null : () => Navigator.pop(context),
               onConfirm:
@@ -299,10 +436,12 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
               confirmKey: const ValueKey('project-unshare-confirm'),
               confirmLabel: 'Remove from this agent',
               confirmIcon: Icons.link_off,
-              caution: !widget.session.state.submitting,
-              destructive: widget.session.state.submitting,
+              caution: !deletingOrVerifying,
+              destructive: deletingOrVerifying,
               busy: _pending,
-              progressLabel: widget.session.state.submitting
+              progressLabel: _verifying
+                  ? 'Checking project membership'
+                  : widget.session.state.submitting
                   ? 'Deleting project for all agents'
                   : 'Removing from this agent',
             )
@@ -315,7 +454,9 @@ class _ProjectDeleteDialogState extends State<_ProjectDeleteDialog> {
               confirmIcon: Icons.delete_outline,
               destructive: true,
               busy: _pending,
-              progressLabel: 'Deleting project',
+              progressLabel: _verifying
+                  ? 'Checking project membership'
+                  : 'Deleting project',
             ),
         ],
       ),

@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/attachment_draft.dart';
 import 'package:wing/core/models/queued_prompt_draft.dart';
+import 'package:wing/core/models/reading_snapshot_message.dart';
 import 'package:wing/core/services/composer_draft_store.dart';
 import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/services/connection_manager.dart';
@@ -1264,6 +1265,81 @@ void main() {
       );
       expect(immediateSubmit.$3.containsKey('queued'), isFalse);
       expect(immediateSubmit.$3['clarify_batch'], isTrue);
+    },
+  );
+
+  test(
+    'QueuedPromptDraft preserves replyTo across copyWith, equality, editing, persistence, restart, and submission recovery (M4)',
+    () async {
+      const quote = MessageReplyQuote(
+        author: 'assistant',
+        excerpt: 'Check line 42 in the config loader',
+        messageId: 'msg-42',
+        rowId: 42,
+      );
+      const updatedQuote = MessageReplyQuote(
+        author: 'user',
+        excerpt: 'Earlier question',
+        messageId: 'msg-10',
+        rowId: 10,
+      );
+
+      // 1. Model immutability, copyWith, and value equality.
+      final draftA = QueuedPromptDraft(text: 'Reply text', replyTo: quote);
+      final draftB = QueuedPromptDraft(text: 'Reply text', replyTo: quote);
+      expect(draftA, equals(draftB));
+      expect(draftA.hashCode, equals(draftB.hashCode));
+      expect(draftA.copyWith(text: 'Edited').replyTo, quote);
+      expect(draftA.copyWith(replyTo: updatedQuote).replyTo, updatedQuote);
+      expect(draftA.copyWith(replyTo: null).replyTo, isNull);
+      expect(draftA, isNot(equals(draftA.copyWith(replyTo: null))));
+
+      // 2. Atomic enqueue captures replyTo and persists it to ComposerDraftStore.
+      await chat.composer.editText('Queued reply');
+      await chat.composer.enqueue('Queued reply', replyTo: quote);
+      final queuedId = chat.composer.observation.queue.single.id;
+      expect(chat.composer.queuedReplyTo(queuedId), quote);
+      expect((await saved())!.queuedPrompts.single.replyTo, quote);
+
+      // 3. Editing preserves replyTo by default; updateQueued can replace it.
+      await chat.composer.beginEdit(queuedId);
+      chat.composer.editQueuedText('Edited queued reply');
+      await chat.composer.saveEdit();
+      expect(chat.composer.queuedReplyTo(queuedId), quote);
+      expect((await saved())!.queuedPrompts.single.text, 'Edited queued reply');
+      expect((await saved())!.queuedPrompts.single.replyTo, quote);
+
+      await chat.composer.updateQueued(
+        queuedId,
+        'Updated with new quote',
+        replyTo: updatedQuote,
+      );
+      expect(chat.composer.queuedReplyTo(queuedId), updatedQuote);
+      expect((await saved())!.queuedPrompts.single.replyTo, updatedQuote);
+
+      // 4. App restart restores the queued reply quote intact.
+      final key = chat.key;
+      controller.dispose();
+      controller = makeController();
+      await controller.initialize();
+      chat = (await controller.openSession(key))!;
+      final restoredId = chat.composer.observation.queue.single.id;
+      expect(chat.composer.observation.queue.single.text, 'Updated with new quote');
+      expect(chat.composer.queuedReplyTo(restoredId), updatedQuote);
+
+      // 5. Submission ticket captures replyTo and uncertain settle retains it.
+      final ticket = await chat.composer.beginSubmission(
+        queued: restoredId,
+        preserveComposer: true,
+      );
+      expect(chat.composer.submissionReplyTo(ticket), updatedQuote);
+      await chat.composer.prepareDispatch(
+        ticket,
+        payload: {'session_id': chat.runtime.runtimeId, 'text': 'Updated with new quote'},
+      );
+      await chat.composer.settle(ticket, ComposerDelivery.uncertain);
+      expect(chat.composer.queuedReplyTo(restoredId), updatedQuote);
+      expect((await saved())!.queuedPrompts.single.replyTo, updatedQuote);
     },
   );
 }

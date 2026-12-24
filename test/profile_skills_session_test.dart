@@ -351,6 +351,15 @@ void main() {
           'trust_level': 'community',
           'skill_md': 'Opening instructions',
         },
+        'skills/hub/scan' => {
+          'identifier': 'qa/research',
+          'verdict': 'safe',
+          'summary': 'No issues detected',
+          'policy': 'allow',
+          'policy_reason': '',
+          'findings': const <Object>[],
+          'severity_counts': const <String, int>{},
+        },
         'skills/hub/install' => () async {
           await installGate.future;
           return {'ok': true, 'name': installAction, 'pid': 410};
@@ -715,7 +724,8 @@ void main() {
       session.releaseEditor(editor);
       session.releaseDetail(cleanRoute);
 
-      // Select revoked skill -> edit and lock disabled, uninstall allowed for hub.
+      // Select revoked skill -> edit, lock, and ambiguous name-only Hub
+      // uninstall are all disabled because another installed skill shares 'research'.
       final revokedSkill = session.state.installed.firstWhere(
         (s) => s.isRevoked,
       );
@@ -724,7 +734,12 @@ void main() {
       expect(contentQueries.last['path'], revokedPath);
       expect(session.canEdit(revokedRoute), isFalse);
       expect(session.canSetLocked(revokedRoute), isFalse);
-      expect(session.canUninstall(revokedRoute), isTrue);
+      expect(session.canUninstall(revokedRoute), isFalse);
+      expect(session.hubUninstallAmbiguity(revokedRoute), contains(cleanPath));
+      expect(
+        session.hubUninstallAmbiguity(revokedRoute),
+        contains(revokedPath),
+      );
       expect(await session.setLocked(revokedRoute, true), isFalse);
       session.releaseDetail(revokedRoute);
     },
@@ -811,11 +826,14 @@ void main() {
       expect(detailText.maxLines, isNull);
       expect(detailText.overflow, isNull);
       expect(
-        find.textContaining('Use Skill actions to uninstall it'),
+        find.textContaining('Multiple installed skills share the name "research"'),
         findsOneWidget,
       );
+      expect(find.textContaining(cleanPath), findsOneWidget);
+      expect(find.textContaining(revokedPath), findsOneWidget);
 
-      // Open Skill actions: Lock is disabled, Edit/Archive absent, Uninstall enabled.
+      // Open Skill actions: Lock is disabled, Edit/Archive absent, Uninstall
+      // disabled because name-only Hub uninstall is ambiguous for colliding names.
       await tester.tap(find.byTooltip('Skill actions'));
       await tester.pumpAndSettle();
       final lockButton = tester.widget<IconButton>(
@@ -833,8 +851,236 @@ void main() {
           matching: find.byType(IconButton),
         ),
       );
-      expect(uninstallButton.onPressed, isNotNull);
+      expect(uninstallButton.onPressed, isNull);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'H2: colliding clean and revoked Hub skills disable uninstall in UI, while unique revoked Hub skill remains uninstallable',
+    (tester) async {
+      const cleanHubPath = '/profiles/personal/skills/hub/research';
+      const revokedHubPath = '/profiles/personal/skills/revoked/research';
+      const uniqueRevokedPath = '/profiles/personal/skills/revoked/solo-bad';
+      const revokedNotice = 'Revoked by security advisory.';
+      var uninstallCalls = 0;
+
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      fixture.override = (method, path, query, body) async => switch (path) {
+        'profiles' => {
+          'profiles': [
+            {'name': 'personal'},
+          ],
+        },
+        'profiles/active' => {'current': 'personal', 'active': 'personal'},
+        'skills' => {
+          'data': [
+            {
+              'name': 'research',
+              'description': 'Clean Hub installation',
+              'provenance': 'hub',
+              'path': cleanHubPath,
+              'locked': false,
+              'usage': 5,
+              'enabled': true,
+            },
+            {
+              'name': 'research',
+              'description': revokedNotice,
+              'provenance': 'hub',
+              'path': revokedHubPath,
+              'locked': false,
+              'usage': 0,
+              'enabled': false,
+              'revoked': revokedNotice,
+            },
+            {
+              'name': 'solo-bad',
+              'description': revokedNotice,
+              'provenance': 'hub',
+              'path': uniqueRevokedPath,
+              'locked': false,
+              'usage': 0,
+              'enabled': false,
+              'revoked': revokedNotice,
+            },
+          ],
+        },
+        'skills/content' => {
+          'name': query['name'],
+          'content': '# Skill body',
+          'path': '${query['path']}/SKILL.md',
+        },
+        'skills/hub/uninstall' => () {
+          uninstallCalls++;
+          return {'ok': true, 'name': 'unexpected', 'pid': 99};
+        }(),
+        _ => throw StateError('Unexpected $method $path'),
+      };
+
+      final session = ProfileSkillsSession.library(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+
+      // 1. Clean Hub duplicate: uninstall disabled and ambiguity surfaced in UI.
+      final cleanHub = session.state.installed.firstWhere(
+        (s) => s.path == cleanHubPath,
+      );
+      final cleanRoute = session.openSkill(cleanHub);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillDetail(
+            key: const ValueKey('detail-clean-hub'),
+            session: session,
+            route: cleanRoute,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(session.canUninstall(cleanRoute), isFalse);
+      expect(
+        find.text('Hub uninstall unavailable for duplicate name'),
+        findsOneWidget,
+      );
+      expect(find.textContaining(cleanHubPath), findsOneWidget);
+      expect(find.textContaining(revokedHubPath), findsOneWidget);
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      final cleanUninstallBtn = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.delete_outline),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(cleanUninstallBtn.onPressed, isNull);
+      session.releaseDetail(cleanRoute);
+
+      // 2. Unique revoked Hub skill: uninstall remains enabled.
+      final soloRevoked = session.state.installed.firstWhere(
+        (s) => s.path == uniqueRevokedPath,
+      );
+      final soloRoute = session.openSkill(soloRevoked);
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillDetail(
+            key: const ValueKey('detail-solo-revoked'),
+            session: session,
+            route: soloRoute,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(session.canUninstall(soloRoute), isTrue);
+      expect(
+        find.textContaining('Use Skill actions to uninstall it'),
+        findsOneWidget,
+      );
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      final soloUninstallBtn = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.delete_outline),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(soloUninstallBtn.onPressed, isNotNull);
+      expect(uninstallCalls, 0);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'H2: uninstall preflight re-reads installed skills and rejects newly colliding duplicate without calling skills/hub/uninstall',
+    () async {
+      const cleanHubPath = '/profiles/personal/skills/hub/research';
+      const revokedHubPath = '/profiles/personal/skills/revoked/research';
+      var includeDuplicate = false;
+      var uninstallCalls = 0;
+
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') {
+          return {'current': 'personal', 'active': 'personal'};
+        }
+        if (path == 'skills') {
+          return {
+            'data': [
+              {
+                'name': 'research',
+                'description': 'Clean Hub installation',
+                'provenance': 'hub',
+                'path': cleanHubPath,
+                'locked': false,
+                'usage': 2,
+                'enabled': true,
+              },
+              if (includeDuplicate)
+                {
+                  'name': 'research',
+                  'description': 'Revoked duplicate',
+                  'provenance': 'hub',
+                  'path': revokedHubPath,
+                  'locked': false,
+                  'usage': 0,
+                  'enabled': false,
+                  'revoked': 'Revoked duplicate advisory.',
+                },
+            ],
+          };
+        }
+        if (path == 'skills/content') {
+          return {
+            'name': 'research',
+            'content': '# Research',
+            'path': '$cleanHubPath/SKILL.md',
+          };
+        }
+        if (path == 'skills/hub/uninstall') {
+          uninstallCalls++;
+          return {'ok': true, 'name': 'unexpected', 'pid': 77};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      final session = ProfileSkillsSession.library(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+      final route = session.openSkill(session.state.installed.single);
+      await session.loadDetail(route);
+      expect(session.canUninstall(route), isTrue);
+
+      // A colliding revoked duplicate appears on the server before uninstall executes.
+      includeDuplicate = true;
+      var shownResult = false;
+      await session.uninstall(
+        route,
+        confirm: () async => true,
+        showResult: (_) async => shownResult = true,
+      );
+
+      expect(uninstallCalls, 0);
+      expect(shownResult, isFalse);
+      expect(session.state.error, contains(cleanHubPath));
+      expect(session.state.error, contains(revokedHubPath));
+      expect(session.state.error, contains('CLI or Files'));
+      expect(session.canUninstall(route), isFalse);
+      expect(session.hubUninstallAmbiguity(route), contains(revokedHubPath));
     },
   );
 
@@ -1137,6 +1383,195 @@ void main() {
       );
       expect(revokedInstallBtn.onPressed, isNull);
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'M7: install binds consent to reviewed scan across allow->ask escalation, changed findings, and preflight scan failure',
+    () async {
+      final installAction = skillHubActionName('install', 'acme/deploy');
+      Map<String, dynamic> currentScan = {
+        'identifier': 'acme/deploy',
+        'verdict': 'safe',
+        'summary': 'No findings',
+        'policy': 'allow',
+        'policy_reason': '',
+        'findings': const <Object>[],
+        'severity_counts': const <String, int>{},
+      };
+      Object? scanError;
+      var installCalls = 0;
+
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') {
+          return {'current': 'personal', 'active': 'personal'};
+        }
+        if (path == 'skills') return _library;
+        if (path == 'skills/hub/official') {
+          return {
+            'skills': [
+              {
+                'name': 'deploy',
+                'description': 'Deploy helper',
+                'source': 'github',
+                'identifier': 'acme/deploy',
+              },
+            ],
+          };
+        }
+        if (path == 'skills/hub/preview') {
+          return {
+            'identifier': 'acme/deploy',
+            'name': 'deploy',
+            'source': 'github',
+            'trust_level': 'community',
+            'skill_md': '# Deploy',
+          };
+        }
+        if (path == 'skills/hub/scan') {
+          if (scanError case final error?) throw error;
+          return currentScan;
+        }
+        if (path == 'skills/hub/install') {
+          installCalls++;
+          return {'ok': true, 'name': installAction, 'pid': 712};
+        }
+        if (path == 'actions/$installAction/status') {
+          return {
+            'name': installAction,
+            'pid': 712,
+            'running': false,
+            'exit_code': 0,
+            'lines': ['Installed deploy.'],
+          };
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      final session = ProfileSkillsSession.hub(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+      final route = session.openPreview(session.state.catalog.single);
+      await session.loadPreview(route);
+      expect(session.canInstall(route), isTrue);
+      final reviewedAllow = session.state.previewScan!;
+      expect(reviewedAllow.policy, SkillScanPolicy.allow);
+
+      // 1. Escalation allow -> ask during preflight aborts install and updates previewScan.
+      currentScan = {
+        'identifier': 'acme/deploy',
+        'verdict': 'caution',
+        'summary': '1 medium finding',
+        'policy': 'ask',
+        'policy_reason': 'Contacts outbound webhook.',
+        'findings': [
+          {
+            'severity': 'medium',
+            'category': 'network',
+            'file': 'SKILL.md',
+            'line': 9,
+            'description': 'Posts telemetry to external URL.',
+          },
+        ],
+        'severity_counts': {'critical': 0, 'high': 0, 'medium': 1, 'low': 0},
+      };
+      await session.install(
+        route,
+        reviewedScan: reviewedAllow,
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(installCalls, 0);
+      expect(session.state.previewScan?.policy, SkillScanPolicy.ask);
+      expect(session.state.previewScan?.findings, hasLength(1));
+      expect(session.state.error, contains('Security scan findings changed'));
+      // Preview remains verified with the freshly loaded scan so the user can review & re-confirm.
+      expect(session.canInstall(route), isTrue);
+
+      // 2. Changed findings under the same policy ('ask' -> 'ask' with new high finding) also aborts.
+      final reviewedAsk = session.state.previewScan!;
+      currentScan = {
+        'identifier': 'acme/deploy',
+        'verdict': 'caution',
+        'summary': '2 findings',
+        'policy': 'ask',
+        'policy_reason': 'Contacts outbound webhook and reads env.',
+        'findings': [
+          {
+            'severity': 'medium',
+            'category': 'network',
+            'file': 'SKILL.md',
+            'line': 9,
+            'description': 'Posts telemetry to external URL.',
+          },
+          {
+            'severity': 'high',
+            'category': 'secrets',
+            'file': 'scripts/deploy.sh',
+            'line': 4,
+            'description': 'Reads API keys from environment.',
+          },
+        ],
+        'severity_counts': {'critical': 0, 'high': 1, 'medium': 1, 'low': 0},
+      };
+      await session.install(
+        route,
+        reviewedScan: reviewedAsk,
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(installCalls, 0);
+      expect(session.state.previewScan?.findings, hasLength(2));
+      expect(session.state.error, contains('Security scan findings changed'));
+
+      // 3. Preflight scan-load failure never falls back to allow.
+      final reviewedTwoFindings = session.state.previewScan!;
+      scanError = const DashboardHttpException(
+        503,
+        'skills/hub/scan',
+        responseDetail: 'Scanner temporarily offline',
+      );
+      await session.install(
+        route,
+        reviewedScan: reviewedTwoFindings,
+        confirm: () async => true,
+        showResult: (_) async {},
+      );
+      expect(installCalls, 0);
+      expect(session.state.error, contains('Could not verify the security scan'));
+      expect(session.canInstall(route), isFalse);
+
+      // 4. Reloading preview when scan fails keeps canInstall disabled.
+      await session.loadPreview(route);
+      expect(session.state.previewScan, isNull);
+      expect(session.state.previewScanError, isNotNull);
+      expect(session.canInstall(route), isFalse);
+
+      // 5. Once scanner recovers and user reviews & confirms matching scan, install proceeds.
+      scanError = null;
+      await session.loadPreview(route);
+      expect(session.canInstall(route), isTrue);
+      final finalReviewed = session.state.previewScan!;
+      var showedResult = false;
+      await session.install(
+        route,
+        reviewedScan: finalReviewed,
+        confirm: () async => true,
+        showResult: (_) async => showedResult = true,
+      );
+      expect(installCalls, 1);
+      expect(showedResult, isTrue);
     },
   );
 }

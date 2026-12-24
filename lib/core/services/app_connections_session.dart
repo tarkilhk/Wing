@@ -9,7 +9,6 @@ import '../models/provider_access.dart';
 import '../models/provider_inventory.dart';
 import 'messaging_platforms_session.dart';
 import 'provider_device_sign_in_session.dart';
-import 'ws_client.dart';
 
 /// One route's search, filter and suggestion projection. The connection owns
 /// inventory reads, so closing a page never cancels another reader's work.
@@ -45,6 +44,7 @@ class AppConnectionsSession extends ChangeNotifier {
   int _explicitReads = 0;
   bool _starting = false;
   bool _disposed = false;
+  bool _verified = true;
   final _togglingConnectors = <String>{};
   String? _toggleError;
   final _cliAccounts = <String, List<ProviderCliAccount>>{};
@@ -62,6 +62,7 @@ class AppConnectionsSession extends ChangeNotifier {
   bool get toggling => _togglingConnectors.isNotEmpty;
   bool isTogglingConnector(String slug) => _togglingConnectors.contains(slug);
   String? get toggleError => _toggleError;
+  bool get verified => _verified;
   Map<String, List<ProviderCliAccount>> get cliLoginAccounts =>
       Map.unmodifiable(_cliAccounts);
   bool isLoadingCliAccounts(String providerId) =>
@@ -79,7 +80,8 @@ class AppConnectionsSession extends ChangeNotifier {
       !loading &&
       (_inventory.providers.retryable ||
           _inventory.connectors.retryable ||
-          _inventory.hosted.error != null);
+          _inventory.hosted.error != null ||
+          !_verified);
 
   void _emit() {
     if (_disposed) return;
@@ -329,6 +331,11 @@ class AppConnectionsSession extends ChangeNotifier {
       _starting = false;
       if (explicit || loading != _state.loading) _recompute();
       await pending;
+      if (!_disposed &&
+          (changed == null || changed == AppConnectionKind.hostedApp) &&
+          _inventory.hosted.verified) {
+        _verified = true;
+      }
     } finally {
       _starting = false;
       if (explicit) _explicitReads--;
@@ -339,9 +346,8 @@ class AppConnectionsSession extends ChangeNotifier {
   Future<void> refreshSource(AppConnectionKind kind) =>
       _load(explicit: true, changed: kind);
 
-  /// Toggles whether a connected hosted app is enabled for this profile (agent),
-  /// passing `expected_revision` and refreshing policy revision cleanly on
-  /// `POLICY_CONFLICT`.
+  /// Toggles whether a connected hosted app is enabled for this profile (agent)
+  /// through the single profile-scoped policy owner.
   Future<bool> setHostedConnectorEnabled(
     String slug, {
     required bool enabled,
@@ -350,53 +356,27 @@ class AppConnectionsSession extends ChangeNotifier {
     _togglingConnectors.add(slug);
     _toggleError = null;
     _emit();
-    _profile.server.retain();
     try {
-      var policy = _profile.cachedHostedConnectorPolicy;
-      policy ??= await _profile.readHostedConnectorPolicy();
-      if (_disposed) return false;
-      await _profile.setHostedConnectorEnabled(
+      final outcome = await _profile.toggleHostedConnectorWithReconcile(
         slug,
         enabled: enabled,
-        expectedRevision: policy.revision,
+        canDispatch: () => !_disposed,
       );
-      if (_disposed) return false;
-      await _profile.readHostedConnectorList();
-      if (!_disposed) {
+      if (_disposed || outcome.retired) return false;
+      if (outcome.succeeded || outcome.reconciled) {
+        _verified = true;
+      } else if (!outcome.verified) {
+        _verified = false;
+        _inventory.hosted.invalidate();
+      }
+      _toggleError = outcome.error;
+      if (outcome.succeeded || outcome.reconciled) {
         _recompute();
+      } else {
+        _emit();
       }
-      return true;
-    } catch (failure) {
-      if (_disposed) return false;
-      final reason = failure is JsonRpcError ? failure.reason : null;
-      if (reason == 'POLICY_CONFLICT') {
-        try {
-          await Future.wait<Object>([
-            _profile.readHostedConnectorPolicy(),
-            _profile.readHostedConnectorList(),
-          ]);
-        } catch (_) {
-          // Retain the conflict explanation even if refresh fails.
-        }
-        if (!_disposed) {
-          _toggleError =
-              'App access changed elsewhere. The latest state is loaded — try again.';
-          _recompute();
-        }
-        return false;
-      }
-      _toggleError = switch (reason) {
-        'NEEDS_NOUS_AUTH' => 'Sign in to Nous for this profile, then retry.',
-        'NOT_OWNER' || 'FORBIDDEN_SCOPE' || 'ORG_ACCESS_DENIED' =>
-          'This profile cannot change app access for this organization.',
-        'ORG_REQUIRED' =>
-          'Select an organization in your Nous account before continuing.',
-        _ => administrationError(failure, writing: true),
-      };
-      _emit();
-      return false;
+      return outcome.succeeded;
     } finally {
-      _profile.server.release();
       _togglingConnectors.remove(slug);
       if (!_disposed) _emit();
     }

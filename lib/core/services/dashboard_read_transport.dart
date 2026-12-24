@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
+import 'package:meta/meta.dart';
 
 class DashboardReadTimeout extends TimeoutException {
   DashboardReadTimeout(Duration timeout)
@@ -42,6 +45,7 @@ class DashboardReadTransport {
   final int _maxCachedEntryBytes;
   final _pending = <Completer<void>>{};
   final _etagCache = <_EtagCacheKey, _EtagCacheEntry>{};
+  int _cacheGeneration = 0;
   String? _scopeIdentity;
   bool _closed = false;
 
@@ -50,6 +54,10 @@ class DashboardReadTransport {
 
   /// Number of entries currently stored in the bounded ETag cache.
   int get cachedEntryCount => _etagCache.length;
+
+  @visibleForTesting
+  Iterable<String> get debugCachedAuthFingerprints =>
+      _etagCache.keys.map((key) => key.authFingerprint);
 
   /// Updates the default scope identity and clears cached entries when it
   /// changes so responses from a previous connection or auth scope can never
@@ -60,8 +68,11 @@ class DashboardReadTransport {
     clearCache();
   }
 
-  /// Drops all cached ETag entries.
-  void clearCache() => _etagCache.clear();
+  /// Drops all cached ETag entries and invalidates in-flight cache writes.
+  void clearCache() {
+    _cacheGeneration++;
+    _etagCache.clear();
+  }
 
   /// Returns `true` when [uri] targets one of Hermes's stock conditional
   /// endpoints that emit content-hashed ETags and honor `If-None-Match`.
@@ -123,21 +134,22 @@ class DashboardReadTransport {
         _maxCacheEntries > 0 &&
         !callerSuppliedIfNoneMatch &&
         isConditionalEndpoint(uri);
-    final cacheKey = eligible
-        ? _EtagCacheKey(
-            scope: scopeIdentity ?? _scopeIdentity ?? '',
-            authFingerprint: _authFingerprint(headers),
-            uri: uri.toString(),
-          )
-        : null;
-    final cached = (cacheKey != null && !bypassCache)
-        ? _peekCache(cacheKey)
-        : null;
-    final requestHeaders = cached != null
-        ? <String, String>{...headers, 'If-None-Match': cached.etag}
-        : headers;
 
     for (var attempt = 0; ; attempt++) {
+      final generation = _cacheGeneration;
+      final cacheKey = eligible
+          ? _EtagCacheKey(
+              scope: scopeIdentity ?? _scopeIdentity ?? '',
+              authFingerprint: _authFingerprint(headers),
+              uri: uri.toString(),
+            )
+          : null;
+      final cached = (cacheKey != null && !bypassCache)
+          ? _peekCache(cacheKey)
+          : null;
+      final requestHeaders = cached != null
+          ? <String, String>{...headers, 'If-None-Match': cached.etag}
+          : headers;
       try {
         final response = await _request(
           method,
@@ -152,6 +164,7 @@ class DashboardReadTransport {
           cacheKey,
           cached,
           response,
+          generation: generation,
           maxBytes: maxBytes,
         );
       } on http.ClientException catch (failure) {
@@ -182,9 +195,10 @@ class DashboardReadTransport {
     _EtagCacheKey key,
     _EtagCacheEntry? cached,
     http.Response response, {
+    required int generation,
     int? maxBytes,
   }) {
-    if (_closed) return response;
+    if (_closed || _cacheGeneration != generation) return response;
     if (response.statusCode == 304 && cached != null) {
       if (maxBytes != null && cached.bodyBytes.length > maxBytes) {
         throw const DashboardReadTooLarge();
@@ -258,8 +272,9 @@ class DashboardReadTransport {
     'host',
   };
 
-  /// Captures auth/proxy-identifying headers so credential or connection header
-  /// changes never collide with cached entries from another session.
+  /// Captures an opaque SHA-256 digest of auth/proxy-identifying headers so
+  /// credential or connection header changes never collide with cached entries
+  /// from another session without retaining raw credentials in cache keys.
   static String _authFingerprint(Map<String, String> headers) {
     if (headers.isEmpty) return '';
     final entries = <MapEntry<String, String>>[];
@@ -270,7 +285,8 @@ class DashboardReadTransport {
     }
     if (entries.isEmpty) return '';
     entries.sort((a, b) => a.key.compareTo(b.key));
-    return entries.map((e) => '${e.key}=${e.value}').join('\n');
+    final canonical = entries.map((e) => '${e.key}=${e.value}').join('\n');
+    return sha256.convert(utf8.encode(canonical)).toString();
   }
 
   Future<http.Response> _request(

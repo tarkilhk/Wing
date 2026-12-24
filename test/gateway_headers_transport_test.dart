@@ -1363,6 +1363,155 @@ void main() {
       expect(seenIfNoneMatch.every((v) => v == null), isTrue);
     },
   );
+
+  test(
+    'L1: held in-flight 200 and 304 GETs never repopulate cache after clearCache or setScopeIdentity',
+    () async {
+      final seenIfNoneMatch = <String?>[];
+      Completer<http.Response>? heldGate;
+      var callCount = 0;
+
+      final transport = DashboardReadTransport(
+        MockClient((request) async {
+          callCount++;
+          seenIfNoneMatch.add(request.headers['If-None-Match']);
+          if (heldGate != null) {
+            final gate = heldGate!;
+            heldGate = null;
+            return gate.future;
+          }
+          return http.Response(
+            jsonEncode({'call': callCount}),
+            200,
+            headers: {
+              'content-type': 'application/json; charset=utf-8',
+              'etag': '"etag-$callCount"',
+            },
+          );
+        }),
+        timeout: const Duration(seconds: 5),
+        scopeIdentity: 'conn-1',
+      );
+      addTearDown(transport.close);
+
+      final uri = Uri.parse('https://hermes.example/api/sessions?profile=work');
+
+      // 1. Hold an in-flight 200 GET across clearCache() -> late 200 must NOT populate cache.
+      final gate200 = Completer<http.Response>();
+      heldGate = gate200;
+      final inFlight200 = transport.request('GET', uri, headers: const {});
+      await Future<void>.delayed(Duration.zero);
+      transport.clearCache();
+      gate200.complete(
+        http.Response(
+          jsonEncode({'call': 'late-200'}),
+          200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'etag': '"etag-late-200"',
+          },
+        ),
+      );
+      final late200 = await inFlight200;
+      expect(late200.statusCode, 200);
+      expect(transport.cachedEntryCount, 0);
+
+      // 2. Populate cache, then hold an in-flight conditional 304 GET across clearCache().
+      final primed = await transport.request('GET', uri, headers: const {});
+      expect(primed.statusCode, 200);
+      expect(transport.cachedEntryCount, 1);
+
+      final gate304 = Completer<http.Response>();
+      heldGate = gate304;
+      final inFlight304 = transport.request('GET', uri, headers: const {});
+      await Future<void>.delayed(Duration.zero);
+      expect(seenIfNoneMatch.last, '"etag-2"');
+      transport.clearCache();
+      expect(transport.cachedEntryCount, 0);
+      gate304.complete(
+        http.Response('', 304, headers: {'etag': '"etag-2"'}),
+      );
+      final late304 = await inFlight304;
+      // Must NOT repopulate cache and must NOT reuse stale cached entry to synthesize 200.
+      expect(late304.statusCode, 304);
+      expect(transport.cachedEntryCount, 0);
+
+      // 3. Hold an in-flight 200 GET across setScopeIdentity('conn-2') -> late 200 must NOT populate cache.
+      final gateScope200 = Completer<http.Response>();
+      heldGate = gateScope200;
+      final inFlightScope200 = transport.request('GET', uri, headers: const {});
+      await Future<void>.delayed(Duration.zero);
+      transport.setScopeIdentity('conn-2');
+      gateScope200.complete(
+        http.Response(
+          jsonEncode({'call': 'old-scope'}),
+          200,
+          headers: {
+            'content-type': 'application/json; charset=utf-8',
+            'etag': '"etag-old-scope"',
+          },
+        ),
+      );
+      await inFlightScope200;
+      expect(transport.cachedEntryCount, 0);
+
+      // 4. Prime under conn-2, then hold a 304 GET across setScopeIdentity('conn-3').
+      await transport.request('GET', uri, headers: const {});
+      expect(transport.cachedEntryCount, 1);
+      final gateScope304 = Completer<http.Response>();
+      heldGate = gateScope304;
+      final inFlightScope304 = transport.request('GET', uri, headers: const {});
+      await Future<void>.delayed(Duration.zero);
+      transport.setScopeIdentity('conn-3');
+      gateScope304.complete(
+        http.Response('', 304, headers: {'etag': '"etag-5"'}),
+      );
+      final staleScope304 = await inFlightScope304;
+      expect(staleScope304.statusCode, 304);
+      expect(transport.cachedEntryCount, 0);
+
+      // Next request under conn-3 sends no stale If-None-Match.
+      await transport.request('GET', uri, headers: const {});
+      expect(seenIfNoneMatch.last, isNull);
+    },
+  );
+
+  test(
+    'L1: ETag cache auth fingerprint uses opaque SHA-256 digest without retaining raw credentials',
+    () async {
+      const secretBearer = 'Bearer top-secret-bearer-token-999';
+      const secretCookie = 'hermes_session_at=top-secret-cookie-888';
+      final transport = DashboardReadTransport(
+        MockClient((request) async => http.Response(
+              jsonEncode({'ok': true}),
+              200,
+              headers: {
+                'content-type': 'application/json; charset=utf-8',
+                'etag': '"etag-auth"',
+              },
+            )),
+        timeout: const Duration(seconds: 5),
+        scopeIdentity: 'conn-auth',
+      );
+      addTearDown(transport.close);
+
+      await transport.request(
+        'GET',
+        Uri.parse('https://hermes.example/api/sessions?profile=default'),
+        headers: const {
+          'Authorization': secretBearer,
+          'Cookie': secretCookie,
+        },
+      );
+      expect(transport.cachedEntryCount, 1);
+      final fingerprint = transport.debugCachedAuthFingerprints.single;
+      expect(fingerprint, matches(RegExp(r'^[0-9a-f]{64}$')));
+      expect(fingerprint, isNot(contains('top-secret-bearer-token-999')));
+      expect(fingerprint, isNot(contains('top-secret-cookie-888')));
+      expect(fingerprint, isNot(contains('authorization')));
+      expect(fingerprint, isNot(contains('cookie')));
+    },
+  );
 }
 
 Uint8List _serverTextFrame(String text) {

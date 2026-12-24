@@ -2369,6 +2369,76 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.textContaining('tasks complete'), findsNothing);
       expect(find.byType(ProfileToolCall), findsNWidgets(2));
+
+      // L2: malformed, unparseable, empty, and unrecognized-status delegation
+      // outputs must NOT be folded into "N tasks complete".
+      for (final badResult in <String?>[
+        null,
+        '',
+        'plain text failure',
+        '{broken json',
+        '{}',
+        '{"results":[]}',
+        '{"results":["not-a-map"]}',
+        '{"results":[{"task_index":0,"status":"completed"},"not-a-map"]}',
+        '{"status":"unknown_status"}',
+      ]) {
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Scaffold(
+              body: ListView(
+                children: [
+                  ProfileExecutionActivity(
+                    entries: [
+                      delegate('ok'),
+                      ChatToolEntry(
+                        GatewayToolActivity(
+                          toolId: 'bad',
+                          name: 'delegate_task',
+                          phase: GatewayToolActivityPhase.completed,
+                          arguments: '{"tasks":[{"goal":"Task bad"}]}',
+                          result: badResult,
+                          durationSeconds: 0.5,
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+        await tester.pumpAndSettle();
+        expect(
+          find.textContaining('tasks complete'),
+          findsNothing,
+          reason: 'Should not fold malformed result: $badResult',
+        );
+        expect(find.byType(ProfileToolCall), findsNWidgets(2));
+      }
+
+      // Affirmative single-task completion payloads DO fold when paired.
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: ListView(
+              children: [
+                ProfileExecutionActivity(
+                  entries: [
+                    delegate('s1', result: '{"status":"completed"}'),
+                    delegate('s2', result: '{"ok":true}'),
+                    delegate('s3', result: '{"success":true}'),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('3 tasks complete'), findsOneWidget);
       expect(tester.takeException(), isNull);
     },
   );

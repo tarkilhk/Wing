@@ -26,6 +26,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/attachment_draft.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/queued_prompt_draft.dart';
+import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/screens/profile_workspace_screen.dart';
@@ -125,6 +126,18 @@ class _ComposerActionsFixture extends ProfileActionsFixture {
           steerRequests.add(Map.of(params));
           return steerReply?.future ?? Future.value(steerResult);
         }(),
+        'image.attach_bytes' => Future.value({
+          'attached': true,
+          'path': '/staged/${params['filename'] ?? 'image.png'}',
+        }),
+        'media.attach_bytes' => Future.value({
+          'attached': true,
+          'path': '/staged/${params['filename'] ?? 'media.bin'}',
+          'mime': 'application/octet-stream',
+        }),
+        'file.attach' => Future.value({
+          'ref_text': 'attached:${params['name']}',
+        }),
         'commands.catalog' => Future.value({
           'pairs': [
             ['/steer', 'Steer the current turn'],
@@ -142,11 +155,15 @@ void main() {
   late ProfileWorkspaceController controller;
   late AppPreferences appPreferences;
   late List<String> notificationReads;
+  late Directory attachmentCache;
 
   setUp(() async {
     SharedPreferences.setMockInitialValues({});
     fixture = _ComposerActionsFixture();
     notificationReads = [];
+    attachmentCache = await Directory.systemTemp.createTemp(
+      'composer-actions-cache-',
+    );
     final preferences = await SharedPreferences.getInstance();
     appPreferences = AppPreferences(preferences);
     controller = ProfileWorkspaceController(
@@ -158,14 +175,20 @@ void main() {
       preferences: preferences,
       appPreferences: appPreferences,
       gatewayFactory: fixture.gateway,
+      attachmentService: AttachmentDraftService(
+        cacheDirectoryProvider: () async => attachmentCache,
+      ),
       onNotificationRead: (_, id) async => notificationReads.add(id),
     );
     await controller.initialize();
   });
 
-  tearDown(() {
+  tearDown(() async {
     controller.dispose();
     appPreferences.dispose();
+    if (await attachmentCache.exists()) {
+      await attachmentCache.delete(recursive: true);
+    }
   });
 
   Future<void> pumpFrames(WidgetTester tester, {int count = 8}) async {
@@ -979,10 +1002,16 @@ void main() {
           await pumpFrames(tester);
           final row = chat.reading.messages.single;
           expect(row['display_kind'], 'async_delegation_complete');
-          expect(row['display_metadata'], {
-            'display_text': 'Subagent Tasks Completed: retailer checks',
-            'submission_id': 'automation-input',
-          });
+          expect(
+            row['display_metadata'],
+            allOf(
+              containsPair(
+                'display_text',
+                'Subagent Tasks Completed: retailer checks',
+              ),
+              containsPair('submission_id', 'automation-input'),
+            ),
+          );
           expect(row['content'], raw);
           expect(find.text(raw), findsNothing);
           expect(find.byTooltip('Edit message'), findsNothing);
@@ -2542,4 +2571,112 @@ void main() {
       );
     }
   }
+
+  testWidgets(
+    'non-empty text with staged image enables composer Steer and delivers text and attachment together (M2)',
+    (tester) async {
+      final bytes = raster.encodePng(
+        raster.Image(width: 3, height: 2)
+          ..clear(raster.ColorRgb8(39, 127, 137)),
+      );
+      final file = File('${attachmentCache.path}/chart.png');
+      await tester.runAsync(() => file.writeAsBytes(bytes));
+      final image = AttachmentDraft(
+        id: 'steer-img-1',
+        cachedPath: file.path,
+        name: 'chart.png',
+        byteLength: bytes.length,
+        mediaType: 'image/png',
+        kind: AttachmentDraftKind.image,
+        sanitized: true,
+      );
+
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        draft: 'Explain this spike',
+        attachments: [image],
+      );
+
+      expect(
+        chat.composer.actions().unavailable[ComposerAction.steer],
+        isNull,
+      );
+      await tester.tap(find.byTooltip('Steer'));
+      for (var i = 0;
+          i < 50 &&
+              (fixture.steerRequests.isEmpty ||
+                  chat.composer.observation.steering);
+          i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await pumpFrames(tester, count: 6);
+
+      expect(fixture.steerRequests, hasLength(1));
+      expect(fixture.steerRequests.single['text'], 'Explain this spike');
+      expect(fixture.steerRequests.single['attachments'], [
+        {'path': '/staged/chart.png', 'mime': 'image/png'},
+      ]);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(chat.composer.observation.attachments, isEmpty);
+      expect(find.text('steered'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'slash /steer with text and staged image delivers both text and attachment (M2)',
+    (tester) async {
+      final bytes = raster.encodePng(
+        raster.Image(width: 3, height: 2)
+          ..clear(raster.ColorRgb8(39, 127, 137)),
+      );
+      final file = File('${attachmentCache.path}/shot.png');
+      await tester.runAsync(() => file.writeAsBytes(bytes));
+      final image = AttachmentDraft(
+        id: 'steer-img-2',
+        cachedPath: file.path,
+        name: 'shot.png',
+        byteLength: bytes.length,
+        mediaType: 'image/png',
+        kind: AttachmentDraftKind.image,
+        sanitized: true,
+      );
+
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        draft: '/steer Focus on the highlighted error',
+        attachments: [image],
+      );
+
+      var done = false;
+      final sending = controller.send(chat).whenComplete(() => done = true);
+      for (var i = 0; i < 50 && !done; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 20)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      await sending;
+      await pumpFrames(tester, count: 6);
+
+      expect(chat.runtime.error, isNull);
+      expect(fixture.steerRequests, hasLength(1));
+      expect(
+        fixture.steerRequests.single['text'],
+        'Focus on the highlighted error',
+      );
+      expect(fixture.steerRequests.single['attachments'], [
+        {'path': '/staged/shot.png', 'mime': 'image/png'},
+      ]);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(chat.composer.observation.attachments, isEmpty);
+      expect(find.text('steered'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

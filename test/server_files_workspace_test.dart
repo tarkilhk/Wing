@@ -224,10 +224,32 @@ class _FakeServerFilesHost {
         existing['name'] = newName;
         existing['path'] = newPath;
         if (existing['is_directory'] == true) {
-          final movedChildren = directories.remove(oldPath);
-          if (movedChildren != null) {
-            directories[newPath] = movedChildren;
+          final prefix = '$oldPath/';
+          final movedDirectories = <String, List<Map<String, dynamic>>>{};
+          for (final dirKey in directories.keys.toList()) {
+            if (dirKey == oldPath || dirKey.startsWith(prefix)) {
+              final suffix = dirKey.substring(oldPath.length);
+              final targetDir = '$newPath$suffix';
+              final children = directories.remove(dirKey)!;
+              for (final child in children) {
+                final childPath = child['path'] as String;
+                if (childPath == oldPath || childPath.startsWith(prefix)) {
+                  child['path'] =
+                      '$newPath${childPath.substring(oldPath.length)}';
+                }
+              }
+              movedDirectories[targetDir] = children;
+            }
           }
+          directories.addAll(movedDirectories);
+          final movedFiles = <String, String>{};
+          for (final fileKey in fileContents.keys.toList()) {
+            if (fileKey.startsWith(prefix)) {
+              movedFiles['$newPath${fileKey.substring(oldPath.length)}'] =
+                  fileContents.remove(fileKey)!;
+            }
+          }
+          fileContents.addAll(movedFiles);
         } else {
           final content = fileContents.remove(oldPath);
           if (content != null) fileContents[newPath] = content;
@@ -293,6 +315,41 @@ class _FakeServerFilesHost {
     fileContents.remove(path);
     final parent = ServerReferencePath.pathContext.dirname(path);
     directories[parent]?.removeWhere((row) => row['path'] == path);
+  }
+
+  void createFileExternally(
+    String path,
+    String content,
+    double mtime, {
+    String mimeType = 'text/plain',
+  }) {
+    final parent = ServerReferencePath.pathContext.dirname(path);
+    final name = ServerReferencePath.pathContext.basename(path);
+    directories.putIfAbsent(parent, () => <Map<String, dynamic>>[]);
+    directories[parent]!.removeWhere((row) => row['path'] == path);
+    directories[parent]!.add({
+      'name': name,
+      'path': path,
+      'is_directory': false,
+      'size': utf8.encode(content).length,
+      'mtime': mtime,
+      'mime_type': mimeType,
+    });
+    fileContents[path] = content;
+  }
+
+  void createDirectoryExternally(String path) {
+    final parent = ServerReferencePath.pathContext.dirname(path);
+    final name = ServerReferencePath.pathContext.basename(path);
+    directories.putIfAbsent(path, () => <Map<String, dynamic>>[]);
+    directories.putIfAbsent(parent, () => <Map<String, dynamic>>[]);
+    if (!directories[parent]!.any((row) => row['path'] == path)) {
+      directories[parent]!.add({
+        'name': name,
+        'path': path,
+        'is_directory': true,
+      });
+    }
   }
 }
 
@@ -1303,7 +1360,11 @@ void main() {
         findsOneWidget,
       );
 
-      // Retry succeeds -> closes dialog, refreshes directory, and tracks updated path.
+      // Open a tracked handle BEFORE rename so we can verify open-handle reconciliation.
+      final openReadmeHandle = session.openDocument('/srv/project/README.md');
+      addTearDown(openReadmeHandle.close);
+
+      // Retry succeeds -> closes dialog, refreshes directory, and updates open handle.
       host.renameGate = null;
       host.renameError = null;
       await tester.tap(find.byKey(const ValueKey('server-files-rename-confirm')));
@@ -1314,15 +1375,168 @@ void main() {
       );
       expect(find.text('OVERVIEW.md'), findsOneWidget);
       expect(find.text('README.md'), findsNothing);
-      expect(
-        session.resolvePath('/srv/project/README.md'),
-        '/srv/project/OVERVIEW.md',
-      );
-      // Reading via old path transparently resolves to renamed path for open viewers/editors.
-      final preview = await session.readText('/srv/project/README.md');
+      expect(openReadmeHandle.path, '/srv/project/OVERVIEW.md');
+      final preview = await openReadmeHandle.readText();
       expect(preview.path, '/srv/project/OVERVIEW.md');
       expect(preview.text, '# Hello Project');
+      // Fresh literal lookup of the old path is NOT redirected to OVERVIEW.md.
+      await expectLater(
+        session.readText('/srv/project/README.md'),
+        throwsA(isA<DashboardHttpException>()),
+      );
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'H7: renaming a.txt -> b.txt never redirects fresh reads, stats, downloads, or edits of a recreated a.txt',
+    () async {
+      final host = _FakeServerFilesHost()..fsRenameSupported = true;
+      host.createFileExternally('/srv/project/a.txt', 'original-A', 100.0);
+      final session = ServerFilesWorkspaceSession(
+        repository: host.createRepository(),
+        remoteFiles: OwnedRemoteFiles(
+          source: host.createRemoteFilesSource(),
+          profileName: 'work',
+          storedSessionId: null,
+          release: () {},
+        ),
+        isCurrent: () => true,
+        rootPath: '/srv/project',
+      );
+      addTearDown(session.dispose);
+      await session.open('/srv/project');
+
+      // An already-open handle tracks a.txt across the rename.
+      final openHandle = session.openDocument('/srv/project/a.txt');
+      addTearDown(openHandle.close);
+      final originalEntry = session.entries.firstWhere(
+        (e) => e.path == '/srv/project/a.txt',
+      );
+      final renamed = await session.renameEntry(originalEntry, 'b.txt');
+      expect(renamed, '/srv/project/b.txt');
+      expect(openHandle.path, '/srv/project/b.txt');
+
+      // Another client creates a brand new a.txt at the old path.
+      host.createFileExternally('/srv/project/a.txt', 'brand-new-A', 200.0);
+
+      // Fresh path operations on a.txt must operate strictly on a.txt, never b.txt.
+      final statNewA = await session.statFile('/srv/project/a.txt');
+      expect(statNewA?.path, '/srv/project/a.txt');
+      expect(statNewA?.mtime, 200.0);
+
+      final readNewA = await session.readText('/srv/project/a.txt');
+      expect(readNewA.path, '/srv/project/a.txt');
+      expect(readNewA.text, 'brand-new-A');
+
+      final downloadNewA = await session.download('/srv/project/a.txt');
+      expect(downloadNewA.filename, 'a.txt');
+      expect(utf8.decode(downloadNewA.bytes), 'brand-new-A');
+
+      final editDocNewA = await session.readTextForEdit('/srv/project/a.txt');
+      expect(editDocNewA.preview.path, '/srv/project/a.txt');
+      expect(editDocNewA.preview.text, 'brand-new-A');
+      await session.saveTextEdit(
+        '/srv/project/a.txt',
+        'edited-new-A',
+        editDocNewA.baseline,
+      );
+      expect(host.fileContents['/srv/project/a.txt'], 'edited-new-A');
+      expect(host.fileContents['/srv/project/b.txt'], 'original-A');
+
+      // Meanwhile, the pre-rename open handle still operates on b.txt.
+      final openRead = await openHandle.readText();
+      expect(openRead.path, '/srv/project/b.txt');
+      expect(openRead.text, 'original-A');
+    },
+  );
+
+  test(
+    'H7: directory rename and rename chains reconcile only already-open handles while recreated paths remain literal',
+    () async {
+      final host = _FakeServerFilesHost()..fsRenameSupported = true;
+      final session = ServerFilesWorkspaceSession(
+        repository: host.createRepository(),
+        remoteFiles: OwnedRemoteFiles(
+          source: host.createRemoteFilesSource(),
+          profileName: 'work',
+          storedSessionId: null,
+          release: () {},
+        ),
+        isCurrent: () => true,
+        rootPath: '/srv/project',
+      );
+      addTearDown(session.dispose);
+      await session.open('/srv/project');
+
+      // Open handle to descendant before renaming parent directory docs -> guides.
+      final guideHandle = session.openDocument('/srv/project/docs/guide.md');
+      addTearDown(guideHandle.close);
+      final docsEntry = session.entries.firstWhere(
+        (e) => e.path == '/srv/project/docs',
+      );
+      expect(await session.renameEntry(docsEntry, 'guides'), '/srv/project/guides');
+      expect(guideHandle.path, '/srv/project/guides/guide.md');
+
+      // Another client recreates /srv/project/docs/guide.md.
+      host.createDirectoryExternally('/srv/project/docs');
+      host.createFileExternally(
+        '/srv/project/docs/guide.md',
+        '# Recreated Docs Guide',
+        300.0,
+        mimeType: 'text/markdown',
+      );
+
+      // Fresh read/edit on recreated /srv/project/docs/guide.md targets docs, NOT guides.
+      final recreatedDoc = await session.readTextForEdit(
+        '/srv/project/docs/guide.md',
+      );
+      expect(recreatedDoc.preview.path, '/srv/project/docs/guide.md');
+      expect(recreatedDoc.preview.text, '# Recreated Docs Guide');
+      await session.saveTextEdit(
+        '/srv/project/docs/guide.md',
+        '# Edited Recreated Docs',
+        recreatedDoc.baseline,
+      );
+      expect(
+        host.fileContents['/srv/project/docs/guide.md'],
+        '# Edited Recreated Docs',
+      );
+      expect(host.fileContents['/srv/project/guides/guide.md'], '# Guide');
+
+      // Chain another rename on the moved file: guides/guide.md -> guides/handbook.md -> guides/manual.md.
+      await session.open('/srv/project/guides');
+      final movedGuideEntry = session.entries.firstWhere(
+        (e) => e.path == '/srv/project/guides/guide.md',
+      );
+      expect(
+        await session.renameEntry(movedGuideEntry, 'handbook.md'),
+        '/srv/project/guides/handbook.md',
+      );
+      expect(guideHandle.path, '/srv/project/guides/handbook.md');
+
+      final handbookEntry = session.entries.firstWhere(
+        (e) => e.path == '/srv/project/guides/handbook.md',
+      );
+      expect(
+        await session.renameEntry(handbookEntry, 'manual.md'),
+        '/srv/project/guides/manual.md',
+      );
+      expect(guideHandle.path, '/srv/project/guides/manual.md');
+
+      // Recreated intermediate path handbook.md stays completely independent.
+      host.createFileExternally(
+        '/srv/project/guides/handbook.md',
+        '# New Handbook',
+        350.0,
+        mimeType: 'text/markdown',
+      );
+      expect(
+        (await session.readText('/srv/project/guides/handbook.md')).text,
+        '# New Handbook',
+      );
+      expect((await guideHandle.readText()).path, '/srv/project/guides/manual.md');
+      expect((await guideHandle.readText()).text, '# Guide');
     },
   );
 }

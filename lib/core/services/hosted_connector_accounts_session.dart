@@ -95,8 +95,10 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
       if (!_owns(generation)) return;
       _connectorStatuses = (results[0] as HostedConnectorList).bySlug;
       _policy = results[1] as HostedConnectorPolicy;
+      _verified = true;
     } catch (failure) {
       if (_owns(generation)) {
+        _verified = false;
         _error = administrationError(failure);
       }
     } finally {
@@ -109,8 +111,8 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
   }
 
   /// Toggles whether [connector] is enabled for this profile (agent) using
-  /// optimistic `expected_revision` fencing. On `POLICY_CONFLICT`, refreshes
-  /// the latest policy revision and connector states cleanly.
+  /// optimistic `expected_revision` fencing via the shared profile-scoped
+  /// policy owner.
   Future<bool> setConnectorEnabled(
     String connector, {
     required bool enabled,
@@ -122,95 +124,29 @@ class HostedConnectorAccountsSession extends ChangeNotifier {
     _error = null;
     _poll?.cancel();
     _emit();
-    profile.server.retain();
-    var dispatched = false, acknowledged = false;
     try {
-      var policy = _policy;
-      if (policy == null) {
-        policy = await profile.readHostedConnectorPolicy();
-        if (!_owns(generation)) return false;
-        _policy = policy;
-      }
-      final result = await _dispatch(
-        'connectors.policy.set',
-        {
-          'change': {
-            'type': 'connector',
-            'connector': connector,
-            'enabled': enabled,
-          },
-          'expected_revision': policy.revision,
-        },
-        generation,
-        () => dispatched = true,
+      final outcome = await profile.toggleHostedConnectorWithReconcile(
+        connector,
+        enabled: enabled,
+        currentPolicy: _policy,
+        canDispatch: () => _owns(generation),
       );
-      if (!_owns(generation)) return false;
-      if (result['ok'] == false) throw AdministrationFailure.rejected(result);
-      final updated = HostedConnectorPolicyUpdate.decode(result);
-      acknowledged = true;
-      _policy = HostedConnectorPolicy(
-        revision: updated.revision,
-        effectiveMode: updated.effectiveMode,
-      );
-      final list = await profile.readHostedConnectorList();
-      if (!_owns(generation)) return false;
-      _connectorStatuses = list.bySlug;
-      profile.inventory.hosted.invalidate();
-      _verified = true;
-      return true;
-    } catch (failure) {
-      if (_owns(generation)) {
-        final reason = failure is JsonRpcError ? failure.reason : null;
-        if (!acknowledged && reason == 'POLICY_CONFLICT') {
-          try {
-            final refreshed = await Future.wait<Object>([
-              profile.readHostedConnectorPolicy(),
-              profile.readHostedConnectorList(),
-            ]);
-            if (_owns(generation)) {
-              _policy = refreshed[0] as HostedConnectorPolicy;
-              _connectorStatuses = (refreshed[1] as HostedConnectorList).bySlug;
-            }
-          } catch (_) {
-            // Keep the conflict message even if refresh fails.
-          }
-          if (_owns(generation)) {
-            _verified = true;
-            _error =
-                'App access changed elsewhere. The latest state is loaded — try again.';
-          }
-          return false;
-        }
-        final rejected =
-            !acknowledged &&
-            failure is JsonRpcError &&
-            {
-              'INVALID_PARAMS',
-              'INVALID_POLICY',
-              'NEEDS_NOUS_AUTH',
-              'NOT_OWNER',
-              'CONNECTOR_NOT_FOUND',
-              'FORBIDDEN_SCOPE',
-              'ORG_REQUIRED',
-              'ORG_ACCESS_DENIED',
-              'POLICY_UNAVAILABLE',
-            }.contains(reason);
-        _verified = !dispatched || rejected;
-        _error = switch (reason) {
-          'NEEDS_NOUS_AUTH' => 'Sign in to Nous for this profile, then retry.',
-          'NOT_OWNER' || 'FORBIDDEN_SCOPE' || 'ORG_ACCESS_DENIED' =>
-            'This profile cannot change app access for this organization.',
-          'ORG_REQUIRED' =>
-            'Select an organization in your Nous account before continuing.',
-          _ =>
-            _verified
-                ? administrationError(failure)
-                : 'The result could not be confirmed. Refresh before trying again.',
-        };
+      if (!_owns(generation) || outcome.retired) return false;
+      if (outcome.policy != null) _policy = outcome.policy;
+      if (outcome.connectorStatuses != null) {
+        _connectorStatuses = outcome.connectorStatuses!;
       }
-      return false;
+      if (outcome.succeeded || outcome.reconciled) {
+        _verified = true;
+      } else if (!outcome.verified) {
+        _verified = false;
+      }
+      _error = outcome.error;
+      if (outcome.succeeded) {
+        profile.inventory.hosted.invalidate();
+      }
+      return outcome.succeeded;
     } finally {
-      profile.server.release();
       if (_owns(generation)) {
         _busy = false;
         _togglingConnector = null;

@@ -412,15 +412,57 @@ class ProfileSkillsSession extends ChangeNotifier {
   InstalledSkill? currentSkill(SkillDetailRoute route) => _installed
       .where((s) => s.identityKey == route.skill.identityKey)
       .firstOrNull;
+  static List<InstalledSkill> _collidingInstalled(
+    Iterable<InstalledSkill> rows,
+    String name,
+  ) {
+    final matches = rows.where((s) => s.name == name).toList();
+    return matches.length > 1 ? matches : const [];
+  }
+
+  static String _hubUninstallAmbiguityMessage(
+    InstalledSkill target,
+    List<InstalledSkill> collisions,
+  ) {
+    final paths = [
+      for (final skill in collisions)
+        if (skill.path != null && skill.path!.isNotEmpty)
+          skill.path!
+        else
+          '${skill.name} (${skill.provenance})',
+    ];
+    final guidance = target.isRevoked && target.path != null
+        ? 'Remove ${target.path} directly on the server via CLI or Files instead.'
+        : 'Remove the revoked or unwanted skill folder directly on the server via CLI or Files instead.';
+    return 'Multiple installed skills share the name "${target.name}" (${paths.join(', ')}). '
+        'Hub uninstall only accepts a skill name and cannot safely target one duplicate without risking another installation. '
+        '$guidance';
+  }
+
+  /// Explains why name-only Hub uninstall is disabled when multiple installed
+  /// skills share [route]'s name, or `null` when unambiguous.
+  String? hubUninstallAmbiguity(SkillDetailRoute route) {
+    final current = currentSkill(route);
+    if (current == null || !current.uninstallable) return null;
+    final collisions = _collidingInstalled(_installed, current.name);
+    if (collisions.isEmpty) return null;
+    return _hubUninstallAmbiguityMessage(current, collisions);
+  }
+
   bool canEdit(SkillDetailRoute route) =>
       identical(_detail, route) &&
       state.canMutate &&
       currentSkill(route)?.editable == true &&
       _instructions?.name == route.skill.name;
-  bool canUninstall(SkillDetailRoute route) =>
-      identical(_detail, route) &&
-      state.canMutate &&
-      currentSkill(route)?.uninstallable == true;
+  bool canUninstall(SkillDetailRoute route) {
+    final current = currentSkill(route);
+    return identical(_detail, route) &&
+        state.canMutate &&
+        current != null &&
+        current.uninstallable &&
+        _collidingInstalled(_installed, current.name).isEmpty;
+  }
+
   bool canSetLocked(SkillDetailRoute route) =>
       identical(_detail, route) &&
       state.canMutate &&
@@ -429,7 +471,8 @@ class ProfileSkillsSession extends ChangeNotifier {
       identical(_previewRoute, route) &&
       state.canMutate &&
       _preview != null &&
-      _previewScan?.blocksInstall != true;
+      _previewScan != null &&
+      !_previewScan!.blocksInstall;
 
   Future<bool> setLocked(SkillDetailRoute route, bool locked) async {
     final before = currentSkill(route);
@@ -693,11 +736,23 @@ class ProfileSkillsSession extends ChangeNotifier {
       showResult,
       () => identical(_detail, route),
       () async {
-        if (!(await _readInstalled()).any(
-          (s) => s.identityKey == route.skill.identityKey && s.uninstallable,
-        )) {
+        final rows = await _readInstalled();
+        final matched = rows
+            .where(
+              (s) => s.identityKey == route.skill.identityKey && s.uninstallable,
+            )
+            .firstOrNull;
+        if (matched == null) {
           throw const AdministrationFailure(
             'This is no longer an installed Hub skill.',
+          );
+        }
+        final collisions = _collidingInstalled(rows, matched.name);
+        if (collisions.isNotEmpty) {
+          _installed = rows;
+          _libraryChecked = true;
+          throw AdministrationFailure(
+            _hubUninstallAmbiguityMessage(matched, collisions),
           );
         }
       },
@@ -721,12 +776,14 @@ class ProfileSkillsSession extends ChangeNotifier {
 
   Future<void> install(
     SkillPreviewRoute route, {
+    SkillSecurityScan? reviewedScan,
     required Future<bool> Function() confirm,
     required Future<void> Function(AdministrationOperationSession) showResult,
   }) async {
     if (!canInstall(route)) {
       return;
     }
+    final expectedScan = reviewedScan ?? _previewScan;
     await _operation(
       'install',
       route.skill.identifier,
@@ -738,14 +795,37 @@ class ProfileSkillsSession extends ChangeNotifier {
           route.skill.identifier,
         );
         if (preview == null && previewRevoked != null) {
+          _preview = null;
+          _previewScan = SkillSecurityScan.revoked(previewRevoked);
+          _previewScanError = null;
           throw AdministrationFailure(previewRevoked);
         }
-        final (scan, _) = await _readHubScan(route.skill.identifier);
-        if (scan != null && scan.blocksInstall) {
+        final (scan, scanError) = await _readHubScan(route.skill.identifier);
+        if (scan == null) {
+          final detail = scanError != null && scanError.isNotEmpty
+              ? ' $scanError'
+              : '';
+          _previewScanError = scanError ?? 'Security scan unavailable.';
+          throw AdministrationFailure(
+            'Could not verify the security scan before installing.$detail Refresh and review the scan before trying again.',
+          );
+        }
+        if (scan.blocksInstall) {
+          _preview = preview;
+          _previewScan = scan;
+          _previewScanError = null;
           throw AdministrationFailure(
             scan.policyReason.isNotEmpty
                 ? scan.policyReason
                 : 'Hermes blocked installation of this skill.',
+          );
+        }
+        if (expectedScan == null || !scan.matchesReviewed(expectedScan)) {
+          _preview = preview;
+          _previewScan = scan;
+          _previewScanError = null;
+          throw const _ReviewedScanChangedFailure(
+            'Security scan findings changed since you reviewed this skill. Review the updated security scan before confirming installation again.',
           );
         }
       },
@@ -877,13 +957,21 @@ class ProfileSkillsSession extends ChangeNotifier {
       return active();
     } catch (error) {
       if (live()) {
-        _verified = false;
-        _review = dispatched && !acknowledged && !_rejected(error);
-        _error = acknowledged
-            ? '$notice Its result or current library is unavailable; refresh to check it.'
-            : _review
-            ? 'The skill command was not confirmed. Refresh to check the server before trying again.'
-            : administrationError(error, writing: true);
+        if (error is _ReviewedScanChangedFailure &&
+            !dispatched &&
+            !acknowledged) {
+          _verified = true;
+          _review = false;
+          _error = error.message;
+        } else {
+          _verified = false;
+          _review = dispatched && !acknowledged && !_rejected(error);
+          _error = acknowledged
+              ? '$notice Its result or current library is unavailable; refresh to check it.'
+              : _review
+              ? 'The skill command was not confirmed. Refresh to check the server before trying again.'
+              : administrationError(error, writing: true);
+        }
       }
       return false;
     } finally {
@@ -915,3 +1003,7 @@ class ProfileSkillsSession extends ChangeNotifier {
 bool _rejected(Object error) =>
     error is DashboardHttpException &&
     const {400, 401, 403, 404, 405, 409, 422}.contains(error.statusCode);
+
+final class _ReviewedScanChangedFailure extends AdministrationFailure {
+  const _ReviewedScanChangedFailure(super.message);
+}

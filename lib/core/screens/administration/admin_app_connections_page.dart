@@ -13,6 +13,7 @@ import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/provider_device_sign_in_session.dart';
 import '../../services/provider_inventory_session.dart';
+import '../../services/provider_recovery.dart';
 import '../../theme/wing_theme.dart';
 import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
@@ -24,6 +25,7 @@ import 'admin_messaging_platform_page.dart';
 import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
 import 'connection_suggestions.dart';
+import 'provider_recovery_routes.dart';
 
 Future<bool> _launchCliLoginBrowser(Uri url) => launchUrl(
   url,
@@ -49,6 +51,8 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.onOpenMcpServer,
     this.onOpenMessagingPlatform,
     this.onOpenAllMcp,
+    this.authHealthStore,
+    this.onRefreshAuth,
     this.now = DateTime.now,
     this.openBrowser = _launchCliLoginBrowser,
   });
@@ -77,6 +81,8 @@ class AdminAppConnectionsPage extends StatefulWidget {
   )?
   onOpenMessagingPlatform;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
+  final ProviderAuthHealthStore? authHealthStore;
+  final ProviderAuthRefreshRpc? onRefreshAuth;
   final DateTime Function() now;
   final Future<bool> Function(Uri url) openBrowser;
   final ValueChanged<String>? onOpenDraft;
@@ -486,6 +492,83 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   const SizedBox(height: WingSpacing.sm),
                   AdminNotice.error(toggleError),
                 ],
+                if (widget.authHealthStore case final authStore?
+                    when state.filter == AppConnectionsFilter.all ||
+                        state.filter == AppConnectionsFilter.providers)
+                  ListenableBuilder(
+                    listenable: authStore,
+                    builder: (context, _) {
+                      final stale = authStore.staleForProfile(
+                        _session.profileName,
+                      );
+                      if (stale.isEmpty) return const SizedBox.shrink();
+                      return Column(
+                        children: [
+                          for (final health in stale) ...[
+                            const SizedBox(height: WingSpacing.sm),
+                            ProviderAuthRecoveryBanner(
+                              health: health,
+                              onRefreshAuth:
+                                  (authStore.supportsRefresh ||
+                                      widget.onRefreshAuth != null)
+                                  ? () async {
+                                      final ProviderAuthRefreshOutcome outcome;
+                                      if (authStore.supportsRefresh) {
+                                        outcome = await authStore
+                                            .refreshProviderAuth(
+                                              health.provider,
+                                              profile: _session.profileName,
+                                            );
+                                      } else {
+                                        final tempStore =
+                                            ProviderAuthHealthStore(
+                                              refreshRpc: widget.onRefreshAuth,
+                                            );
+                                        try {
+                                          outcome = await tempStore
+                                              .refreshProviderAuth(
+                                                health.provider,
+                                                profile: _session.profileName,
+                                              );
+                                          if (outcome.health != null) {
+                                            authStore.recordChanged(
+                                              outcome.health!,
+                                              profile: _session.profileName,
+                                            );
+                                          }
+                                        } finally {
+                                          tempStore.dispose();
+                                        }
+                                      }
+                                      if (outcome.isHealthy && mounted) {
+                                        unawaited(
+                                          _session.refreshSource(
+                                            AppConnectionKind.provider,
+                                          ),
+                                        );
+                                      }
+                                      return outcome;
+                                    }
+                                  : null,
+                              onSignIn: widget.onOpenProvider == null
+                                  ? null
+                                  : () async {
+                                      await widget.onOpenProvider!(
+                                        context,
+                                        health.provider,
+                                      );
+                                      if (mounted) {
+                                        await _session.refreshSource(
+                                          AppConnectionKind.provider,
+                                        );
+                                      }
+                                    },
+                            ),
+                          ],
+                        ],
+                      );
+                    },
+                  ),
                 const SizedBox(height: WingSpacing.md),
                 if (widget.onOpenDraft case final draft?
                     when _session.suggestions.isNotEmpty)

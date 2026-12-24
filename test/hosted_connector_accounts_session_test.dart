@@ -586,5 +586,191 @@ void main() {
         expect(session.policy?.revision, '01JCCCCCCCCCCCCCCCCCCCCCCC');
       },
     );
+
+    test(
+      'failed POLICY_CONFLICT reconciliation keeps state unverified and surfaces a distinct failure message',
+      () async {
+        var failReconcileRefresh = false;
+
+        fixture.rpcOverride = (method, params) async {
+          fixture.calls.add((method, Map.of(params)));
+          switch (method) {
+            case 'connectors.list':
+              if (failReconcileRefresh) {
+                throw StateError('Network dropped during reconcile');
+              }
+              return {
+                'available': true,
+                'connectors': [
+                  {
+                    'connector': 'calendar',
+                    'enabled': true,
+                    'connected': true,
+                    'connection_status': 'active',
+                    'status_reason': null,
+                    'gateway_disabled_tools': <String>[],
+                  },
+                ],
+              };
+            case 'connectors.policy.get':
+              if (failReconcileRefresh) {
+                throw StateError('Network dropped during reconcile');
+              }
+              return {
+                'layers': [
+                  {
+                    'kind': 'member',
+                    'revision': '01JAAAAAAAAAAAAAAAAAAAAAAA',
+                    'body': {'mode': 'unrestricted'},
+                  },
+                ],
+                'effective': {
+                  'version': 1,
+                  'revision': '01JAAAAAAAAAAAAAAAAAAAAAAA',
+                  'issued_at_ms': 1700000000000,
+                  'mode': 'unrestricted',
+                },
+              };
+            case 'connectors.policy.set':
+              throw JsonRpcError(
+                method,
+                'Connector policy changed. Refresh and try again.',
+                reason: 'POLICY_CONFLICT',
+              );
+            default:
+              return fixture.rpc(method, params);
+          }
+        };
+
+        await session.refreshConnectorPolicy();
+        expect(session.canMutate, isTrue);
+
+        failReconcileRefresh = true;
+        expect(
+          await session.setConnectorEnabled('calendar', enabled: false),
+          isFalse,
+        );
+        expect(session.canMutate, isFalse);
+        expect(session.error, contains('changed elsewhere'));
+        expect(session.error, contains('refreshing the latest state failed'));
+        expect(session.error, isNot(contains('latest state is loaded')));
+
+        // Explicit refresh recovers verification once the backend responds again.
+        failReconcileRefresh = false;
+        await session.refreshConnectorPolicy();
+        expect(session.canMutate, isTrue);
+        expect(session.error, isNull);
+      },
+    );
+
+    test(
+      'overlapping older full-list read cannot overwrite newer reconciled connector policy state',
+      () async {
+        final profile = fixture.server.profile('personal');
+        final staleListGate = Completer<Map<String, dynamic>>();
+        final stalePolicyGate = Completer<Map<String, dynamic>>();
+        var listReads = 0;
+        var policyReads = 0;
+
+        fixture.rpcOverride = (method, params) async {
+          switch (method) {
+            case 'connectors.list':
+              listReads++;
+              if (listReads == 1) return staleListGate.future;
+              return {
+                'available': true,
+                'connectors': [
+                  {
+                    'connector': 'calendar',
+                    'enabled': false,
+                    'connected': true,
+                    'connection_status': 'active',
+                    'status_reason': null,
+                    'gateway_disabled_tools': <String>[],
+                  },
+                ],
+              };
+            case 'connectors.policy.get':
+              policyReads++;
+              if (policyReads == 1) return stalePolicyGate.future;
+              return {
+                'layers': [
+                  {
+                    'kind': 'member',
+                    'revision': 'rev-new',
+                    'body': {'mode': 'unrestricted'},
+                  },
+                ],
+                'effective': {
+                  'version': 1,
+                  'revision': 'rev-new',
+                  'issued_at_ms': 1700000001000,
+                  'mode': 'unrestricted',
+                },
+              };
+            case 'connectors.policy.set':
+              throw JsonRpcError(
+                method,
+                'Connector policy changed.',
+                reason: 'POLICY_CONFLICT',
+              );
+            default:
+              return fixture.rpc(method, params);
+          }
+        };
+
+        // Start an older full-list + policy read and hold it in flight.
+        final olderListRead = profile.readHostedConnectorList();
+        final olderPolicyRead = profile.readHostedConnectorPolicy();
+
+        // While held, a toggle hits POLICY_CONFLICT and reconciles newer state.
+        final outcome = await profile.toggleHostedConnectorWithReconcile(
+          'calendar',
+          enabled: false,
+          currentPolicy: HostedConnectorPolicy(
+            revision: 'rev-old',
+            effectiveMode: 'unrestricted',
+          ),
+        );
+        expect(outcome.conflict, isTrue);
+        expect(outcome.reconciled, isTrue);
+        expect(profile.cachedHostedConnectorPolicy?.revision, 'rev-new');
+        expect(profile.cachedHostedConnectorStatuses?['calendar']?.enabled, isFalse);
+
+        // Now complete the older held reads with stale data — they must not win.
+        staleListGate.complete({
+          'available': true,
+          'connectors': [
+            {
+              'connector': 'calendar',
+              'enabled': true,
+              'connected': true,
+              'connection_status': 'active',
+              'status_reason': null,
+              'gateway_disabled_tools': <String>[],
+            },
+          ],
+        });
+        stalePolicyGate.complete({
+          'layers': [
+            {
+              'kind': 'member',
+              'revision': 'rev-old',
+              'body': {'mode': 'unrestricted'},
+            },
+          ],
+          'effective': {
+            'version': 1,
+            'revision': 'rev-old',
+            'issued_at_ms': 1700000000000,
+            'mode': 'unrestricted',
+          },
+        });
+        await Future.wait([olderListRead, olderPolicyRead]);
+
+        expect(profile.cachedHostedConnectorPolicy?.revision, 'rev-new');
+        expect(profile.cachedHostedConnectorStatuses?['calendar']?.enabled, isFalse);
+      },
+    );
   });
 }

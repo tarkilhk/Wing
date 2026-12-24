@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 
+import 'support/wing_client_identity_fixture.dart';
 import 'package:wing/core/models/canonical_session.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -496,12 +498,14 @@ void main() {
                     {'id': around, 'role': 'assistant', 'content': 'Branch point'},
                   ],
                   'pagination': {
+                    'row_id': around,
                     'offset': 0,
                     'limit': 120,
+                    'total': 1,
                     'returned': 1,
-                    'has_more': false,
-                    'next_cursor': null,
-                    'order': 'latest',
+                    'has_older': false,
+                    'has_newer': false,
+                    'order': 'oldest',
                   },
                 };
               }
@@ -755,7 +759,19 @@ void main() {
       expect(clarifyCall.$2['execution_generation'], 2);
       expect(clarifyCall.$2['prompt_id'], 'restored-clarify-1');
 
-      // U13: Live provider.auth.changed updates store + callback, and refresh
+      // U13 (H8): Fresh connection automatically queries provider.auth.status
+      // without synthetic provider.auth.changed events!
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(rpcCalls.any((c) => c.$1 == 'provider.auth.status'), isTrue);
+      expect(
+        controller.providerAuthHealth
+            .healthFor('default', 'openai-codex')
+            ?.isStale,
+        isTrue,
+      );
+      expect(authCallbacks, hasLength(1));
+
+      // Live provider.auth.changed updates store + callback, and refresh
       // updates to healthy.
       gw.onEvent?.call(
         StreamEvent(
@@ -776,7 +792,7 @@ void main() {
             ?.isStale,
         isTrue,
       );
-      expect(authCallbacks, hasLength(1));
+      expect(authCallbacks, hasLength(2));
       final refreshOutcome = await controller.refreshProviderAuth(
         'openai-codex',
       );
@@ -833,10 +849,286 @@ void main() {
         'goal.clear',
       );
 
-      // U25: openParentChat opens parent and jumps directly to fork_after_row_id.
-      await controller.openParentChat(child);
+      // U25 (L3): openParentChat opens parent, jumps directly to fork_after_row_id,
+      // and returns null on success.
+      expect(await controller.openParentChat(child), isNull);
       expect(controller.current?.chat?.key.sessionId, 'parent-chat');
       expect(aroundRequests, [42]);
+    },
+  );
+
+  test(
+    'goal_resume token preserved through prompt.submit (M3), superseded commands.catalog discarded on skills.changed (M8), fresh auth snapshot synced (H8), and openParentChat surfaces jump failure (L3)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+
+      final authSnapshots = <(String, String, List<ProviderAuthHealth>)>[];
+      final submittedPayloads = <Map<String, dynamic>>[];
+      var commandCatalogCount = 0;
+      final firstCatalogGate = Completer<void>();
+      final firstCatalogStarted = Completer<void>();
+      var authStatusProviders = <Map<String, dynamic>>[
+        {
+          'provider': 'anthropic',
+          'provider_label': 'Claude',
+          'status': 'stale',
+          'cli_command': 'claude login',
+          'checked_at': 1000,
+        },
+      ];
+      var missingAroundRow = false;
+      late ProfileGateway gw;
+
+      final controller = ProfileWorkspaceController(
+        connectionIdentity: 'm3-m8-h8-l3-test',
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'conn-1',
+            label: 'Host',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        onProviderAuthSnapshot: (connId, profileName, items) {
+          authSnapshots.add((connId, profileName, List.of(items)));
+        },
+        gatewayFactory: (WorkspaceScope scope) {
+          gw = ProfileGateway(
+            loadClientIdentity: loadTestWingClientIdentity,
+            scope: scope,
+            discover: () async => const ProfileDiscovery(
+              profiles: [HermesProfile(name: 'default')],
+              currentName: 'default',
+              activeName: 'default',
+            ),
+            get: (endpoint, query) async {
+              if (endpoint == 'sessions') {
+                return {
+                  'offset': 0,
+                  'limit': 50,
+                  'total': 2,
+                  'sessions': [
+                    {'id': 'parent-chat', 'title': 'Parent', 'profile': 'default'},
+                    {
+                      'id': 'child-chat',
+                      'title': 'Child',
+                      'profile': 'default',
+                      'parent_session_id': 'parent-chat',
+                      'fork_after_row_id': 99,
+                    },
+                  ],
+                };
+              }
+              if (endpoint.endsWith('/messages/around')) {
+                return {
+                  'session_id': 'parent-chat',
+                  'messages': missingAroundRow
+                      ? <Map<String, dynamic>>[]
+                      : [
+                          {'id': 99, 'role': 'assistant', 'content': 'Branch'},
+                        ],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 120,
+                    'returned': missingAroundRow ? 0 : 1,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              if (endpoint.endsWith('/messages')) {
+                return {
+                  'session_id': Uri.decodeComponent(endpoint.split('/')[1]),
+                  'messages': [],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 50,
+                    'returned': 0,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              return {};
+            },
+            rpc: (method, params) async {
+              switch (method) {
+                case 'projects.tree':
+                  return {'projects': []};
+                case 'session.resume':
+                  final sid = params['session_id'] as String;
+                  final snap = {
+                    ...snapshot(id: sid, sequence: 1, generation: 1),
+                    'stored_session_id': sid,
+                    'status': 'idle',
+                    'running': false,
+                    if (sid == 'child-chat') ...{
+                      'parent_session_id': 'parent-chat',
+                      'fork_after_row_id': 99,
+                    },
+                    'info': {'profile_name': 'default'},
+                  };
+                  gw.canonical.snapshot(snap);
+                  return snap;
+                case 'provider.auth.status':
+                  return {'providers': authStatusProviders};
+                case 'commands.catalog':
+                  final callNumber = ++commandCatalogCount;
+                  if (callNumber == 1) {
+                    firstCatalogStarted.complete();
+                    await firstCatalogGate.future;
+                    return {
+                      'pairs': [
+                        ['/old-skill', 'Stale skill'],
+                      ],
+                      'commands': {},
+                      'warning': '',
+                    };
+                  }
+                  return {
+                    'pairs': [
+                      ['/fresh-skill', 'Fresh skill'],
+                    ],
+                    'commands': {},
+                    'warning': '',
+                  };
+                case 'session.control':
+                  return {
+                    'control': {
+                      'goal': {
+                        'title': 'Ship',
+                        'status': 'paused',
+                        'turns_used': 5,
+                        'max_turns': 5,
+                        'created_at': 10.0,
+                        'updated_at': 10.0,
+                        'contract': {
+                          'outcome': 'Ship',
+                          'verification': '',
+                          'constraints': '',
+                          'boundaries': '',
+                          'stop_when': '',
+                        },
+                        'subgoals': const [],
+                        'gates': const [],
+                      },
+                      'revision': 'rev-1',
+                      'updated_at': 11.0,
+                    },
+                    'dispatch': {
+                      'type': 'send',
+                      'output': null,
+                      'notice': null,
+                      'message': 'Resume goal execution',
+                      'display': '/goal continue',
+                    },
+                    'goal_resume': 'opaque-resume-token-1',
+                  };
+                case 'command.dispatch':
+                  return {
+                    'type': 'send',
+                    'message': 'Continue for 3 turns',
+                    'display': '/goal continue 3',
+                    'goal_resume': 'opaque-resume-token-2',
+                  };
+                case 'prompt.submit':
+                  submittedPayloads.add(Map<String, dynamic>.from(params));
+                  return {
+                    'admission_id': 'adm-${submittedPayloads.length}',
+                    'input_id': params['submission_id'],
+                    'ref': {'session_id': params['session_id'], 'profile_id': '/p'},
+                    'sequence': submittedPayloads.length + 1,
+                    'status': 'started',
+                    'text': params['text'],
+                    'execution_generation': 1,
+                    'controls': ['steer', 'replace'],
+                  };
+                default:
+                  return {};
+              }
+            },
+          );
+          return gw;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+
+      // H8: Authoritative snapshot published on fresh connect, and cleared
+      // snapshot clears stale provider on reconnect/refresh.
+      expect(authSnapshots, hasLength(1));
+      expect(authSnapshots.single.$3.single.provider, 'anthropic');
+      expect(authSnapshots.single.$3.single.isStale, isTrue);
+      authStatusProviders = [];
+      await controller.refreshProviderAuthStatus(profile: 'default');
+      expect(authSnapshots, hasLength(2));
+      expect(authSnapshots.last.$3, isEmpty);
+
+      final child = (await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'child-chat'),
+      ))!;
+
+      // M3: goal.resume and /goal continue <N> forward opaque goal_resume on prompt.submit.
+      const goal = SessionGoal(
+        title: 'Ship',
+        status: SessionGoalStatus.paused,
+        turnsUsed: 5,
+        maxTurns: 5,
+        createdAt: 10.0,
+        contract: SessionGoalContract(
+          outcome: 'Ship',
+          verification: '',
+          constraints: '',
+          boundaries: '',
+          stopWhen: '',
+        ),
+        subgoals: [],
+        gates: [],
+      );
+      expect(await controller.continueGoal(child, goal), isTrue);
+      expect(submittedPayloads.last['goal_resume'], 'opaque-resume-token-1');
+
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'turn.end',
+          sessionId: 'child-chat',
+          data: {'text': 'Done'},
+          envelope: {'replay_epoch': 'epoch', 'seq': 3},
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+
+      expect(await controller.continueGoal(child, goal, turns: 3), isTrue);
+      expect(submittedPayloads.last['goal_resume'], 'opaque-resume-token-2');
+
+      // M8: Superseded commands.catalog read is discarded when skills.changed arrives in flight.
+      final pendingCatalog = controller.commandCatalog(child);
+      await firstCatalogStarted.future;
+      gw.onEvent?.call(
+        StreamEvent(type: 'skills.changed', data: {'profile': 'default'}),
+      );
+      firstCatalogGate.complete();
+      final resolvedCatalog = await pendingCatalog;
+      expect(commandCatalogCount, 2);
+      expect(resolvedCatalog.commands.map((c) => c.text), ['/fresh-skill']);
+
+      // L3: openParentChat returns jumpToMessage error when branch-point row is missing,
+      // while keeping the opened parent chat visible.
+      missingAroundRow = true;
+      final jumpError = await controller.openParentChat(child);
+      expect(jumpError, isNotNull);
+      expect(jumpError, contains("Couldn't jump"));
+      expect(controller.current?.chat?.key.sessionId, 'parent-chat');
     },
   );
 }

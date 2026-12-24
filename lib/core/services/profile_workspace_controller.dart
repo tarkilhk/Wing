@@ -140,7 +140,6 @@ class ProfileChat {
   String? _parentSessionId;
   int? _forkAfterRowId;
   MessageReplyQuote? _replyingTo;
-  final Map<ComposerQueueId, MessageReplyQuote> _queuedReplyQuotes = {};
   final Map<String, MessageReplyQuote> _submissionReplyQuotes = {};
   final Map<String, ({String path, String mime})> _stagedMediaByRef = {};
   bool _needsPostSettleHistoryRefresh = false;
@@ -404,6 +403,8 @@ final class _CommandCatalogRead {
 
 class ProfileWorkspaceData {
   _CommandCatalogRead? _commandCatalog;
+  int _commandCatalogGeneration = 0;
+  bool _authStatusRequestedForConnection = false;
   final ProfileGateway gateway;
   List<Map<String, dynamic>> _sessions = const [];
   int? _nextSessionOffset;
@@ -816,6 +817,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String? profileName,
   })?
   _onProviderAuthChanged;
+  final void Function(
+    String connectionId,
+    String profileName,
+    List<ProviderAuthHealth> items,
+  )?
+  _onProviderAuthSnapshot;
   late final ProviderAuthHealthStore _providerAuthHealth =
       ProviderAuthHealthStore(
         statusRpc: ({String? profile}) async {
@@ -1263,6 +1270,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       String? profileName,
     })?
     onProviderAuthChanged,
+    void Function(
+      String connectionId,
+      String profileName,
+      List<ProviderAuthHealth> items,
+    )?
+    onProviderAuthSnapshot,
     OperationalErrorReporter? onOperationalError,
     this.onNotificationInputs,
     this.onNotificationRead,
@@ -1277,6 +1290,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
   }) : _notificationInputsFor = notificationInputsFor,
        // ignore: prefer_initializing_formals
        _onProviderAuthChanged = onProviderAuthChanged,
+       // ignore: prefer_initializing_formals
+       _onProviderAuthSnapshot = onProviderAuthSnapshot,
        // ignore: prefer_initializing_formals
        _onOperationalError = onOperationalError,
        _now = now ?? DateTime.now,
@@ -3767,7 +3782,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource.gateway.connectionStatus = connectionStatus;
       resource.gateway.onEvent = (event) => _event(resource, event);
       resource.gateway.onConnectionChanged = (connected) {
+        if (connected && !_closed) {
+          _scheduleProviderAuthStatusRefresh(resource);
+          return;
+        }
         if (!connected && !_closed) {
+          resource._authStatusRequestedForConnection = false;
           _invalidateProjectMembership(resource);
           // Losing transport does not erase work already verified as unfinished.
           _uncertainNotificationRuntimes.addAll(_backgroundChats.keys);
@@ -4258,6 +4278,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           : readSessions();
       sessionsFuture.ignore();
       await target.gateway.connect();
+      _scheduleProviderAuthStatusRefresh(target);
       final projectsFuture = target.gateway
           .projects()
           .then<(List<Map<String, dynamic>>?, String?)>(
@@ -4460,6 +4481,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       await initialize();
       return;
     }
+    resource._commandCatalogGeneration++;
     resource._commandCatalog = null;
     if (await switchProfile(resource.scope.profileName)) {
       await reconnect(resource.scope);
@@ -5276,6 +5298,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
   /// Clears any staged quote-reply target on [chat].
   void clearReplyingTo(ProfileChat chat) => setReplyingTo(chat, null);
 
+  void _scheduleProviderAuthStatusRefresh(ProfileWorkspaceData resource) {
+    if (_closed || resource._authStatusRequestedForConnection) return;
+    resource._authStatusRequestedForConnection = true;
+    unawaited(
+      refreshProviderAuthStatus(profile: resource.scope.profileName).catchError(
+        (Object _) {
+          resource._authStatusRequestedForConnection = false;
+          return null;
+        },
+      ),
+    );
+  }
+
   /// Queries `provider.auth.status` for [profile] (defaults to active profile).
   Future<List<ProviderAuthHealth>?> refreshProviderAuthStatus({
     String? profile,
@@ -5286,12 +5321,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         : (current?.scope.profileName ?? 'default');
     final items = await _providerAuthHealth.loadStatus(profile: targetProfile);
     if (items != null && !_closed) {
-      for (final item in items) {
-        _onProviderAuthChanged?.call(
-          connection.id,
-          item,
-          profileName: targetProfile,
-        );
+      if (_onProviderAuthSnapshot case final onSnapshot?) {
+        onSnapshot(connection.id, targetProfile, items);
+      } else {
+        for (final item in items) {
+          _onProviderAuthChanged?.call(
+            connection.id,
+            item,
+            profileName: targetProfile,
+          );
+        }
       }
     }
     return items;
@@ -6498,11 +6537,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat._sessionControlError = _sessionContinuationError;
           return false;
         }
+        final goalResume = response['goal_resume'];
         final accepted = await _sendPrompt(
           chat,
           prompt: message,
           display: dispatch.display,
           preserveComposer: true,
+          goalResume: goalResume,
         );
         if (!accepted) {
           if (_sessionControlIsCurrent(resource, chat, runtime)) {
@@ -6596,6 +6637,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           prompt: (result['message'] as String).trim(),
           display: result['display'] as String? ?? '/goal continue $turns',
           preserveComposer: true,
+          goalResume: result['goal_resume'],
         );
         if (!accepted) {
           if (_sessionControlIsCurrent(resource, chat, runtime)) {
@@ -7859,7 +7901,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
         .._key = ProfileSessionKey(resource.scope, newSessionId)
         .._intelligenceRuntime = preserveIntelligence ? newRuntime : null
         .._replyingTo = null
-        .._queuedReplyQuotes.clear()
         .._submissionReplyQuotes.clear()
         .._stagedMediaByRef.clear()
         .._savingExpiredApprovalRules.clear()
@@ -9205,7 +9246,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return chat._parentSessionId;
   }
 
-  Future<void> openParentChat(ProfileChat chat, {int? forkAfterRowId}) async {
+  Future<String?> openParentChat(
+    ProfileChat chat, {
+    int? forkAfterRowId,
+  }) async {
     final resource = _commandOwner(chat);
     final parent = parentSessionId(chat);
     if (parent == null) throw StateError('This chat has no server parent');
@@ -9213,8 +9257,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         _serverForkAfterRowId(forkAfterRowId) ?? this.forkAfterRowId(chat);
     final opened = await openSession(ProfileSessionKey(resource.scope, parent));
     if (opened != null && targetRowId != null) {
-      await jumpToMessage(opened, rowId: targetRowId);
+      return jumpToMessage(opened, rowId: targetRowId);
     }
+    return null;
   }
 
   /// Canonical branch preparation and commit both require an idle source.
@@ -10560,6 +10605,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
+  ValueListenable<int> modelCatalogRevision(ProfileChat chat) =>
+      _owned(chat).gateway.modelCatalog.revisionNotifier;
+
   Future<List<ModelChoice>> refreshModelChoices(ProfileChat chat) async {
     final gateway = _owned(chat).gateway;
     final catalog = await gateway.modelCatalog.load(refresh: true);
@@ -10998,6 +11046,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final runtime = chat.runtime.runtimeId;
     final cached = resource._commandCatalog;
     if (cached != null && cached.runtimeId == runtime) return cached.future;
+    final generation = resource._commandCatalogGeneration;
     final read = _CommandCatalogRead(runtime);
     resource._commandCatalog = read;
     return read.future = (() async {
@@ -11012,11 +11061,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
             chat.runtime.runtimeId != runtime) {
           throw StateError('Chat reconnected while loading commands.');
         }
-        if (identical(resource._commandCatalog, read)) {
-          read.value = catalog;
-          _composerChanges.notifyListeners();
-          _changed();
+        if (resource._commandCatalogGeneration != generation ||
+            !identical(resource._commandCatalog, read)) {
+          return await commandCatalog(chat);
         }
+        read.value = catalog;
+        _composerChanges.notifyListeners();
+        _changed();
         return catalog;
       } catch (_) {
         if (identical(resource._commandCatalog, read)) {
@@ -11047,6 +11098,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (result['output'] is! String || result['result'] is! Map) {
       throw const FormatException('Invalid skills reload response');
     }
+    resource._commandCatalogGeneration++;
     resource._commandCatalog = null;
     await commandCatalog(chat);
     requireCaptured();
@@ -11223,91 +11275,196 @@ class ProfileWorkspaceController extends ChangeNotifier {
             'Wait for the current turn or stop it before running /$name.',
           );
         }
-        Map<String, dynamic> result;
+        const slashExecAttachmentCommands = {'review', 'refine'};
+        final wantsSlashAttachments =
+            slashExecAttachmentCommands.contains(name) &&
+            chat.composer.observation.attachments.isNotEmpty;
+        ComposerSubmission? slashAttachmentTicket;
+        ComposerDelivery? slashAttachmentSettlement;
+        var slashDispatched = false;
+        var slashConsumedMediaKeys = const <String>[];
         final runtimeId = chat.runtime.runtimeId;
-        chat._runtime.beginCommandDispatch();
+        Map<String, dynamic> result;
+        if (wantsSlashAttachments) {
+          slashAttachmentTicket = await chat.composer.beginSubmission(
+            prompt: original,
+            preserveComposer: true,
+            captureAttachments: true,
+          );
+        }
         try {
-          result = await resource.gateway.dispatchCommand(
-            sessionId: runtimeId,
-            name: name,
-            argument: argument,
-            canDispatch: () {
-              try {
-                return identical(_commandOwner(chat), resource) &&
-                    chat.runtime.runtimeId == runtimeId;
-              } on StateError {
-                return false;
-              }
-            },
-          );
-        } finally {
-          chat._runtime.finishCommandDispatch();
-        }
-        final type = result['type'];
-        if (type == 'alias') {
-          final target = result['target'] as String? ?? '';
-          final alias = SlashInvocation.parse(
-            '${target.startsWith('/') ? '' : '/'}$target',
-          );
-          if (alias == null) {
-            throw const FormatException('Invalid command alias');
-          }
-          name = catalog.resolve(alias.name);
-          argument = [
-            alias.argument,
-            argument,
-          ].where((s) => s.isNotEmpty).join(' ');
-          continue;
-        }
-        for (final key in ['notice', 'warning', 'output']) {
-          final line = result[key];
-          if (line is String && line.isNotEmpty) {
-            chat.reading.appendCommandNotice(line, command: '/$name');
-          }
-        }
-        if (type == 'skill' || type == 'send' || type == 'prefill') {
-          var message = result['message'];
-          if (message is! String || message.isEmpty) {
-            throw const FormatException('Command returned an empty prompt');
-          }
-          if (type == 'prefill') {
-            await chat.composer.finishCommand(draftRevision, prefill: message);
-            // /undo changes server history. Read through the runtime owner.
-            await refreshHistory(chat);
-          } else {
-            if (type == 'skill') {
-              final extraSkills = await _expandInlineSkills(
+          List<Map<String, dynamic>>? slashMediaAttachments;
+          String? slashCommandArgument;
+          if (slashAttachmentTicket != null) {
+            final uploaded = await chat.composer.upload(
+              slashAttachmentTicket,
+              runtimeId: runtimeId,
+              upload: (file) => _uploadDraftAttachment(
+                resource,
                 chat,
-                original,
-                excluding: {'/$name'},
-              );
-              if (extraSkills != null) message = '$message\n\n$extraSkills';
-            }
-            await _sendPrompt(
+                runtime: runtimeId,
+                file: file,
+              ),
+            );
+            final partitioned = _partitionUploadedAttachments(
               chat,
-              prompt: message,
-              display: result['display'] as String? ?? original,
-              commandPrompt: chat._runtime.captureCommandPrompt(),
+              fileReferences: uploaded.fileReferences,
+              images: uploaded.images,
             );
+            // Pass `attachments` even when empty (plain `@file:` refs only) so
+            // stock Hermes validates attachment capability for the command.
+            slashMediaAttachments = partitioned.mediaAttachments;
+            slashConsumedMediaKeys = partitioned.consumedMediaKeys;
+            slashCommandArgument = [
+              argument,
+              ...partitioned.plainFileRefs,
+            ].where((v) => v.isNotEmpty).join('\n');
+            if (!identical(_commandOwner(chat), resource) ||
+                chat.runtime.runtimeId != runtimeId) {
+              throw StateError(
+                'Chat changed. The command result was not applied.',
+              );
+            }
           }
-        } else if ((type == null || type == 'exec' || type == 'plugin') &&
-            result['output'] is String) {
-          if (chat.composer.observation.attachments.isNotEmpty) {
-            chat.reading.appendCommandNotice(
-              'Attachments remain in the composer for your next message.',
-            );
-          }
-          await chat.composer.finishCommand(draftRevision);
+          chat._runtime.beginCommandDispatch();
           try {
-            await refreshHistory(chat);
-            await _refreshSessions(resource);
-          } catch (_) {
-            chat.reading.appendCommandNotice(
-              'Command finished. Refresh to reload history.',
+            slashDispatched = true;
+            result = await resource.gateway.dispatchCommand(
+              sessionId: runtimeId,
+              name: name,
+              argument: argument,
+              attachments: slashMediaAttachments,
+              slashCommandArgument: slashCommandArgument,
+              canDispatch: () {
+                try {
+                  return identical(_commandOwner(chat), resource) &&
+                      chat.runtime.runtimeId == runtimeId;
+                } on StateError {
+                  return false;
+                }
+              },
+            );
+          } finally {
+            chat._runtime.finishCommandDispatch();
+          }
+          final type = result['type'];
+          if (type == 'alias') {
+            if (slashAttachmentTicket != null) {
+              final ticketToSettle = slashAttachmentTicket;
+              slashAttachmentTicket = null;
+              await chat.composer.settle(
+                ticketToSettle,
+                ComposerDelivery.definitelyUnsent,
+              );
+            }
+            final target = result['target'] as String? ?? '';
+            final alias = SlashInvocation.parse(
+              '${target.startsWith('/') ? '' : '/'}$target',
+            );
+            if (alias == null) {
+              throw const FormatException('Invalid command alias');
+            }
+            name = catalog.resolve(alias.name);
+            argument = [
+              alias.argument,
+              argument,
+            ].where((s) => s.isNotEmpty).join(' ');
+            continue;
+          }
+          for (final key in ['notice', 'warning', 'output']) {
+            final line = result[key];
+            if (line is String && line.isNotEmpty) {
+              chat.reading.appendCommandNotice(line, command: '/$name');
+            }
+          }
+          if (type == 'skill' || type == 'send' || type == 'prefill') {
+            if (slashAttachmentTicket != null) {
+              final ticketToSettle = slashAttachmentTicket;
+              slashAttachmentTicket = null;
+              await chat.composer.settle(
+                ticketToSettle,
+                ComposerDelivery.definitelyUnsent,
+              );
+            }
+            var message = result['message'];
+            if (message is! String || message.isEmpty) {
+              throw const FormatException('Command returned an empty prompt');
+            }
+            if (type == 'prefill') {
+              await chat.composer.finishCommand(
+                draftRevision,
+                prefill: message,
+              );
+              // /undo changes server history. Read through the runtime owner.
+              await refreshHistory(chat);
+            } else {
+              if (type == 'skill') {
+                final extraSkills = await _expandInlineSkills(
+                  chat,
+                  original,
+                  excluding: {'/$name'},
+                );
+                if (extraSkills != null) message = '$message\n\n$extraSkills';
+              }
+              await _sendPrompt(
+                chat,
+                prompt: message,
+                display: result['display'] as String? ?? original,
+                commandPrompt: chat._runtime.captureCommandPrompt(),
+                goalResume: result['goal_resume'],
+              );
+            }
+          } else if ((type == null || type == 'exec' || type == 'plugin') &&
+              result['output'] is String) {
+            if (slashAttachmentTicket != null) {
+              final ticketToSettle = slashAttachmentTicket;
+              slashAttachmentTicket = null;
+              final attachmentsUsed = result['attachments_used'] == true;
+              if (attachmentsUsed) {
+                for (final key in slashConsumedMediaKeys) {
+                  chat._stagedMediaByRef.remove(key);
+                }
+                await chat.composer.settle(
+                  ticketToSettle,
+                  ComposerDelivery.accepted,
+                );
+              } else {
+                await chat.composer.settle(
+                  ticketToSettle,
+                  ComposerDelivery.definitelyUnsent,
+                );
+              }
+            }
+            if (chat.composer.observation.attachments.isNotEmpty) {
+              chat.reading.appendCommandNotice(
+                'Attachments remain in the composer for your next message.',
+              );
+            }
+            await chat.composer.finishCommand(draftRevision);
+            try {
+              await refreshHistory(chat);
+              await _refreshSessions(resource);
+            } catch (_) {
+              chat.reading.appendCommandNotice(
+                'Command finished. Refresh to reload history.',
+              );
+            }
+          } else {
+            throw FormatException('Unsupported command response: $type');
+          }
+        } catch (error) {
+          slashAttachmentSettlement ??=
+              slashDispatched && !_isExplicitGatewayRefusal(error)
+              ? ComposerDelivery.uncertain
+              : ComposerDelivery.definitelyUnsent;
+          rethrow;
+        } finally {
+          if (slashAttachmentTicket != null) {
+            await chat.composer.settle(
+              slashAttachmentTicket,
+              slashAttachmentSettlement ?? ComposerDelivery.definitelyUnsent,
             );
           }
-        } else {
-          throw FormatException('Unsupported command response: $type');
         }
         break;
       }
@@ -11870,15 +12027,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 filename: file.name,
               );
               final uploadedPath = uploaded['path'];
-              if (uploadedPath is! String || uploadedPath.trim().isEmpty) {
+              if (uploaded['ok'] == false ||
+                  uploadedPath is! String ||
+                  uploadedPath.trim().isEmpty) {
                 throw AttachmentDraftException(
                   'Could not stage ${file.name} on the Hermes host.',
                 );
               }
-              mediaResult = await resource.gateway.attachMedia(
-                sessionId: runtime,
-                path: uploadedPath,
-              );
+              final path = uploadedPath.trim();
+              final rawMime = uploaded['mime_type'] ?? uploaded['mime'];
+              final mime = rawMime is String && rawMime.trim().isNotEmpty
+                  ? rawMime.trim()
+                  : inferAttachmentMediaType(file.name);
+              chat._replaceableUnsubmittedRuntime = false;
+              chat._stagedMediaByRef[path] = (path: path, mime: mime);
+              return FileAttachmentReceipt(path);
             } on StateError {
               // Dashboard HTTP writes unavailable (e.g. unit fixtures): fall
               // back to inline media.attach_bytes directly.
@@ -11970,6 +12133,24 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
+  static bool _isExplicitGatewayRefusal(Object error) =>
+      error is JsonRpcError &&
+      (const {
+            'invalid_params',
+            'permission_denied',
+            'session_read_only',
+            'session_superseded',
+            'not_found',
+            'profile_mismatch',
+            'admission_conflict',
+            'unsupported_control',
+            'method_not_found',
+          }.contains(error.reason) ||
+          (error.code != null &&
+              (error.code == -32602 ||
+                  error.code == -32601 ||
+                  (error.code! >= 4000 && error.code! < 5000))));
+
   Future<void> _startTaskDelivery(
     ProfileChat chat,
     ProfileWorkspaceData resource, {
@@ -11981,15 +12162,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
     ComposerSubmission? attachmentTicket;
-    var plainFileRefs = const <String>[];
-    var mediaAttachments = const <Map<String, dynamic>>[];
+    ComposerDelivery? settlement;
+    var dispatched = false;
     var consumedMediaKeys = const <String>[];
     if (chat.composer.observation.attachments.isNotEmpty) {
       attachmentTicket = await chat.composer.beginSubmission(
         prompt: prompt,
         preserveComposer: false,
       );
-      try {
+    }
+    try {
+      var plainFileRefs = const <String>[];
+      var mediaAttachments = const <Map<String, dynamic>>[];
+      if (attachmentTicket != null) {
         final uploaded = await chat.composer.upload(
           attachmentTicket,
           runtimeId: runtime,
@@ -12008,87 +12193,77 @@ class ProfileWorkspaceController extends ChangeNotifier {
         plainFileRefs = partitioned.plainFileRefs;
         mediaAttachments = partitioned.mediaAttachments;
         consumedMediaKeys = partitioned.consumedMediaKeys;
-      } catch (_) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.definitelyUnsent,
-        );
-        rethrow;
       }
-    }
-    final wireText = await _prepareReferences(
-      chat,
-      prompt,
-      selected: chat.composer.observation.references,
-    );
-    final combinedText = [
-      plainFileRefs.join('\n'),
-      wireText,
-    ].where((v) => v.isNotEmpty).join('\n\n');
-    _commandOwner(chat);
-    if (chat.runtime.runtimeId != runtime) {
-      if (attachmentTicket != null) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.definitelyUnsent,
-        );
+      final wireText = await _prepareReferences(
+        chat,
+        prompt,
+        selected:
+            attachmentTicket?.references ??
+            chat.composer.observation.references,
+      );
+      final combinedText = [
+        plainFileRefs.join('\n'),
+        wireText,
+      ].where((v) => v.isNotEmpty).join('\n\n');
+      _commandOwner(chat);
+      if (chat.runtime.runtimeId != runtime) {
+        throw StateError('The conversation changed before sending.');
       }
-      throw StateError('The conversation changed before sending.');
-    }
-    final Map<String, dynamic> result;
-    try {
-      result = await resource.gateway.call(method, {
+      dispatched = true;
+      final result = await resource.gateway.call(method, {
         'session_id': runtime,
         'text': combinedText,
         if (mediaAttachments.isNotEmpty) 'attachments': mediaAttachments,
       });
-    } catch (_) {
-      if (attachmentTicket != null) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.definitelyUnsent,
+      final rawTaskId = result['task_id'];
+      if (rawTaskId is! String || rawTaskId.trim().isEmpty) {
+        final task = kind == SideQuestionDeliveryKind.sideQuestion
+            ? 'side question'
+            : 'background task';
+        throw FormatException(
+          'Hermes did not confirm the $task. '
+          'Check whether it started before sending this draft again.',
         );
       }
-      rethrow;
-    }
-    if (attachmentTicket != null) {
+      final taskId = rawTaskId.trim();
       for (final key in consumedMediaKeys) {
         chat._stagedMediaByRef.remove(key);
       }
-      await chat.composer.settle(attachmentTicket, ComposerDelivery.accepted);
-    }
-    final rawTaskId = result['task_id'];
-    if (rawTaskId is! String || rawTaskId.trim().isEmpty) {
-      final task = kind == SideQuestionDeliveryKind.sideQuestion
-          ? 'side question'
-          : 'background task';
-      throw FormatException(
-        'Hermes did not confirm the $task. '
-        'Check whether it started before sending this draft again.',
+      settlement = ComposerDelivery.accepted;
+      final index = chat._sideQuestionDeliveries.indexWhere(
+        (delivery) => delivery.kind == kind && delivery.taskId == taskId,
       );
-    }
-    final taskId = rawTaskId.trim();
-    final index = chat._sideQuestionDeliveries.indexWhere(
-      (delivery) => delivery.kind == kind && delivery.taskId == taskId,
-    );
-    if (index < 0) {
-      chat._sideQuestionDeliveries.add(
-        SideQuestionDelivery(
-          kind: kind,
-          taskId: taskId,
-          question: prompt,
-          state: SideQuestionDeliveryState.pending,
-        ),
-      );
-      return;
-    }
-    final delivery = chat._sideQuestionDeliveries[index];
-    if (delivery.question.isEmpty &&
-        delivery.state == SideQuestionDeliveryState.completed) {
-      chat._sideQuestionDeliveries[index] = delivery.complete(
-        result: delivery.result,
-        question: prompt,
-      );
+      if (index < 0) {
+        chat._sideQuestionDeliveries.add(
+          SideQuestionDelivery(
+            kind: kind,
+            taskId: taskId,
+            question: prompt,
+            state: SideQuestionDeliveryState.pending,
+          ),
+        );
+      } else {
+        final delivery = chat._sideQuestionDeliveries[index];
+        if (delivery.question.isEmpty &&
+            delivery.state == SideQuestionDeliveryState.completed) {
+          chat._sideQuestionDeliveries[index] = delivery.complete(
+            result: delivery.result,
+            question: prompt,
+          );
+        }
+      }
+    } catch (error) {
+      settlement ??= dispatched && !_isExplicitGatewayRefusal(error)
+          ? ComposerDelivery.uncertain
+          : ComposerDelivery.definitelyUnsent;
+      rethrow;
+    } finally {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          settlement ?? ComposerDelivery.definitelyUnsent,
+        );
+      }
     }
   }
 
@@ -12151,6 +12326,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     bool preserveComposer = false,
     ComposerQueueId? queuedPrompt,
     execution.ChatRuntimeCommandPrompt? commandPrompt,
+    Object? goalResume,
   }) async {
     final resource = _commandOwner(chat);
     final work = chat.composer.observation;
@@ -12178,7 +12354,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     final preparingTurn = chat._runtime.turnRevision;
     final replyTo = queuedPrompt != null
-        ? chat._queuedReplyQuotes[queuedPrompt]
+        ? chat.composer.queuedReplyTo(queuedPrompt)
         : (!preserveComposer ? chat._replyingTo : null);
     if (queuedPrompt == null && !preserveComposer && replyTo != null) {
       chat._replyingTo = null;
@@ -12192,7 +12368,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         prompt: prompt,
         preserveComposer: preserveComposer,
         queued: queuedPrompt,
+        replyTo: replyTo,
       );
+      final effectiveReplyTo =
+          chat.composer.submissionReplyTo(ticket) ?? replyTo;
       _changed();
       _commandOwner(chat);
       if (commandPrompt != null && !commandPrompt.current) {
@@ -12255,6 +12434,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 ? 'What do you see in this image?'
                 : 'Please review this attachment.')
           : promptText;
+      final hasGoalResume =
+          goalResume != null &&
+          (goalResume is! String || goalResume.isNotEmpty);
       final payload = <String, dynamic>{
         'session_id': runtime,
         'submission_id': ticket.submissionId,
@@ -12269,7 +12451,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (!admittingQueue && resource.gateway.canonicalClarifyBatch)
           'clarify_batch': true,
         if (attachmentsPayload.isNotEmpty) 'attachments': attachmentsPayload,
-        if (replyTo != null) 'reply_to': replyTo.toJson(),
+        if (effectiveReplyTo != null) 'reply_to': effectiveReplyTo.toJson(),
+        if (hasGoalResume) 'goal_resume': goalResume,
       };
       await chat.composer.prepareDispatch(ticket, payload: payload);
       _commandOwner(chat);
@@ -12317,8 +12500,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
           inputId: ticket.submissionId,
           text: text,
           displayText: displayText,
-          displayMetadata: replyTo != null
-              ? {'reply_to': replyTo.toJson()}
+          displayMetadata: effectiveReplyTo != null
+              ? {'reply_to': effectiveReplyTo.toJson()}
               : null,
           attachments: uploaded.display,
         );
@@ -12347,11 +12530,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       for (final key in partitioned.consumedMediaKeys) {
         chat._stagedMediaByRef.remove(key);
       }
-      if (queuedPrompt != null) {
-        chat._queuedReplyQuotes.remove(queuedPrompt);
-      }
-      if (replyTo != null && receipt.queued) {
-        chat._submissionReplyQuotes[receipt.id] = replyTo;
+      if (effectiveReplyTo != null && receipt.queued) {
+        chat._submissionReplyQuotes[receipt.id] = effectiveReplyTo;
       }
       _observeVoiceAdmission(chat, receipt);
       resource.gateway.canonical.admission(
@@ -12366,7 +12546,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // successful delivery into a false local-save failure.
       await chat.composer.settle(ticket, ComposerDelivery.accepted);
     } catch (error) {
-      if (!submitted &&
+      if (ticket == null &&
+          !submitted &&
           queuedPrompt == null &&
           !preserveComposer &&
           replyTo != null &&
@@ -12516,8 +12697,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
     }
     ComposerSubmission? attachmentTicket;
-    var plainFileRefs = const <String>[];
-    var mediaAttachments = const <Map<String, dynamic>>[];
+    ComposerDelivery? settlement;
+    var dispatched = false;
     var consumedMediaKeys = const <String>[];
     if (includeStagedAttachments &&
         chat.composer.observation.attachments.isNotEmpty) {
@@ -12525,7 +12706,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
         prompt: text,
         preserveComposer: false,
       );
-      try {
+    }
+    try {
+      var plainFileRefs = const <String>[];
+      var mediaAttachments = const <Map<String, dynamic>>[];
+      if (attachmentTicket != null) {
         final uploaded = await chat.composer.upload(
           attachmentTicket,
           runtimeId: runtime,
@@ -12544,116 +12729,88 @@ class ProfileWorkspaceController extends ChangeNotifier {
         plainFileRefs = partitioned.plainFileRefs;
         mediaAttachments = partitioned.mediaAttachments;
         consumedMediaKeys = partitioned.consumedMediaKeys;
-      } catch (_) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.definitelyUnsent,
-        );
-        rethrow;
       }
-    }
-    final expanded = text.trim().isEmpty
-        ? null
-        : await _expandInlineSkills(chat, text, excluding: const {});
-    final prepared = await _prepareReferences(
-      chat,
-      expanded ?? text,
-      selected: selected,
-    );
-    final steerText = [
-      plainFileRefs.join('\n'),
-      prepared,
-    ].where((v) => v.isNotEmpty).join('\n\n');
-    final current = resource.gateway.canonical.session(runtime);
-    if (!identical(_commandOwner(chat), resource) ||
-        chat.runtime.runtimeId != runtime ||
-        current == null ||
-        current.generation != authority.generation ||
-        current.authorityEpoch != authority.authorityEpoch ||
-        current.replayEpoch != authority.replayEpoch ||
-        resource.gateway.canonical.needsSnapshot(runtime) ||
-        current.readOnlyReason != null) {
-      if (attachmentTicket != null) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.definitelyUnsent,
-        );
+      final expanded = text.trim().isEmpty
+          ? null
+          : await _expandInlineSkills(chat, text, excluding: const {});
+      final prepared = await _prepareReferences(
+        chat,
+        expanded ?? text,
+        selected: selected,
+      );
+      final steerText = [
+        plainFileRefs.join('\n'),
+        prepared,
+      ].where((v) => v.isNotEmpty).join('\n\n');
+      final current = resource.gateway.canonical.session(runtime);
+      if (!identical(_commandOwner(chat), resource) ||
+          chat.runtime.runtimeId != runtime ||
+          current == null ||
+          current.generation != authority.generation ||
+          current.authorityEpoch != authority.authorityEpoch ||
+          current.replayEpoch != authority.replayEpoch ||
+          resource.gateway.canonical.needsSnapshot(runtime) ||
+          current.readOnlyReason != null) {
+        throw StateError('The running turn changed. Review it before steering.');
       }
-      throw StateError('The running turn changed. Review it before steering.');
-    }
-    final Map<String, dynamic> result;
-    try {
-      result = await resource.gateway.call('session.steer', {
+      dispatched = true;
+      final result = await resource.gateway.call('session.steer', {
         'session_id': runtime,
         'execution_generation': authority.generation,
         'text': steerText,
         if (mediaAttachments.isNotEmpty) 'attachments': mediaAttachments,
       });
-    } catch (_) {
-      if (attachmentTicket != null) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.definitelyUnsent,
+      if (chat.runtime.runtimeId != runtime) {
+        settlement = ComposerDelivery.uncertain;
+        throw StateError(
+          'Chat reconnected while steering. Check its history before trying again.',
         );
       }
-      rethrow;
-    }
-    if (chat.runtime.runtimeId != runtime) {
-      if (attachmentTicket != null) {
-        await chat.composer.settle(
-          attachmentTicket,
-          ComposerDelivery.uncertain,
-        );
-      }
-      throw StateError(
-        'Chat reconnected while steering. Check its history before trying again.',
-      );
-    }
-    final status = result['status']?.toString();
-    final submissionId = result['submission_id'] is String
-        ? result['submission_id'] as String
-        : null;
-    if (status == 'queued') {
-      if (attachmentTicket != null) {
+      final status = result['status']?.toString();
+      final submissionId = result['submission_id'] is String
+          ? result['submission_id'] as String
+          : null;
+      if (status == 'queued') {
         for (final key in consumedMediaKeys) {
           chat._stagedMediaByRef.remove(key);
         }
-        await chat.composer.settle(attachmentTicket, ComposerDelivery.accepted);
+        settlement = ComposerDelivery.accepted;
+        _appendAcceptedSteer(chat, text, submissionId: submissionId);
+        _changed();
+        return true;
       }
-      _appendAcceptedSteer(chat, text, submissionId: submissionId);
-      _changed();
-      return true;
+      if (status == 'rejected') {
+        settlement = ComposerDelivery.definitelyUnsent;
+        return false;
+      }
+      settlement = ComposerDelivery.uncertain;
+      throw const FormatException('Unsupported steering response.');
+    } catch (error) {
+      settlement ??= dispatched && !_isExplicitGatewayRefusal(error)
+          ? ComposerDelivery.uncertain
+          : ComposerDelivery.definitelyUnsent;
+      rethrow;
+    } finally {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          settlement ?? ComposerDelivery.definitelyUnsent,
+        );
+      }
     }
-    if (attachmentTicket != null) {
-      await chat.composer.settle(
-        attachmentTicket,
-        ComposerDelivery.definitelyUnsent,
-      );
-    }
-    if (status == 'rejected') return false;
-    throw const FormatException('Unsupported steering response.');
   }
 
   Future<bool> steer(ProfileChat chat, String rawText) async {
     _commandOwner(chat);
-    // Consumption belongs to the captured composer revision, including ABA edits.
-    if (rawText.trim().isEmpty &&
-        chat.composer.observation.attachments.isNotEmpty) {
-      return _steerRuntime(
-        chat,
-        rawText,
-        selected: chat.composer.observation.references,
-        includeStagedAttachments: true,
-      );
-    }
-    return chat.composer.steerText(
+    // Unified attachment-aware steering: captures text, references, and staged
+    // attachments atomically under one composer revision.
+    return chat.composer.steer(
       rawText,
-      (text) => _steerRuntime(
+      (capture) => _steerRuntime(
         chat,
-        text,
-        selected: chat.composer.observation.references,
-        includeStagedAttachments:
-            chat.composer.observation.attachments.isNotEmpty,
+        capture.text,
+        selected: capture.references,
+        includeStagedAttachments: capture.hasAttachments,
       ),
     );
   }
@@ -12895,23 +13052,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
       throw StateError('Another queued message is still being saved.');
     }
     final replyTo = chat._replyingTo;
-    final previousQueueIds = {
-      for (final entry in chat.composer.observation.queue) entry.id,
-    };
     try {
       await chat.composer.enqueue(
         rawText,
         fromSend: fromSend,
         draftRevision: draftRevision,
+        replyTo: replyTo,
       );
-      if (replyTo != null) {
-        final added = chat.composer.observation.queue
-            .where((entry) => !previousQueueIds.contains(entry.id))
-            .lastOrNull;
-        if (added != null) {
-          chat._queuedReplyQuotes[added.id] = replyTo;
-          chat._replyingTo = null;
-        }
+      if (replyTo != null && chat._replyingTo == replyTo) {
+        chat._replyingTo = null;
       }
     } finally {
       await _drainQueuedPrompts(chat);
@@ -12945,7 +13094,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _commandOwner(chat);
     final editing = chat.composer.observation.editing;
     final row = editing == null ? null : chat.composer.serverAdmission(editing);
-    if (row != null) {
+    if (editing != null && row != null) {
+      final editingId = editing;
       final text = chat.composer.observation.editText.trim();
       final selected = chat.composer.observation.references;
       await chat.composer.serverQueueAction(() async {
@@ -12961,7 +13111,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         final submission = const Uuid().v4();
         final voiceContext = _prepareVoiceReplacement(chat, row.id, submission);
-        final replyTo = chat._submissionReplyQuotes[row.id];
+        final replyTo =
+            chat.composer.queuedReplyTo(editingId) ??
+            chat._submissionReplyQuotes[row.id];
         final receipt = await _commandOwner(chat).gateway.replaceQueuedPrompt(
           sessionId: chat.runtime.runtimeId,
           admissionId: row.id,
@@ -13017,7 +13169,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ComposerQueueId prompt,
   ) async {
     _commandOwner(chat);
-    chat._queuedReplyQuotes.remove(prompt);
     if (await _serverQueueControl(chat, prompt, 'prompt.cancel')) return;
     await chat.composer.removeQueued(prompt);
     await _drainQueuedPrompts(chat);
@@ -13846,6 +13997,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (event.type == 'skills.changed') {
       final profile = resource.scope.profileName;
       if (!_eventTargetsProfile(event.data, profile)) return;
+      resource._commandCatalogGeneration++;
       resource._commandCatalog = null;
       _composerChanges.notifyListeners();
       _changed(saveReading: false);
@@ -15311,8 +15463,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
     var liveBackgroundRetry = false;
     final resumedChats = <ProfileChat>[];
     try {
+      resource._authStatusRequestedForConnection = false;
       await resource.gateway.connect();
       if (_closed || resource._restartReconnect) return;
+      _scheduleProviderAuthStatusRefresh(resource);
       final sessionsRefreshFuture = _refreshSessions(resource);
       sessionsRefreshFuture.ignore();
       final chatsToResume = <ProfileChat>[
@@ -15766,7 +15920,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final runtime = result['session_id'] as String;
     if (chat.runtime.runtimeId != runtime) {
       chat._replyingTo = null;
-      chat._queuedReplyQuotes.clear();
       chat._submissionReplyQuotes.clear();
       chat._stagedMediaByRef.clear();
       chat._savingExpiredApprovalRules.clear();

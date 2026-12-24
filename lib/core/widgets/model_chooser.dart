@@ -89,6 +89,12 @@ class _ModelChooserState extends State<ModelChooser> {
   @override
   void didUpdateWidget(ModelChooser oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.choices, widget.choices)) {
+      _choices = widget.choices;
+      if (!_choices.any((choice) => choice.provider == _provider)) {
+        _provider = _selectedProvider();
+      }
+    }
     if (_query.isEmpty &&
         oldWidget.selected?.choice?.provider !=
             widget.selected?.choice?.provider) {

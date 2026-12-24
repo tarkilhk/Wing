@@ -782,5 +782,63 @@ void main() {
         expect(f.cancelled, ['owned-session']);
       },
     );
+
+    testWidgets(
+      'H3: cli_login automatically resumes polling after submit returns pending without manual poll()',
+      (tester) async {
+        final f = ProviderEditFixture()
+          ..startResponse = {
+            'session_id': 'cli-session-auto',
+            'flow': 'cli_login',
+            'account': 'primary',
+            'expires_in': 900,
+            'poll_interval': 2,
+          }
+          ..pollResponse = {
+            'session_id': 'cli-session-auto',
+            'status': 'pending',
+            'account': 'primary',
+            'cli_message': 'Paste code from browser',
+          }
+          ..submitResponse = {'ok': true, 'status': 'pending'};
+        final mutations = <(String, Set<ProfileHealthMutation>)>[];
+        f.server.addProfileMutationListener(
+          (profile, kinds) => mutations.add((profile, kinds)),
+        );
+        final session = ProviderDeviceSignInSession(
+          f.server.profile('personal'),
+          const ProviderSignInTarget(
+            id: 'claude-code',
+            name: 'Claude Code',
+            flow: ProviderSignInFlow.cliLogin,
+          ),
+        );
+        addTearDown(session.dispose);
+
+        await session.start();
+        expect(session.pending, isTrue);
+
+        // Submit CLI code -> stock Hermes returns pending. Do NOT call poll() manually.
+        expect(await session.submitCallback('cli-code-42'), isTrue);
+        expect(session.pending, isTrue);
+        expect(session.submitting, isFalse);
+        final pollsBeforeTimer = f.polls;
+
+        // Next automatic poll tick approves the session.
+        f.pollResponse = {
+          'session_id': 'cli-session-auto',
+          'status': 'approved',
+          'account': 'primary',
+        };
+        await tester.pump(const Duration(seconds: 2));
+        await tester.pump();
+
+        expect(f.polls, greaterThan(pollsBeforeTimer));
+        expect(session.status, ProviderDeviceStatus.approved);
+        expect(session.pending, isFalse);
+        expect(mutations, hasLength(1));
+        expect(mutations.single.$2, {ProfileHealthMutation.providerAccess});
+      },
+    );
   });
 }

@@ -2449,7 +2449,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               forkAfterRowId: forkAfterRowId,
               onTap: (parentId, forkRowId) => unawaited(
                 _run(
-                  () => controller.openParentChat(
+                  () => _openParentChat(
                     chat,
                     forkAfterRowId: forkRowId,
                   ),
@@ -2490,7 +2490,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               } else if (action == 'parent') {
                 unawaited(
                   _run(
-                    () => controller.openParentChat(
+                    () => _openParentChat(
                       chat,
                       forkAfterRowId: forkAfterRowId,
                     ),
@@ -3163,6 +3163,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         ),
       ],
     );
+  }
+
+  Future<void> _openParentChat(
+    ProfileChat chat, {
+    int? forkAfterRowId,
+  }) async {
+    final error = await controller.openParentChat(
+      chat,
+      forkAfterRowId: forkAfterRowId,
+    );
+    if (error != null && mounted) {
+      showTransientError(
+        context,
+        error,
+        errorKey: ('parent-jump', chat.key),
+      );
+    }
   }
 
   Future<void> _openReplyTarget(
@@ -4814,6 +4831,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         ),
         openQuotas: () => _openProfileLiveQuotas(chat),
         quotaSeverity: _catalogQuotaSeverity(options.choices),
+        catalogRevision: controller.modelCatalogRevision(chat),
         onCommit: (selection) async {
           return controller.setIntelligence(
             chat,

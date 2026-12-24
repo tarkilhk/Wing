@@ -1,6 +1,8 @@
 // Named transport functions are intentionally public injectable seams.
 // ignore_for_file: prefer_initializing_formals
 
+import 'package:flutter/foundation.dart' show ValueListenable, ValueNotifier;
+
 import '../models/hermes_profile.dart';
 import '../models/model_catalog.dart';
 import 'models_dev_pricing.dart';
@@ -28,8 +30,11 @@ class ProfileModelCatalog {
   final _snapshots = <bool, ModelCatalog>{};
   final _pending = <bool, Future<ModelCatalog>>{};
   final _generations = <bool, int>{};
+  final ValueNotifier<int> _revision = ValueNotifier<int>(0);
   bool _closed = false;
   ModelCatalog? get snapshot => _snapshots[false];
+  int get revision => _revision.value;
+  ValueListenable<int> get revisionNotifier => _revision;
 
   Future<ModelCatalog> load({
     bool refresh = false,
@@ -83,12 +88,15 @@ class ProfileModelCatalog {
     for (final key in _generations.keys.toList()) {
       _generations[key] = (_generations[key] ?? 0) + 1;
     }
+    _revision.value++;
   }
 
   void close() {
+    if (_closed) return;
     _closed = true;
     _pending.clear();
     _generations.clear();
     _snapshots.clear();
+    _revision.dispose();
   }
 }

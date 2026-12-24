@@ -819,8 +819,21 @@ class ProfileGateway {
   bool _wingSessionsUnsupported = false;
   bool _wingQuotaHistoryUnsupported = false;
   int _connectionGeneration = 0;
+  int _explicitAttachmentsEpoch = 0;
+  int? _explicitAttachmentsNegotiatedEpoch;
+  Future<void>? _explicitAttachmentsInFlight;
+  int? _explicitAttachmentsInFlightEpoch;
+
+  void _resetExplicitAttachments() {
+    _explicitAttachmentsEpoch++;
+    _explicitAttachmentsNegotiatedEpoch = null;
+    _explicitAttachmentsInFlight = null;
+    _explicitAttachmentsInFlightEpoch = null;
+  }
+
   void _liveChanged(bool connected) {
     _transportAdmitted = connected;
+    if (!connected) _resetExplicitAttachments();
     if (!_closed && reportsLiveChat) {
       connectionStatus?.liveChanged(scope.profileName, connected);
     }
@@ -1039,6 +1052,7 @@ class ProfileGateway {
         },
       );
       gateway._rememberReplayCursors();
+      gateway._resetExplicitAttachments();
       gateway.canonical.clear();
       final candidate = WsClient(
         connection.desktopGatewayUrl ?? dashboard.baseUrl,
@@ -1303,6 +1317,7 @@ class ProfileGateway {
     _transportAdmitted = false;
     _wingSessionsUnsupported = false;
     _wingQuotaHistoryUnsupported = false;
+    _resetExplicitAttachments();
     _rememberReplayCursors();
     canonical.clear();
     _resumeVersions.updateAll((_, version) => version + 1);
@@ -1323,6 +1338,7 @@ class ProfileGateway {
     _transportAdmitted = false;
     _wingSessionsUnsupported = false;
     _wingQuotaHistoryUnsupported = false;
+    _resetExplicitAttachments();
     _connectionGeneration++;
     canonical.clear();
     _replayCursors.clear();
@@ -1501,10 +1517,55 @@ class ProfileGateway {
     });
   }
 
+  /// Negotiates explicit attachment management (`runtime.describe`, empty
+  /// params) once per live connection epoch before staging any bytes via
+  /// `image.attach_bytes` or `media.attach_bytes`, so stock Hermes marks the
+  /// transport as canonical and never auto-attaches abandoned or side-task
+  /// uploads to later text-only `prompt.submit` calls.
+  Future<void> ensureExplicitAttachments() async {
+    if (_closed) throw StateError('Connection is closed');
+    final epoch = _explicitAttachmentsEpoch;
+    if (_explicitAttachmentsNegotiatedEpoch == epoch) return;
+    final inFlight = _explicitAttachmentsInFlight;
+    if (inFlight != null && _explicitAttachmentsInFlightEpoch == epoch) {
+      await inFlight;
+      if (_explicitAttachmentsNegotiatedEpoch == _explicitAttachmentsEpoch) {
+        return;
+      }
+    }
+    final activeEpoch = _explicitAttachmentsEpoch;
+    final completer = Completer<void>();
+    _explicitAttachmentsInFlight = completer.future;
+    _explicitAttachmentsInFlightEpoch = activeEpoch;
+    try {
+      await _rpc('runtime.describe', const {});
+      if (!_closed && _explicitAttachmentsEpoch == activeEpoch) {
+        _explicitAttachmentsNegotiatedEpoch = activeEpoch;
+      }
+    } on JsonRpcError catch (error) {
+      if (_isMethodNotFound(error)) {
+        if (!_closed && _explicitAttachmentsEpoch == activeEpoch) {
+          _explicitAttachmentsNegotiatedEpoch = activeEpoch;
+        }
+      } else {
+        rethrow;
+      }
+    } finally {
+      if (identical(_explicitAttachmentsInFlight, completer.future)) {
+        _explicitAttachmentsInFlight = null;
+        _explicitAttachmentsInFlightEpoch = null;
+      }
+      if (!completer.isCompleted) completer.complete();
+    }
+  }
+
   Future<Map<String, dynamic>> _callPrepared(
     String method,
     Map<String, dynamic> params,
   ) async {
+    if (method == 'image.attach_bytes' || method == 'media.attach_bytes') {
+      await ensureExplicitAttachments();
+    }
     final id = params['session_id'];
     final outgoing = method == 'session.interrupt' && id is String
         ? {
@@ -1513,13 +1574,13 @@ class ProfileGateway {
           }
         : params;
     try {
-      return await _rpc(
-        method,
-        Map<String, dynamic>.unmodifiable({
-          ...outgoing,
-          'profile': scope.profileName,
-        }),
-      );
+      final rpcParams = method == 'runtime.describe'
+          ? Map<String, dynamic>.unmodifiable(outgoing)
+          : Map<String, dynamic>.unmodifiable({
+              ...outgoing,
+              'profile': scope.profileName,
+            });
+      return await _rpc(method, rpcParams);
     } on JsonRpcError catch (error) {
       if (id is String) canonical.refused(id, error);
       rethrow;
@@ -1641,7 +1702,9 @@ class ProfileGateway {
   }
 
   /// Uploads an audio or video clip via `POST /api/chat/media-upload` so large
-  /// clips (up to 64 MiB) avoid oversized inline WebSocket frames.
+  /// clips (up to 64 MiB) avoid oversized inline WebSocket frames. The returned
+  /// `{path, mime_type}` staging receipt is admitted directly by canonical
+  /// `prompt.submit` / `session.steer` / `slash.exec` `attachments`.
   Future<Map<String, dynamic>> uploadChatMedia({
     required String dataUrl,
     required String filename,
@@ -1649,13 +1712,6 @@ class ProfileGateway {
     'data_url': dataUrl,
     'filename': filename,
   });
-
-  /// Stages an already-uploaded gateway-visible audio/video file via
-  /// `media.attach` for the next turn.
-  Future<Map<String, dynamic>> attachMedia({
-    required String sessionId,
-    required String path,
-  }) => call('media.attach', {'session_id': sessionId, 'path': path});
 
   /// Stages an inline base64 audio/video clip via `media.attach_bytes`.
   Future<Map<String, dynamic>> attachMediaBytes({
@@ -1676,7 +1732,11 @@ class ProfileGateway {
     required String text,
     bool queued = false,
     MessageReplyQuote? replyTo,
+    Object? goalResume,
   }) async {
+    final hasGoalResume =
+        goalResume != null &&
+        (goalResume is! String || goalResume.isNotEmpty);
     final result = await call('prompt.submit', {
       'session_id': sessionId,
       'submission_id': submissionId,
@@ -1686,6 +1746,7 @@ class ProfileGateway {
       if (!queued && canonicalClarifyBatch) 'clarify_batch': true,
       if (queued) 'queued': true,
       if (replyTo != null) 'reply_to': replyTo.toJson(),
+      if (hasGoalResume) 'goal_resume': goalResume,
     });
     final receipt = CanonicalAdmission.fromJson(result);
     if (receipt.sessionId != sessionId) {
@@ -1774,6 +1835,8 @@ class ProfileGateway {
     required String name,
     required String argument,
     required bool Function() canDispatch,
+    List<Map<String, dynamic>>? attachments,
+    String? slashCommandArgument,
   }) async {
     void requireActive() {
       if (!canDispatch()) {
@@ -1797,9 +1860,11 @@ class ProfileGateway {
         rethrow;
       }
       requireActive();
+      final effectiveArg = slashCommandArgument ?? argument;
       result = await call('slash.exec', {
         'session_id': sessionId,
-        'command': '/$name${argument.isEmpty ? '' : ' $argument'}',
+        'command': '/$name${effectiveArg.isEmpty ? '' : ' $effectiveArg'}',
+        'attachments': ?attachments,
       });
     }
     requireActive();

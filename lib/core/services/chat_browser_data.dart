@@ -21,11 +21,109 @@ import 'connection_manager.dart'
     show DashboardHttpException, DashboardRequestNotSentException;
 import 'workspace_connection_failure.dart';
 import 'connection_diagnostics.dart';
+import 'ws_client.dart' show JsonRpcError;
 
 typedef _BrowserSources = ({
   List<Object> snapshots,
   Set<ProfileSessionKey> chats,
 });
+
+/// Authoritative vs. unsupported vs. unknown result of checking which agents
+/// share a project (`U18`).
+enum ProjectMembershipStatus {
+  /// Server authoritatively returned the project's current agent membership.
+  authoritative,
+
+  /// Older server omits `agents` metadata or does not implement `projects.get`.
+  unsupported,
+
+  /// Membership could not be verified (timeout, network, or server error).
+  unknown,
+}
+
+/// Result of a fresh project-membership lookup (`U18`).
+final class ProjectMembershipLookup {
+  const ProjectMembershipLookup._({
+    required this.status,
+    this.agents = const [],
+    this.error,
+  });
+
+  ProjectMembershipLookup.authoritative(Iterable<String> agents)
+    : this._(
+        status: ProjectMembershipStatus.authoritative,
+        agents: List.unmodifiable(agents),
+      );
+
+  const ProjectMembershipLookup.unsupported()
+    : this._(status: ProjectMembershipStatus.unsupported);
+
+  const ProjectMembershipLookup.unknown(String error)
+    : this._(status: ProjectMembershipStatus.unknown, error: error);
+
+  final ProjectMembershipStatus status;
+  final List<String> agents;
+  final String? error;
+
+  bool get isAuthoritative => status == ProjectMembershipStatus.authoritative;
+  bool get isUnsupported => status == ProjectMembershipStatus.unsupported;
+  bool get isUnknown => status == ProjectMembershipStatus.unknown;
+  bool get isShared => isAuthoritative && agents.length > 1;
+}
+
+/// Returns `true` only when the server explicitly reported that project
+/// membership lookup is unsupported (`-32601` / `method_not_found`).
+bool isUnsupportedProjectMembershipError(Object error) {
+  final failure = error is DashboardRequestNotSentException
+      ? error.cause
+      : error;
+  if (failure is JsonRpcError) {
+    if (failure.code == -32601 || failure.reason == 'method_not_found') {
+      return true;
+    }
+    final lower = failure.message.toLowerCase();
+    return lower.contains('method not found') ||
+        lower.contains('unknown method');
+  }
+  return false;
+}
+
+/// User-facing explanation when project membership could not be verified.
+String describeProjectMembershipError(Object error) {
+  final failure = error is DashboardRequestNotSentException
+      ? error.cause
+      : error;
+  if (failure is TimeoutException) {
+    return 'Could not verify which agents share this project before the request timed out. Retry before deleting.';
+  }
+  if (failure is StateError) {
+    final message = failure.message.toString().trim();
+    if (message.isNotEmpty) return message;
+  }
+  return 'Could not verify which agents share this project. Retry before deleting.';
+}
+
+/// Performs a fresh project-membership lookup and distinguishes authoritative
+/// membership, explicit server non-support, and transient lookup failure.
+Future<ProjectMembershipLookup> lookupProjectMembership(
+  Future<List<String>?> Function() readAgents,
+) async {
+  try {
+    final agents = await readAgents();
+    if (agents == null) {
+      return const ProjectMembershipLookup.unsupported();
+    }
+    final normalized = parseProjectAgents(agents) ?? const <String>[];
+    return ProjectMembershipLookup.authoritative(normalized);
+  } catch (error) {
+    if (isUnsupportedProjectMembershipError(error)) {
+      return const ProjectMembershipLookup.unsupported();
+    }
+    return ProjectMembershipLookup.unknown(
+      describeProjectMembershipError(error),
+    );
+  }
+}
 
 /// Parses optional server-confirmed `agents` list on project metadata (`U18`).
 List<String>? parseProjectAgents(Object? raw) {
@@ -2399,9 +2497,27 @@ final class BrowserActionSession extends ChangeNotifier {
   late final List<BrowserActionChoice> choices;
   late final List<BrowserProject> projects;
   late final BrowserProject? currentProject;
+  /// Cached agent membership from the browser list snapshot (not guaranteed
+  /// current for destructive delete admission).
   late final List<String>? projectAgents;
   late final List<String> availableAgents;
   List<String> get sharedAgents => projectAgents ?? const [];
+
+  /// Reads current server membership for this project via `projects.get`.
+  Future<ProjectMembershipLookup> readFreshProjectMembership() async {
+    final target = project;
+    if (target == null) {
+      return const ProjectMembershipLookup.unsupported();
+    }
+    if (!_active) {
+      return const ProjectMembershipLookup.unknown(
+        'Profile changed. Open the menu again.',
+      );
+    }
+    return lookupProjectMembership(
+      () => _browser._controller.readProjectAgents(scope, target.id),
+    );
+  }
   bool get canRemoveProject =>
       currentProject != null && !currentProject!.isHome;
   BrowserActionState _state = const BrowserActionState();

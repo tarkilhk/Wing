@@ -209,6 +209,19 @@ final class SkillSecurityFinding {
     if (file == null || file!.isEmpty) return null;
     return line != null ? '$file:$line' : file;
   }
+
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      other is SkillSecurityFinding &&
+          severity == other.severity &&
+          category == other.category &&
+          description == other.description &&
+          file == other.file &&
+          line == other.line;
+
+  @override
+  int get hashCode => Object.hash(severity, category, description, file, line);
 }
 
 final class SkillSecurityScan {
@@ -249,6 +262,28 @@ final class SkillSecurityScan {
   bool get blocksInstall => isRevoked || policy == SkillScanPolicy.block;
   bool get requiresReviewConfirmation =>
       !blocksInstall && policy == SkillScanPolicy.ask;
+
+  /// Returns `true` only when [other] has the same policy, verdict, summary,
+  /// revocation state, severity counts, and findings as this scan so install
+  /// consent remains bound to what the user reviewed.
+  bool matchesReviewed(SkillSecurityScan other) {
+    if (verdict != other.verdict ||
+        summary != other.summary ||
+        policy != other.policy ||
+        policyReason != other.policyReason ||
+        revokedNotice != other.revokedNotice ||
+        findings.length != other.findings.length ||
+        severityCounts.length != other.severityCounts.length) {
+      return false;
+    }
+    for (var i = 0; i < findings.length; i++) {
+      if (findings[i] != other.findings[i]) return false;
+    }
+    for (final entry in severityCounts.entries) {
+      if (other.severityCounts[entry.key] != entry.value) return false;
+    }
+    return true;
+  }
 
   static SkillSecurityScan decode(
     Map<String, dynamic> response,
@@ -379,6 +414,8 @@ final class ProfileSkillsState {
   final bool explicitRead;
   List<InstalledSkill> get pickableInstalled =>
       List.unmodifiable(installed.where((skill) => skill.pickable));
+  bool hasCollidingSkillName(String name) =>
+      installed.where((skill) => skill.name == name).length > 1;
   bool get showingReadProgress =>
       phase == SkillsPhase.reading && (explicitRead || !hasObservation);
   bool get busy => phase != SkillsPhase.idle;

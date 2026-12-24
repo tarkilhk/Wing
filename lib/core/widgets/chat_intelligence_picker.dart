@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'selection_viewport.dart';
 import 'studio_form_actions.dart';
 import 'package:flutter/foundation.dart';
@@ -157,6 +159,7 @@ Future<ChatIntelligenceSelection?> showChatIntelligencePicker({
   Future<void> Function()? openProfileDefaults,
   Future<void> Function()? openQuotas,
   QuotaSeverity quotaSeverity = QuotaSeverity.normal,
+  ValueListenable<int>? catalogRevision,
 }) async {
   var reviewAccess = false;
   var openDefaults = false;
@@ -200,6 +203,7 @@ Future<ChatIntelligenceSelection?> showChatIntelligencePicker({
               Navigator.pop(sheetContext);
             },
       quotaSeverity: quotaSeverity,
+      catalogRevision: catalogRevision,
     ),
   );
   if (reviewAccess && context.mounted) await reviewProviderAccess();
@@ -233,6 +237,7 @@ class ChatIntelligenceSheet extends StatefulWidget {
     this.onOpenProfileDefaults,
     this.onOpenQuotas,
     this.quotaSeverity = QuotaSeverity.normal,
+    this.catalogRevision,
     super.key,
   });
   final List<ModelChoice> choices;
@@ -253,6 +258,7 @@ class ChatIntelligenceSheet extends StatefulWidget {
   final VoidCallback? onOpenProfileDefaults;
   final VoidCallback? onOpenQuotas;
   final QuotaSeverity quotaSeverity;
+  final ValueListenable<int>? catalogRevision;
   @override
   State<ChatIntelligenceSheet> createState() => _ChatIntelligenceSheetState();
 }
@@ -264,6 +270,9 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
   late ChatFastMode _fastMode;
   bool _applying = false;
   String? _applyError;
+  int? _lastCatalogRevision;
+  bool _refreshingFromInvalidation = false;
+  bool _invalidationPending = false;
   @override
   void initState() {
     super.initState();
@@ -271,6 +280,64 @@ class _ChatIntelligenceSheetState extends State<ChatIntelligenceSheet> {
     _selectedChoice = widget.initialChoice;
     _selectedEffort = widget.initialReasoningEffort;
     _fastMode = widget.initialFastMode;
+    _lastCatalogRevision = widget.catalogRevision?.value;
+    widget.catalogRevision?.addListener(_onCatalogRevisionChanged);
+  }
+
+  @override
+  void didUpdateWidget(ChatIntelligenceSheet oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.catalogRevision, widget.catalogRevision)) {
+      oldWidget.catalogRevision?.removeListener(_onCatalogRevisionChanged);
+      _lastCatalogRevision = widget.catalogRevision?.value;
+      widget.catalogRevision?.addListener(_onCatalogRevisionChanged);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.catalogRevision?.removeListener(_onCatalogRevisionChanged);
+    super.dispose();
+  }
+
+  void _onCatalogRevisionChanged() {
+    final revision = widget.catalogRevision?.value;
+    if (revision == null || revision == _lastCatalogRevision) return;
+    _lastCatalogRevision = revision;
+    unawaited(_refreshForInvalidation());
+  }
+
+  Future<void> _refreshForInvalidation() async {
+    if (_refreshingFromInvalidation) {
+      _invalidationPending = true;
+      return;
+    }
+    _refreshingFromInvalidation = true;
+    try {
+      do {
+        _invalidationPending = false;
+        try {
+          final choices = await widget.onRefreshModels();
+          if (!mounted) return;
+          setState(() {
+            _choices = choices;
+            _selectedChoice =
+                choices
+                    .where(
+                      (c) =>
+                          ModelSelection.model(c) ==
+                          ModelSelection.model(_selectedChoice),
+                    )
+                    .firstOrNull ??
+                _selectedChoice;
+          });
+        } catch (_) {
+          // Keep current options visible if background refresh fails.
+        }
+      } while (_invalidationPending && mounted);
+    } finally {
+      _refreshingFromInvalidation = false;
+    }
   }
 
   void _selectChoice(ModelChoice choice) {

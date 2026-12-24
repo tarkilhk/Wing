@@ -482,6 +482,12 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
                   health,
                   profileName: profileName,
                 ),
+            onProviderAuthSnapshot: (connectionId, profileName, items) =>
+                _healthAlerts.syncProviderAuthSnapshot(
+                  connectionId,
+                  profileName,
+                  items,
+                ),
             onOperationalError: _observeOperationalError,
             onNotificationInputs: (inputs) =>
                 _notificationApplication.receiveInputs(inputs),

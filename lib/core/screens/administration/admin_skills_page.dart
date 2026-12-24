@@ -148,7 +148,8 @@ class _AdminSkillLibraryPageState extends State<AdminSkillLibraryPage> {
                             ),
                             const SizedBox(height: WingSpacing.xs),
                             Text(
-                              skill.uninstallable
+                              skill.uninstallable &&
+                                      !state.hasCollidingSkillName(skill.name)
                                   ? 'Disabled · Open to uninstall this Hub skill.'
                                   : 'Disabled · Open for removal instructions.',
                               style: WingTokens.of(context).typography.label
@@ -321,6 +322,7 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
         );
       }
       final current = _session.currentSkill(_route) ?? _route.skill;
+      final uninstallAmbiguity = _session.hubUninstallAmbiguity(_route);
       final document = SkillDocument.fromReceived(
         name: instructions.name,
         content: instructions.content,
@@ -399,7 +401,9 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
                     ),
                     child: StudioError(
                       current.revoked!,
-                      detail: current.uninstallable
+                      detail: uninstallAmbiguity != null
+                          ? 'This skill is disabled and cannot be enabled, edited, or locked. $uninstallAmbiguity'
+                          : current.uninstallable
                           ? 'This skill is disabled and cannot be enabled, edited, or locked. Use Skill actions to uninstall it from ${_session.profileName}.'
                           : current.path != null
                           ? 'This skill is disabled and cannot be enabled, edited, or locked. Remove ${current.path} on the server to clear this notice.'
@@ -409,7 +413,7 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
                     ),
                   ),
                 )
-              else
+              else ...[
                 Padding(
                   padding: const EdgeInsets.symmetric(
                     horizontal: WingSpacing.md,
@@ -421,6 +425,22 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
                         : 'Agent edits are not locked',
                   ),
                 ),
+                if (uninstallAmbiguity != null)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.md,
+                      0,
+                      WingSpacing.md,
+                      WingSpacing.xs,
+                    ),
+                    child: StudioError(
+                      'Hub uninstall unavailable for duplicate name',
+                      detail: uninstallAmbiguity,
+                      severity: StudioErrorSeverity.noResult,
+                      announce: false,
+                    ),
+                  ),
+              ],
               Expanded(
                 child: _SkillsRead(
                   session: _session,
@@ -922,6 +942,7 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
     final scan = _session.state.previewScan;
     await _session.install(
       _route,
+      reviewedScan: scan,
       confirm: () async {
         final ok = scan != null && scan.requiresReviewConfirmation
             ? await _confirmAskInstall(scan)
@@ -1090,7 +1111,7 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
                     WingSpacing.xs,
                   ),
                   child: Text(
-                    'Security scan unavailable.',
+                    'Security scan unavailable. Refresh to review before installing.',
                     style: WingTokens.of(context).typography.label.copyWith(
                       color: WingTokens.of(context).muted,
                       fontWeight: FontWeight.w400,

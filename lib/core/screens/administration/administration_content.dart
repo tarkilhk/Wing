@@ -712,6 +712,7 @@ class _HermesAdministrationContentState
         ? null
         : (prompt) => widget.onOpenConnectionDraft!(profile.scope, prompt),
     wrapNavigation: _pushWithGuide,
+    authHealthStore: widget.controller.providerAuthHealth,
   );
 
   Widget _menu(String title, String scope, List<Widget> rows) => AdminPage(

@@ -15,6 +15,7 @@ import 'package:wing/core/screens/administration/admin_app_connections_page.dart
 import 'package:wing/core/services/app_connections_session.dart';
 import 'package:wing/core/services/operator_tools_session.dart';
 import 'package:wing/core/services/provider_inventory_session.dart';
+import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/theme/wing_theme.dart';
 import 'package:wing/core/widgets/selection_viewport.dart';
 
@@ -1243,6 +1244,93 @@ void main() {
     },
   );
 
+  test(
+    'U16: AppConnectionsSession marks state unverified with distinct message when POLICY_CONFLICT refresh fails',
+    () async {
+      final f = _ConnectionsFixture();
+      addTearDown(f.http.server.close);
+      final baseHttp = f.http.override!;
+      f.http.override = (method, path, query, body) async {
+        if (path == 'profiles/active') {
+          return {'current': 'work', 'active': 'work'};
+        }
+        return baseHttp(method, path, query, body);
+      };
+      final baseRpc = f.http.rpcOverride!;
+      var failReconcile = false;
+
+      f.http.rpcOverride = (method, params) async {
+        if (method == 'connectors.list') {
+          if (failReconcile) throw StateError('Reconcile list failed');
+          return {
+            'available': true,
+            'connectors': [
+              {
+                'connector': 'gmail',
+                'enabled': true,
+                'connected': true,
+                'connection_status': 'active',
+                'status_reason': null,
+                'gateway_disabled_tools': <String>[],
+              },
+            ],
+          };
+        }
+        if (method == 'connectors.policy.get') {
+          if (failReconcile) throw StateError('Reconcile policy failed');
+          return {
+            'layers': [
+              {
+                'kind': 'member',
+                'revision': '01JAAAAAAAAAAAAAAAAAAAAAAA',
+                'body': {'mode': 'unrestricted'},
+              },
+            ],
+            'effective': {
+              'version': 1,
+              'revision': '01JAAAAAAAAAAAAAAAAAAAAAAA',
+              'issued_at_ms': 1700000000000,
+              'mode': 'unrestricted',
+            },
+          };
+        }
+        if (method == 'connectors.policy.set') {
+          throw JsonRpcError(
+            method,
+            'Connector policy changed.',
+            reason: 'POLICY_CONFLICT',
+          );
+        }
+        return baseRpc(method, params);
+      };
+
+      final profile = f.http.server.profile('work');
+      final session = AppConnectionsSession(profile);
+      addTearDown(session.dispose);
+      await session.load();
+      expect(session.verified, isTrue);
+
+      failReconcile = true;
+      expect(
+        await session.setHostedConnectorEnabled('gmail', enabled: false),
+        isFalse,
+      );
+      expect(session.verified, isFalse);
+      expect(session.canRecover, isTrue);
+      expect(session.toggleError, contains('changed elsewhere'));
+      expect(
+        session.toggleError,
+        contains('refreshing the latest state failed'),
+      );
+      expect(session.toggleError, isNot(contains('latest state is loaded')));
+
+      // Explicit refresh recovers verification once the server responds.
+      failReconcile = false;
+      await session.refresh();
+      expect(session.verified, isTrue);
+    },
+  );
+
   testWidgets(
     'U23: displays cli_missing guidance, loads pooled CLI accounts, and confirms account removal with busy dialog',
     (tester) async {
@@ -1354,6 +1442,78 @@ void main() {
       expect(find.text('Remove Work Claude?'), findsNothing);
       expect(find.text('Work Claude'), findsNothing);
       expect(find.text('Personal Claude'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'Connections surfaces ProviderAuthRecoveryBanner for stale OAuth providers and clears on refresh (H8)',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      final profile = f.http.server.profile('work');
+      addTearDown(f.http.server.close);
+
+      var refreshCalls = 0;
+      final authStore = ProviderAuthHealthStore(
+        refreshRpc: (provider, {String? profile}) async {
+          refreshCalls++;
+          return {
+            'health': {
+              'provider': provider,
+              'provider_label': 'OpenAI Codex',
+              'status': 'healthy',
+              'cli_command': 'hermes login',
+              'checked_at': 2000,
+              'profile': profile ?? 'work',
+            },
+          };
+        },
+      );
+      addTearDown(authStore.dispose);
+      authStore.applyChangedPayload(
+        {
+          'provider': 'openai-codex',
+          'provider_label': 'OpenAI Codex',
+          'status': 'stale',
+          'detail': 'OAuth token expired for work profile.',
+          'cli_command': 'hermes login',
+          'checked_at': 1000,
+          'profile': 'work',
+        },
+        profile: 'work',
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(
+              profile,
+              initialFilter: AppConnectionsFilter.providers,
+            ),
+            authHealthStore: authStore,
+            onOpenProvider: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('OpenAI Codex'), findsWidgets);
+      expect(
+        find.text('OAuth token expired for work profile.'),
+        findsOneWidget,
+      );
+
+      await tester.tap(
+        find.byKey(const ValueKey('provider-auth-refresh-openai-codex')),
+      );
+      await tester.pumpAndSettle();
+      expect(refreshCalls, 1);
+      expect(
+        find.text('OAuth token expired for work profile.'),
+        findsNothing,
+      );
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

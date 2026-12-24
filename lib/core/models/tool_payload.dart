@@ -1,58 +1,89 @@
 import 'dart:convert';
 
 /// Delivery disposition reported on settled connector tool results.
-enum ToolEffectDisposition { outcomeUnknown, notSent }
+enum ToolEffectDisposition { outcomeUnknown, partial, notSent }
 
 /// Detects Hermes connector delivery disposition from a decoded tool payload
 /// (and optional raw output). [ToolEffectDisposition.outcomeUnknown] takes
-/// precedence over [ToolEffectDisposition.notSent] because an earlier
-/// transmission may have already taken effect remotely.
+/// precedence over [ToolEffectDisposition.partial] and
+/// [ToolEffectDisposition.notSent] because an earlier transmission may have
+/// already taken effect remotely. Aggregate [ToolEffectDisposition.notSent] is
+/// reserved for single unsent calls or batches where every item is unsent.
 ToolEffectDisposition? detectToolEffectDisposition(
   Object? decoded, {
   String? raw,
 }) {
-  var sawNotSent = false;
-
   bool isNotSentText(Object? value) =>
       value is String &&
       value.trimLeft().toLowerCase().startsWith('not sent:');
 
   bool isUnknownCode(Object? value) => value == 'OUTCOME_UNKNOWN';
 
-  bool inspectMap(Map map) {
+  bool isUnknownMap(Map map) {
     if (map['effect_disposition'] == 'unknown' || isUnknownCode(map['code'])) {
       return true;
     }
     final error = map['error'];
-    if (error is Map) {
-      if (isUnknownCode(error['code']) ||
-          error['effect_disposition'] == 'unknown') {
-        return true;
-      }
-      if (isNotSentText(error['message'])) {
-        sawNotSent = true;
-      }
-    } else if (isNotSentText(error)) {
-      sawNotSent = true;
-    }
-    if (isNotSentText(map['message']) || isNotSentText(map['detail'])) {
-      sawNotSent = true;
-    }
-    final results = map['results'];
-    if (results is List) {
-      for (final entry in results) {
-        if (entry is Map && inspectMap(entry)) {
-          return true;
-        }
-      }
+    if (error is Map &&
+        (isUnknownCode(error['code']) ||
+            error['effect_disposition'] == 'unknown')) {
+      return true;
     }
     return false;
   }
 
-  if (decoded is Map && inspectMap(decoded)) {
-    return ToolEffectDisposition.outcomeUnknown;
+  bool isNotSentMap(Map map) {
+    if (map['effect_disposition'] == 'not_sent') return true;
+    final error = map['error'];
+    if (error is Map) {
+      if (error['effect_disposition'] == 'not_sent' ||
+          isNotSentText(error['message'])) {
+        return true;
+      }
+    } else if (isNotSentText(error)) {
+      return true;
+    }
+    return isNotSentText(map['message']) || isNotSentText(map['detail']);
   }
-  if (sawNotSent || isNotSentText(decoded) || isNotSentText(raw)) {
+
+  ToolEffectDisposition? classifyEntry(Object? value) {
+    if (value is String) {
+      return isNotSentText(value) ? ToolEffectDisposition.notSent : null;
+    }
+    if (value is! Map) return null;
+    if (isUnknownMap(value)) return ToolEffectDisposition.outcomeUnknown;
+    final results = value['results'];
+    if (results is List && results.isNotEmpty) {
+      var sawNotSent = false;
+      var sawPartial = false;
+      var notSentCount = 0;
+      for (final entry in results) {
+        final itemDisposition = classifyEntry(entry);
+        if (itemDisposition == ToolEffectDisposition.outcomeUnknown) {
+          return ToolEffectDisposition.outcomeUnknown;
+        }
+        if (itemDisposition == ToolEffectDisposition.partial) {
+          sawPartial = true;
+        } else if (itemDisposition == ToolEffectDisposition.notSent) {
+          sawNotSent = true;
+          notSentCount++;
+        }
+      }
+      if (sawPartial) return ToolEffectDisposition.partial;
+      if (sawNotSent) {
+        return notSentCount == results.length
+            ? ToolEffectDisposition.notSent
+            : ToolEffectDisposition.partial;
+      }
+      if (isNotSentMap(value)) return ToolEffectDisposition.partial;
+      return null;
+    }
+    return isNotSentMap(value) ? ToolEffectDisposition.notSent : null;
+  }
+
+  final classified = classifyEntry(decoded);
+  if (classified != null) return classified;
+  if (isNotSentText(raw)) {
     return ToolEffectDisposition.notSent;
   }
   return null;

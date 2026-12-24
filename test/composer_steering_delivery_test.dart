@@ -1,10 +1,12 @@
 import 'package:wing/core/models/canonical_session.dart';
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/answer_versions.dart';
 import 'package:wing/core/models/attachment_draft.dart';
+import 'package:wing/core/models/composer_action.dart';
 import 'package:wing/core/models/composer_reference.dart';
 import 'package:wing/core/models/composer_work.dart';
 import 'package:wing/core/models/hermes_profile.dart';
@@ -906,6 +908,95 @@ void main() {
       );
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(historyCalls, greaterThan(beforeHistory));
+    },
+  );
+
+  test(
+    'attachment-aware steering enables text+attachment and attachment-only and captures text, references, and attachments atomically (M2)',
+    () async {
+      final tempDir = await Directory.systemTemp.createTemp('steer-attach-');
+      addTearDown(() async {
+        if (await tempDir.exists()) await tempDir.delete(recursive: true);
+      });
+      final stagedFile = File('${tempDir.path}/diagram.txt')
+        ..writeAsStringSync('diagram data');
+      final attachmentService = AttachmentDraftService(
+        cacheDirectoryProvider: () async => Directory('${tempDir.path}/cache'),
+      );
+      final session = ComposerSession(
+        key: key,
+        store: store,
+        attachments: attachmentService,
+        ensureAvailable: () {},
+        acknowledgedDeletion: () => false,
+        onChanged: (_) {},
+        isImmediateCommand: (text) => text.startsWith('/'),
+        runtime: () => ComposerRuntimeObservation(
+          runtimeId: 'runtime',
+          working: true,
+          canSteer: true,
+          attachmentBlocked: false,
+          connected: true,
+          automaticDrainAvailable: true,
+          switching: false,
+          changingAnswer: false,
+          commandRunning: false,
+          changingIntelligence: false,
+          failedOrCancelled: false,
+          historyAvailable: true,
+        ),
+      );
+      addTearDown(session.dispose);
+      await session.restore();
+
+      await session.addFiles([(path: stagedFile.path, name: 'diagram.txt')]);
+
+      // 1. Attachment-only steering is enabled.
+      expect(session.actions().unavailable[ComposerAction.steer], isNull);
+      expect(session.canSteer(''), isTrue);
+
+      // 2. Non-empty text + reference + staged attachment is enabled.
+      final steerPrompt = 'Explain ${reference.token} with this diagram';
+      await session.editText(steerPrompt, reference: reference);
+      expect(session.actions().unavailable[ComposerAction.steer], isNull);
+      expect(session.canSteer(steerPrompt), isTrue);
+
+      // Slash command with staged attachment is still rejected for direct steer.
+      expect(session.canSteer('/help'), isFalse);
+
+      // 3. Rejected steer preserves text, references, and attachments.
+      ComposerSteerCapture? rejectedCapture;
+      final expectedRevision = session.observation.revision;
+      expect(
+        await session.steer(steerPrompt, (capture) async {
+          rejectedCapture = capture;
+          return false;
+        }),
+        isFalse,
+      );
+      expect(rejectedCapture, isNotNull);
+      expect(rejectedCapture!.revision, expectedRevision);
+      expect(rejectedCapture!.text, steerPrompt);
+      expect(rejectedCapture!.references, [reference]);
+      expect(rejectedCapture!.attachments.map((a) => a.name), ['diagram.txt']);
+      expect(session.observation.text, steerPrompt);
+      expect(session.observation.attachments, hasLength(1));
+
+      // 4. Accepted steer captures atomically and clears text + attachments.
+      ComposerSteerCapture? acceptedCapture;
+      expect(
+        await session.steer(steerPrompt, (capture) async {
+          acceptedCapture = capture;
+          return true;
+        }),
+        isTrue,
+      );
+      expect(acceptedCapture!.text, steerPrompt);
+      expect(acceptedCapture!.references, [reference]);
+      expect(acceptedCapture!.attachments.map((a) => a.name), ['diagram.txt']);
+      expect(session.observation.text, isEmpty);
+      expect(session.observation.references, isEmpty);
+      expect(session.observation.attachments, isEmpty);
     },
   );
 }

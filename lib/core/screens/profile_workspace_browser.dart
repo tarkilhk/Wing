@@ -839,26 +839,31 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     final actions = await _data.projectActionsFor(group.scope!, group.project!);
     if (actions == null) return;
     try {
-      List<String>? resolvedAgents = actions.projectAgents;
-      if (resolvedAgents == null && widget.onReadProjectAgents != null) {
-        try {
-          resolvedAgents = await widget.onReadProjectAgents!(
-            actions.scope,
-            group.project!.id,
-          );
-        } catch (_) {
-          // Older Hermes servers omit project agents; fall back to current profile.
-        }
+      Future<ProjectMembershipLookup> Function()? verifyMembership;
+      ProjectMembershipLookup? membership;
+      if (widget.onReadProjectAgents != null) {
+        verifyMembership = () => lookupProjectMembership(
+          () => widget.onReadProjectAgents!(actions.scope, group.project!.id),
+        );
+        membership = await verifyMembership();
       }
-      final sharedAgents = resolvedAgents ?? actions.sharedAgents;
+      final membershipUnknown = membership?.isUnknown == true;
+      final sharedAgents = membership != null
+          ? (membership.isAuthoritative ? membership.agents : const <String>[])
+          : actions.sharedAgents;
       final availableAgents = actions.availableAgents;
-      final initialAgents = resolvedAgents ?? [actions.scope.profileName];
+      final initialAgents = membership != null && membership.isAuthoritative
+          ? membership.agents
+          : (actions.projectAgents ?? [actions.scope.profileName]);
       if (anchor.mounted) {
         await showProjectActions(
           anchor,
           actions,
           onBrowseProjectFiles: widget.onBrowseProjectFiles,
           sharedAgents: sharedAgents,
+          membershipUnknown: membershipUnknown,
+          membershipError: membership?.error,
+          onVerifyMembership: verifyMembership,
           onUnshareFromCurrentAgent: widget.onUnshareProject == null
               ? null
               : () => widget.onUnshareProject!(

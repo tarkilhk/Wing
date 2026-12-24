@@ -119,27 +119,28 @@ class ProfileExecutionActivity extends StatelessWidget {
 int _completedDelegatedTaskCount(GatewayToolActivity activity) {
   if (activity.name != 'delegate_task' || !activity.isTerminal) return 0;
   final output = decodeToolPayload(activity.result);
-  if (output is Map) {
-    final status = output['status'];
-    if (status == 'dispatched' ||
-        output['success'] == false ||
-        output['ok'] == false ||
-        output['isError'] == true ||
-        output['error'] != null ||
-        const ['failed', 'error', 'timeout', 'interrupted'].contains(status)) {
-      return 0;
-    }
-    final results = output['results'] ?? output['inline_results'];
-    if (results is List) {
-      final rows = results.whereType<Map>().toList();
-      if (rows.isNotEmpty) {
-        return rows.every((row) => row['status'] == 'completed')
-            ? rows.length
-            : 0;
-      }
-    }
+  if (output is! Map) return 0;
+  final status = output['status'];
+  if (status == 'dispatched' ||
+      output['success'] == false ||
+      output['ok'] == false ||
+      output['isError'] == true ||
+      output['error'] != null ||
+      const ['failed', 'error', 'timeout', 'interrupted'].contains(status)) {
+    return 0;
   }
-  return 1;
+  final results = output['results'] ?? output['inline_results'];
+  if (results is List) {
+    final rows = results.whereType<Map>().toList();
+    if (rows.isEmpty || rows.length != results.length) return 0;
+    return rows.every((row) => row['status'] == 'completed') ? rows.length : 0;
+  }
+  if (status == 'completed' ||
+      output['ok'] == true ||
+      output['success'] == true) {
+    return 1;
+  }
+  return 0;
 }
 
 class _CompletedDelegatedTasksRow extends StatelessWidget {

@@ -1,5 +1,6 @@
 import 'package:wing/core/services/administration_repository.dart';
 import 'dart:async';
+import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/chat_intelligence.dart';
@@ -15,6 +16,7 @@ import 'package:wing/core/services/profile_model_catalog.dart';
 import 'package:wing/core/services/profile_workspace_controller.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 import 'package:wing/core/services/ws_client.dart';
+import 'package:wing/core/widgets/chat_intelligence_picker.dart';
 import 'support/canonical_gateway_fixture.dart';
 import 'support/wing_client_identity_fixture.dart';
 
@@ -596,6 +598,59 @@ void main() {
       );
       await controller.commandCatalog(chat);
       expect(commandCatalogCalls, 2);
+    },
+  );
+
+  testWidgets(
+    'open ChatIntelligenceSheet refreshes in place when model catalog revision advances (M8)',
+    (tester) async {
+      var version = 1;
+      var refreshes = 0;
+      final catalog = ProfileModelCatalog(
+        scope: scope,
+        read: ({required refresh, required explicitOnly}) async =>
+            payload(version == 1 ? 'gpt-old-model' : 'gpt-fresh-model'),
+      );
+      addTearDown(catalog.close);
+      final initial = await catalog.load();
+      expect(catalog.revision, 0);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: ChatIntelligenceSheet(
+              choices: initial.choices,
+              initialChoice: initial.choices.single,
+              initialReasoningEffort: 'medium',
+              initialFastMode: ChatFastMode.normal,
+              defaultModel: 'gpt-old-model',
+              defaultProvider: 'openai-codex',
+              profileName: 'work',
+              catalogRevision: catalog.revisionNotifier,
+              onRefreshModels: () async {
+                refreshes++;
+                return (await catalog.load(refresh: true)).choices;
+              },
+              onReviewProviderAccess: () {},
+              onApply: (_) {},
+              onCancel: () {},
+              onCommit: (_) async => true,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Old Model'), findsWidgets);
+      expect(find.textContaining('Fresh Model'), findsNothing);
+
+      // Simulate model_catalog.changed advancing the observable revision while open.
+      version = 2;
+      catalog.invalidate();
+      expect(catalog.revision, 1);
+      await tester.pumpAndSettle();
+
+      expect(refreshes, 1);
+      expect(find.textContaining('Fresh Model'), findsWidgets);
     },
   );
 }
