@@ -11200,6 +11200,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final resource = _commandOwner(chat);
     final original = chat.composer.observation.text;
     final draftRevision = chat.composer.observation.revision;
+    final draftTextRevision = chat.composer.observation.textRevision;
     final commandRuntime = chat.runtime.runtimeId;
     chat._commandNotification = null;
     chat._runtime.beginCommand();
@@ -11264,7 +11265,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         // Session navigation belongs to the phone; slash workers own a different
         // CLI session and must never create, rename or select it on our behalf.
         if (await _localCommand(chat, name, argument)) {
-          await chat.composer.finishCommand(draftRevision);
+          await chat.composer.finishCommand(
+            draftRevision,
+            textRevision: draftTextRevision,
+          );
           break;
         }
         final unavailable = catalog.unavailable(name);
@@ -11290,6 +11294,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
             prompt: original,
             preserveComposer: true,
             captureAttachments: true,
+            durableOutbox: false,
           );
         }
         try {
@@ -11440,7 +11445,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 'Attachments remain in the composer for your next message.',
               );
             }
-            await chat.composer.finishCommand(draftRevision);
+            await chat.composer.finishCommand(
+              draftRevision,
+              textRevision: draftTextRevision,
+            );
             try {
               await refreshHistory(chat);
               await _refreshSessions(resource);
@@ -12168,7 +12176,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (chat.composer.observation.attachments.isNotEmpty) {
       attachmentTicket = await chat.composer.beginSubmission(
         prompt: prompt,
-        preserveComposer: false,
+        preserveComposer: true,
+        captureAttachments: true,
+        durableOutbox: false,
       );
     }
     try {
@@ -12704,7 +12714,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         chat.composer.observation.attachments.isNotEmpty) {
       attachmentTicket = await chat.composer.beginSubmission(
         prompt: text,
-        preserveComposer: false,
+        preserveComposer: true,
+        captureAttachments: true,
+        durableOutbox: false,
       );
     }
     try {

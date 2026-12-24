@@ -1846,26 +1846,34 @@ class ProfileGateway {
 
     requireActive();
     Map<String, dynamic> result;
-    try {
-      result = await call('command.dispatch', {
-        'session_id': sessionId,
-        'name': name,
-        'arg': argument,
-      });
-    } on JsonRpcError catch (failure) {
-      if (failure.code != 4018 ||
-          !failure.message.startsWith(
-            'not a quick/plugin/bundle/skill command:',
-          )) {
-        rethrow;
-      }
-      requireActive();
+    if (attachments != null) {
       final effectiveArg = slashCommandArgument ?? argument;
       result = await call('slash.exec', {
         'session_id': sessionId,
         'command': '/$name${effectiveArg.isEmpty ? '' : ' $effectiveArg'}',
-        'attachments': ?attachments,
+        'attachments': attachments,
       });
+    } else {
+      try {
+        result = await call('command.dispatch', {
+          'session_id': sessionId,
+          'name': name,
+          'arg': argument,
+        });
+      } on JsonRpcError catch (failure) {
+        if (failure.code != 4018 ||
+            !failure.message.startsWith(
+              'not a quick/plugin/bundle/skill command:',
+            )) {
+          rethrow;
+        }
+        requireActive();
+        final effectiveArg = slashCommandArgument ?? argument;
+        result = await call('slash.exec', {
+          'session_id': sessionId,
+          'command': '/$name${effectiveArg.isEmpty ? '' : ' $effectiveArg'}',
+        });
+      }
     }
     requireActive();
     return result;

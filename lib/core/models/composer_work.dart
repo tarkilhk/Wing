@@ -147,6 +147,7 @@ enum ComposerQueueControl {
 final class ComposerObservation {
   ComposerObservation({
     required this.revision,
+    this.textRevision = 0,
     required this.text,
     Iterable<ComposerReference> references = const [],
     required this.submissionUncertain,
@@ -170,6 +171,7 @@ final class ComposerObservation {
        queue = List.unmodifiable(queue);
 
   final int revision;
+  final int textRevision;
   final String text;
   final List<ComposerReference> references;
   final bool submissionUncertain;

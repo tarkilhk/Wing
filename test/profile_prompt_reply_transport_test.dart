@@ -584,10 +584,9 @@ void main() {
                 case 'command.dispatch':
                   if (params['name'] == 'review' ||
                       params['name'] == 'refine') {
-                    throw JsonRpcError(
-                      'command.dispatch',
-                      'not a quick/plugin/bundle/skill command: ${params['name']}',
-                      code: 4018,
+                    fail(
+                      'Attachment-bearing /${params['name']} must call '
+                      'slash.exec directly without preliminary command.dispatch',
                     );
                   }
                   return {'type': 'exec', 'output': 'All green'};
@@ -657,6 +656,8 @@ void main() {
       expect(describeIdx, greaterThanOrEqualTo(0));
       expect(attachIdx, greaterThan(describeIdx));
       expect(rpcCalls.any((c) => c.$1 == 'prompt.btw'), isTrue);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(chat.composer.observation.attachments, isEmpty);
       expect(serverStagedImages, isEmpty);
 
       // Next plain text-only prompt omits `attachments` and receives zero leaked media.
@@ -748,7 +749,7 @@ void main() {
       expect(chat.composer.observation.attachments, hasLength(1));
       expect(chat.composer.observation.queue, isEmpty);
 
-      // /review returning attachments_used: true consumes attachment cleanly.
+      // /review returning attachments_used: true consumes attachment AND clears text cleanly.
       refuseReviewAttachments = false;
       reviewAttachmentsUsed = true;
       chat.composer.editText('/review now');
@@ -758,6 +759,8 @@ void main() {
         {'path': '/srv/images/staged_review.m4a', 'mime': 'audio/mp4'},
       ]);
       expect(chat.composer.observation.attachments, isEmpty);
+      expect(chat.composer.observation.text, isEmpty);
+      expect(chat.composer.observation.queue, isEmpty);
 
       // Fallback to file.attach when server returns -32601 on media.attach_bytes;
       // /refine passes empty attachments: [] alongside @file: ref in command text.
@@ -979,8 +982,8 @@ void main() {
       await controller.initialize();
       final chat = await controller.createChat(canDispatch: () => true);
 
-      // 1. Pre-dispatch error during reference preparation settles definitelyUnsent
-      // and never strands the composer.
+      // 1. Pre-dispatch error during reference preparation settles definitelyUnsent,
+      // retains the draft attachment, and never pollutes or pauses the prompt queue.
       refLookupFails = true;
       await controller.addAttachments(chat, [
         (path: clip.path, name: 'clip.m4a'),
@@ -994,50 +997,42 @@ void main() {
         ),
       );
       await controller.send(chat);
-      // Composer is NOT stranded: sending is false and queue entry is definitelyUnsent (not uncertain).
       expect(chat.composer.observation.sending, isFalse);
-      expect(chat.composer.observation.queue, hasLength(1));
-      expect(chat.composer.observation.queue.single.submissionUncertain, isFalse);
-      await controller.removeQueuedPrompt(
-        chat,
-        chat.composer.observation.queue.single.id,
-      );
+      expect(chat.composer.observation.queue, isEmpty);
+      expect(chat.composer.observation.paused, isFalse);
+      expect(chat.composer.observation.submissionUncertain, isFalse);
+      expect(chat.composer.observation.attachments, hasLength(1));
       refLookupFails = false;
 
-      // 2. Missing task_id on prompt.btw settles as uncertain (NEVER accepted!).
+      // 2. Missing task_id on prompt.btw settles as uncertain on the draft
+      // (NEVER accepted and NEVER stuck in the prompt queue).
       sideMode = 'missing_task_id';
-      await controller.addAttachments(chat, [
-        (path: clip.path, name: 'clip.m4a'),
-      ]);
       await chat.composer.editText('/btw missing ack');
       await controller.send(chat);
       expect(chat.composer.observation.sending, isFalse);
-      expect(chat.composer.observation.queue, hasLength(1));
-      expect(chat.composer.observation.queue.single.submissionUncertain, isTrue);
-      await controller.removeQueuedPrompt(
-        chat,
-        chat.composer.observation.queue.single.id,
-      );
+      expect(chat.composer.observation.queue, isEmpty);
+      expect(chat.composer.observation.paused, isFalse);
+      expect(chat.composer.observation.submissionUncertain, isTrue);
+      expect(chat.composer.observation.attachments, hasLength(1));
 
-      // 3. Post-dispatch timeout on prompt.btw settles as uncertain (NOT definitelyUnsent).
+      // 3. Post-dispatch timeout on prompt.btw settles as uncertain without
+      // inserting a non-deletable item into the prompt queue.
       sideMode = 'timeout';
-      await controller.addAttachments(chat, [
-        (path: clip.path, name: 'clip.m4a'),
-      ]);
       await chat.composer.editText('/btw timed out question');
       await controller.send(chat);
       expect(chat.composer.observation.sending, isFalse);
-      expect(chat.composer.observation.queue, hasLength(1));
-      expect(chat.composer.observation.queue.single.submissionUncertain, isTrue);
-      await controller.removeQueuedPrompt(
-        chat,
-        chat.composer.observation.queue.single.id,
+      expect(chat.composer.observation.queue, isEmpty);
+      expect(chat.composer.observation.paused, isFalse);
+      expect(chat.composer.observation.submissionUncertain, isTrue);
+      expect(chat.composer.observation.attachments, hasLength(1));
+      // Removing the retained attachment + editing clears uncertainty cleanly.
+      await chat.composer.removeAttachment(
+        chat.composer.observation.attachments.single.id,
       );
       await controller.reconnect(controller.current!.scope);
 
-      // 4. Steer timeout with attachment settles as uncertain (NOT definitelyUnsent)
-      // and leaves composer unstranded.
-      // Start a real running turn so chat.runtime.canSteer is true.
+      // 4. Steer timeout with attachment settles as uncertain on the draft
+      // (leaving composer unstranded and prompt queue unpaused).
       await chat.composer.editText('Start turn to steer');
       await controller.send(chat);
       steerMode = 'timeout';
@@ -1050,8 +1045,10 @@ void main() {
       );
       expect(chat.composer.observation.sending, isFalse);
       expect(chat.composer.observation.steering, isFalse);
-      expect(chat.composer.observation.queue, hasLength(1));
-      expect(chat.composer.observation.queue.single.submissionUncertain, isTrue);
+      expect(chat.composer.observation.queue, isEmpty);
+      expect(chat.composer.observation.paused, isFalse);
+      expect(chat.composer.observation.submissionUncertain, isTrue);
+      expect(chat.composer.observation.attachments, hasLength(1));
     },
   );
 

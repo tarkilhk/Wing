@@ -41,11 +41,13 @@ class _SubmissionWork {
     required this.queue,
     required this.consume,
     this.consumeAttachments = false,
+    this.durableOutbox = true,
   });
   QueuedPromptDraft value;
   final _QueueEntry? queue;
   final bool consume;
   final bool consumeAttachments;
+  final bool durableOutbox;
 }
 
 /// An issued capture can edit only its owning composer's exact text revision.
@@ -150,6 +152,7 @@ class ComposerSession {
 
   ComposerObservation get observation => ComposerObservation(
     revision: _revision,
+    textRevision: _textRevision,
     text: _text,
     references: _editing == null ? _references : _editReferences,
     submissionUncertain: _uncertain,
@@ -361,7 +364,7 @@ class ComposerSession {
   Future<void> _persist() {
     if (_acknowledgedDeletion()) return Future.value();
     final outgoing = _submissions.values
-        .where((v) => v.queue == null)
+        .where((v) => v.queue == null && v.durableOutbox)
         .firstOrNull;
     final text = _text;
     final references = _references;
@@ -1616,6 +1619,7 @@ class ComposerSession {
     ComposerQueueId? queued,
     bool preserveComposer = false,
     bool captureAttachments = false,
+    bool durableOutbox = true,
     MessageReplyQuote? replyTo,
   }) async {
     _ensure();
@@ -1653,7 +1657,9 @@ class ComposerSession {
       ),
       queue: item,
       consume: queued == null && !preserveComposer,
-      consumeAttachments: queued == null && (!preserveComposer || captureAttachments),
+      consumeAttachments:
+          queued == null && (!preserveComposer || captureAttachments),
+      durableOutbox: durableOutbox,
     );
     if (queued == null && !preserveComposer) {
       _textRevision++;
@@ -1810,7 +1816,11 @@ class ComposerSession {
         submissionUncertain: delivery == ComposerDelivery.uncertain,
         replyTo: work.value.replyTo,
       );
-      if (work.consume) {
+      if (!work.durableOutbox) {
+        if (delivery == ComposerDelivery.uncertain) {
+          _uncertain = true;
+        }
+      } else if (work.consume) {
         _files.removeWhere(value.attachments.contains);
         _queue.insert(0, _QueueEntry(value));
         _paused = true;
@@ -2096,8 +2106,16 @@ class ComposerSession {
   }
 
   /// Runtime command completion can consume only its captured draft revision.
-  Future<void> finishCommand(int revision, {String? prefill}) async {
-    if (_revision != revision) return;
+  Future<void> finishCommand(
+    int revision, {
+    int? textRevision,
+    String? prefill,
+  }) async {
+    if (textRevision != null
+        ? _textRevision != textRevision
+        : _revision != revision) {
+      return;
+    }
     _textRevision++;
     _text = prefill ?? '';
     _references = const [];
