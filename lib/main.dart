@@ -476,6 +476,12 @@ class WingAppState extends State<WingApp> with WidgetsBindingObserver {
                 ? null
                 : (scope) => widget.gatewayFactory!(connection, scope),
             onAttention: (notice) => _notificationApplication.receive(notice),
+            onProviderAuthChanged: (connectionId, health, {profileName}) =>
+                _healthAlerts.recordProviderAuthChanged(
+                  connectionId,
+                  health,
+                  profileName: profileName,
+                ),
             onOperationalError: _observeOperationalError,
             onNotificationInputs: (inputs) =>
                 _notificationApplication.receiveInputs(inputs),

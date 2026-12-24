@@ -8,10 +8,13 @@ Feature ID: `model-selection`.
 
 - `model-selection.choose` — Browse and inspect supplied model options in Wing's dense `In`/`Out` pricing ledger, star phone-local **Favorites**, reuse **Recent** confirmed choices (last 5), see which row matches the **Profile default**, and jump to **Profile defaults & routing** from `More model options`. Routes already shown in **Favorites** or **Recent** are omitted from the catalog list below so each route appears once while browsing (and reappear in search results while filtering). Profile **Models and reasoning** organizes routing into four explicit scopes: **Profile default**, **Fallback chain**, **Delegation**, and **Helper models**.
 - `model-selection.reasoning` — The picker, composer scrubber and profile
-  defaults offer the levels declared for the selected model. When Hermes
-  leaves the list unset, Wing offers its full effort ladder. Off follows the
-  model's separate thinking toggle capability. Server default remains
-  available in profile settings.
+  defaults offer the levels declared for the selected model, including
+  `persistent` reasoning strictly when `capabilities.persistent_reasoning` is
+  true (cleared automatically when switching to unsupported routes). Open
+  catalog caches invalidate live on `model_catalog.changed`. When Hermes
+  leaves the list unset, Wing offers its effort ladder (excluding `persistent`).
+  Off follows the model's separate thinking toggle capability. Server default
+  remains available in profile settings.
 - `model-selection.apply` — Confirm the captured model and reasoning in one canonical mutation. While a turn is running, an accepted deferred choice appears as Next turn; the effective model remains unchanged until the server applies it. If a deferred switch triggers a server selection guard at the turn boundary (such as a large-context cache switch, cost, or data-policy warning), Wing presents the shared confirmation dialog in place (keeping it open with progress while confirming and showing failures inline for retry) and offers a tappable Confirm next turn cue; cancelling clears the pending choice and retains the committed model. Reopening the picker starts from the pending choice and dispatches the mutation if applied once idle or awaiting confirmation.
 - `model-selection.reject` — Retain the previous setting after cancellation or rejection,
   and show the supplied managed-policy field and explanation. If the model was

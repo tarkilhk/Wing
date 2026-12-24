@@ -11,8 +11,10 @@ Feature ID: `administration-connectors`.
 - `administration-connectors.suggestions` — Find a task, connect any missing app
   and start an editable draft in a fresh chat for the selected profile.
 - `administration-connectors.received-request` — Resolve a received conversation
-  connection request with browser authorization, explicit MCP enable or install
-  consent, per-target Skip and Retry, Check status, and Close. Canonical
+  connection request with browser authorization, explicit MCP enable, install,
+  update (showing old→new `previous_target` diffs and settled `tool_count`),
+  disable, or remove consent, in-chat `plugin`/`skill` catalog install/skip
+  cards, per-target Skip and Retry, Check status, and Close. Canonical
   snapshots clear requests no longer pending.
 - `administration-connectors.runtime` — Read cached runtime/authentication state
   without probing or launching a connector; retain explicit-test provenance.
@@ -21,7 +23,9 @@ Feature ID: `administration-connectors`.
 - `administration-connectors.authorize` — Complete or cancel its access flow.
 - `administration-connectors.recover` — Reconnect or retry without a stale setup taking over.
 - `administration-connectors.hosted-accounts` — Browse hosted apps; connect, name,
-  reconnect or remove an exact account. Authorization progress follows the server
+  reconnect or remove an exact account, and toggle per-agent app availability
+  (`connectors.list` + `connectors.policy.set` with `expected_revision` conflict
+  handling). Authorization progress follows the server
   operation, and an uncertain write requires refreshing accounts before retry.
 
 ## How to get to it (user POV)

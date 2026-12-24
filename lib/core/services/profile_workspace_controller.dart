@@ -108,8 +108,11 @@ import 'ws_client.dart';
 import 'workspace_connection_failure.dart';
 import 'server_connection_status.dart';
 import 'workspace_snapshot_store.dart';
+import '../models/gateway_approval.dart';
 import '../models/gateway_sensitive_prompt.dart';
+import '../models/reading_snapshot_message.dart';
 import 'android_share_intent_service.dart';
+import 'provider_recovery.dart';
 import '../models/notification_focus.dart';
 import '../models/notification_input.dart';
 
@@ -135,6 +138,15 @@ class ProfileChat {
   String? _cwd;
   String? _terminalBackend;
   String? _parentSessionId;
+  int? _forkAfterRowId;
+  MessageReplyQuote? _replyingTo;
+  final Map<ComposerQueueId, MessageReplyQuote> _queuedReplyQuotes = {};
+  final Map<String, MessageReplyQuote> _submissionReplyQuotes = {};
+  final Map<String, ({String path, String mime})> _stagedMediaByRef = {};
+  bool _needsPostSettleHistoryRefresh = false;
+  final Set<String> _savingExpiredApprovalRules = {};
+  final Map<String, String> _expiredApprovalRuleErrors = {};
+  final Map<String, String> _expiredApprovalRuleStatuses = {};
   double _lastActive = DateTime.now().millisecondsSinceEpoch / 1000;
   String? _projectId;
   bool _projectLoading = false;
@@ -229,6 +241,14 @@ class ProfileChat {
   String? get clientName => _clientName;
   bool get _usesLocalTerminal => _terminalBackend == 'local';
   String? get parentSessionId => _parentSessionId;
+  int? get forkAfterRowId => _forkAfterRowId;
+  MessageReplyQuote? get replyingTo => _replyingTo;
+  bool isSavingExpiredApprovalRule(String requestId) =>
+      _savingExpiredApprovalRules.contains(requestId);
+  String? expiredApprovalRuleError(String requestId) =>
+      _expiredApprovalRuleErrors[requestId];
+  String? expiredApprovalRuleStatus(String requestId) =>
+      _expiredApprovalRuleStatuses[requestId];
   List<GitReviewWorktree> get worktrees => List.unmodifiable(_worktrees);
   double get lastActive => _lastActive;
   String? get projectId => _projectId;
@@ -350,6 +370,7 @@ class ProfileChat {
     this._source = '',
     this._clientName,
     this._parentSessionId,
+    this._forkAfterRowId,
     this._projectId,
     required ComposerSession composer,
     required this.reading,
@@ -789,6 +810,44 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Map<(String, String), _DeletedDraftCleanupPublicationInput>
   _publishedDeletedDraftInputs = const {};
   final ProfileAttention? onAttention;
+  final void Function(
+    String connectionId,
+    ProviderAuthHealth health, {
+    String? profileName,
+  })?
+  _onProviderAuthChanged;
+  late final ProviderAuthHealthStore _providerAuthHealth =
+      ProviderAuthHealthStore(
+        statusRpc: ({String? profile}) async {
+          final result = await _resource(
+            profile ?? 'default',
+          ).gateway.readProviderAuthStatus();
+          if (result == null) {
+            throw JsonRpcError(
+              'provider.auth.status',
+              'Method not found',
+              code: -32601,
+              reason: 'method_not_found',
+            );
+          }
+          return result;
+        },
+        refreshRpc: (provider, {String? profile}) async {
+          final result = await _resource(
+            profile ?? 'default',
+          ).gateway.refreshProviderAuth(provider);
+          if (result == null) {
+            throw JsonRpcError(
+              'provider.auth.refresh',
+              'Method not found',
+              code: -32601,
+              reason: 'method_not_found',
+            );
+          }
+          return result;
+        },
+      );
+  ProviderAuthHealthStore get providerAuthHealth => _providerAuthHealth;
   final OperationalErrorReporter? _onOperationalError;
   final DateTime Function() _now;
   final Future<void> Function(ProfileInputNotification)? onNotificationInputs;
@@ -1198,6 +1257,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     AttachmentDraftService? attachmentService,
     ComposerDraftStore? draftStore,
     this.onAttention,
+    void Function(
+      String connectionId,
+      ProviderAuthHealth health, {
+      String? profileName,
+    })?
+    onProviderAuthChanged,
     OperationalErrorReporter? onOperationalError,
     this.onNotificationInputs,
     this.onNotificationRead,
@@ -1210,6 +1275,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     // Keep injected callbacks private behind the workspace boundary.
     // ignore: prefer_initializing_formals
   }) : _notificationInputsFor = notificationInputsFor,
+       // ignore: prefer_initializing_formals
+       _onProviderAuthChanged = onProviderAuthChanged,
        // ignore: prefer_initializing_formals
        _onOperationalError = onOperationalError,
        _now = now ?? DateTime.now,
@@ -5067,20 +5134,69 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<String?> jumpToTimelinePrompt(
     ProfileChat chat,
     TimelineRailEntry entry,
-  ) async {
-    final rowId = entry.rowId;
-    if (_closed || rowId == null || rowId < 1 || !_isOwnedChat(chat)) {
-      return null;
+  ) => jumpToMessage(chat, rowId: entry.rowId);
+
+  /// Jump to a specific message in [chat] by durable [rowId] or [messageId]
+  /// (used by quote-reply headers and forked chat branch-point cues).
+  /// Returns null on success or retirement, or a readable error message.
+  Future<String?> jumpToMessage(
+    ProfileChat chat, {
+    int? rowId,
+    String? messageId,
+  }) async {
+    if (_closed || !_isOwnedChat(chat)) return null;
+    int? resolvedRowId = rowId != null && rowId > 0 ? rowId : null;
+    final trimmedMessageId = messageId?.trim();
+    if (resolvedRowId == null &&
+        trimmedMessageId != null &&
+        trimmedMessageId.isNotEmpty) {
+      final match = chat.reading.messages.where((row) {
+        if (row['id']?.toString() == trimmedMessageId ||
+            row['row_id']?.toString() == trimmedMessageId) {
+          return true;
+        }
+        if (readingMessageUid(row) == trimmedMessageId) return true;
+        final subId = answerMessageDisplayMetadata(row)['submission_id'];
+        return subId is String && subId == trimmedMessageId;
+      }).firstOrNull;
+      if (match == null) {
+        return "Couldn't find that message in the loaded conversation.";
+      }
+      final matchId = answerMessageId(match);
+      if (matchId != null && matchId > 0) {
+        resolvedRowId = matchId;
+      } else {
+        ++_timelineJumpGeneration;
+        _timelineJumpBusy = null;
+        _activeReadingWindow = null;
+        chat.reading.recordReading(
+          TranscriptBookmark(
+            messageId: chat.reading.messagePresentationId(match),
+            fraction: 0,
+            alignment: 0.02,
+          ),
+        );
+        _changed();
+        return null;
+      }
     }
-    // If the target prompt is already in the live tail, return to live history
+    if (resolvedRowId == null || resolvedRowId < 1) return null;
+
+    // If the target row is already in the live tail, return to live history
     // anchored directly at that row without issuing a redundant network read.
-    final inLiveTail = chat.reading.messages.any((row) => row['id'] == rowId);
+    final inLiveTail = chat.reading.messages.any(
+      (row) => row['id'] == resolvedRowId || row['row_id'] == resolvedRowId,
+    );
     if (inLiveTail) {
       ++_timelineJumpGeneration;
       _timelineJumpBusy = null;
       _activeReadingWindow = null;
       chat.reading.recordReading(
-        TranscriptBookmark(messageId: rowId, fraction: 0, alignment: 0.02),
+        TranscriptBookmark(
+          messageId: resolvedRowId,
+          fraction: 0,
+          alignment: 0.02,
+        ),
       );
       _changed();
       return null;
@@ -5091,13 +5207,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final historyGeneration = chat.reading.historyGeneration;
     final jumpGeneration = ++_timelineJumpGeneration;
     final readingGeneration = ++_readingRequestGeneration;
-    _timelineJumpBusy = (key: chat._key, rowId: rowId);
+    _timelineJumpBusy = (key: chat._key, rowId: resolvedRowId);
     _changed();
 
     try {
       final page = await resource.gateway.sessionMessagesAround(
         sessionId,
-        rowId: rowId,
+        rowId: resolvedRowId,
         limit: 120,
         toolPreviewChars: 4096,
       );
@@ -5111,7 +5227,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         return null;
       }
       _timelineJumpBusy = null;
-      if (!page.rows.any((row) => row['id'] == rowId)) {
+      if (!page.rows.any(
+        (row) => row['id'] == resolvedRowId || row['row_id'] == resolvedRowId,
+      )) {
         _changed();
         return "Couldn't jump to that message. It may no longer exist in saved history.";
       }
@@ -5129,7 +5247,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           rows: page.rows,
           offset: page.offset,
         ),
-        rowId,
+        resolvedRowId,
       );
       _changed();
       return null;
@@ -5141,6 +5259,65 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       return null;
     }
+  }
+
+  /// Active quote-reply target staged for [chat]'s composer, if any.
+  MessageReplyQuote? replyingTo(ProfileChat chat) =>
+      _isOwnedChat(chat) ? chat._replyingTo : null;
+
+  /// Sets or clears the quote-reply target staged for [chat]'s composer.
+  void setReplyingTo(ProfileChat chat, MessageReplyQuote? quote) {
+    if (_closed || !_isOwnedChat(chat)) return;
+    if (chat._replyingTo == quote) return;
+    chat._replyingTo = quote;
+    _changed(saveReading: false);
+  }
+
+  /// Clears any staged quote-reply target on [chat].
+  void clearReplyingTo(ProfileChat chat) => setReplyingTo(chat, null);
+
+  /// Queries `provider.auth.status` for [profile] (defaults to active profile).
+  Future<List<ProviderAuthHealth>?> refreshProviderAuthStatus({
+    String? profile,
+  }) async {
+    if (_closed) return null;
+    final targetProfile = profile?.trim().isNotEmpty == true
+        ? profile!.trim()
+        : (current?.scope.profileName ?? 'default');
+    final items = await _providerAuthHealth.loadStatus(profile: targetProfile);
+    if (items != null && !_closed) {
+      for (final item in items) {
+        _onProviderAuthChanged?.call(
+          connection.id,
+          item,
+          profileName: targetProfile,
+        );
+      }
+    }
+    return items;
+  }
+
+  /// Refreshes OAuth credentials for [provider] via `provider.auth.refresh`
+  /// and forwards updated health to the registered auth observer.
+  Future<ProviderAuthRefreshOutcome> refreshProviderAuth(
+    String provider, {
+    String? profile,
+  }) async {
+    final targetProfile = profile?.trim().isNotEmpty == true
+        ? profile!.trim()
+        : (current?.scope.profileName ?? 'default');
+    final outcome = await _providerAuthHealth.refreshProviderAuth(
+      provider,
+      profile: targetProfile,
+    );
+    if (!_closed && outcome.health != null) {
+      _onProviderAuthChanged?.call(
+        connection.id,
+        outcome.health!,
+        profileName: targetProfile,
+      );
+    }
+    return outcome;
   }
 
   bool _isOwnedChat(ProfileChat chat) {
@@ -6273,6 +6450,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final resource = _commandOwner(chat);
     if (chat._sessionControlWorking) return false;
     final requestArgs = Map<String, dynamic>.from(args);
+    if (action == SessionControlAction.subgoalAdd &&
+        !requestArgs.containsKey('expected_title')) {
+      final activeGoal = chat._sessionControl?.goal;
+      if (activeGoal != null) {
+        requestArgs['expected_title'] = activeGoal.title;
+        if (activeGoal.createdAt != null &&
+            !requestArgs.containsKey('expected_created_at')) {
+          requestArgs['expected_created_at'] = activeGoal.createdAt;
+        }
+      }
+    }
     final runtime = chat.runtime.runtimeId;
     final eventRevision = chat._sessionControlEventRevision;
     chat._sessionControlGeneration++;
@@ -6345,6 +6533,103 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
     }
   }
+
+  /// Edits the active goal objective in place with optimistic round guards
+  /// (`expected_title` and `expected_created_at`).
+  Future<bool> editGoal(
+    ProfileChat chat,
+    SessionGoal goal,
+    String text, {
+    bool Function()? canDispatch,
+  }) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return Future<bool>.value(false);
+    return controlSession(
+      chat,
+      SessionControlAction.goalEdit,
+      canDispatch: canDispatch ?? () => !_closed && _isOwnedChat(chat),
+      args: goal.editArgs(trimmed),
+    );
+  }
+
+  /// Resumes a paused goal (optionally granting a specific [turns] budget via
+  /// `/goal continue <N>` when supplied, otherwise using `goal.resume`).
+  Future<bool> continueGoal(
+    ProfileChat chat,
+    SessionGoal goal, {
+    int? turns,
+    bool Function()? canDispatch,
+  }) async {
+    final admitted = canDispatch ?? () => !_closed && _isOwnedChat(chat);
+    if (turns == null) {
+      return controlSession(
+        chat,
+        SessionControlAction.goalResume,
+        canDispatch: admitted,
+      );
+    }
+    if (turns < 1) {
+      throw ArgumentError.value(turns, 'turns', 'must be positive');
+    }
+    final resource = _commandOwner(chat);
+    if (chat._sessionControlWorking) return false;
+    final runtime = chat.runtime.runtimeId;
+    chat._sessionControlWorking = true;
+    chat._sessionControlError = null;
+    chat._sessionControlNotice = null;
+    _changed();
+    try {
+      if (!admitted()) return false;
+      final result = await resource.gateway.dispatchCommand(
+        sessionId: runtime,
+        name: 'goal',
+        argument: 'continue $turns',
+        canDispatch: () =>
+            admitted() && _sessionControlIsCurrent(resource, chat, runtime),
+      );
+      if (!_sessionControlIsCurrent(resource, chat, runtime)) return false;
+      if (result['type'] == 'send' &&
+          result['message'] is String &&
+          (result['message'] as String).trim().isNotEmpty) {
+        final accepted = await _sendPrompt(
+          chat,
+          prompt: (result['message'] as String).trim(),
+          display: result['display'] as String? ?? '/goal continue $turns',
+          preserveComposer: true,
+        );
+        if (!accepted) {
+          if (_sessionControlIsCurrent(resource, chat, runtime)) {
+            chat._sessionControlError = _sessionContinuationError;
+          }
+          return false;
+        }
+      }
+      unawaited(refreshSessionControl(chat));
+      return true;
+    } catch (_) {
+      if (_sessionControlIsCurrent(resource, chat, runtime)) {
+        chat._sessionControlError =
+            'Could not continue this goal. Refresh before trying again.';
+      }
+      return false;
+    } finally {
+      if (_sessionControlIsCurrent(resource, chat, runtime)) {
+        chat._sessionControlWorking = false;
+        _changed();
+      }
+    }
+  }
+
+  /// Dismisses a stale or completed goal via `goal.clear`.
+  Future<bool> dismissStaleGoal(
+    ProfileChat chat,
+    SessionGoal goal, {
+    bool Function()? canDispatch,
+  }) => controlSession(
+    chat,
+    SessionControlAction.goalClear,
+    canDispatch: canDispatch ?? () => !_closed && _isOwnedChat(chat),
+  );
 
   bool _sessionControlIsCurrent(
     ProfileWorkspaceData resource,
@@ -7180,6 +7465,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
         final responseInfo = response?['info'] is Map
             ? response!['info'] as Map
             : null;
+        final resolvedForkRow = _serverForkAfterRowId(
+          response?.containsKey('fork_after_row_id') == true
+              ? response!['fork_after_row_id']
+              : responseInfo?.containsKey('fork_after_row_id') == true
+              ? responseInfo!['fork_after_row_id']
+              : sessionRow?['fork_after_row_id'],
+        );
+        if (resolvedForkRow != null) {
+          _applyServerForkRows(resource, key.sessionId, resolvedForkRow);
+        }
         final confirmedClient =
             (responseInfo == null
                 ? null
@@ -7202,6 +7497,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 : sessionRow?['parent_session_id'],
             key.sessionId,
           ),
+          forkAfterRowId: resolvedForkRow,
         );
         resource._chats[key.sessionId] = chat;
         chat._inboxReading = inboxReading;
@@ -7318,6 +7614,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
             key.sessionId,
             response['parent_session_id'],
           );
+        }
+        final resumedInfo = response['info'] is Map
+            ? response['info'] as Map
+            : null;
+        if (response.containsKey('fork_after_row_id') ||
+            resumedInfo?.containsKey('fork_after_row_id') == true) {
+          final rawFork = response.containsKey('fork_after_row_id')
+              ? response['fork_after_row_id']
+              : resumedInfo!['fork_after_row_id'];
+          chat._forkAfterRowId = _serverForkAfterRowId(rawFork);
+          _applyServerForkRows(resource, key.sessionId, rawFork);
         }
         await _restoreDraft(chat);
       }
@@ -7551,6 +7858,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat
         .._key = ProfileSessionKey(resource.scope, newSessionId)
         .._intelligenceRuntime = preserveIntelligence ? newRuntime : null
+        .._replyingTo = null
+        .._queuedReplyQuotes.clear()
+        .._submissionReplyQuotes.clear()
+        .._stagedMediaByRef.clear()
+        .._savingExpiredApprovalRules.clear()
+        .._expiredApprovalRuleErrors.clear()
+        .._expiredApprovalRuleStatuses.clear()
         ..reading.resetHistorySegment()
         .._runtime.replaceRuntime(newRuntime);
       final replacementInfo = created['info'] is Map
@@ -8127,6 +8441,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String path, {
     required String color,
     required String icon,
+    List<String>? agents,
     required bool Function() canDispatch,
   }) => _retainWorkspaceOperation(() async {
     final resource = _writable();
@@ -8144,6 +8459,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           path,
           color: color,
           icon: icon,
+          agents: agents,
           canDispatch: () =>
               !_closed && identical(_current, resource) && canDispatch(),
         ),
@@ -8296,6 +8612,141 @@ class ProfileWorkspaceController extends ChangeNotifier {
       throw ArgumentError('No project changes supplied');
     }
   });
+
+  static List<String>? _parseProjectAgentsList(Object? raw) {
+    if (raw is! List) return null;
+    final seen = <String>{};
+    final result = <String>[];
+    for (final entry in raw) {
+      if (entry is! String) continue;
+      final name = entry.trim();
+      if (name.isEmpty || !seen.add(name)) continue;
+      result.add(name);
+    }
+    return List.unmodifiable(result);
+  }
+
+  /// Reads the agents attached to [projectId] via `projects.get`.
+  /// Returns `null` when the server omits `agents` (older Hermes versions).
+  Future<List<String>?> readProjectAgents(
+    WorkspaceScope owner,
+    String projectId,
+  ) async {
+    final resource = _resource(owner.profileName);
+    final project = await resource.gateway.getProject(
+      projectId,
+      canDispatch: () => !_closed && _resources[owner] == resource,
+    );
+    final agents = _parseProjectAgentsList(project['agents']);
+    if (!_closed && agents != null) {
+      final updated = [
+        for (final existing in resource._projects)
+          if (existing['id'] == projectId)
+            {...existing, 'agents': agents}
+          else
+            existing,
+      ];
+      resource._projects = _readonlyWorkspaceRows(updated);
+      _changed(saveReading: false);
+    }
+    return agents;
+  }
+
+  /// Updates the agents sharing [projectId] via `projects.set_agents`.
+  /// If [owner]'s profile is removed from [agents], detaches the project from
+  /// [owner]'s local list without deleting it for sibling agents.
+  Future<Map<String, dynamic>> setProjectAgents(
+    WorkspaceScope owner,
+    String projectId,
+    List<String> agents, {
+    required bool Function() canDispatch,
+  }) => _retainWorkspaceOperation(() async {
+    final resource = _projectMutationOwner(owner, projectId);
+    final selectedSession = resource._selectedSession;
+    final confirmed = _savedProject(
+      await resource.gateway.setProjectAgents(
+        projectId,
+        agents,
+        canDispatch: () =>
+            !_closed && identical(_current, resource) && canDispatch(),
+      ),
+    );
+    if (_closed) return confirmed;
+    final nextAgents =
+        _parseProjectAgentsList(confirmed['agents']) ??
+        _parseProjectAgentsList(agents) ??
+        const <String>[];
+    final remainsOnOwner = nextAgents.contains(owner.profileName);
+    if (!remainsOnOwner) {
+      _applyProjects(
+        resource,
+        resource._projects
+            .where((project) => project['id'] != projectId)
+            .toList(),
+        deletedId: projectId,
+        selectedSessionAtMutation: selectedSession,
+      );
+      _browserMutated(ProjectBrowserMutation(resource.scope, projectId, null));
+    } else {
+      _applyProjects(resource, [
+        for (final existing in resource._projects)
+          if (existing['id'] == projectId)
+            {
+              if (existing['sessionIds'] != null)
+                'sessionIds': existing['sessionIds'],
+              ...confirmed,
+            }
+          else
+            existing,
+      ]);
+      _browserMutated(
+        ProjectBrowserMutation(resource.scope, projectId, confirmed),
+      );
+    }
+    for (final sibling in _resources.values) {
+      if (!identical(sibling, resource)) {
+        _invalidateProjectMembership(sibling);
+      }
+    }
+    _changed();
+    return confirmed;
+  });
+
+  /// Removes [projectId] from [owner]'s agent only (preserving it for other
+  /// shared agents). Throws [StateError] if [owner] is the sole attached agent.
+  Future<void> unshareProjectFromCurrentAgent(
+    WorkspaceScope owner,
+    String projectId, {
+    required bool Function() canDispatch,
+  }) async {
+    final resource = _projectMutationOwner(owner, projectId);
+    final cached = resource._projects
+        .where((project) => project['id'] == projectId)
+        .firstOrNull;
+    final currentAgents =
+        await readProjectAgents(owner, projectId) ??
+        _parseProjectAgentsList(cached?['agents']);
+    if (currentAgents == null || currentAgents.length <= 1) {
+      throw StateError(
+        'This project is only attached to ${owner.profileName}. Delete it instead.',
+      );
+    }
+    final remaining = [
+      for (final agent in currentAgents)
+        if (agent != owner.profileName) agent,
+    ];
+    if (remaining.isEmpty) {
+      throw StateError(
+        'This project is only attached to ${owner.profileName}. Delete it instead.',
+      );
+    }
+    await setProjectAgents(
+      owner,
+      projectId,
+      remaining,
+      canDispatch: canDispatch,
+    );
+  }
 
   Future<void> deleteProject(
     WorkspaceScope owner,
@@ -8495,6 +8946,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     String source = '',
     String? clientName,
     String? parentSessionId,
+    int? forkAfterRowId,
     String? projectId,
   }) {
     final runtime = _runtimeFactory(key, runtimeId);
@@ -8513,6 +8965,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       source: source,
       clientName: clientName,
       parentSessionId: parentSessionId,
+      forkAfterRowId: forkAfterRowId,
       projectId: projectId,
       composer: composer,
       reading:
@@ -8705,6 +9158,39 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
+  int? _serverForkAfterRowId(Object? value) =>
+      value is int && value > 0 ? value : null;
+
+  void _applyServerForkRows(
+    ProfileWorkspaceData resource,
+    String sessionId,
+    Object? value,
+  ) {
+    final rowId = _serverForkAfterRowId(value);
+    List<Map<String, dynamic>> updated(List<Map<String, dynamic>> rows) => [
+      for (final row in rows)
+        row['id'] == sessionId ? {...row, 'fork_after_row_id': rowId} : row,
+    ];
+    resource._sessions = _readonlyWorkspaceRows(updated(resource._sessions));
+    resource._projectSessions = _readonlyWorkspaceRows(
+      updated(resource._projectSessions),
+    );
+  }
+
+  int? forkAfterRowId(ProfileChat chat) {
+    final resource = _owned(chat);
+    final rows = <Map<String, dynamic>>[
+      ...resource.visibleSessions,
+      ...resource._sessions,
+    ];
+    for (final row in rows.where((row) => row['id'] == chat._key.sessionId)) {
+      if (row.containsKey('fork_after_row_id')) {
+        return _serverForkAfterRowId(row['fork_after_row_id']);
+      }
+    }
+    return chat._forkAfterRowId;
+  }
+
   String? parentSessionId(ProfileChat chat) {
     final resource = _owned(chat);
     final rows = <Map<String, dynamic>>[
@@ -8719,11 +9205,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
     return chat._parentSessionId;
   }
 
-  Future<void> openParentChat(ProfileChat chat) async {
+  Future<void> openParentChat(ProfileChat chat, {int? forkAfterRowId}) async {
     final resource = _commandOwner(chat);
     final parent = parentSessionId(chat);
     if (parent == null) throw StateError('This chat has no server parent');
-    await openSession(ProfileSessionKey(resource.scope, parent));
+    final targetRowId =
+        _serverForkAfterRowId(forkAfterRowId) ?? this.forkAfterRowId(chat);
+    final opened = await openSession(ProfileSessionKey(resource.scope, parent));
+    if (opened != null && targetRowId != null) {
+      await jumpToMessage(opened, rowId: targetRowId);
+    }
   }
 
   /// Canonical branch preparation and commit both require an idle source.
@@ -8857,6 +9348,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         runtimeId: result['session_id'] as String,
         source: source._source,
         parentSessionId: parent,
+        forkAfterRowId: selectedId,
         projectId: source._projectId,
         title: result['title']?.toString() ?? '${source.title} branch',
       );
@@ -8874,6 +9366,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           'source': child._source,
           'profile': resource.scope.profileName,
           'parent_session_id': parent,
+          'fork_after_row_id': selectedId,
         },
         ...resource._sessions,
       ]);
@@ -9771,8 +10264,24 @@ class ProfileWorkspaceController extends ChangeNotifier {
         model: info['model']?.toString(),
         provider: info['provider']?.toString(),
       );
-      chat._reasoningEffort =
-          info['reasoning_effort']?.toString() ?? chat._reasoningEffort;
+      if (info.containsKey('reasoning_effort')) {
+        chat._reasoningEffort = info['reasoning_effort']?.toString();
+      }
+      final routeControls = _resources[chat.key.workspace]
+          ?.gateway
+          .modelCatalog
+          .snapshot
+          ?.choice(chat._provider ?? '', chat._model ?? '')
+          ?.controls;
+      if (routeControls != null) {
+        chat._reasoningEffort = routeControls.normalizeEffortForModel(
+          chat._reasoningEffort,
+        );
+      } else if (routeChanged &&
+          !info.containsKey('reasoning_effort') &&
+          chat._reasoningEffort?.trim().toLowerCase() == 'persistent') {
+        chat._reasoningEffort = null;
+      }
       if (info['yolo'] is bool) chat._yolo = info['yolo'] as bool;
       final pending = chat._pendingIntelligence;
       final clearedByCommit =
@@ -9974,9 +10483,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._fastMode = ChatFastMode.fromValue(
         (results[1] as Map<String, dynamic>)['value'],
       );
-      chat._reasoningEffort = WsClient.normalizeReasoningEffort(
+      final routeControls = resource.gateway.modelCatalog.snapshot
+          ?.choice(chat._provider ?? '', chat._model ?? '')
+          ?.controls;
+      final observedEffort = WsClient.normalizeReasoningEffort(
         (results[2] as Map<String, dynamic>)['value'],
       );
+      chat._reasoningEffort = routeControls != null
+          ? routeControls.normalizeEffortForModel(observedEffort)
+          : observedEffort;
       chat._intelligenceRevision++;
       _changed();
     } catch (_) {
@@ -10025,9 +10540,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._intelligenceRevision++;
     chat._model ??= defaults['model']?.toString();
     chat._provider ??= defaults['provider']?.toString();
-    chat._reasoningEffort = WsClient.normalizeReasoningEffort(
+    final loadedEffort = WsClient.normalizeReasoningEffort(
       (results[2] as Map<String, dynamic>)['value'],
     );
+    final loadedControls = (results[1] as ModelCatalog)
+        .choice(chat._provider ?? '', chat._model ?? '')
+        ?.controls;
+    chat._reasoningEffort = loadedControls != null
+        ? loadedControls.normalizeEffortForModel(loadedEffort)
+        : loadedEffort;
     chat._fastMode = ChatFastMode.fromValue(
       (results[3] as Map<String, dynamic>)['value'],
     );
@@ -10120,14 +10641,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
             ?.choice(selection.choice.provider, selection.choice.model)
             ?.controls ??
         selection.choice.controls;
+    final normalizedSelectionEffort = targetControls != null
+        ? targetControls.normalizeEffortForModel(selection.reasoningEffort)
+        : ModelControls.normalizeEffort(selection.reasoningEffort);
+    final clearedPersistentOnSwitch =
+        routeChanged &&
+        selection.reasoningEffort.trim().toLowerCase() == 'persistent' &&
+        normalizedSelectionEffort == null;
+    final effectiveEffort = normalizedSelectionEffort;
     final changedEffort =
-        (pending?.reasoningEffort ?? chat.reasoningEffort) !=
-            selection.reasoningEffort ||
-        (pendingNeedsDispatch &&
-            chat.reasoningEffort != selection.reasoningEffort);
+        !clearedPersistentOnSwitch &&
+        ((pending?.reasoningEffort ?? chat.reasoningEffort) !=
+                selection.reasoningEffort ||
+            (pendingNeedsDispatch &&
+                chat.reasoningEffort != selection.reasoningEffort));
     final acceptsEffort =
-        targetControls?.reasoningChoices.contains(selection.reasoningEffort) ??
-        true;
+        effectiveEffort != null &&
+        (targetControls?.reasoningChoices.contains(effectiveEffort) ?? true);
     if (changedEffort && !acceptsEffort) {
       throw StateError(
         'Choose one of the reasoning levels available for this model.',
@@ -10140,9 +10670,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (routeChanged) ...{
           'model': selection.choice.model,
           'provider': selection.choice.provider,
-          if (acceptsEffort) 'reasoning': selection.reasoningEffort,
+          if (acceptsEffort) 'reasoning': effectiveEffort,
         } else
-          'effort': selection.reasoningEffort,
+          'effort': effectiveEffort,
       };
       var result = await gateway.mutateSession(runtime, operation, payload);
       requireCurrent();
@@ -10173,7 +10703,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       if (result['status'] == 'deferred') {
         chat._pendingIntelligenceConfirmation = null;
-        chat._pendingIntelligence = selection;
+        chat._pendingIntelligence = clearedPersistentOnSwitch
+            ? ChatIntelligenceSelection(
+                choice: selection.choice,
+                reasoningEffort: 'medium',
+                fastMode: selection.fastMode,
+                useProfileDefault: selection.useProfileDefault,
+              )
+            : selection;
       } else {
         chat._pendingIntelligenceConfirmation = null;
         chat._pendingIntelligence = null;
@@ -10184,9 +10721,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         final effort = result['effort'];
         if (effort is String && reasoningEffortLadder.contains(effort)) {
-          chat._reasoningEffort = effort;
+          chat._reasoningEffort = targetControls != null
+              ? targetControls.normalizeEffortForModel(effort)
+              : effort;
+        } else if (clearedPersistentOnSwitch) {
+          chat._reasoningEffort = null;
         } else if (acceptsEffort) {
-          chat._reasoningEffort = selection.reasoningEffort;
+          chat._reasoningEffort = effectiveEffort;
+        } else if (targetControls != null) {
+          chat._reasoningEffort = targetControls.normalizeEffortForModel(
+            chat._reasoningEffort,
+          );
         }
         // Publish route retirement before the separately awaited Fast write.
         _changed();
@@ -10371,12 +10916,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
           model: appliedModel,
           provider: appliedProvider,
         );
+        final appliedControls = resource.gateway.modelCatalog.snapshot
+            ?.choice(appliedProvider, appliedModel)
+            ?.controls;
         final effort = result['effort'];
         if (effort is String && reasoningEffortLadder.contains(effort)) {
-          chat._reasoningEffort = effort;
+          chat._reasoningEffort = appliedControls != null
+              ? appliedControls.normalizeEffortForModel(effort)
+              : effort;
         } else if (confirmation.reasoningEffort != null &&
             reasoningEffortLadder.contains(confirmation.reasoningEffort)) {
-          chat._reasoningEffort = confirmation.reasoningEffort;
+          chat._reasoningEffort = appliedControls != null
+              ? appliedControls.normalizeEffortForModel(
+                  confirmation.reasoningEffort,
+                )
+              : confirmation.reasoningEffort;
+        } else if (appliedControls != null) {
+          chat._reasoningEffort = appliedControls.normalizeEffortForModel(
+            chat._reasoningEffort,
+          );
         }
         if (appliedProvider.isNotEmpty &&
             appliedModel.isNotEmpty &&
@@ -11211,7 +11769,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
           chat.reading.appendCommandNotice(catalog.warning);
         }
       case 'steer':
-        if (argument.isEmpty) throw StateError('Usage: /steer <message>');
+        if (argument.isEmpty && chat.composer.observation.attachments.isEmpty) {
+          throw StateError('Usage: /steer <message>');
+        }
         if (!await steer(chat, argument)) {
           throw StateError('Hermes rejected the steering message.');
         }
@@ -11219,6 +11779,195 @@ class ProfileWorkspaceController extends ChangeNotifier {
         return false;
     }
     return true;
+  }
+
+  static bool _isMediaMethodUnsupported(Object error) {
+    if (error is JsonRpcError) {
+      if (error.code == -32601 || error.reason == 'method_not_found') {
+        return true;
+      }
+      final lower = error.message.toLowerCase();
+      return lower.contains('unknown method') ||
+          lower.contains('method not found') ||
+          lower.contains('not supported');
+    }
+    if (error is DashboardHttpException && error.statusCode == 404) {
+      return true;
+    }
+    return false;
+  }
+
+  Future<AttachmentUploadReceipt> _uploadDraftAttachment(
+    ProfileWorkspaceData resource,
+    ProfileChat chat, {
+    required String runtime,
+    required ComposerUpload file,
+    bool Function()? canContinue,
+  }) async {
+    _commandOwner(chat);
+    if (canContinue != null && !canContinue()) {
+      throw StateError('The command continuation has changed.');
+    }
+    if (chat.runtime.runtimeId != runtime) {
+      throw StateError('Chat reconnected while uploading.');
+    }
+
+    Never throwUploadError(JsonRpcError error) {
+      if (error.reason == 'request_timeout') {
+        throw AttachmentDraftException(
+          'Uploading ${file.name} timed out. Check your connection and try again.',
+        );
+      }
+      if (error.reason == 'connection_closed') {
+        throw AttachmentDraftException(
+          'Connection interrupted while uploading ${file.name}. Reconnect and try again.',
+        );
+      }
+      throw error;
+    }
+
+    final comma = file.dataUrl.indexOf(',');
+    final base64Body = comma >= 0
+        ? file.dataUrl.substring(comma + 1)
+        : file.dataUrl;
+
+    if (file.isImage) {
+      final Map<String, dynamic> result;
+      try {
+        result = await resource.gateway.call('image.attach_bytes', {
+          'session_id': runtime,
+          'filename': file.name,
+          'content_base64': base64Body,
+        });
+      } on JsonRpcError catch (error) {
+        throwUploadError(error);
+      }
+      chat._replaceableUnsubmittedRuntime = false;
+      final path = result['path'];
+      if (result['attached'] != true || path is! String || path.isEmpty) {
+        throw AttachmentDraftException(
+          result['message'] as String? ?? 'Could not attach ${file.name}.',
+        );
+      }
+      return ImageAttachmentReceipt(path: path, sessionId: runtime);
+    }
+
+    if (isSupportedAttachmentMediaName(file.name)) {
+      final estimatedBytes = (base64Body.length * 3) ~/ 4;
+      if (estimatedBytes <= maxChatMediaUploadBytes) {
+        try {
+          Map<String, dynamic> mediaResult;
+          if (estimatedBytes <= maxInlineMediaAttachBytes) {
+            mediaResult = await resource.gateway.attachMediaBytes(
+              sessionId: runtime,
+              contentBase64: base64Body,
+              filename: file.name,
+            );
+          } else {
+            try {
+              final uploaded = await resource.gateway.uploadChatMedia(
+                dataUrl: file.dataUrl,
+                filename: file.name,
+              );
+              final uploadedPath = uploaded['path'];
+              if (uploadedPath is! String || uploadedPath.trim().isEmpty) {
+                throw AttachmentDraftException(
+                  'Could not stage ${file.name} on the Hermes host.',
+                );
+              }
+              mediaResult = await resource.gateway.attachMedia(
+                sessionId: runtime,
+                path: uploadedPath,
+              );
+            } on StateError {
+              // Dashboard HTTP writes unavailable (e.g. unit fixtures): fall
+              // back to inline media.attach_bytes directly.
+              mediaResult = await resource.gateway.attachMediaBytes(
+                sessionId: runtime,
+                contentBase64: base64Body,
+                filename: file.name,
+              );
+            } on DashboardHttpException catch (error) {
+              if (error.statusCode != 404) rethrow;
+              mediaResult = await resource.gateway.attachMediaBytes(
+                sessionId: runtime,
+                contentBase64: base64Body,
+                filename: file.name,
+              );
+            }
+          }
+          chat._replaceableUnsubmittedRuntime = false;
+          final path = mediaResult['path'];
+          if (mediaResult['attached'] != true ||
+              path is! String ||
+              path.isEmpty) {
+            throw AttachmentDraftException(
+              mediaResult['message'] as String? ??
+                  'Could not attach ${file.name}.',
+            );
+          }
+          final rawMime = mediaResult['mime'];
+          final mime = rawMime is String && rawMime.trim().isNotEmpty
+              ? rawMime.trim()
+              : inferAttachmentMediaType(file.name);
+          chat._stagedMediaByRef[path] = (path: path, mime: mime);
+          return FileAttachmentReceipt(path);
+        } on JsonRpcError catch (error) {
+          if (!_isMediaMethodUnsupported(error)) {
+            throwUploadError(error);
+          }
+          // Pre-v1.1.0 servers without media.attach* fall through to file.attach.
+        }
+      }
+    }
+
+    final Map<String, dynamic> result;
+    try {
+      result = await resource.gateway.call('file.attach', {
+        'session_id': runtime,
+        'name': file.name,
+        'data_url': file.dataUrl,
+      });
+    } on JsonRpcError catch (error) {
+      throwUploadError(error);
+    }
+    chat._replaceableUnsubmittedRuntime = false;
+    final ref = result['ref_text'];
+    if (result['attached'] != true || ref is! String || ref.isEmpty) {
+      throw const FormatException('Missing attachment reference');
+    }
+    return FileAttachmentReceipt(ref);
+  }
+
+  ({
+    List<String> plainFileRefs,
+    List<Map<String, dynamic>> mediaAttachments,
+    List<String> consumedMediaKeys,
+  })
+  _partitionUploadedAttachments(
+    ProfileChat chat, {
+    required List<String> fileReferences,
+    required List<({String path, String mime})> images,
+  }) {
+    final plainFileRefs = <String>[];
+    final mediaAttachments = <Map<String, dynamic>>[
+      for (final image in images) {'path': image.path, 'mime': image.mime},
+    ];
+    final consumedMediaKeys = <String>[];
+    for (final ref in fileReferences) {
+      final media = chat._stagedMediaByRef[ref];
+      if (media != null) {
+        mediaAttachments.add({'path': media.path, 'mime': media.mime});
+        consumedMediaKeys.add(ref);
+      } else {
+        plainFileRefs.add(ref);
+      }
+    }
+    return (
+      plainFileRefs: plainFileRefs,
+      mediaAttachments: mediaAttachments,
+      consumedMediaKeys: consumedMediaKeys,
+    );
   }
 
   Future<void> _startTaskDelivery(
@@ -11231,19 +11980,83 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._replaceableUnsubmittedRuntime = false;
     _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
+    ComposerSubmission? attachmentTicket;
+    var plainFileRefs = const <String>[];
+    var mediaAttachments = const <Map<String, dynamic>>[];
+    var consumedMediaKeys = const <String>[];
+    if (chat.composer.observation.attachments.isNotEmpty) {
+      attachmentTicket = await chat.composer.beginSubmission(
+        prompt: prompt,
+        preserveComposer: false,
+      );
+      try {
+        final uploaded = await chat.composer.upload(
+          attachmentTicket,
+          runtimeId: runtime,
+          upload: (file) => _uploadDraftAttachment(
+            resource,
+            chat,
+            runtime: runtime,
+            file: file,
+          ),
+        );
+        final partitioned = _partitionUploadedAttachments(
+          chat,
+          fileReferences: uploaded.fileReferences,
+          images: uploaded.images,
+        );
+        plainFileRefs = partitioned.plainFileRefs;
+        mediaAttachments = partitioned.mediaAttachments;
+        consumedMediaKeys = partitioned.consumedMediaKeys;
+      } catch (_) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.definitelyUnsent,
+        );
+        rethrow;
+      }
+    }
     final wireText = await _prepareReferences(
       chat,
       prompt,
       selected: chat.composer.observation.references,
     );
+    final combinedText = [
+      plainFileRefs.join('\n'),
+      wireText,
+    ].where((v) => v.isNotEmpty).join('\n\n');
     _commandOwner(chat);
     if (chat.runtime.runtimeId != runtime) {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.definitelyUnsent,
+        );
+      }
       throw StateError('The conversation changed before sending.');
     }
-    final result = await resource.gateway.call(method, {
-      'session_id': runtime,
-      'text': wireText,
-    });
+    final Map<String, dynamic> result;
+    try {
+      result = await resource.gateway.call(method, {
+        'session_id': runtime,
+        'text': combinedText,
+        if (mediaAttachments.isNotEmpty) 'attachments': mediaAttachments,
+      });
+    } catch (_) {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.definitelyUnsent,
+        );
+      }
+      rethrow;
+    }
+    if (attachmentTicket != null) {
+      for (final key in consumedMediaKeys) {
+        chat._stagedMediaByRef.remove(key);
+      }
+      await chat.composer.settle(attachmentTicket, ComposerDelivery.accepted);
+    }
     final rawTaskId = result['task_id'];
     if (rawTaskId is! String || rawTaskId.trim().isEmpty) {
       final task = kind == SideQuestionDeliveryKind.sideQuestion
@@ -11364,6 +12177,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       chat._runtime.beginCommandPrompt(commandPrompt);
     }
     final preparingTurn = chat._runtime.turnRevision;
+    final replyTo = queuedPrompt != null
+        ? chat._queuedReplyQuotes[queuedPrompt]
+        : (!preserveComposer ? chat._replyingTo : null);
+    if (queuedPrompt == null && !preserveComposer && replyTo != null) {
+      chat._replyingTo = null;
+    }
     chat.reading.cancelReads();
     chat._lastActive = DateTime.now().millisecondsSinceEpoch / 1000;
     ComposerSubmission? ticket;
@@ -11385,59 +12204,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final uploaded = await chat.composer.upload(
         ticket,
         runtimeId: runtime,
-        upload: (file) async {
-          _commandOwner(chat);
-          if (commandPrompt != null && !commandPrompt.current) {
-            throw StateError('The command continuation has changed.');
-          }
-          if (chat.runtime.runtimeId != runtime) {
-            throw StateError('Chat reconnected while uploading.');
-          }
-          final Map<String, dynamic> result;
-          try {
-            result = await resource.gateway.call(
-              file.isImage ? 'image.attach_bytes' : 'file.attach',
-              {
-                'session_id': runtime,
-                if (file.isImage) 'filename': file.name else 'name': file.name,
-                if (file.isImage)
-                  'content_base64': file.dataUrl.substring(
-                    file.dataUrl.indexOf(',') + 1,
-                  )
-                else
-                  'data_url': file.dataUrl,
-              },
-            );
-          } on JsonRpcError catch (error) {
-            if (error.reason == 'request_timeout') {
-              throw AttachmentDraftException(
-                'Uploading ${file.name} timed out. Check your connection and try again.',
-              );
-            }
-            if (error.reason == 'connection_closed') {
-              throw AttachmentDraftException(
-                'Connection interrupted while uploading ${file.name}. Reconnect and try again.',
-              );
-            }
-            rethrow;
-          }
-          chat._replaceableUnsubmittedRuntime = false;
-          if (file.isImage) {
-            final path = result['path'];
-            if (result['attached'] != true || path is! String || path.isEmpty) {
-              throw AttachmentDraftException(
-                result['message'] as String? ??
-                    'Could not attach ${file.name}.',
-              );
-            }
-            return ImageAttachmentReceipt(path: path, sessionId: runtime);
-          }
-          final ref = result['ref_text'];
-          if (result['attached'] != true || ref is! String || ref.isEmpty) {
-            throw const FormatException('Missing attachment reference');
-          }
-          return FileAttachmentReceipt(ref);
-        },
+        upload: (file) => _uploadDraftAttachment(
+          resource,
+          chat,
+          runtime: runtime,
+          file: file,
+          canContinue: commandPrompt == null
+              ? null
+              : () => commandPrompt.current,
+        ),
       );
       _commandOwner(chat);
       if (commandPrompt != null && !commandPrompt.current) {
@@ -11462,17 +12237,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
         text,
         selected: ticket.references,
       );
-      // Hermes consumes file.attach receipts as native file directives.
+      final partitioned = _partitionUploadedAttachments(
+        chat,
+        fileReferences: uploaded.fileReferences,
+        images: uploaded.images,
+      );
+      // Hermes consumes file.attach receipts as native file directives while
+      // images and staged audio/video clips travel in `attachments`.
       final promptText = [
-        uploaded.fileReferences.join('\n'),
+        partitioned.plainFileRefs.join('\n'),
         preparedText,
       ].where((v) => v.isNotEmpty).join('\n\n');
-      final images = <Map<String, dynamic>>[
-        for (final image in uploaded.images)
-          {'path': image.path, 'mime': image.mime},
-      ];
-      final submittedText = promptText.isEmpty && images.isNotEmpty
-          ? 'What do you see in this image?'
+      final attachmentsPayload = partitioned.mediaAttachments;
+      final submittedText = promptText.isEmpty && attachmentsPayload.isNotEmpty
+          ? (uploaded.images.isNotEmpty &&
+                    attachmentsPayload.length == uploaded.images.length
+                ? 'What do you see in this image?'
+                : 'Please review this attachment.')
           : promptText;
       final payload = <String, dynamic>{
         'session_id': runtime,
@@ -11487,7 +12268,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         // (clarify_batch) is present on a queued admission.
         if (!admittingQueue && resource.gateway.canonicalClarifyBatch)
           'clarify_batch': true,
-        if (images.isNotEmpty) 'attachments': images,
+        if (attachmentsPayload.isNotEmpty) 'attachments': attachmentsPayload,
+        if (replyTo != null) 'reply_to': replyTo.toJson(),
       };
       await chat.composer.prepareDispatch(ticket, payload: payload);
       _commandOwner(chat);
@@ -11535,6 +12317,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
           inputId: ticket.submissionId,
           text: text,
           displayText: displayText,
+          displayMetadata: replyTo != null
+              ? {'reply_to': replyTo.toJson()}
+              : null,
           attachments: uploaded.display,
         );
         chat.reading.updateStreaming('');
@@ -11559,6 +12344,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
       }
       acknowledged = true;
+      for (final key in partitioned.consumedMediaKeys) {
+        chat._stagedMediaByRef.remove(key);
+      }
+      if (queuedPrompt != null) {
+        chat._queuedReplyQuotes.remove(queuedPrompt);
+      }
+      if (replyTo != null && receipt.queued) {
+        chat._submissionReplyQuotes[receipt.id] = replyTo;
+      }
       _observeVoiceAdmission(chat, receipt);
       resource.gateway.canonical.admission(
         receipt,
@@ -11572,6 +12366,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // successful delivery into a false local-save failure.
       await chat.composer.settle(ticket, ComposerDelivery.accepted);
     } catch (error) {
+      if (!submitted &&
+          queuedPrompt == null &&
+          !preserveComposer &&
+          replyTo != null &&
+          chat._replyingTo == null) {
+        chat._replyingTo = replyTo;
+      }
       final rejected =
           error is JsonRpcError &&
           const {
@@ -11680,14 +12481,22 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
   }
 
-  void _appendAcceptedSteer(ProfileChat chat, String text) {
+  void _appendAcceptedSteer(
+    ProfileChat chat,
+    String text, {
+    String? submissionId,
+  }) {
     chat.reading.splitReplyForSteering(
       turnGeneration: chat._runtime.turnRevision,
     );
     chat._runtime.finishSegment();
+    final trimmedId = submissionId?.trim();
     chat.reading.appendPrompt(
       text: PreparedComposerMessage.parse(text)?.message ?? text,
       steering: true,
+      displayMetadata: trimmedId != null && trimmedId.isNotEmpty
+          ? {'submission_id': trimmedId}
+          : null,
     );
   }
 
@@ -11695,6 +12504,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileChat chat,
     String text, {
     required Iterable<ComposerReference> selected,
+    bool includeStagedAttachments = false,
   }) async {
     final resource = _commandOwner(chat);
     final runtime = chat.runtime.runtimeId;
@@ -11705,12 +12515,55 @@ class ProfileWorkspaceController extends ChangeNotifier {
         'Reconnect to refresh the running turn before steering.',
       );
     }
-    final expanded = await _expandInlineSkills(chat, text, excluding: const {});
+    ComposerSubmission? attachmentTicket;
+    var plainFileRefs = const <String>[];
+    var mediaAttachments = const <Map<String, dynamic>>[];
+    var consumedMediaKeys = const <String>[];
+    if (includeStagedAttachments &&
+        chat.composer.observation.attachments.isNotEmpty) {
+      attachmentTicket = await chat.composer.beginSubmission(
+        prompt: text,
+        preserveComposer: false,
+      );
+      try {
+        final uploaded = await chat.composer.upload(
+          attachmentTicket,
+          runtimeId: runtime,
+          upload: (file) => _uploadDraftAttachment(
+            resource,
+            chat,
+            runtime: runtime,
+            file: file,
+          ),
+        );
+        final partitioned = _partitionUploadedAttachments(
+          chat,
+          fileReferences: uploaded.fileReferences,
+          images: uploaded.images,
+        );
+        plainFileRefs = partitioned.plainFileRefs;
+        mediaAttachments = partitioned.mediaAttachments;
+        consumedMediaKeys = partitioned.consumedMediaKeys;
+      } catch (_) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.definitelyUnsent,
+        );
+        rethrow;
+      }
+    }
+    final expanded = text.trim().isEmpty
+        ? null
+        : await _expandInlineSkills(chat, text, excluding: const {});
     final prepared = await _prepareReferences(
       chat,
       expanded ?? text,
       selected: selected,
     );
+    final steerText = [
+      plainFileRefs.join('\n'),
+      prepared,
+    ].where((v) => v.isNotEmpty).join('\n\n');
     final current = resource.gateway.canonical.session(runtime);
     if (!identical(_commandOwner(chat), resource) ||
         chat.runtime.runtimeId != runtime ||
@@ -11720,23 +12573,62 @@ class ProfileWorkspaceController extends ChangeNotifier {
         current.replayEpoch != authority.replayEpoch ||
         resource.gateway.canonical.needsSnapshot(runtime) ||
         current.readOnlyReason != null) {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.definitelyUnsent,
+        );
+      }
       throw StateError('The running turn changed. Review it before steering.');
     }
-    final result = await resource.gateway.call('session.steer', {
-      'session_id': runtime,
-      'execution_generation': authority.generation,
-      'text': prepared,
-    });
+    final Map<String, dynamic> result;
+    try {
+      result = await resource.gateway.call('session.steer', {
+        'session_id': runtime,
+        'execution_generation': authority.generation,
+        'text': steerText,
+        if (mediaAttachments.isNotEmpty) 'attachments': mediaAttachments,
+      });
+    } catch (_) {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.definitelyUnsent,
+        );
+      }
+      rethrow;
+    }
     if (chat.runtime.runtimeId != runtime) {
+      if (attachmentTicket != null) {
+        await chat.composer.settle(
+          attachmentTicket,
+          ComposerDelivery.uncertain,
+        );
+      }
       throw StateError(
         'Chat reconnected while steering. Check its history before trying again.',
       );
     }
     final status = result['status']?.toString();
+    final submissionId = result['submission_id'] is String
+        ? result['submission_id'] as String
+        : null;
     if (status == 'queued') {
-      _appendAcceptedSteer(chat, text);
+      if (attachmentTicket != null) {
+        for (final key in consumedMediaKeys) {
+          chat._stagedMediaByRef.remove(key);
+        }
+        await chat.composer.settle(attachmentTicket, ComposerDelivery.accepted);
+      }
+      _appendAcceptedSteer(chat, text, submissionId: submissionId);
       _changed();
       return true;
+    }
+    if (attachmentTicket != null) {
+      await chat.composer.settle(
+        attachmentTicket,
+        ComposerDelivery.definitelyUnsent,
+      );
     }
     if (status == 'rejected') return false;
     throw const FormatException('Unsupported steering response.');
@@ -11745,12 +12637,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Future<bool> steer(ProfileChat chat, String rawText) async {
     _commandOwner(chat);
     // Consumption belongs to the captured composer revision, including ABA edits.
+    if (rawText.trim().isEmpty &&
+        chat.composer.observation.attachments.isNotEmpty) {
+      return _steerRuntime(
+        chat,
+        rawText,
+        selected: chat.composer.observation.references,
+        includeStagedAttachments: true,
+      );
+    }
     return chat.composer.steerText(
       rawText,
       (text) => _steerRuntime(
         chat,
         text,
         selected: chat.composer.observation.references,
+        includeStagedAttachments:
+            chat.composer.observation.attachments.isNotEmpty,
       ),
     );
   }
@@ -11844,16 +12747,74 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
     final gateway = _commandOwner(chat).gateway;
     await chat.composer.serverQueueAction(() async {
-      final response = await gateway
-          .call(row.unknown ? 'prompt.resolve_unknown' : action, {
-            'session_id': chat.runtime.runtimeId,
-            'admission_id': row.id,
-            if (row.unknown) 'execution_generation': row.generation,
-          });
-      if (action == 'prompt.steer_queued' && response['status'] == 'started') {
-        _appendAcceptedSteer(chat, row.text);
+      final runtime = chat.runtime.runtimeId;
+      try {
+        final response = await gateway
+            .call(row.unknown ? 'prompt.resolve_unknown' : action, {
+              'session_id': runtime,
+              'admission_id': row.id,
+              if (row.unknown) 'execution_generation': row.generation,
+            });
+        if (action == 'prompt.steer_queued' &&
+            response['status'] == 'started') {
+          final responseSubId = response['submission_id'];
+          final submissionId =
+              responseSubId is String && responseSubId.trim().isNotEmpty
+              ? responseSubId.trim()
+              : (row.inputId.isNotEmpty ? row.inputId : null);
+          _appendAcceptedSteer(chat, row.text, submissionId: submissionId);
+        }
+        await _refreshCanonicalPending(chat);
+      } catch (error) {
+        if (action != 'prompt.steer_queued' || row.unknown) rethrow;
+        final mayHaveDelivered =
+            error is TimeoutException ||
+            (error is JsonRpcError &&
+                const {
+                  'admission_started',
+                  'request_timeout',
+                  'connection_closed',
+                }.contains(error.reason));
+        if (!mayHaveDelivered) rethrow;
+        String? evidence;
+        try {
+          final receipt = await gateway.admissionReceipt(runtime, row.id);
+          evidence = receipt.steerEvidence;
+        } catch (_) {
+          if (error is JsonRpcError) {
+            final detail =
+                '${error.data['detail'] ?? ''} ${error.message}'.toLowerCase();
+            if (detail.contains('steer_evidence=consumed')) {
+              evidence = 'consumed';
+            } else if (detail.contains('steer_evidence=needs_confirmation')) {
+              evidence = 'needs_confirmation';
+            } else if (detail.contains('steer_evidence=unknown')) {
+              evidence = 'unknown';
+            }
+          }
+        }
+        if (evidence == 'consumed') {
+          try {
+            await _refreshCanonicalPending(chat);
+          } catch (_) {
+            // Reconnect/refresh will converge if the socket is still settling.
+          }
+          return;
+        }
+        if (evidence == 'needs_confirmation' || evidence == 'unknown') {
+          try {
+            await _refreshCanonicalPending(chat);
+          } catch (_) {
+            // Preserve the confirmation warning even when refresh fails.
+          }
+          const warning =
+              'The turn ended before a model response to this steered message '
+              'was confirmed. Review what changed before sending it again.';
+          chat._runtime.reportError(warning);
+          throw StateError(warning);
+        }
+        rethrow;
       }
-      await _refreshCanonicalPending(chat);
     });
     return true;
   }
@@ -11933,12 +12894,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (chat._replacingExpiredRuntime) {
       throw StateError('Another queued message is still being saved.');
     }
+    final replyTo = chat._replyingTo;
+    final previousQueueIds = {
+      for (final entry in chat.composer.observation.queue) entry.id,
+    };
     try {
       await chat.composer.enqueue(
         rawText,
         fromSend: fromSend,
         draftRevision: draftRevision,
       );
+      if (replyTo != null) {
+        final added = chat.composer.observation.queue
+            .where((entry) => !previousQueueIds.contains(entry.id))
+            .lastOrNull;
+        if (added != null) {
+          chat._queuedReplyQuotes[added.id] = replyTo;
+          chat._replyingTo = null;
+        }
+      }
     } finally {
       await _drainQueuedPrompts(chat);
     }
@@ -11987,18 +12961,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         final submission = const Uuid().v4();
         final voiceContext = _prepareVoiceReplacement(chat, row.id, submission);
-        final receipt = CanonicalAdmission.fromJson(
-          await _commandOwner(chat).gateway.call('prompt.replace_queued', {
-            'session_id': chat.runtime.runtimeId,
-            'admission_id': row.id,
-            'submission_id': submission,
-            'text': prepared,
-            if (voiceContext != null) ...{
-              'surface': 'voice-live',
-              'voice_context': voiceContext,
-            },
-          }),
+        final replyTo = chat._submissionReplyQuotes[row.id];
+        final receipt = await _commandOwner(chat).gateway.replaceQueuedPrompt(
+          sessionId: chat.runtime.runtimeId,
+          admissionId: row.id,
+          submissionId: submission,
+          text: prepared,
+          voiceContext: voiceContext,
+          replyTo: replyTo,
         );
+        if (replyTo != null) {
+          chat._submissionReplyQuotes.remove(row.id);
+          chat._submissionReplyQuotes[receipt.id] = replyTo;
+        }
         _observeVoiceAdmission(chat, receipt);
         await _refreshCanonicalPending(chat);
       });
@@ -12042,6 +13017,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ComposerQueueId prompt,
   ) async {
     _commandOwner(chat);
+    chat._queuedReplyQuotes.remove(prompt);
     if (await _serverQueueControl(chat, prompt, 'prompt.cancel')) return;
     await chat.composer.removeQueued(prompt);
     await _drainQueuedPrompts(chat);
@@ -12146,11 +13122,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
   void _requireNativePromptAuthority(
     ProfileGateway gateway,
     String runtime,
-    int? generation,
-  ) {
+    int? generation, {
+    bool restoredClarify = false,
+  }) {
     final current = gateway.canonical.session(runtime);
     if (generation == null ||
-        current?.generation != generation ||
+        current == null ||
+        (!restoredClarify && current.generation != generation) ||
+        (restoredClarify && (generation < 0 || generation > current.generation)) ||
         gateway.canonical.needsSnapshot(runtime)) {
       throw StateError(
         'Refresh the conversation to review this request before answering.',
@@ -12162,7 +13141,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final state = _owned(
       chat,
     ).gateway.canonical.session(chat.runtime.runtimeId);
-    if (state == null || prompt['execution_generation'] != state.generation) {
+    final isRestoredClarify =
+        prompt['kind'] == 'clarify' && prompt['restored'] == true;
+    final promptGeneration = prompt['execution_generation'];
+    if (state == null ||
+        promptGeneration is! int ||
+        promptGeneration < 0 ||
+        (!isRestoredClarify && promptGeneration != state.generation) ||
+        (isRestoredClarify && promptGeneration > state.generation)) {
       return;
     }
     if (!chat._runtime.receiveNativePrompt(prompt)) return;
@@ -12356,19 +13342,45 @@ class ProfileWorkspaceController extends ChangeNotifier {
     }
   }
 
+  Future<void> respondToApproval(
+    ProfileChat chat,
+    String choice, {
+    required String requestId,
+    Object? correlation,
+    String? reason,
+    List<int>? include,
+  }) => approve(
+    chat,
+    choice,
+    requestId: requestId,
+    correlation: correlation,
+    reason: reason,
+    include: include,
+  );
+
   Future<void> approve(
     ProfileChat chat,
     String choice, {
     required String requestId,
     Object? correlation,
     String? reason,
+    List<int>? include,
   }) async {
     final gateway = _commandOwner(chat).gateway;
     final request = chat.runtime.approval;
     if (correlation != null && !identical(request?.correlation, correlation)) {
       throw StateError('Request changed. Review the current request.');
     }
-    final answer = request?.request.answer(choice, reason: reason);
+    final answer = request?.request.answer(
+      choice,
+      reason: reason,
+      include: include,
+    );
+    final List<int>? validatedInclude = answer?['include'] is List
+        ? List<int>.from(answer!['include'] as List)
+        : (include != null && choice != 'deny' && request?.request.hasJobs != true
+              ? (include.toSet().toList()..sort())
+              : null);
     final capture = chat._runtime.beginApprovalAnswer(requestId, choice);
     _changed();
     var accepted = false;
@@ -12384,12 +13396,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
               'id': request.serverRequestId,
               'result': answer,
             })
-          : await gateway.call('approval.respond', {
-              'session_id': capture.runtimeId,
-              'choice': choice,
-              'prompt_id': requestId,
-              'execution_generation': generation,
-            });
+          : await gateway.respondToApproval(
+              sessionId: capture.runtimeId,
+              choice: choice,
+              promptId: requestId,
+              executionGeneration: generation!,
+              include: validatedInclude,
+            );
       if (request.serverRequestId == null &&
           response['prompt_id'] == requestId &&
           response['status'] == 'already_resolved') {
@@ -12423,6 +13436,87 @@ class ProfileWorkspaceController extends ChangeNotifier {
       );
       _changed();
     }
+  }
+
+  /// Saves a timed-out approval's proposed rule via `approval.save_rule`.
+  /// Never re-runs the expired command. Exposes pending/error/status state on
+  /// [chat] for `ExpiredApprovalRuleCard`.
+  Future<String?> saveExpiredApprovalRule(
+    ProfileChat chat,
+    ExpiredApprovalRule rule,
+  ) async {
+    final resource = _commandOwner(chat);
+    final requestId = rule.requestId;
+    if (chat._savingExpiredApprovalRules.contains(requestId)) return null;
+    final runtime = chat.runtime.runtimeId;
+    chat._savingExpiredApprovalRules.add(requestId);
+    chat._expiredApprovalRuleErrors.remove(requestId);
+    _changed(saveReading: false);
+    try {
+      final status = await resource.gateway.saveExpiredApprovalRule(
+        sessionId: runtime,
+        requestId: requestId,
+      );
+      if (_closed ||
+          !_isOwnedChat(chat) ||
+          chat.runtime.runtimeId != runtime) {
+        return null;
+      }
+      chat._expiredApprovalRuleStatuses[requestId] = status;
+      switch (status) {
+        case 'saved':
+        case 'already_covered':
+        case 'already_saved':
+          chat._runtime.dismissExpiredApprovalRule(requestId);
+          chat._expiredApprovalRuleErrors.remove(requestId);
+        case 'unknown':
+          chat._expiredApprovalRuleErrors[requestId] =
+              'This expired approval is no longer remembered by the gateway.';
+        case 'pending':
+          chat._expiredApprovalRuleErrors[requestId] =
+              'This approval is still pending. Review the active approval card.';
+        case 'not_allowed':
+          chat._expiredApprovalRuleErrors[requestId] =
+              'Saving a permanent rule is not allowed for this command.';
+        case 'profile_gone':
+          chat._expiredApprovalRuleErrors[requestId] =
+              'This profile is no longer available on the gateway.';
+        case 'not_saved':
+        default:
+          chat._expiredApprovalRuleErrors[requestId] =
+              'The rule could not be saved. Try again.';
+      }
+      return status;
+    } on JsonRpcError catch (error) {
+      if (!_closed && _isOwnedChat(chat) && chat.runtime.runtimeId == runtime) {
+        chat._expiredApprovalRuleErrors[requestId] = error.code == -32601 ||
+                error.reason == 'method_not_found'
+            ? 'This Hermes server does not support saving expired approval rules.'
+            : (error.message.trim().isNotEmpty
+                  ? error.message.trim()
+                  : 'Could not save this rule. Try again.');
+      }
+      return null;
+    } catch (_) {
+      if (!_closed && _isOwnedChat(chat) && chat.runtime.runtimeId == runtime) {
+        chat._expiredApprovalRuleErrors[requestId] =
+            'Could not save this rule. Check the connection and try again.';
+      }
+      return null;
+    } finally {
+      chat._savingExpiredApprovalRules.remove(requestId);
+      if (!_closed) _changed(saveReading: false);
+    }
+  }
+
+  /// Dismisses a retained expired approval rule notice from [chat].
+  void dismissExpiredApprovalRule(ProfileChat chat, String requestId) {
+    if (_closed || !_isOwnedChat(chat)) return;
+    chat._savingExpiredApprovalRules.remove(requestId);
+    chat._expiredApprovalRuleErrors.remove(requestId);
+    chat._expiredApprovalRuleStatuses.remove(requestId);
+    chat._runtime.dismissExpiredApprovalRule(requestId);
+    _changed(saveReading: false);
   }
 
   Future<void> skipClarification(
@@ -12583,6 +13677,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         resource.gateway,
         capture.runtimeId,
         nativeGeneration,
+        restoredClarify: question.restored,
       );
       final result = await resource.gateway.call('clarify.respond', {
         'session_id': capture.runtimeId,
@@ -12708,8 +13803,54 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._subagentsError = null;
   }
 
+  static bool _eventTargetsProfile(
+    Map<String, dynamic> data,
+    String profileName,
+  ) {
+    final names = data['profiles'];
+    if (names is List && names.isNotEmpty) {
+      return names.contains(profileName);
+    }
+    final single = data['profile'];
+    if (single is String && single.trim().isNotEmpty) {
+      return single.trim() == profileName;
+    }
+    return true;
+  }
+
   void _event(ProfileWorkspaceData resource, StreamEvent event) {
     if (_closed) return;
+    if (event.type == 'provider.auth.changed') {
+      final profile = resource.scope.profileName;
+      if (!_eventTargetsProfile(event.data, profile)) return;
+      final parsed = _providerAuthHealth.applyChangedPayload(
+        event.data,
+        profile: profile,
+      );
+      if (parsed != null) {
+        _onProviderAuthChanged?.call(
+          connection.id,
+          parsed,
+          profileName: profile,
+        );
+      }
+      return;
+    }
+    if (event.type == 'model_catalog.changed') {
+      final profile = resource.scope.profileName;
+      if (!_eventTargetsProfile(event.data, profile)) return;
+      resource.gateway.modelCatalog.invalidate();
+      _changed(saveReading: false);
+      return;
+    }
+    if (event.type == 'skills.changed') {
+      final profile = resource.scope.profileName;
+      if (!_eventTargetsProfile(event.data, profile)) return;
+      resource._commandCatalog = null;
+      _composerChanges.notifyListeners();
+      _changed(saveReading: false);
+      return;
+    }
     if (event.type == 'sessions.changed' || event.type == 'projects.changed') {
       final sessions = event.type == 'sessions.changed';
       if (sessions && onAttention != null) {
@@ -12896,12 +14037,29 @@ class ProfileWorkspaceController extends ChangeNotifier {
             ?.pending
             .where((row) => row.id == admissionId && row.queued)
             .firstOrNull;
+        final rawDisplayKind = event.data['display_kind'] is String
+            ? event.data['display_kind'] as String
+            : null;
+        final rawMessageUid = event.data['message_uid'] is String &&
+                (event.data['message_uid'] as String).trim().isNotEmpty
+            ? (event.data['message_uid'] as String).trim()
+            : (event.data['turn_id'] is String &&
+                      (event.data['turn_id'] as String).trim().isNotEmpty
+                  ? (event.data['turn_id'] as String).trim()
+                  : null);
+        if (event.data['user_prompt_deferred'] == true ||
+            event.data['user_prompt_batch'] == true) {
+          chat._needsPostSettleHistoryRefresh = true;
+        }
         if (pending != null && pending.text.isNotEmpty) {
           chat.reading.appendSubmittedPrompt(
             inputId: pending.inputId,
             text: pending.text,
-            displayKind: event.data['display_kind'] is String
-                ? event.data['display_kind'] as String
+            displayKind: rawDisplayKind,
+            messageUid:
+                rawDisplayKind == 'process_complete' ||
+                    rawDisplayKind == 'async_delegation_complete'
+                ? rawMessageUid
                 : null,
             displayMetadata: event.data['display_text'] is String
                 ? {'display_text': event.data['display_text']}
@@ -12996,11 +14154,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
       case 'clarify.settled':
         final promptId = event.data['prompt_id'];
         final generation = event.data['execution_generation'];
+        final reason = event.data['reason'] is String
+            ? event.data['reason'] as String
+            : null;
         if (promptId is String && generation is int) {
           chat._runtime.settleNativePrompt(
             event.type.split('.').first,
             promptId,
             generation,
+            reason: reason,
           );
         }
       case 'approval':
@@ -13064,6 +14226,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
               _changed();
             }),
           );
+        } else if (chat._needsPostSettleHistoryRefresh) {
+          chat._needsPostSettleHistoryRefresh = false;
+          unawaited(refreshHistory(chat));
         }
       case 'error':
       case 'turn.error':
@@ -13239,6 +14404,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         : 0;
     try {
       await refreshHistory(chat);
+      chat._needsPostSettleHistoryRefresh = false;
       if (CompletionDiagnostics.enabled) {
         CompletionDiagnostics.finish(
           'controller.completion_history_wall',
@@ -14588,8 +15754,25 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     final source = (result['info'] as Map?)?['source'];
     if (source is String && source.isNotEmpty) chat._source = source;
+    final hydratedInfo = result['info'] is Map ? result['info'] as Map : null;
+    if (result.containsKey('fork_after_row_id') ||
+        hydratedInfo?.containsKey('fork_after_row_id') == true) {
+      chat._forkAfterRowId = _serverForkAfterRowId(
+        result.containsKey('fork_after_row_id')
+            ? result['fork_after_row_id']
+            : hydratedInfo!['fork_after_row_id'],
+      );
+    }
     final runtime = result['session_id'] as String;
     if (chat.runtime.runtimeId != runtime) {
+      chat._replyingTo = null;
+      chat._queuedReplyQuotes.clear();
+      chat._submissionReplyQuotes.clear();
+      chat._stagedMediaByRef.clear();
+      chat._savingExpiredApprovalRules.clear();
+      chat._expiredApprovalRuleErrors.clear();
+      chat._expiredApprovalRuleStatuses.clear();
+      chat._needsPostSettleHistoryRefresh = false;
       chat._connectionOperationAction = null;
       chat._intelligenceRevision++;
       chat._context = null;
@@ -14844,6 +16027,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     _deletedDraftCleanupPresentation.dispose();
     _hostResources?.dispose();
     _healthSession?.dispose();
+    _providerAuthHealth.dispose();
     _notificationRetry?.cancel();
     unawaited(_saveReadingSnapshot());
     connectionStatus.dispose();

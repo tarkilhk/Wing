@@ -8,7 +8,7 @@ Feature ID: `administration-providers`.
 
 - `administration-providers.metadata` — Read the selected profile credential state.
 - `administration-providers.credentials` — Save or remove only an admitted key.
-- `administration-providers.signin` — Complete cancel or retire provider authorization.
+- `administration-providers.signin` — Complete, cancel, or retire provider authorization across device-code, PKCE, and CLI-backed (`cli_login`) sign-in flows; inspect `cli_missing` guidance and manage pooled multi-account logins (`GET`/`DELETE /api/providers/oauth/{provider}/accounts`); receive live `provider.auth.changed` stale-login alerts in Connections, Health alerts, and active chats with one-tap `provider.auth.refresh` hot-swap recovery.
 
 ## How to get to it (user POV)
 

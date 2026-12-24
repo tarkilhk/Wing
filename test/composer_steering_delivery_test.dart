@@ -3,15 +3,27 @@ import 'dart:async';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/answer_versions.dart';
 import 'package:wing/core/models/attachment_draft.dart';
 import 'package:wing/core/models/composer_reference.dart';
 import 'package:wing/core/models/composer_work.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/models/queued_prompt_draft.dart';
+import 'package:wing/core/models/reading_snapshot_message.dart';
+import 'package:wing/core/models/user_message_content.dart';
+import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/attachment_draft_service.dart';
 import 'package:wing/core/services/composer_draft_store.dart';
 import 'package:wing/core/services/composer_session.dart';
+import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/profiles_repository.dart';
+import 'package:wing/core/services/ws_client.dart';
+import 'support/canonical_gateway_fixture.dart';
+import 'support/wing_client_identity_fixture.dart';
 
 class _Store extends ComposerDraftStore {
   _Store(super.preferences)
@@ -567,6 +579,333 @@ void main() {
       expect(composer.observation.editText, 'Edited direction');
       expect((await saved()).queuedPrompts.single.text, 'Original');
       expect((await saved()).text, 'Separate draft');
+    },
+  );
+
+  test(
+    'live session sync projects peer prompts, background notices by message_uid, steer submission_id, and steer_evidence (U06)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+
+      late ProfileGateway gw;
+      var historyCalls = 0;
+      var steerEvidenceToReturn = 'consumed';
+      var seq = 1;
+      List<Map<String, dynamic>> storedRows = [];
+
+      final controller = ProfileWorkspaceController(
+        connectionIdentity: 'u06-sync',
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'host',
+            label: 'Host',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: (WorkspaceScope scope) {
+          gw = ProfileGateway(
+            loadClientIdentity: loadTestWingClientIdentity,
+            scope: scope,
+            discover: () async => const ProfileDiscovery(
+              profiles: [HermesProfile(name: 'default')],
+              currentName: 'default',
+              activeName: 'default',
+            ),
+            get: (endpoint, query) async {
+              if (endpoint == 'sessions') {
+                return {'offset': 0, 'limit': 50, 'total': 0, 'sessions': []};
+              }
+              if (endpoint.endsWith('/messages')) {
+                historyCalls++;
+                return {
+                  'session_id': 'rt-u06',
+                  'messages': storedRows,
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 50,
+                    'returned': storedRows.length,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              return {};
+            },
+            rpc: (method, params) async {
+              switch (method) {
+                case 'projects.tree':
+                  return {'projects': []};
+                case 'session.create':
+                case 'session.resume':
+                  final snap = {
+                    ...canonicalSnapshotFields,
+                    'session_id': 'rt-u06',
+                    'stored_session_id': 'rt-u06',
+                    'replay_epoch': 'epoch',
+                    'execution_generation': 1,
+                    'last_sequence': seq,
+                    'status': 'running',
+                    'running': true,
+                    'info': {'profile_name': 'default'},
+                    'pending': [
+                      {
+                        'admission_id': 'adm-queued-1',
+                        'input_id': 'inp-q1',
+                        'ref': {'session_id': 'rt-u06', 'profile_id': '/p'},
+                        'sequence': 1,
+                        'status': 'queued',
+                        'text': 'Queued steer',
+                        'execution_generation': 1,
+                        'controls': ['steer', 'replace'],
+                      },
+                    ],
+                  };
+                  gw.canonical.snapshot(snap);
+                  return snap;
+                case 'session.steer':
+                  return {
+                    'status': 'queued',
+                    'text': params['text'],
+                    'execution_generation': 1,
+                    'submission_id': 'steer-sub-42',
+                  };
+                case 'prompt.steer_queued':
+                  throw JsonRpcError(
+                    'prompt.steer_queued',
+                    'already started',
+                    reason: 'admission_started',
+                  );
+                case 'prompt.receipt':
+                  return {
+                    'admission_id': params['admission_id'],
+                    'input_id': 'inp-q1',
+                    'ref': {'session_id': 'rt-u06', 'profile_id': '/p'},
+                    'sequence': 1,
+                    'status': 'terminal',
+                    'outcome': 'interrupted',
+                    'text': 'Queued steer',
+                    'execution_generation': 1,
+                    'steering': true,
+                    'steer_evidence': steerEvidenceToReturn,
+                    'controls': [],
+                  };
+                default:
+                  return {};
+              }
+            },
+          );
+          return gw;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final chat = await controller.createChat(canDispatch: () => true);
+
+      // 1. Peer message.start projects user_text + @image:/srv/shot.png without
+      // duplicating matching user_submission_id on replay.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'message.start',
+          sessionId: 'rt-u06',
+          data: {
+            'turn_id': 'turn-peer-1',
+            'user_text': 'Check this screenshot',
+            'user_attachment_refs': ['@image:/srv/shot.png'],
+            'user_submission_id': 'peer-sub-1',
+            'user_prompt_deferred': true,
+          },
+          envelope: {
+            'replay_epoch': 'epoch',
+            'seq': ++seq,
+            'authority_epoch': 1,
+            'execution_generation': 1,
+          },
+        ),
+      );
+      // Duplicate frame with same user_submission_id is ignored.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'message.start',
+          sessionId: 'rt-u06',
+          data: {
+            'turn_id': 'turn-peer-1',
+            'user_text': 'Check this screenshot',
+            'user_attachment_refs': ['@image:/srv/shot.png'],
+            'user_submission_id': 'peer-sub-1',
+          },
+          envelope: {
+            'replay_epoch': 'epoch',
+            'seq': ++seq,
+            'authority_epoch': 1,
+            'execution_generation': 1,
+          },
+        ),
+      );
+      final peerRows = chat.reading.messages
+          .where(
+            (r) => answerMessageDisplayMetadata(r)['submission_id'] == 'peer-sub-1',
+          )
+          .toList();
+      expect(peerRows, hasLength(1));
+      final parsedPeer = UserMessageContent.fromMessage(peerRows.single);
+      expect(parsedPeer.text, 'Check this screenshot');
+      expect(parsedPeer.attachments.single.isImage, isTrue);
+      expect(parsedPeer.attachments.single.remotePath, '/srv/shot.png');
+
+      // 2. Live background notice painted on message.start keyed by message_uid
+      // and retained distinctly across hydration.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'message.start',
+          sessionId: 'rt-u06',
+          data: {
+            'turn_id': 'notice-uid-1',
+            'display_kind': 'process_complete',
+            'display_text': 'Background build finished.',
+          },
+          envelope: {
+            'replay_epoch': 'epoch',
+            'seq': ++seq,
+            'authority_epoch': 1,
+            'execution_generation': 1,
+          },
+        ),
+      );
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'message.start',
+          sessionId: 'rt-u06',
+          data: {
+            'turn_id': 'notice-uid-2',
+            'display_kind': 'process_complete',
+            'display_text': 'Background build finished.',
+          },
+          envelope: {
+            'replay_epoch': 'epoch',
+            'seq': ++seq,
+            'authority_epoch': 1,
+            'execution_generation': 1,
+          },
+        ),
+      );
+      final liveNotices = chat.reading.messages
+          .where((r) => r['display_kind'] == 'process_complete')
+          .toList();
+      expect(liveNotices, hasLength(2));
+      final tok1 = chat.reading.messagePresentationId(liveNotices[0]);
+      final tok2 = chat.reading.messagePresentationId(liveNotices[1]);
+      expect(identical(tok1, tok2), isFalse);
+
+      storedRows = [
+        {
+          'id': 10,
+          'role': 'user',
+          'content': 'Background build finished.',
+          'display_kind': 'process_complete',
+          'message_uid': 'notice-uid-1',
+        },
+        {
+          'id': 11,
+          'role': 'user',
+          'content': 'Background build finished.',
+          'display_kind': 'process_complete',
+          'message_uid': 'notice-uid-2',
+        },
+      ];
+      chat.reading.installSavedPage(
+        ProfileHistoryPage('rt-u06', storedRows, 0, 50),
+      );
+      expect(
+        chat.reading.messagePresentationId(chat.reading.messages[0]),
+        same(tok1),
+      );
+      expect(
+        chat.reading.messagePresentationId(chat.reading.messages[1]),
+        same(tok2),
+      );
+      expect(readingMessageUid(chat.reading.messages[0]), 'notice-uid-1');
+
+      // 3. Mid-turn steer records submission_id from session.steer ack.
+      expect(await controller.steer(chat, 'Focus on tests'), isTrue);
+      final steerRow = chat.reading.messages.last;
+      expect(steerRow['display_kind'], 'steer');
+      expect(
+        answerMessageDisplayMetadata(steerRow)['submission_id'],
+        'steer-sub-42',
+      );
+
+      // 4. Interrupted steer_evidence: 'consumed' settles quietly;
+      // 'needs_confirmation' warns cleanly.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'session.info',
+          sessionId: 'rt-u06',
+          data: {
+            'running': true,
+            'pending': [
+              {
+                'admission_id': 'adm-queued-1',
+                'input_id': 'inp-q1',
+                'ref': {'session_id': 'rt-u06', 'profile_id': '/p'},
+                'sequence': 1,
+                'status': 'queued',
+                'text': 'Queued steer',
+                'execution_generation': 1,
+                'controls': ['steer', 'replace'],
+              },
+            ],
+          },
+          envelope: {
+            'replay_epoch': 'epoch',
+            'seq': ++seq,
+            'authority_epoch': 1,
+            'execution_generation': 1,
+          },
+        ),
+      );
+      final queuedId = chat.composer.observation.queue.single.id;
+      steerEvidenceToReturn = 'consumed';
+      expect(await controller.steerQueuedPrompt(chat, queuedId), isTrue);
+
+      steerEvidenceToReturn = 'needs_confirmation';
+      final queuedId2 = chat.composer.observation.queue.single.id;
+      await expectLater(
+        controller.steerQueuedPrompt(chat, queuedId2),
+        throwsA(
+          isA<StateError>().having(
+            (e) => e.message,
+            'message',
+            contains('Review what changed before sending it again'),
+          ),
+        ),
+      );
+
+      // Deferred peer prompt triggers post-settle history refresh.
+      final beforeHistory = historyCalls;
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'message.complete',
+          sessionId: 'rt-u06',
+          data: {'turn_id': 'turn-peer-1', 'text': 'Done'},
+          envelope: {
+            'replay_epoch': 'epoch',
+            'seq': ++seq,
+            'authority_epoch': 1,
+            'execution_generation': 1,
+          },
+        ),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(historyCalls, greaterThan(beforeHistory));
     },
   );
 }

@@ -274,7 +274,10 @@ void main() {
       (request) => request.$1 == 'session.control',
     );
     expect(request.$2['action'], 'subgoal.add');
-    expect(request.$2['args'], {'text': 'Release is verified'});
+    expect(request.$2['args'], {
+      'text': 'Release is verified',
+      'expected_title': 'Ship the release',
+    });
     expect(request.$2['session_id'], 'runtime');
     expect(find.text('Release is verified'), findsOneWidget);
   });

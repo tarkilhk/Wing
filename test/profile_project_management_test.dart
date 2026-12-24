@@ -129,8 +129,41 @@ class _ProjectHost {
               'primary_path': params['primary_path'],
               'color': params['color'],
               'icon': params['icon'],
+              if (params['agents'] is List) 'agents': params['agents'],
             },
           };
+        case 'projects.get':
+          final id = params['id'];
+          final found = projects[scope.profileName]!.firstWhere(
+            (p) => p['id'] == id,
+          );
+          return {
+            'project': {
+              ...found,
+              'name': found['label'],
+              'primary_path': found['path'],
+            },
+          };
+        case 'projects.set_agents':
+          final id = params['id'];
+          final agents = List<String>.from(params['agents'] as List);
+          final found = projects[scope.profileName]!.firstWhere(
+            (p) => p['id'] == id,
+          );
+          final updated = {
+            ...found,
+            'name': found['label'],
+            'primary_path': found['path'],
+            'agents': agents,
+          };
+          for (final profile in projects.keys) {
+            projects[profile] = [
+              for (final p in projects[profile]!)
+                if (p['id'] != id) p,
+              if (agents.contains(profile)) {...found, 'agents': agents},
+            ];
+          }
+          return {'project': updated};
         case 'session.resume':
           return {
             ...canonicalSnapshotFields,
@@ -842,6 +875,58 @@ void main() {
         await tester.pumpAndSettle();
         expect(savedAgents, ['b']);
         expect(dialogResult?.agents, ['b']);
+      },
+    );
+
+    test(
+      'createProject forwards agents, readProjectAgents inspects projects.get, and unshareProjectFromCurrentAgent detaches only current agent (U18)',
+      () async {
+        await controller.createProject(
+          'Shared Work',
+          '/shared',
+          color: '#112233',
+          icon: 'folder',
+          agents: const ['a', 'b'],
+          canDispatch: () => true,
+        );
+        final createCall = host.calls.lastWhere(
+          (c) => c.$2 == 'projects.create',
+        );
+        expect(createCall.$3['agents'], ['a', 'b']);
+
+        // Seed shared agents on project-a across profiles a and b.
+        host.projects['a'] = [
+          {
+            ...host.projects['a']!.first,
+            'agents': ['a', 'b'],
+          },
+        ];
+        host.projects['b'] = [
+          ...host.projects['b']!,
+          {
+            ...host.projects['a']!.first,
+            'agents': ['a', 'b'],
+          },
+        ];
+
+        final owner = controller.current!.scope;
+        final agents = await controller.readProjectAgents(owner, 'project-a');
+        expect(agents, ['a', 'b']);
+
+        await controller.unshareProjectFromCurrentAgent(
+          owner,
+          'project-a',
+          canDispatch: () => true,
+        );
+        final setCall = host.calls.lastWhere(
+          (c) => c.$2 == 'projects.set_agents',
+        );
+        expect(setCall.$3, {'id': 'project-a', 'agents': ['b'], 'profile': 'a'});
+        expect(
+          controller.current!.projects.any((p) => p['id'] == 'project-a'),
+          isFalse,
+        );
+        expect(host.projects['b']!.any((p) => p['id'] == 'project-a'), isTrue);
       },
     );
   });

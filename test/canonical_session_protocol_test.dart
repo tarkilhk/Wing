@@ -2,8 +2,19 @@ import 'dart:convert';
 
 import 'package:wing/core/models/canonical_session.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/hermes_profile.dart';
+import 'package:wing/core/models/profile_session_key.dart';
+import 'package:wing/core/models/session_control.dart';
+import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/canonical_session_protocol.dart';
+import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/connection_diagnostics.dart';
+import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/profile_gateway.dart';
+import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/profiles_repository.dart';
+import 'package:wing/core/services/provider_recovery.dart';
 import 'package:wing/core/services/ws_client.dart';
 
 Map<String, dynamic> snapshot({
@@ -411,6 +422,421 @@ void main() {
         isFalse,
       );
       expect(owner.needsSnapshot('chat'), isTrue);
+    },
+  );
+
+  test(
+    'approval include, approval.save_rule on timeout, restored clarify admission, provider.auth.*, goal controls, and fork_after_row_id work end-to-end (U01, U07, U12, U13, U17, U25)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+
+      final rpcCalls = <(String, Map<String, dynamic>)>[];
+      final authCallbacks = <(String, String?, ProviderAuthHealth)>[];
+      late ProfileGateway gw;
+      var seq = 1;
+      var saveRuleStatus = 'saved';
+      var aroundRequests = <int>[];
+
+      final controller = ProfileWorkspaceController(
+        connectionIdentity: 'u01-u07-u12-u13-u17-u25',
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'conn-1',
+            label: 'Host',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        onProviderAuthChanged: (connId, health, {profileName}) {
+          authCallbacks.add((connId, profileName, health));
+        },
+        gatewayFactory: (WorkspaceScope scope) {
+          gw = ProfileGateway(
+            scope: scope,
+            discover: () async => const ProfileDiscovery(
+              profiles: [HermesProfile(name: 'default')],
+              currentName: 'default',
+              activeName: 'default',
+            ),
+            get: (endpoint, query) async {
+              if (endpoint == 'sessions') {
+                return {
+                  'offset': 0,
+                  'limit': 50,
+                  'total': 2,
+                  'sessions': [
+                    {
+                      'id': 'parent-chat',
+                      'title': 'Parent',
+                      'profile': 'default',
+                    },
+                    {
+                      'id': 'child-chat',
+                      'title': 'Child',
+                      'profile': 'default',
+                      'parent_session_id': 'parent-chat',
+                      'fork_after_row_id': 42,
+                    },
+                  ],
+                };
+              }
+              if (endpoint.endsWith('/messages/around')) {
+                final around = int.parse(query['row_id']!);
+                aroundRequests.add(around);
+                return {
+                  'session_id': 'parent-chat',
+                  'messages': [
+                    {'id': around, 'role': 'assistant', 'content': 'Branch point'},
+                  ],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 120,
+                    'returned': 1,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              if (endpoint.endsWith('/messages')) {
+                return {
+                  'session_id': Uri.decodeComponent(endpoint.split('/')[1]),
+                  'messages': [],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 50,
+                    'returned': 0,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              return {};
+            },
+            rpc: (method, params) async {
+              rpcCalls.add((method, Map<String, dynamic>.from(params)));
+              switch (method) {
+                case 'projects.tree':
+                  return {'projects': []};
+                case 'session.resume':
+                  final sid = params['session_id'] as String;
+                  final snap = {
+                    ...snapshot(id: sid, sequence: seq, generation: 5),
+                    'stored_session_id': sid,
+                    'status': 'idle',
+                    'running': false,
+                    if (sid == 'child-chat') ...{
+                      'parent_session_id': 'parent-chat',
+                      'fork_after_row_id': 42,
+                    },
+                    'info': {'profile_name': 'default'},
+                  };
+                  gw.canonical.snapshot(snap);
+                  return snap;
+                case 'approval.respond':
+                  return {
+                    'prompt_id': params['prompt_id'],
+                    'status': 'resolved',
+                  };
+                case 'approval.pending':
+                  return {'approvals': []};
+                case 'approval.save_rule':
+                  return {'status': saveRuleStatus};
+                case 'clarify.respond':
+                  return {
+                    'prompt_id': params['prompt_id'],
+                    'status': 'resolved',
+                  };
+                case 'provider.auth.status':
+                  return {
+                    'providers': [
+                      {
+                        'provider': 'openai-codex',
+                        'provider_label': 'OpenAI Codex',
+                        'status': 'stale',
+                        'cli_command': 'hermes login',
+                        'checked_at': 1000,
+                      },
+                    ],
+                  };
+                case 'provider.auth.refresh':
+                  return {
+                    'health': {
+                      'provider': 'openai-codex',
+                      'provider_label': 'OpenAI Codex',
+                      'status': 'healthy',
+                      'cli_command': 'hermes login',
+                      'checked_at': 2000,
+                    },
+                  };
+                case 'session.control':
+                  return {
+                    'control': {
+                      'goal': params['action'] == 'goal.clear'
+                          ? null
+                          : {
+                              'title': params['action'] == 'goal.edit'
+                                  ? (params['args'] as Map)['text']
+                                  : 'Ship release',
+                              'status': 'active',
+                              'turns_used': 1,
+                              'max_turns': 5,
+                              'created_at': 1234.5,
+                              'updated_at': 1234.5,
+                              'contract': {
+                                'outcome': 'Ship',
+                                'verification': '',
+                                'constraints': '',
+                                'boundaries': '',
+                                'stop_when': '',
+                              },
+                              'subgoals': const [],
+                              'gates': const [],
+                            },
+                      'revision': 'rev-${rpcCalls.length}',
+                      'updated_at': 1235.0,
+                    },
+                    'dispatch': {
+                      'type': 'exec',
+                      'output': null,
+                      'notice': 'Updated.',
+                      'message': null,
+                      'display': null,
+                    },
+                  };
+                default:
+                  return {};
+              }
+            },
+          );
+          return gw;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final child = (await controller.openSession(
+        ProfileSessionKey(controller.current!.scope, 'child-chat'),
+      ))!;
+      expect(controller.forkAfterRowId(child), 42);
+
+      // U01: Batched schedule approval forwards selected 1-based include list.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'approval.request',
+          sessionId: 'child-chat',
+          data: {
+            'kind': 'approval',
+            'approval_kind': 'schedule',
+            'prompt_id': 'sched-1',
+            'execution_generation': 5,
+            'description': 'Create routines',
+            'choices': ['once', 'deny'],
+            'jobs': [
+              {'index': 1, 'name': 'Friday report', 'summary': 'Every Fri'},
+              {'index': 2, 'name': 'Monday triage', 'summary': 'Every Mon'},
+            ],
+          },
+          envelope: {'replay_epoch': 'epoch', 'seq': ++seq},
+        ),
+      );
+      expect(child.runtime.approval?.requestId, 'sched-1');
+      await expectLater(
+        controller.respondToApproval(
+          child,
+          'once',
+          requestId: 'sched-1',
+          include: const [],
+        ),
+        throwsArgumentError,
+      );
+      await controller.respondToApproval(
+        child,
+        'once',
+        requestId: 'sched-1',
+        include: const [2],
+      );
+      final respondCall = rpcCalls.lastWhere((c) => c.$1 == 'approval.respond');
+      expect(respondCall.$2['include'], [2]);
+
+      // U12: Timed-out approval with rule_proposal retains expired rule and
+      // saves via approval.save_rule.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'approval.request',
+          sessionId: 'child-chat',
+          data: {
+            'kind': 'approval',
+            'prompt_id': 'cmd-timeout-1',
+            'execution_generation': 5,
+            'command': 'git status',
+            'description': 'Check repo',
+            'choices': ['once', 'always', 'deny'],
+            'rule_proposal': {
+              'kind': 'command',
+              'scope': 'profile',
+              'pattern_keys': ['git status'],
+            },
+          },
+          envelope: {'replay_epoch': 'epoch', 'seq': ++seq},
+        ),
+      );
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'approval.settled',
+          sessionId: 'child-chat',
+          data: {
+            'prompt_id': 'cmd-timeout-1',
+            'execution_generation': 5,
+            'reason': 'timeout',
+          },
+          envelope: {'replay_epoch': 'epoch', 'seq': ++seq},
+        ),
+      );
+      expect(child.runtime.expiredApprovalRules, hasLength(1));
+      final expired = child.runtime.expiredApprovalRules.single;
+      final savedStatus = await controller.saveExpiredApprovalRule(
+        child,
+        expired,
+      );
+      expect(savedStatus, 'saved');
+      expect(child.runtime.expiredApprovalRules, isEmpty);
+      expect(
+        rpcCalls.lastWhere((c) => c.$1 == 'approval.save_rule').$2,
+        containsPair('request_id', 'cmd-timeout-1'),
+      );
+
+      // U07: Restored clarify with older generation (2 < 5) is admitted &
+      // answered with its own generation (2); restored approval is NEVER admitted.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'approval.request',
+          sessionId: 'child-chat',
+          data: {
+            'kind': 'approval',
+            'prompt_id': 'restored-approval-ignored',
+            'execution_generation': 2,
+            'restored': true,
+            'command': 'rm -rf /',
+            'choices': ['once', 'deny'],
+          },
+          envelope: {'replay_epoch': 'epoch', 'seq': ++seq},
+        ),
+      );
+      expect(child.runtime.approvals, isEmpty);
+
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'clarify.request',
+          sessionId: 'child-chat',
+          data: {
+            'kind': 'clarify',
+            'prompt_id': 'restored-clarify-1',
+            'execution_generation': 2,
+            'restored': true,
+            'question': 'Deploy to staging?',
+            'choices': ['Yes', 'No'],
+            'remaining_s': 180,
+          },
+          envelope: {'replay_epoch': 'epoch', 'seq': ++seq},
+        ),
+      );
+      expect(child.runtime.pendingQuestion?.requestId, 'restored-clarify-1');
+      expect(child.runtime.pendingQuestion?.restored, isTrue);
+      await controller.clarify(child, 'Yes');
+      final clarifyCall = rpcCalls.lastWhere((c) => c.$1 == 'clarify.respond');
+      expect(clarifyCall.$2['execution_generation'], 2);
+      expect(clarifyCall.$2['prompt_id'], 'restored-clarify-1');
+
+      // U13: Live provider.auth.changed updates store + callback, and refresh
+      // updates to healthy.
+      gw.onEvent?.call(
+        StreamEvent(
+          type: 'provider.auth.changed',
+          data: {
+            'provider': 'openai-codex',
+            'provider_label': 'OpenAI Codex',
+            'status': 'stale',
+            'cli_command': 'hermes login',
+            'checked_at': 1500,
+            'profile': 'default',
+          },
+        ),
+      );
+      expect(
+        controller.providerAuthHealth
+            .healthFor('default', 'openai-codex')
+            ?.isStale,
+        isTrue,
+      );
+      expect(authCallbacks, hasLength(1));
+      final refreshOutcome = await controller.refreshProviderAuth(
+        'openai-codex',
+      );
+      expect(refreshOutcome.isHealthy, isTrue);
+
+      // U17: Goal edit, subgoal round guards, continue, dismiss stale goal.
+      const goal = SessionGoal(
+        title: 'Ship release',
+        status: SessionGoalStatus.paused,
+        turnsUsed: 5,
+        maxTurns: 5,
+        createdAt: 1234.5,
+        contract: SessionGoalContract(
+          outcome: 'Ship',
+          verification: '',
+          constraints: '',
+          boundaries: '',
+          stopWhen: '',
+        ),
+        subgoals: [],
+        gates: [],
+      );
+      expect(
+        await controller.editGoal(child, goal, 'Ship v2.1.0 release'),
+        isTrue,
+      );
+      final editCall = rpcCalls.lastWhere((c) => c.$1 == 'session.control');
+      expect(editCall.$2['action'], 'goal.edit');
+      expect(editCall.$2['args'], {
+        'text': 'Ship v2.1.0 release',
+        'expected_title': 'Ship release',
+        'expected_created_at': 1234.5,
+      });
+      await controller.controlSession(
+        child,
+        SessionControlAction.subgoalAdd,
+        canDispatch: () => true,
+        args: {'text': 'Run tests'},
+      );
+      final subgoalCall = rpcCalls.lastWhere((c) => c.$1 == 'session.control');
+      expect(subgoalCall.$2['args'], {
+        'text': 'Run tests',
+        'expected_title': 'Ship v2.1.0 release',
+        'expected_created_at': 1234.5,
+      });
+      expect(await controller.continueGoal(child, goal), isTrue);
+      expect(
+        rpcCalls.lastWhere((c) => c.$1 == 'session.control').$2['action'],
+        'goal.resume',
+      );
+      expect(await controller.dismissStaleGoal(child, goal), isTrue);
+      expect(
+        rpcCalls.lastWhere((c) => c.$1 == 'session.control').$2['action'],
+        'goal.clear',
+      );
+
+      // U25: openParentChat opens parent and jumps directly to fork_after_row_id.
+      await controller.openParentChat(child);
+      expect(controller.current?.chat?.key.sessionId, 'parent-chat');
+      expect(aroundRequests, [42]);
     },
   );
 }

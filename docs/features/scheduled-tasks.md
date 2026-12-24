@@ -8,7 +8,9 @@ Feature ID: `scheduled-tasks`.
 
 - `scheduled-tasks.create` — Create or edit a typed schedule, its timezone,
   missed-run policy, late-run window and delivery, including Hermes Inbox,
-  discovered groups and inherited/on/off output wrapping.
+  discovered groups, inherited/on/off output wrapping, and **Save paused**
+  draft creation (`GET`/`POST /api/cron/jobs/paused/{draft_id}`, failing closed
+  without arming on older servers).
 - `scheduled-tasks.inspect` — Read all routines across every profile on the connected instance from the drawer's **Routines** view (grouped by **Needs attention**, **Running**, **Scheduled**, **Paused**, **Finished**, with agent filter chips and search), or inspect one profile's task details and recent runs.
 - `scheduled-tasks.control` — Pause future runs, resume, run now, or stop the
   current execution without changing its schedule.

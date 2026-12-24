@@ -74,6 +74,17 @@ class ProfileModelCatalog {
     }
   }
 
+  /// Drops cached catalog snapshots and supersedes in-flight reads so the next
+  /// [load] fetches fresh options (e.g. after `model_catalog.changed`).
+  void invalidate() {
+    if (_closed) return;
+    _snapshots.clear();
+    _pending.clear();
+    for (final key in _generations.keys.toList()) {
+      _generations[key] = (_generations[key] ?? 0) + 1;
+    }
+  }
+
   void close() {
     _closed = true;
     _pending.clear();

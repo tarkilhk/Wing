@@ -22,6 +22,7 @@ import '../models/deleted_draft_cleanup.dart';
 import '../models/hermes_profile.dart';
 import '../models/answer_versions.dart';
 import '../models/gateway_activity.dart';
+import '../models/reading_snapshot_message.dart';
 import '../models/transcript_timeline_rail.dart';
 import 'connection_manager.dart';
 import 'profiles_repository.dart';
@@ -540,7 +541,9 @@ class ProfileGatewayConnection {
       post: (endpoint, body) => _dashboard.apiPost(
         endpoint,
         body: body,
-        timeout: ProfileGateway._ownedPostTimeout,
+        timeout: endpoint.startsWith('chat/media-upload')
+            ? ProfileGateway.attachmentTransferTimeout
+            : ProfileGateway._ownedPostTimeout,
       ),
       ownedPost: ProfileGateway._ownedWrite(
         _dashboard,
@@ -653,6 +656,8 @@ class ProfileGateway {
     // and outlast the 30-second default on mobile or VPN uplinks.
     'file.attach' ||
     'image.attach_bytes' ||
+    'media.attach' ||
+    'media.attach_bytes' ||
     'groups.attachment.upload' ||
     'groups.attachment.download' => attachmentTransferTimeout,
     // Plugin maintenance can clone, scan and install dependencies;
@@ -1175,7 +1180,9 @@ class ProfileGateway {
       post: (endpoint, body) => dashboard.apiPost(
         endpoint,
         body: body,
-        timeout: ProfileGateway._ownedPostTimeout,
+        timeout: endpoint.startsWith('chat/media-upload')
+            ? ProfileGateway.attachmentTransferTimeout
+            : ProfileGateway._ownedPostTimeout,
       ),
       ownedPost: ProfileGateway._ownedWrite(
         dashboard,
@@ -1546,11 +1553,129 @@ class ProfileGateway {
     return result;
   }
 
+  static const approvalSaveRuleStatuses = <String>{
+    'saved',
+    'already_covered',
+    'already_saved',
+    'pending',
+    'unknown',
+    'not_allowed',
+    'profile_gone',
+    'not_saved',
+  };
+
+  /// Answers a canonical native approval prompt via `approval.respond`.
+  /// When [include] is non-null (batched `schedule` approvals), forwards the
+  /// 1-based selected job indices verbatim.
+  Future<Map<String, dynamic>> respondToApproval({
+    required String sessionId,
+    required String choice,
+    required String promptId,
+    required int executionGeneration,
+    List<int>? include,
+  }) => call('approval.respond', {
+    'session_id': sessionId,
+    'choice': choice,
+    'prompt_id': promptId,
+    'execution_generation': executionGeneration,
+    if (include != null) 'include': List<int>.unmodifiable(include),
+  });
+
+  /// Saves an expired approval's proposed rule for future turns via
+  /// `approval.save_rule`. Never re-runs the timed-out action.
+  Future<String> saveExpiredApprovalRule({
+    required String sessionId,
+    required String requestId,
+  }) async {
+    final sid = sessionId.trim();
+    final rid = requestId.trim();
+    if (sid.isEmpty || rid.isEmpty) {
+      throw ArgumentError('sessionId and requestId are required');
+    }
+    final result = await call('approval.save_rule', {
+      'session_id': sid,
+      'request_id': rid,
+    });
+    final status = result['status'];
+    if (status is! String || !approvalSaveRuleStatuses.contains(status)) {
+      throw const FormatException('Invalid approval.save_rule status');
+    }
+    return status;
+  }
+
+  static bool _isMethodNotFound(JsonRpcError error) {
+    if (error.code == -32601 || error.reason == 'method_not_found') {
+      return true;
+    }
+    final lower = error.message.toLowerCase();
+    return lower.contains('unknown method') ||
+        lower.contains('method not found') ||
+        lower.contains('not supported');
+  }
+
+  /// Queries live OAuth provider auth health (`provider.auth.status`) for this
+  /// profile. Returns `null` when unsupported by pre-v1.1.0 servers.
+  Future<Map<String, dynamic>?> readProviderAuthStatus() async {
+    try {
+      return await call('provider.auth.status');
+    } on JsonRpcError catch (error) {
+      if (_isMethodNotFound(error)) return null;
+      rethrow;
+    }
+  }
+
+  /// Triggers live OAuth credential refresh (`provider.auth.refresh`) for
+  /// [provider] on this profile. Returns `null` when unsupported.
+  Future<Map<String, dynamic>?> refreshProviderAuth(String provider) async {
+    final trimmed = provider.trim().toLowerCase();
+    final slug = trimmed == 'claude-code' ? 'anthropic' : trimmed;
+    if (slug.isEmpty) {
+      throw ArgumentError.value(provider, 'provider', 'must not be empty');
+    }
+    try {
+      return await call('provider.auth.refresh', {'provider': slug});
+    } on JsonRpcError catch (error) {
+      if (_isMethodNotFound(error)) return null;
+      rethrow;
+    }
+  }
+
+  /// Uploads an audio or video clip via `POST /api/chat/media-upload` so large
+  /// clips (up to 64 MiB) avoid oversized inline WebSocket frames.
+  Future<Map<String, dynamic>> uploadChatMedia({
+    required String dataUrl,
+    required String filename,
+  }) => post('chat/media-upload', {
+    'data_url': dataUrl,
+    'filename': filename,
+  });
+
+  /// Stages an already-uploaded gateway-visible audio/video file via
+  /// `media.attach` for the next turn.
+  Future<Map<String, dynamic>> attachMedia({
+    required String sessionId,
+    required String path,
+  }) => call('media.attach', {'session_id': sessionId, 'path': path});
+
+  /// Stages an inline base64 audio/video clip via `media.attach_bytes`.
+  Future<Map<String, dynamic>> attachMediaBytes({
+    required String sessionId,
+    required String contentBase64,
+    required String filename,
+    String? ext,
+  }) => call('media.attach_bytes', {
+    'session_id': sessionId,
+    'content_base64': contentBase64,
+    'filename': filename,
+    if (ext != null && ext.trim().isNotEmpty) 'ext': ext.trim(),
+  });
+
   Future<CanonicalAdmission> submitPrompt({
     required String sessionId,
     required String submissionId,
     required String text,
     bool queued = false,
+    MessageReplyQuote? replyTo,
   }) async {
     final result = await call('prompt.submit', {
       'session_id': sessionId,
@@ -1560,11 +1685,40 @@ class ProfileGateway {
       // (clarify_batch) is present on a queued admission.
       if (!queued && canonicalClarifyBatch) 'clarify_batch': true,
       if (queued) 'queued': true,
+      if (replyTo != null) 'reply_to': replyTo.toJson(),
     });
     final receipt = CanonicalAdmission.fromJson(result);
     if (receipt.sessionId != sessionId) {
       throw const FormatException(
         'Submission receipt belongs to another conversation',
+      );
+    }
+    return receipt;
+  }
+
+  Future<CanonicalAdmission> replaceQueuedPrompt({
+    required String sessionId,
+    required String admissionId,
+    required String submissionId,
+    required String text,
+    String? voiceContext,
+    MessageReplyQuote? replyTo,
+  }) async {
+    final result = await call('prompt.replace_queued', {
+      'session_id': sessionId,
+      'admission_id': admissionId,
+      'submission_id': submissionId,
+      'text': text,
+      if (voiceContext != null) ...{
+        'surface': 'voice-live',
+        'voice_context': voiceContext,
+      },
+      if (replyTo != null) 'reply_to': replyTo.toJson(),
+    });
+    final receipt = CanonicalAdmission.fromJson(result);
+    if (receipt.sessionId != sessionId) {
+      throw const FormatException(
+        'Replacement receipt belongs to another conversation',
       );
     }
     return receipt;
@@ -2672,16 +2826,51 @@ class ProfileGateway {
     return _callPrepared(method, prepared);
   }
 
+  static List<String>? _normalizeProjectAgents(List<String>? agents) {
+    if (agents == null) return null;
+    final seen = <String>{};
+    final result = <String>[];
+    for (final raw in agents) {
+      final name = raw.trim();
+      if (name.isEmpty || !seen.add(name)) continue;
+      result.add(name);
+    }
+    return result;
+  }
+
+  /// Reads full project metadata (including shared `agents` when supported)
+  /// via `projects.get`.
+  Future<Map<String, dynamic>> getProject(
+    String projectId, {
+    bool Function()? canDispatch,
+  }) async {
+    final id = projectId.trim();
+    if (id.isEmpty) throw ArgumentError('Missing project');
+    await requireProfile();
+    final result = await _browserCommand(
+      'projects.get',
+      {'id': id},
+      canDispatch ?? () => !_closed,
+    );
+    final project = result['project'];
+    if (project is! Map || project['id'] != id) {
+      throw const FormatException('Missing project');
+    }
+    return Map<String, dynamic>.from(project);
+  }
+
   Future<Map<String, dynamic>> createProject(
     String name,
     String path, {
     required String color,
     required String icon,
+    List<String>? agents,
     required bool Function() canDispatch,
   }) async {
     if (name.trim().isEmpty || path.trim().isEmpty) {
       throw ArgumentError('A project name and folder are required');
     }
+    final normalizedAgents = _normalizeProjectAgents(agents);
     final folder = await files.createDirectory(path, canDispatch: canDispatch);
     final result = await _browserCommand('projects.create', {
       'name': name,
@@ -2689,11 +2878,37 @@ class ProfileGateway {
       'primary_path': folder,
       'color': color,
       'icon': icon,
+      if (normalizedAgents != null && normalizedAgents.isNotEmpty)
+        'agents': normalizedAgents,
     }, canDispatch);
     if (result['project'] is! Map) {
       throw const FormatException('Missing project');
     }
     return Map<String, dynamic>.from(result['project']);
+  }
+
+  /// Updates the agents attached to a shared project via `projects.set_agents`.
+  /// Upstream requires a non-empty [agents] list.
+  Future<Map<String, dynamic>> setProjectAgents(
+    String projectId,
+    List<String> agents, {
+    required bool Function() canDispatch,
+  }) async {
+    final id = projectId.trim();
+    final normalized = _normalizeProjectAgents(agents) ?? const <String>[];
+    if (id.isEmpty || normalized.isEmpty) {
+      throw ArgumentError('A project id and at least one agent are required');
+    }
+    await requireProfile();
+    final result = await _browserCommand('projects.set_agents', {
+      'id': id,
+      'agents': normalized,
+    }, canDispatch);
+    final project = result['project'];
+    if (project is! Map || project['id'] != id) {
+      throw const FormatException('Project agent update not acknowledged');
+    }
+    return Map<String, dynamic>.from(project);
   }
 
   /// Asks the selected Hermes host to scan its configured repository roots.

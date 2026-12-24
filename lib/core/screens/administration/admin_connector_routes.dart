@@ -6,6 +6,7 @@ import '../../services/app_connections_session.dart';
 import '../../services/operator_tools_session.dart';
 import '../../services/profile_connectors_session.dart';
 import '../../services/provider_inventory_session.dart';
+import '../../services/provider_recovery.dart';
 import 'admin_app_connections_page.dart';
 import 'admin_connectors_page.dart';
 import 'admin_hosted_connector_accounts_page.dart';
@@ -20,6 +21,8 @@ Widget profileHostedAppsPage(
   ProfileAdministration profile, {
   List<String> suggested = const [],
   String? focusedSlug,
+  ProviderAuthHealthStore? authHealthStore,
+  ProviderAuthRefreshRpc? onRefreshAuth,
 }) => AdminHostedConnectorAccountsPage(
   profile: profile,
   suggested: suggested,
@@ -30,6 +33,8 @@ Widget profileHostedAppsPage(
     (_, selected) => profileConnectionsPage(
       selected,
       initialFilter: AppConnectionsFilter.providers,
+      authHealthStore: authHealthStore,
+      onRefreshAuth: onRefreshAuth,
     ),
   ),
 );
@@ -40,6 +45,8 @@ Widget profileConnectionsPage(
   ValueChanged<String>? onOpenDraft,
   Future<void> Function(String guideKey, Future<void> Function() action)?
   wrapNavigation,
+  ProviderAuthHealthStore? authHealthStore,
+  ProviderAuthRefreshRpc? onRefreshAuth,
 }) {
   Future<void> navigate(String guideKey, Future<void> Function() action) =>
       wrapNavigation != null ? wrapNavigation(guideKey, action) : action();
@@ -60,8 +67,12 @@ Widget profileConnectionsPage(
       () => adminPushProfile(
         context,
         profile,
-        (_, selected) =>
-            providerRecoveryPage(profile: selected, providerId: providerId),
+        (_, selected) => providerRecoveryPage(
+          profile: selected,
+          providerId: providerId,
+          authHealthStore: authHealthStore,
+          onRefreshAuth: onRefreshAuth,
+        ),
       ),
     ),
     onOpenServiceKey: (context, keyName) => navigate(

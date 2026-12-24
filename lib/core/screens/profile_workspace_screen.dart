@@ -7,6 +7,12 @@ import '../widgets/anchored_expansion_tile.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'administration/admin_connector_routes.dart';
 import 'administration/admin_health_alerts.dart';
+import 'administration/provider_recovery_routes.dart';
+import '../models/gateway_approval.dart' show GatewayApprovalChoice;
+import '../models/health_alert.dart' show HealthAlertGroup;
+import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
+import '../services/provider_recovery.dart' show normalizeProviderAuthSlug;
+import '../widgets/session_origin_cues.dart' show SessionForkCue;
 import '../widgets/hosted_connection_request_panel.dart';
 import '../widgets/conversation_page.dart';
 import '../widgets/turn_failure_view.dart';
@@ -1583,6 +1589,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         onOpenBotChat: _openProfileBotChat,
         onBrowseProjectFiles: (scope, project) =>
             _openProjectFiles(scope, project),
+        onReadProjectAgents: controller.readProjectAgents,
+        onUnshareProject: controller.unshareProjectFromCurrentAgent,
+        onSetProjectAgents:
+            (scope, projectId, agents, {required canDispatch}) =>
+                controller.setProjectAgents(
+                  scope,
+                  projectId,
+                  agents,
+                  canDispatch: canDispatch,
+                ),
         drawer: _drawer(),
         searchFocusNode: _chatSearchFocus,
       );
@@ -1928,26 +1944,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             rail: _navigationRail(context, windowLayout),
             railWidth: effectiveRailWidth,
             statusStrip: _desktopStatusStrip(context, chat),
-            masterPane: WorkspaceActivityContent(
-              recents: _recents,
-              visible: _appIsActive && _routeIsCurrent,
+            masterPane: _activityContent(
+              context,
               desktopSplit: true,
-              selectedIdentity: chat != null
-                  ? RecentConversationKey.chat(chat.key)
-                  : null,
-              onNewChat: _openWideQuickCompose,
-              onOpenGroup: _openRecentGroup,
-              onOpen: (item, displayed) => unawaited(
-                _run(
-                  () => _openRecentConversation(
-                    item,
-                    displayed,
-                    stayInActivity: true,
-                  ),
-                ),
-              ),
-              onOpenRoutines: _openRoutines,
-              onItemSecondaryTap: _showRecentItemContextMenu,
+              chat: chat,
             ),
             detailPane: activeDetail,
             emptyDetailPane: _emptyWideChatPane(context),
@@ -2183,6 +2183,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final canOpenBotSettings =
         bot != null && _bots.availableRepository(bot.scope)?.server != null;
     final parentSessionId = controller.parentSessionId(chat);
+    final forkAfterRowId = controller.forkAfterRowId(chat);
     final landscape = ConversationReadingScope.compact(context);
     final reading = ConversationReadingScope.maybeOf(context)?.active == true;
     final compactReading = landscape || reading;
@@ -2265,6 +2266,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       chat.title,
       canOpenBotSettings,
       parentSessionId,
+      forkAfterRowId,
       stackChatScope,
       desktopInlineHeader,
       desktopShell,
@@ -2440,6 +2442,21 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               },
             ),
       actions: [
+        if (SessionForkCue.isVisible(parentSessionId))
+          Center(
+            child: SessionForkCue(
+              parentSessionId: parentSessionId,
+              forkAfterRowId: forkAfterRowId,
+              onTap: (parentId, forkRowId) => unawaited(
+                _run(
+                  () => controller.openParentChat(
+                    chat,
+                    forkAfterRowId: forkRowId,
+                  ),
+                ),
+              ),
+            ),
+          ),
         StudioButtonPress(
           child: PopupMenuButton<String>(
             tooltip: 'Chat actions',
@@ -2471,7 +2488,14 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               } else if (action == 'screen') {
                 unawaited(_run(() => _openScreen(chat)));
               } else if (action == 'parent') {
-                unawaited(_run(() => controller.openParentChat(chat)));
+                unawaited(
+                  _run(
+                    () => controller.openParentChat(
+                      chat,
+                      forkAfterRowId: forkAfterRowId,
+                    ),
+                  ),
+                );
               } else if (action == 'delete') {
                 deleteChat();
               }
@@ -2695,6 +2719,64 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                         ),
                       ),
                     ],
+                  ),
+                if (!chat.readingInboxResult)
+                  ListenableBuilder(
+                    listenable: controller.providerAuthHealth,
+                    builder: (context, _) {
+                      final profileName = chat.key.workspace.profileName;
+                      final stale = controller.providerAuthHealth
+                          .staleForProfile(profileName);
+                      if (stale.isEmpty) return const SizedBox.shrink();
+                      final targetProvider = chat.provider?.trim();
+                      final health =
+                          (targetProvider != null && targetProvider.isNotEmpty
+                              ? stale
+                                  .where(
+                                    (item) =>
+                                        normalizeProviderAuthSlug(
+                                          item.provider,
+                                        ) ==
+                                        normalizeProviderAuthSlug(
+                                          targetProvider,
+                                        ),
+                                  )
+                                  .firstOrNull
+                              : null) ??
+                          stale.first;
+                      return Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          WingSpacing.md,
+                          WingSpacing.xs,
+                          WingSpacing.md,
+                          0,
+                        ),
+                        child: ProviderAuthRecoveryBanner(
+                          health: health,
+                          onRefreshAuth: () => controller.refreshProviderAuth(
+                            health.provider,
+                            profile: profileName,
+                          ),
+                          onSignIn: controller.hasAdministrationTransport
+                              ? () async {
+                                  final admin = controller
+                                      .administration()
+                                      .profile(profileName);
+                                  await Navigator.of(context).push<void>(
+                                    MaterialPageRoute(
+                                      builder: (_) => providerRecoveryPage(
+                                        profile: admin,
+                                        providerId: health.provider,
+                                        authHealthStore:
+                                            controller.providerAuthHealth,
+                                      ),
+                                    ),
+                                  );
+                                }
+                              : null,
+                        ),
+                      );
+                    },
                   ),
                 Expanded(child: _chat(chat, context, bot)),
               ],
@@ -3083,7 +3165,26 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
+  Future<void> _openReplyTarget(
+    ProfileChat chat,
+    MessageReplyQuote quote,
+  ) async {
+    final error = await controller.jumpToMessage(
+      chat,
+      rowId: quote.rowId,
+      messageId: quote.messageId,
+    );
+    if (error != null && mounted) {
+      showTransientError(
+        context,
+        error,
+        errorKey: ('reply-jump', chat.key),
+      );
+    }
+  }
+
   Widget _answer(
+    BuildContext itemContext,
     ProfileChat chat,
     TranscriptTimelineEntry entry, {
     required List<Map<String, dynamic>> capturedRows,
@@ -3146,10 +3247,25 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
         !chat.changingIntelligence &&
         !chat.runtime.commandRunning &&
         !controller.switching;
+    final replyTo = entry.message.role == 'user'
+        ? MessageReplyQuote.fromRow(message)
+        : null;
+    final replyQuote = chat.readOnlyReason == null
+        ? ProfileTranscript.replyQuoteFor(entry, message)
+        : null;
+    final onReplyHandler = ProfileTranscript.onReplyOf(itemContext);
+    final onOpenReplyTarget = ProfileTranscript.onOpenReplyTargetOf(
+      itemContext,
+    );
     final body = ProfileMessage(
       key: ValueKey(entry.presentationId),
       message: entry.message,
       showCopyHeader: showCopyHeader,
+      replyTo: replyTo,
+      onReply: replyQuote != null && onReplyHandler != null
+          ? () => onReplyHandler(replyQuote)
+          : null,
+      onOpenReplyTarget: onOpenReplyTarget,
       onReadAloud: entry.message.role == 'assistant'
           ? () => _run(() => _requestReadAloud(chat, message))
           : null,
@@ -3477,15 +3593,23 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 ? const SizedBox(width: 44, height: 48)
                 : ProfileMessage.copyAction(context, reply.message);
           },
-          messageBuilder: (entry) => _answer(
-            chat,
-            entry,
-            capturedRows: displayRows,
-            showCopyHeader: !activityReplies.values.any(
-              (reply) => reply.presentationId == entry.presentationId,
+          messageBuilder: (entry) => Builder(
+            builder: (itemContext) => _answer(
+              itemContext,
+              chat,
+              entry,
+              capturedRows: displayRows,
+              showCopyHeader: !activityReplies.values.any(
+                (reply) => reply.presentationId == entry.presentationId,
+              ),
+              allowSavedActions: nearby == null,
             ),
-            allowSavedActions: nearby == null,
           ),
+          onReply: (quote) {
+            controller.setReplyingTo(chat, quote);
+            _composerFocus.requestFocus();
+          },
+          onOpenReplyTarget: (quote) => unawaited(_openReplyTarget(chat, quote)),
           focusedMessageId: focus?.rowId,
           focusLabel: switch (focus?.origin) {
             ChatReadingOrigin.item => 'Source message',
@@ -3531,6 +3655,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                             ProfileGoalPanel(
                               key: ValueKey(('goal', chat.key)),
                               session: _supervisionFor(chat),
+                              onEditGoal: (goal, text) =>
+                                  controller.editGoal(chat, goal, text),
+                              onContinueGoal: (goal) =>
+                                  controller.continueGoal(chat, goal),
+                              onDismissStaleGoal: (goal) =>
+                                  controller.dismissStaleGoal(chat, goal),
+                              sessionBusy: chat.runtime.executionActive,
                             ),
                           if (chat.sessionControl?.loop != null ||
                               chat.sessionControl?.heartbeat != null)
@@ -3547,6 +3678,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               ProfileGoalPanel(
                 key: ValueKey(('goal', chat.key)),
                 session: _supervisionFor(chat),
+                onEditGoal: (goal, text) =>
+                    controller.editGoal(chat, goal, text),
+                onContinueGoal: (goal) => controller.continueGoal(chat, goal),
+                onDismissStaleGoal: (goal) =>
+                    controller.dismissStaleGoal(chat, goal),
+                sessionBusy: chat.runtime.executionActive,
               ),
             if (liveAnswering &&
                 (chat.sessionControl?.loop != null ||
@@ -3625,6 +3762,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       builder: (_) => profileHostedAppsPage(
                         profile,
                         suggested: operation.suggested,
+                        authHealthStore: controller.providerAuthHealth,
                       ),
                     ),
                   );
@@ -3634,12 +3772,42 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               Builder(
                 builder: (context) {
                   final request = chat.runtime.approval!;
+                  final expired = chat.runtime.expiredApprovalRule;
                   final key = (
                     chat.key,
                     chat.runtime.runtimeId,
                     request.requestId,
                   );
                   final error = _approvalError;
+                  void respond(
+                    GatewayApprovalChoice choice,
+                    String? reason,
+                    List<int>? include,
+                  ) {
+                    if (_approvalError != null) {
+                      setState(() => _approvalError = null);
+                    }
+                    _run(
+                      () => controller.approve(
+                        chat,
+                        choice.wireValue,
+                        requestId: request.requestId,
+                        correlation: request.correlation,
+                        reason: reason,
+                        include: include,
+                      ),
+                      onFailure: (message) {
+                        if (!_hasChatFocus ||
+                            controller.current?.chat != chat ||
+                            chat.runtime.runtimeId != key.$2 ||
+                            chat.runtime.approval?.requestId != key.$3) {
+                          return;
+                        }
+                        setState(() => _approvalError = (key, message));
+                      },
+                    );
+                  }
+
                   return _notificationAnchor(
                     chat,
                     'approval',
@@ -3647,6 +3815,24 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                     GatewayApprovalPanel(
                       key: ValueKey((chat.key, request.correlation)),
                       request: request.request,
+                      expiredRule: expired,
+                      onSaveExpiredRule: expired == null
+                          ? null
+                          : () => unawaited(
+                              controller.saveExpiredApprovalRule(chat, expired),
+                            ),
+                      onDismissExpiredRule: expired == null
+                          ? null
+                          : () => controller.dismissExpiredApprovalRule(
+                              chat,
+                              expired.requestId,
+                            ),
+                      savingExpiredRule:
+                          expired != null &&
+                          chat.isSavingExpiredApprovalRule(expired.requestId),
+                      expiredRuleError: expired == null
+                          ? null
+                          : chat.expiredApprovalRuleError(expired.requestId),
                       position: chat.runtime.approvalPosition,
                       total: chat.runtime.approvalTotal,
                       enabled:
@@ -3654,29 +3840,30 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                           !chat.runtime.reconnecting,
                       error: error != null && error.$1 == key ? error.$2 : null,
                       busy: chat.runtime.approvalResponding,
-                      onRespond: (choice, reason) {
-                        if (_approvalError != null) {
-                          setState(() => _approvalError = null);
-                        }
-                        _run(
-                          () => controller.approve(
-                            chat,
-                            choice.wireValue,
-                            requestId: request.requestId,
-                            correlation: request.correlation,
-                            reason: reason,
-                          ),
-                          onFailure: (message) {
-                            if (!_hasChatFocus ||
-                                controller.current?.chat != chat ||
-                                chat.runtime.runtimeId != key.$2 ||
-                                chat.runtime.approval?.requestId != key.$3) {
-                              return;
-                            }
-                            setState(() => _approvalError = (key, message));
-                          },
-                        );
-                      },
+                      onRespond: (choice, reason) =>
+                          respond(choice, reason, null),
+                      onRespondWithInclude: respond,
+                    ),
+                  );
+                },
+              ),
+            if (!chat.readingInboxResult &&
+                chat.runtime.approval == null &&
+                chat.runtime.expiredApprovalRule != null)
+              Builder(
+                builder: (context) {
+                  final expired = chat.runtime.expiredApprovalRule!;
+                  return ExpiredApprovalRuleCard(
+                    key: ValueKey((chat.key, 'expired-rule', expired.requestId)),
+                    rule: expired,
+                    saving: chat.isSavingExpiredApprovalRule(expired.requestId),
+                    error: chat.expiredApprovalRuleError(expired.requestId),
+                    onSaveRule: () => unawaited(
+                      controller.saveExpiredApprovalRule(chat, expired),
+                    ),
+                    onDismiss: () => controller.dismissExpiredApprovalRule(
+                      chat,
+                      expired.requestId,
                     ),
                   );
                 },
@@ -4294,6 +4481,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               _composerQuotaCue(context, chat),
               ConversationComposer(
                 dock: _showLiveWorkDock(chat) ? _composerWorkDock(chat) : null,
+                replyingTo: controller.replyingTo(chat),
+                onClearReply: () => controller.clearReplyingTo(chat),
                 beforeField: [
                   if (chat.composer.observation.editingEntry != null)
                     Row(
@@ -5514,14 +5703,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       widget.onPreferencesChanged?.call();
                     },
                   ),
-                  AppDestination.activity => WorkspaceActivityContent(
-                    recents: _recents,
-                    visible: _appIsActive && _routeIsCurrent,
-                    onOpenGroup: _openRecentGroup,
-                    onOpen: (item, displayed) => unawaited(
-                      _run(() => _openRecentConversation(item, displayed)),
-                    ),
-                    onOpenRoutines: _openRoutines,
+                  AppDestination.activity => _activityContent(
+                    context,
+                    desktopSplit: false,
                   ),
                   AppDestination.library => WorkspaceLibraryScreen(
                     key: ValueKey(controller.connectionIdentity),
@@ -5617,18 +5801,98 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Future<void> _projectDialog(ChatBrowserData browser) => browser.createProject(
-    showEditor: (createFolders, loadDefaultFolder, create) {
-      if (!mounted) return Future.value();
-      return showDialog<void>(
-        context: context,
-        barrierDismissible: false,
-        builder: (_) => ProjectEditorDialog.create(
-          loadDefaultFolder: loadDefaultFolder,
-          createFolders: createFolders,
-          save: create,
-        ),
-      );
-    },
-  );
+  Widget _activityContent(
+    BuildContext context, {
+    required bool desktopSplit,
+    ProfileChat? chat,
+  }) {
+    final healthScope = HealthAlertsScope.maybeOf(context);
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        _bots,
+        _bots.groupReads,
+        ?healthScope?.alerts,
+      ]),
+      builder: (_, _) {
+        final unreadBotGroups = [
+          for (final group in _bots.observedGroups)
+            if (_bots.groupReads.unread(group)) group,
+        ];
+        final healthAlerts =
+            healthScope?.alerts.attentionGroups ?? const <HealthAlertGroup>[];
+        return WorkspaceActivityContent(
+          recents: _recents,
+          visible: _appIsActive && _routeIsCurrent,
+          desktopSplit: desktopSplit,
+          selectedIdentity: desktopSplit && chat != null
+              ? RecentConversationKey.chat(chat.key)
+              : null,
+          onNewChat: desktopSplit ? _openWideQuickCompose : null,
+          onOpenGroup: _openRecentGroup,
+          onOpen: (item, displayed) => unawaited(
+            _run(
+              () => _openRecentConversation(
+                item,
+                displayed,
+                stayInActivity: desktopSplit,
+              ),
+            ),
+          ),
+          onOpenRoutines: _openRoutines,
+          onItemSecondaryTap: desktopSplit ? _showRecentItemContextMenu : null,
+          unreadBotGroups: unreadBotGroups,
+          healthAlerts: healthAlerts,
+          onOpenHealthAlert: healthScope == null
+              ? null
+              : (group) => unawaited(healthScope.openAlert(group.lead)),
+        );
+      },
+    );
+  }
+
+  Future<void> _projectDialog(ChatBrowserData browser) {
+    final ownerScope = controller.current?.scope;
+    final availableAgents = [
+      for (final profile in browser.creationProfiles) profile.name,
+    ];
+    final initialAgents = [
+      if (ownerScope != null) ownerScope.profileName,
+    ];
+    return browser.createProject(
+      showEditor: (createFolders, loadDefaultFolder, create) {
+        if (!mounted) return Future.value();
+        return showDialog<void>(
+          context: context,
+          barrierDismissible: false,
+          builder: (_) => ProjectEditorDialog.create(
+            loadDefaultFolder: loadDefaultFolder,
+            createFolders: createFolders,
+            availableAgents: availableAgents,
+            initialAgents: initialAgents,
+            save: create,
+            onSaveWithAgents: (draft, agents) async {
+              if (ownerScope == null ||
+                  controller.switching ||
+                  controller.current?.scope != ownerScope) {
+                throw StateError(
+                  'Profile changed. Open the project dialog again.',
+                );
+              }
+              await controller.createProject(
+                draft.name.trim(),
+                draft.path.trim(),
+                color: draft.color,
+                icon: draft.icon,
+                agents: agents,
+                canDispatch: () =>
+                    mounted &&
+                    !controller.switching &&
+                    controller.current?.scope == ownerScope,
+              );
+            },
+          ),
+        );
+      },
+    );
+  }
 }

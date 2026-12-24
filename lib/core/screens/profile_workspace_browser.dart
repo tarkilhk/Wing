@@ -8,6 +8,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../models/chat_list_view.dart';
 import '../models/chat_browser_preferences.dart';
+import '../models/hermes_profile.dart' show WorkspaceScope;
 import '../models/session_visibility.dart';
 import '../services/chat_browser_data.dart';
 import '../models/browser_actions.dart';
@@ -49,6 +50,9 @@ class ProfileWorkspaceBrowser extends StatefulWidget {
     required this.newProject,
     required this.onOpenBotChat,
     this.onBrowseProjectFiles,
+    this.onReadProjectAgents,
+    this.onUnshareProject,
+    this.onSetProjectAgents,
     this.drawer,
     this.searchFocusNode,
   });
@@ -61,6 +65,21 @@ class ProfileWorkspaceBrowser extends StatefulWidget {
   final Future<void> Function(ChatBrowserData) newProject;
   final ValueChanged<String> onOpenBotChat;
   final ProjectFilesOpener? onBrowseProjectFiles;
+  final Future<List<String>?> Function(WorkspaceScope scope, String projectId)?
+  onReadProjectAgents;
+  final Future<void> Function(
+    WorkspaceScope scope,
+    String projectId, {
+    required bool Function() canDispatch,
+  })?
+  onUnshareProject;
+  final Future<void> Function(
+    WorkspaceScope scope,
+    String projectId,
+    List<String> agents, {
+    required bool Function() canDispatch,
+  })?
+  onSetProjectAgents;
   final Widget? drawer;
   final FocusNode? searchFocusNode;
   @override
@@ -99,9 +118,72 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
   List<ChatListGroup> get _groups => _currentGroups;
   Timer? _debounce;
   bool _showProjectFab = false;
+  ArchivedChatUndo? _shownArchiveUndo;
+  ScaffoldFeatureController<SnackBar, SnackBarClosedReason>?
+  _archiveUndoSnackBar;
 
   void _dismissProjectFab() {
     if (_showProjectFab) setState(() => _showProjectFab = false);
+  }
+
+  void _dismissArchiveUndoSnackBar() {
+    _shownArchiveUndo = null;
+    final active = _archiveUndoSnackBar;
+    _archiveUndoSnackBar = null;
+    if (active != null) {
+      try {
+        active.close();
+      } catch (_) {}
+    }
+  }
+
+  void _syncArchiveUndoSnackBar() {
+    if (!mounted) return;
+    final pending = _data.pendingArchiveUndo;
+    if (pending == null) {
+      if (_shownArchiveUndo != null || _archiveUndoSnackBar != null) {
+        _dismissArchiveUndoSnackBar();
+      }
+      return;
+    }
+    if (pending == _shownArchiveUndo) return;
+    final messenger = ScaffoldMessenger.maybeOf(context);
+    if (messenger == null) return;
+    _dismissArchiveUndoSnackBar();
+    _shownArchiveUndo = pending;
+    final title = pending.title.trim();
+    final label = title.isEmpty ? 'Chat archived' : 'Archived "$title"';
+    final snackBar = messenger.showSnackBar(
+      SnackBar(
+        key: ValueKey('archive-undo-snackbar-${pending.sessionId}'),
+        content: Text(label, maxLines: 2, overflow: TextOverflow.ellipsis),
+        action: SnackBarAction(
+          label: 'Undo',
+          onPressed: () {
+            unawaited(_undoArchive(pending));
+          },
+        ),
+      ),
+    );
+    _archiveUndoSnackBar = snackBar;
+    unawaited(
+      snackBar.closed.then((_) {
+        if (identical(_archiveUndoSnackBar, snackBar)) {
+          _archiveUndoSnackBar = null;
+        }
+        if (_shownArchiveUndo == pending) {
+          _shownArchiveUndo = null;
+          _data.clearArchiveUndo(pending);
+        }
+      }),
+    );
+  }
+
+  Future<void> _undoArchive(ArchivedChatUndo undo) async {
+    final restored = await _data.undoArchive(undo);
+    if (!restored && mounted) {
+      if (_data.notice case final notice?) _notice(notice);
+    }
   }
 
   @override
@@ -126,12 +208,19 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
   }
 
   void _dataChanged() {
-    if (mounted) setState(() {});
+    if (!mounted) return;
+    setState(() {});
+    if (_data.pendingArchiveUndo != _shownArchiveUndo) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _syncArchiveUndoSnackBar();
+      });
+    }
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _dismissArchiveUndoSnackBar();
     _debounce?.cancel();
     _search.dispose();
 
@@ -548,6 +637,7 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     } finally {
       actions.dispose();
     }
+    if (mounted) _syncArchiveUndoSnackBar();
   }
 
   Future<void> _openChat(ChatListEntry entry) async {
@@ -749,11 +839,62 @@ class _ProfileWorkspaceBrowserState extends State<ProfileWorkspaceBrowser>
     final actions = await _data.projectActionsFor(group.scope!, group.project!);
     if (actions == null) return;
     try {
+      List<String>? resolvedAgents = actions.projectAgents;
+      if (resolvedAgents == null && widget.onReadProjectAgents != null) {
+        try {
+          resolvedAgents = await widget.onReadProjectAgents!(
+            actions.scope,
+            group.project!.id,
+          );
+        } catch (_) {
+          // Older Hermes servers omit project agents; fall back to current profile.
+        }
+      }
+      final sharedAgents = resolvedAgents ?? actions.sharedAgents;
+      final availableAgents = actions.availableAgents;
+      final initialAgents = resolvedAgents ?? [actions.scope.profileName];
       if (anchor.mounted) {
         await showProjectActions(
           anchor,
           actions,
           onBrowseProjectFiles: widget.onBrowseProjectFiles,
+          sharedAgents: sharedAgents,
+          onUnshareFromCurrentAgent: widget.onUnshareProject == null
+              ? null
+              : () => widget.onUnshareProject!(
+                  actions.scope,
+                  group.project!.id,
+                  canDispatch: () => actions.available,
+                ),
+          availableAgents: availableAgents,
+          initialAgents: initialAgents,
+          onSaveProjectWithAgents: (draft, agents) async {
+            final saved = await actions.perform(
+              BrowserAction.editProject,
+              name: draft.name,
+              path: draft.replaceFolder ? draft.path : null,
+              color: draft.color,
+              icon: draft.icon,
+            );
+            if (!saved) {
+              throw StateError(
+                actions.state.error ?? 'Could not save the project. Try again.',
+              );
+            }
+            if (agents != null && widget.onSetProjectAgents != null) {
+              final initialSet = initialAgents.toSet();
+              final nextSet = agents.toSet();
+              if (initialSet.length != nextSet.length ||
+                  !initialSet.containsAll(nextSet)) {
+                await widget.onSetProjectAgents!(
+                  actions.scope,
+                  group.project!.id,
+                  agents,
+                  canDispatch: () => actions.available,
+                );
+              }
+            }
+          },
         );
       }
     } finally {

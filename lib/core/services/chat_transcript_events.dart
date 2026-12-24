@@ -12,6 +12,7 @@ void applyChatTranscriptEvent({
 }) {
   switch (type) {
     case 'message.start':
+      reading.observeMessageStart(data);
       if (!reading.startReply(data)) return;
       if (!runtime.observation.executionActive) {
         runtime.beginTurn(submitting: false);

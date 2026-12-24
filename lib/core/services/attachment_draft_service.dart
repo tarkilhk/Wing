@@ -18,6 +18,45 @@ const maxRemoteAttachmentDrafts = 40;
 /// Aggregate Remote Gateway draft budget: exactly 128 MiB (134,217,728 bytes).
 const maxRemoteAttachmentDraftBytes = 128 * 1024 * 1024;
 
+/// Decoded-byte threshold for inline WebSocket `media.attach_bytes` staging
+/// before switching to HTTP `POST /api/chat/media-upload` + `media.attach`.
+const maxInlineMediaAttachBytes = 4 * 1024 * 1024;
+
+/// Maximum decoded audio/video clip size accepted by Hermes's native media
+/// upload routes (`CHAT_MEDIA_MAX_BYTES = 64 MiB`).
+const maxChatMediaUploadBytes = 64 * 1024 * 1024;
+
+/// Audio extensions accepted by upstream `agent/media_input.py::AUDIO_EXTENSIONS`.
+const supportedAudioAttachmentExtensions = <String>{
+  'wav',
+  'mp3',
+  'm4a',
+  'aac',
+  'ogg',
+  'oga',
+  'opus',
+  'flac',
+  'weba',
+  'aiff',
+  'aif',
+  'amr',
+};
+
+/// Video extensions accepted by upstream `agent/media_input.py::VIDEO_EXTENSIONS`.
+const supportedVideoAttachmentExtensions = <String>{
+  'mp4',
+  'mov',
+  'm4v',
+  'mkv',
+  'avi',
+  'mpeg',
+  'mpg',
+  '3gp',
+  'wmv',
+  'flv',
+  'webm',
+};
+
 final _mediaTypePattern = RegExp(
   r'^[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*/[a-zA-Z0-9][a-zA-Z0-9!#$&^_.+-]*$',
 );
@@ -29,24 +68,58 @@ String _safeMediaType(String value) {
       : 'application/octet-stream';
 }
 
+String? _attachmentExtension(String name) {
+  final trimmed = name.trim();
+  final dot = trimmed.lastIndexOf('.');
+  if (dot <= 0 || dot == trimmed.length - 1) return null;
+  return trimmed.substring(dot + 1).toLowerCase();
+}
+
 /// Whether [name] carries a supported composer image extension for sanitization
 /// and vision attachment.
 bool isSupportedAttachmentImageName(String name) =>
     RegExp(r'\.(png|jpe?g|webp)$', caseSensitive: false).hasMatch(name.trim());
 
+/// Whether [name] carries a native audio extension supported by Hermes.
+bool isSupportedAttachmentAudioName(String name) {
+  final ext = _attachmentExtension(name);
+  return ext != null && supportedAudioAttachmentExtensions.contains(ext);
+}
+
+/// Whether [name] carries a native video extension supported by Hermes.
+bool isSupportedAttachmentVideoName(String name) {
+  final ext = _attachmentExtension(name);
+  return ext != null && supportedVideoAttachmentExtensions.contains(ext);
+}
+
+/// Whether [name] should stage through Hermes's native audio/video media path
+/// (`media.attach_bytes` / `/api/chat/media-upload` + `media.attach`).
+bool isSupportedAttachmentMediaName(String name) =>
+    isSupportedAttachmentAudioName(name) ||
+    isSupportedAttachmentVideoName(name);
+
 /// Infers a canonical MIME type from [name]'s file extension, or returns
 /// `application/octet-stream` when unknown.
 String inferAttachmentMediaType(String name) {
-  final trimmed = name.trim();
-  final dot = trimmed.lastIndexOf('.');
-  if (dot <= 0 || dot == trimmed.length - 1) return 'application/octet-stream';
-  return switch (trimmed.substring(dot + 1).toLowerCase()) {
+  final ext = _attachmentExtension(name);
+  if (ext == null) return 'application/octet-stream';
+  return switch (ext) {
     'png' => 'image/png',
     'jpg' || 'jpeg' => 'image/jpeg',
     'webp' => 'image/webp',
     'gif' => 'image/gif',
     'heic' => 'image/heic',
     'heif' => 'image/heif',
+    'wav' => 'audio/wav',
+    'mp3' => 'audio/mpeg',
+    'm4a' => 'audio/mp4',
+    'aac' => 'audio/aac',
+    'ogg' || 'oga' => 'audio/ogg',
+    'opus' => 'audio/opus',
+    'flac' => 'audio/flac',
+    'weba' => 'audio/webm',
+    'aiff' || 'aif' => 'audio/aiff',
+    'amr' => 'audio/amr',
     'mp4' || 'm4v' => 'video/mp4',
     'mov' => 'video/quicktime',
     'webm' => 'video/webm',
@@ -54,6 +127,8 @@ String inferAttachmentMediaType(String name) {
     'avi' => 'video/x-msvideo',
     'mpeg' || 'mpg' => 'video/mpeg',
     '3gp' => 'video/3gpp',
+    'wmv' => 'video/x-ms-wmv',
+    'flv' => 'video/x-flv',
     'pdf' => 'application/pdf',
     'txt' || 'md' || 'csv' => 'text/plain',
     _ => 'application/octet-stream',

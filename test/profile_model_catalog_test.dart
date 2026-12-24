@@ -1,11 +1,22 @@
 import 'package:wing/core/services/administration_repository.dart';
 import 'dart:async';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:wing/core/models/chat_intelligence.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/models/model_catalog.dart';
 import 'package:wing/core/models/models_dev_prices.dart';
 import 'package:wing/core/models/model_catalog_details.dart';
+import 'package:wing/core/services/app_preferences.dart';
+import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/connection_manager.dart';
+import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profile_model_catalog.dart';
+import 'package:wing/core/services/profile_workspace_controller.dart';
+import 'package:wing/core/services/profiles_repository.dart';
+import 'package:wing/core/services/ws_client.dart';
+import 'support/canonical_gateway_fixture.dart';
+import 'support/wing_client_identity_fixture.dart';
 
 Map<String, dynamic> payload(String model) => {
   'providers': [
@@ -360,6 +371,231 @@ void main() {
       expect(catalog.choices.single.controls, isNull);
       expect(catalog.choices.single.prices, isNull);
       expect(() => usage.accounts.clear(), throwsUnsupportedError);
+    },
+  );
+
+  test(
+    'invalidate clears cached snapshots and supersedes in-flight reads (U20)',
+    () async {
+      final requests = <Completer<Map<String, dynamic>>>[];
+      final owner = ProfileModelCatalog(
+        scope: scope,
+        read: ({required refresh, required explicitOnly}) {
+          final completer = Completer<Map<String, dynamic>>();
+          requests.add(completer);
+          return completer.future;
+        },
+      );
+      final first = owner.load();
+      requests[0].complete(payload('gpt-6-astra'));
+      await first;
+      expect(owner.snapshot!.choices.single.model, 'gpt-6-astra');
+
+      final inflight = expectLater(owner.load(refresh: true), throwsStateError);
+      owner.invalidate();
+      expect(owner.snapshot, isNull);
+      requests[1].complete(payload('stale-model'));
+      await inflight;
+
+      final fresh = owner.load();
+      requests[2].complete(payload('gpt-6.3-astra'));
+      expect((await fresh).choices.single.model, 'gpt-6.3-astra');
+      expect(owner.snapshot!.choices.single.model, 'gpt-6.3-astra');
+      owner.close();
+    },
+  );
+
+  test(
+    'model_catalog.changed and skills.changed invalidate caches and Astra persistent reasoning clears on route switch (U11, U20)',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+
+      var catalogVersion = 1;
+      var commandCatalogCalls = 0;
+      final mutations = <Map<String, dynamic>>[];
+      late ProfileGateway capturedGateway;
+
+      final controller = ProfileWorkspaceController(
+        connectionIdentity: 'catalog-u11-u20',
+        access: ConnectionAccess(
+          connection: SavedConnection(
+            id: 'host',
+            label: 'Host',
+            host: 'localhost',
+            port: 1,
+            apiKey: '',
+          ),
+          dashboardOAuth: null,
+        ),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: (WorkspaceScope s) {
+          late final ProfileGateway gw;
+          gw = ProfileGateway(
+            loadClientIdentity: loadTestWingClientIdentity,
+            scope: s,
+            discover: () async => const ProfileDiscovery(
+              profiles: [HermesProfile(name: 'default')],
+              currentName: 'default',
+              activeName: 'default',
+            ),
+            get: (endpoint, query) async {
+              if (endpoint == 'sessions') {
+                return {'offset': 0, 'limit': 50, 'total': 0, 'sessions': []};
+              }
+              if (endpoint == 'model/info') {
+                return {'model': 'gpt-6.3-astra', 'provider': 'openai-codex'};
+              }
+              if (endpoint == 'model/options') {
+                return {
+                  'providers': [
+                    {
+                      'slug': 'openai-codex',
+                      'name': 'OpenAI Codex',
+                      'models': [
+                        'gpt-6.3-astra',
+                        'gpt-5.4-mini',
+                        if (catalogVersion > 1) 'gpt-6.4-new',
+                      ],
+                      'controls': {
+                        'gpt-6.3-astra': {
+                          'reasoning': true,
+                          'fast': true,
+                          'ultrafast': false,
+                          'can_disable_reasoning': true,
+                          'capabilities': {'persistent_reasoning': true},
+                        },
+                        'gpt-5.4-mini': {
+                          'reasoning': true,
+                          'fast': true,
+                          'ultrafast': false,
+                          'can_disable_reasoning': true,
+                          'capabilities': {'persistent_reasoning': false},
+                        },
+                      },
+                    },
+                  ],
+                };
+              }
+              if (endpoint.endsWith('/messages')) {
+                return {
+                  'session_id': 'rt-1',
+                  'messages': [],
+                  'pagination': {
+                    'offset': 0,
+                    'limit': 50,
+                    'returned': 0,
+                    'has_more': false,
+                    'next_cursor': null,
+                    'order': 'latest',
+                  },
+                };
+              }
+              return {};
+            },
+            rpc: (method, params) async {
+              switch (method) {
+                case 'projects.tree':
+                  return {'projects': []};
+                case 'session.create':
+                  final snap = {
+                    ...canonicalSnapshotFields,
+                    'session_id': 'rt-1',
+                    'stored_session_id': 'rt-1',
+                    'status': 'idle',
+                    'running': false,
+                    'info': {
+                      'profile_name': s.profileName,
+                      'model': 'gpt-6.3-astra',
+                      'provider': 'openai-codex',
+                      'reasoning_effort': 'persistent',
+                    },
+                  };
+                  gw.canonical.snapshot(snap);
+                  return snap;
+                case 'config.get':
+                  return {
+                    'value': params['key'] == 'reasoning'
+                        ? 'persistent'
+                        : 'normal',
+                  };
+                case 'commands.catalog':
+                  commandCatalogCalls++;
+                  return {'pairs': [], 'commands': {}, 'warning': ''};
+                case 'session.mutate':
+                  mutations.add(Map<String, dynamic>.from(params));
+                  final payloadMap = Map<String, dynamic>.from(
+                    params['payload'] as Map,
+                  );
+                  return {
+                    'session_id': 'rt-1',
+                    'revision': 2,
+                    'execution_generation': 1,
+                    'status': 'applied',
+                    'model': payloadMap['model'],
+                    'provider': payloadMap['provider'],
+                  };
+                default:
+                  return {};
+              }
+            },
+          );
+          if (s.profileName == 'default') capturedGateway = gw;
+          return gw;
+        },
+      );
+      addTearDown(controller.dispose);
+      await controller.initialize();
+      final chat = await controller.createChat(canDispatch: () => true);
+
+      // Load model catalog and command catalog.
+      await controller.loadIntelligence(chat);
+      expect(capturedGateway.modelCatalog.snapshot, isNotNull);
+      expect(chat.reasoningEffort, 'persistent');
+      await controller.commandCatalog(chat);
+      expect(commandCatalogCalls, 1);
+
+      // Switching away from Astra to a non-persistent route clears 'persistent'
+      // and never sends 'reasoning: persistent' to the unsupported route.
+      final miniChoice = capturedGateway.modelCatalog.snapshot!
+          .choice('openai-codex', 'gpt-5.4-mini')!;
+      final switched = await controller.setIntelligence(
+        chat,
+        ChatIntelligenceSelection(
+          choice: miniChoice,
+          reasoningEffort: 'persistent',
+          fastMode: ChatFastMode.normal,
+        ),
+        confirmModelChange: (_) async => true,
+      );
+      expect(switched, isTrue);
+      expect(mutations, hasLength(1));
+      final mutatePayload = mutations.single['payload'] as Map;
+      expect(mutatePayload['model'], 'gpt-5.4-mini');
+      expect(mutatePayload.containsKey('reasoning'), isFalse);
+      expect(chat.reasoningEffort, isNull);
+
+      // Live model_catalog.changed invalidates ProfileModelCatalog snapshot.
+      catalogVersion = 2;
+      capturedGateway.onEvent?.call(
+        StreamEvent(type: 'model_catalog.changed', data: {'profile': 'default'}),
+      );
+      expect(capturedGateway.modelCatalog.snapshot, isNull);
+      final reloaded = await capturedGateway.modelCatalog.load();
+      expect(
+        reloaded.choices.any((c) => c.model == 'gpt-6.4-new'),
+        isTrue,
+      );
+
+      // Live skills.changed invalidates commands.catalog cache.
+      capturedGateway.onEvent?.call(
+        StreamEvent(type: 'skills.changed', data: {'profile': 'default'}),
+      );
+      await controller.commandCatalog(chat);
+      expect(commandCatalogCalls, 2);
     },
   );
 }

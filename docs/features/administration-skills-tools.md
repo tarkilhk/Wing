@@ -9,15 +9,13 @@ Feature ID: `administration-skills-tools`.
 - `administration-skills-tools.lock` — Lock or unlock a skill against agent edits
   from its existing detail actions, with captured-profile acknowledgement and readback.
 - `administration-skills-tools.hub-updates` — Check reported updates for installed Hub skills and run the existing group update in the captured profile.
-- `administration-skills-tools.library` — Browse and read skill instructions.
+- `administration-skills-tools.library` — Browse and read skill instructions, keyed by `path ?? name` (so revoked skills colliding with clean skill names render cleanly without crashing), forwarding `path` on `skills/content`, `skills/lock`, and `skills/toggle`, showing full unclipped revocation notices, disabling edits/locks/toggles on revoked rows, and excluding revoked skills from pickers. Hub Skill Preview also fetches `GET /api/skills/hub/scan` to show security scan verdicts, findings, `files`/`repo`/`tags`, block `policy: block` / HTTP 409 installs, and confirm `policy: ask` installs explicitly.
 - `administration-skills-tools.readiness` — Inspect setup requirements and capability state.
 - `administration-skills-tools.configure` — Save supported tool settings with confirmed readback.
 - `administration-skills-tools.filter` — Find enabled capabilities or setup gaps,
   and reach hosted app accounts or MCP configuration from the same menu.
 
-- `administration-skills-tools.plugins` — Inspect installed plugin versions and
-  cached update/pin information; manually update eligible installed plugins and
-  inspect mixed results.
+- `administration-skills-tools.plugins` — Inspect installed plugin versions, declared install capabilities (`inspect.capabilities` + `install.capability_consent`), live hot-reload activation receipts (`platforms_restarted`, `live_now.dashboard_apis`, `dashboard_api_failed`), and cached update/pin information; manually update eligible installed plugins, inspect mixed results, and confirm explicit `force: true` overrides when disabling or removing a plugin running another profile.
 
 ## How to get to it (user POV)
 

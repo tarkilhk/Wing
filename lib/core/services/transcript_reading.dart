@@ -319,6 +319,8 @@ final class TranscriptReading implements TranscriptReader {
 
   final _messagePresentations = Expando<Object>();
   final _displayedPromptInputs = <String>{};
+  final _displayedPeerTurns = <String>{};
+  final _displayedNoticeUids = <String>{};
   final _ownedRows = Expando<bool>();
   final _observedTools = <String, GatewayToolActivity>{};
   // Passive measured facts from this chat's independent timing index. Both the
@@ -506,6 +508,8 @@ final class TranscriptReading implements TranscriptReader {
     _closed = true;
     _observedTools.clear();
     _displayedPromptInputs.clear();
+    _displayedPeerTurns.clear();
+    _displayedNoticeUids.clear();
     _promptInputsByAdmission.clear();
     // Retire read/publication authority immediately, but retain passive facts
     // for the controller's final ordered snapshot. Later chats may be captured
@@ -586,6 +590,20 @@ final class TranscriptReading implements TranscriptReader {
 
   void appendStreaming(String text) => updateStreaming('$_streaming$text');
 
+  /// Whether [inputId] has already been painted into this reading.
+  bool hasSubmittedPrompt(String inputId) =>
+      inputId.isNotEmpty &&
+      (_displayedPromptInputs.contains(inputId) ||
+          _messages.any(
+            (row) =>
+                row['role'] == 'user' &&
+                answerMessageDisplayMetadata(row)['submission_id'] == inputId,
+          ));
+
+  /// Whether a completed reply turn already closed [turnId].
+  bool isCompletedReplyTurn(Object? turnId) =>
+      turnId is String && _completedReplyTurns.contains(turnId);
+
   /// Sending and the later claim event describe the same input. Keep its first
   /// authored row, including attachments and presentation identity. Remember the
   /// input across saved-history refreshes so a late start cannot reinsert it.
@@ -594,23 +612,183 @@ final class TranscriptReading implements TranscriptReader {
     required String text,
     String? displayText,
     String? displayKind,
+    String? messageUid,
     Map<String, dynamic>? displayMetadata,
     Iterable<UserMessageAttachment> attachments = const [],
   }) {
-    if (_closed || !_displayedPromptInputs.add(inputId)) return;
+    if (_closed || inputId.isEmpty || hasSubmittedPrompt(inputId)) return;
+    _displayedPromptInputs.add(inputId);
+    final trimmedUid = messageUid?.trim();
+    if (trimmedUid != null && trimmedUid.isNotEmpty) {
+      _displayedNoticeUids.add(trimmedUid);
+    }
     appendPrompt(
       text: text,
       displayText: displayText,
       displayKind: displayKind,
-      displayMetadata: {...?displayMetadata, 'submission_id': inputId},
+      messageUid: trimmedUid != null && trimmedUid.isNotEmpty
+          ? trimmedUid
+          : null,
+      displayMetadata: {
+        ...?displayMetadata,
+        'submission_id': inputId,
+        if (trimmedUid != null && trimmedUid.isNotEmpty)
+          'message_uid': trimmedUid,
+      },
       attachments: attachments,
     );
+  }
+
+  /// Paints a live server-originated producer notice (`process_complete` or
+  /// `async_delegation_complete`) on `message.start`, keyed by [messageUid] so
+  /// replays and hydrated history rows never duplicate or collapse (`#169529`).
+  bool appendLiveNotice({
+    required String displayKind,
+    required String text,
+    String? messageUid,
+    Map<String, dynamic>? displayMetadata,
+  }) {
+    if (_closed) return false;
+    final trimmedUid = messageUid?.trim();
+    final effectiveUid = trimmedUid != null && trimmedUid.isNotEmpty
+        ? trimmedUid
+        : null;
+    if (effectiveUid != null) {
+      if (_displayedNoticeUids.contains(effectiveUid) ||
+          _messages.any((row) => readingMessageUid(row) == effectiveUid)) {
+        _displayedNoticeUids.add(effectiveUid);
+        return false;
+      }
+      _displayedNoticeUids.add(effectiveUid);
+    }
+    final displayText =
+        displayMetadata?['display_text'] is String &&
+            (displayMetadata!['display_text'] as String).trim().isNotEmpty
+        ? displayMetadata['display_text'] as String
+        : text;
+    _append({
+      'role': 'user',
+      'content': text,
+      if (displayText.isNotEmpty) 'display_content': displayText,
+      'display_kind': displayKind,
+      'message_uid': ?effectiveUid,
+      'display_metadata': {
+        ...?displayMetadata,
+        if (displayText.isNotEmpty) 'display_text': displayText,
+        'message_uid': ?effectiveUid,
+      },
+      'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
+    });
+    return true;
+  }
+
+  /// Projects peer-client prompts/attachments (`#174370`) and live background
+  /// completion notices (`#169529`, `#173933`) carried on `message.start`.
+  void observeMessageStart(Map<String, dynamic> data) {
+    if (_closed || isCompletedReplyTurn(data['turn_id'])) return;
+    final displayKind = data['display_kind'] is String
+        ? (data['display_kind'] as String).trim()
+        : null;
+    final turnId = data['turn_id'] is String
+        ? (data['turn_id'] as String).trim()
+        : null;
+    final rawUid = data['message_uid'] is String
+        ? (data['message_uid'] as String).trim()
+        : null;
+    final messageUid = (rawUid != null && rawUid.isNotEmpty)
+        ? rawUid
+        : (turnId != null && turnId.isNotEmpty ? turnId : null);
+
+    if (displayKind == 'process_complete' ||
+        displayKind == 'async_delegation_complete') {
+      final displayText = data['display_text'] is String
+          ? data['display_text'] as String
+          : null;
+      final fallbackText = data['text'] is String ? data['text'] as String : '';
+      final text = (displayText != null && displayText.trim().isNotEmpty)
+          ? displayText
+          : fallbackText;
+      final taskCount = data['task_count'] is int
+          ? data['task_count'] as int
+          : null;
+      appendLiveNotice(
+        displayKind: displayKind!,
+        text: text,
+        messageUid: messageUid,
+        displayMetadata: {
+          if (displayText != null && displayText.isNotEmpty)
+            'display_text': displayText,
+          if (taskCount != null && taskCount > 0) 'task_count': taskCount,
+        },
+      );
+      return;
+    }
+
+    final userText = data['user_text'] is String
+        ? data['user_text'] as String
+        : '';
+    final attachments = _parsePeerAttachmentRefs(data['user_attachment_refs']);
+    if (userText.trim().isEmpty && attachments.isEmpty) return;
+
+    final rawSubId = data['user_submission_id'];
+    final submissionId =
+        rawSubId is String && rawSubId.trim().isNotEmpty
+        ? rawSubId.trim()
+        : null;
+    if (submissionId != null) {
+      appendSubmittedPrompt(
+        inputId: submissionId,
+        text: userText,
+        attachments: attachments,
+      );
+      return;
+    }
+    if (turnId != null && turnId.isNotEmpty) {
+      if (!_displayedPeerTurns.add(turnId)) return;
+    }
+    appendPrompt(text: userText, attachments: attachments);
+  }
+
+  static List<UserMessageAttachment> _parsePeerAttachmentRefs(Object? raw) {
+    if (raw is! List) return const [];
+    final attachments = <UserMessageAttachment>[];
+    final seen = <String>{};
+    for (final item in raw) {
+      if (item is! String) continue;
+      final trimmed = item.trim();
+      if (trimmed.isEmpty) continue;
+      var isImage = false;
+      var target = trimmed;
+      if (trimmed.startsWith('@image:')) {
+        isImage = true;
+        target = trimmed.substring(7).trim();
+      } else if (trimmed.startsWith('@file:')) {
+        target = trimmed.substring(6).trim();
+      }
+      if (target.length >= 2 &&
+          ((target.startsWith('"') && target.endsWith('"')) ||
+              (target.startsWith("'") && target.endsWith("'")) ||
+              (target.startsWith('`') && target.endsWith('`')))) {
+        target = target.substring(1, target.length - 1);
+      }
+      if (target.isEmpty || !seen.add(target)) continue;
+      final leaf = target.split(RegExp(r'[/\\]')).last;
+      attachments.add(
+        UserMessageAttachment(
+          name: leaf.isNotEmpty ? leaf : (isImage ? 'Image' : 'File'),
+          target: target,
+          isImage: isImage,
+        ),
+      );
+    }
+    return attachments;
   }
 
   void appendPrompt({
     required String text,
     String? displayText,
     String? displayKind,
+    String? messageUid,
     Map<String, dynamic>? displayMetadata,
     Iterable<UserMessageAttachment> attachments = const [],
     bool steering = false,
@@ -619,6 +797,8 @@ final class TranscriptReading implements TranscriptReader {
       'role': 'user',
       'content': text,
       'display_content': ?displayText,
+      if (messageUid != null && messageUid.isNotEmpty)
+        'message_uid': messageUid,
       if (attachments.isNotEmpty) 'submitted_attachments': attachments.toList(),
       if (steering || displayKind != null)
         'display_kind': steering ? 'steer' : displayKind,
@@ -1009,6 +1189,9 @@ final class TranscriptReading implements TranscriptReader {
       _lastInterimMessage = null;
       return;
     }
+    final previousByMessageUid = {
+      for (final row in _messages) ?readingMessageUid(row): row,
+    };
     final previousById = {
       for (final row in _messages)
         if (row['id'] != null) row['id']: row,
@@ -1024,7 +1207,9 @@ final class TranscriptReading implements TranscriptReader {
         messagePresentationId(row);
         continue;
       }
+      final uid = readingMessageUid(row);
       final previous =
+          (uid != null ? previousByMessageUid[uid] : null) ??
           previousById[row['id']] ??
           (row['role'] == 'user'
               ? previousByInput[answerMessageDisplayMetadata(
@@ -1055,6 +1240,12 @@ final class TranscriptReading implements TranscriptReader {
           isBranchMessage(row) && !isHiddenAnswerMessage(row);
       final pending = _messages.skip(boundary + 1).where(visible).toList();
       final saved = refreshed.skip(nextBoundary + 1).where(visible).toList();
+      bool compatibleUid(Map<String, dynamic> a, Map<String, dynamic> b) {
+        final uidA = readingMessageUid(a);
+        final uidB = readingMessageUid(b);
+        return uidA == null || uidB == null || uidA == uidB;
+      }
+
       bool matchesPrefix(int length) =>
           length > 0 &&
           saved.length >= length &&
@@ -1067,6 +1258,7 @@ final class TranscriptReading implements TranscriptReader {
                     entry.$2['role'] == saved[entry.$1]['role'] &&
                     entry.$2['display_kind'] ==
                         saved[entry.$1]['display_kind'] &&
+                    compatibleUid(entry.$2, saved[entry.$1]) &&
                     answerMessageDisplayText(entry.$2) ==
                         answerMessageDisplayText(saved[entry.$1]),
               );

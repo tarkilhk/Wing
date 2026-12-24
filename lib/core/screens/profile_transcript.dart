@@ -24,6 +24,7 @@ import '../theme/wing_window_class.dart';
 import '../models/transcript_presentation.dart';
 import '../models/transcript_position.dart';
 import '../models/transcript_message.dart';
+import '../models/reading_snapshot_message.dart';
 import '../services/transcript_reading.dart';
 import '../services/completion_diagnostics.dart';
 import '../utils/expansion_scroll_controller.dart';
@@ -85,6 +86,8 @@ class ProfileTranscript extends StatefulWidget {
   final Future<void> Function(TimelineRailEntry entry)? onJumpToTimelineEntry;
   final bool timelineLoading;
   final int? timelineBusyRowId;
+  final ValueChanged<MessageReplyQuote>? onReply;
+  final ValueChanged<MessageReplyQuote>? onOpenReplyTarget;
   const ProfileTranscript({
     super.key,
     required this.presentation,
@@ -116,7 +119,60 @@ class ProfileTranscript extends StatefulWidget {
     this.onJumpToTimelineEntry,
     this.timelineLoading = false,
     this.timelineBusyRowId,
+    this.onReply,
+    this.onOpenReplyTarget,
   }) : assert(focusedMessageId == null || onBackToLatest != null);
+
+  static ValueChanged<MessageReplyQuote>? onReplyOf(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
+          ?.onReply;
+
+  static ValueChanged<MessageReplyQuote>? onOpenReplyTargetOf(
+    BuildContext context,
+  ) => context
+      .dependOnInheritedWidgetOfExactType<_TranscriptReplyScope>()
+      ?.onOpenReplyTarget;
+
+  static MessageReplyQuote? replyQuoteFor(
+    timeline_facts.TranscriptTimelineEntry entry,
+    Map<Object?, Object?> rawRow,
+  ) {
+    if (entry.streaming ||
+        entry.message.kind != TranscriptMessageKind.dialogue) {
+      return null;
+    }
+    final author = entry.message.role;
+    if (author != 'user' && author != 'assistant') return null;
+    final sourceText = entry.message.copyText.isNotEmpty
+        ? entry.message.copyText
+        : entry.message.text;
+    final excerpt = MessageReplyQuote.normalizeExcerpt(sourceText);
+    if (excerpt == null) return null;
+    final rawId = rawRow['id'] ?? rawRow['row_id'];
+    final int? rowId = rawId is int && rawId > 0
+        ? rawId
+        : (entry.savedMessageId != null && entry.savedMessageId! > 0
+              ? entry.savedMessageId
+              : null);
+    String? messageId = readingMessageUid(rawRow);
+    if (messageId == null) {
+      final metadata = rawRow['display_metadata'];
+      if (metadata is Map) {
+        final subId = metadata['submission_id'];
+        if (subId is String && subId.trim().isNotEmpty) {
+          messageId = subId.trim();
+        }
+      }
+    }
+    if (rowId == null && messageId == null) return null;
+    return MessageReplyQuote(
+      author: author,
+      excerpt: excerpt,
+      messageId: messageId,
+      rowId: rowId,
+    );
+  }
   @override
   State<ProfileTranscript> createState() => _ProfileTranscriptState();
 }
@@ -1141,7 +1197,11 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
   @override
   Widget build(BuildContext context) {
     if (widget.focusedMessageId != null && !widget.focusArchiveWindow) {
-      return _nearbyMessages(context);
+      return _TranscriptReplyScope(
+        onReply: widget.onReply,
+        onOpenReplyTarget: widget.onOpenReplyTarget,
+        child: _nearbyMessages(context),
+      );
     }
     final buildStarted = CompletionDiagnostics.enabled
         ? CompletionDiagnostics.start()
@@ -1721,7 +1781,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         },
       );
     }
-    return StudioPageLoading(
+    return _TranscriptReplyScope(
+      onReply: widget.onReply,
+      onOpenReplyTarget: widget.onOpenReplyTarget,
+      child: StudioPageLoading(
       active:
           _historyBlocksReading ||
           widget.timelineLoading ||
@@ -1881,6 +1944,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
             ],
           );
         },
+      ),
       ),
     );
   }
@@ -2122,4 +2186,20 @@ class ProfileTranscriptOpening extends StatelessWidget {
       );
     },
   );
+}
+
+class _TranscriptReplyScope extends InheritedWidget {
+  const _TranscriptReplyScope({
+    required this.onReply,
+    required this.onOpenReplyTarget,
+    required super.child,
+  });
+
+  final ValueChanged<MessageReplyQuote>? onReply;
+  final ValueChanged<MessageReplyQuote>? onOpenReplyTarget;
+
+  @override
+  bool updateShouldNotify(_TranscriptReplyScope oldWidget) =>
+      onReply != oldWidget.onReply ||
+      onOpenReplyTarget != oldWidget.onOpenReplyTarget;
 }
