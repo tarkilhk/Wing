@@ -1467,9 +1467,24 @@ void main({Future<void> Function(WidgetTester, String)? captureNotification}) {
   );
 
   test('regeneration targets the human prompt before a typed notice', () {
-    final target = AnswerTarget.at([
+    // Producer completion notices (`#173933`) start their own non-regenerable turn.
+    final completionTarget = AnswerTarget.at([
       {'role': 'user', 'content': 'Compare the options'},
       _notice(),
+      {'role': 'assistant', 'content': 'Here is the comparison'},
+    ], 2)!;
+    expect(completionTarget.userOrdinal, -1);
+    expect(completionTarget.canRegenerate, isFalse);
+
+    // Non-turn-starting typed notices keep targeting the preceding human prompt.
+    final target = AnswerTarget.at([
+      {'role': 'user', 'content': 'Compare the options'},
+      {
+        'id': 3,
+        'role': 'user',
+        'content': 'Switched model',
+        'display_kind': 'model_switch',
+      },
       {'role': 'assistant', 'content': 'Here is the comparison'},
     ], 2)!;
     expect(target.userOrdinal, 0);

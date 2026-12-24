@@ -672,22 +672,19 @@ void main() {
         expect(find.textContaining('work'), findsWidgets);
 
         // Collapsible Advanced section starts collapsed for new routine!
-        expect(
-          find.byKey(const ValueKey('task-editor-advanced')),
-          findsOneWidget,
-        );
-        expect(
-          find.widgetWithText(TextFormField, 'Schedule timezone'),
-          findsNothing,
-        );
-
-        // Expanding Advanced reveals policy fields.
         final advancedTile = find.byKey(const ValueKey('task-editor-advanced'));
         await tester.scrollUntilVisible(
           advancedTile,
           200,
           scrollable: find.byType(Scrollable).first,
         );
+        expect(advancedTile, findsOneWidget);
+        expect(
+          find.widgetWithText(TextFormField, 'Schedule timezone'),
+          findsNothing,
+        );
+
+        // Expanding Advanced reveals policy fields.
         await tester.tap(find.text('Advanced'));
         await tester.pumpAndSettle();
         expect(

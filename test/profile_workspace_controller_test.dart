@@ -584,6 +584,14 @@ class Host {
           };
         }
         if (method == 'image.attach_bytes') return imageAttachResult;
+        if (method == 'media.attach_bytes') {
+          throw JsonRpcError(
+            method,
+            'Method not found: $method',
+            code: -32601,
+            reason: 'method_not_found',
+          );
+        }
         if (method == 'prompt.submit') {
           if (params['submission_id'] is! String) {
             throw const FormatException('Missing canonical submission ID');

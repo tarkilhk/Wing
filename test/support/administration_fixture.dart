@@ -33,6 +33,9 @@ class AdministrationFixture {
   Map<String, dynamic> updateCheck = {
     'current_version': '1.2.3',
     'install_method': 'git',
+    'channel': 'main',
+    'branch': 'main',
+    'channel_selectable': true,
     'behind': 3,
     'update_available': true,
     'can_apply': true,

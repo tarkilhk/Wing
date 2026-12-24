@@ -12059,7 +12059,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 filename: file.name,
               );
             } on DashboardHttpException catch (error) {
-              if (error.statusCode != 404) rethrow;
+              if (error.statusCode != 404 && error.statusCode != 405) rethrow;
               mediaResult = await resource.gateway.attachMediaBytes(
                 sessionId: runtime,
                 contentBase64: base64Body,

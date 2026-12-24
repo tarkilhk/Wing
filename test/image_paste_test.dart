@@ -397,10 +397,18 @@ void main() {
           find.byType(ComposerActionButton),
         );
         expect(button.unavailable[button.primary], isNull);
-        expect(button.primary, ComposerAction.send);
+        expect(
+          button.primary,
+          running ? ComposerAction.steer : ComposerAction.send,
+        );
+        if (running) {
+          expect(button.unavailable[ComposerAction.queue], isNull);
+          await appPreferences.setRunningAction(ComposerAction.queue);
+          await pumpFrames(tester);
+        }
         await snapshot(tester, '$name-ready');
         await tester.runAsync(() async {
-          await tester.tap(find.byTooltip('Send'));
+          await tester.tap(find.byTooltip(running ? 'Queue' : 'Send'));
           await chat.composer.admittedWrites;
           await until(
             () => running
