@@ -45,9 +45,11 @@ class HermesVoice implements RemoteVoice {
     return HermesVoice(
       profile: profile,
       closeClient: client.close,
-      request: (endpoint, body) => client
-          .apiPost(endpoint, body: body)
-          .timeout(const Duration(minutes: 3)),
+      request: (endpoint, body) => client.apiPost(
+        endpoint,
+        body: body,
+        timeout: const Duration(minutes: 3),
+      ),
     );
   }
   Future<Map<String, dynamic>> _post(

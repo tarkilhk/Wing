@@ -86,9 +86,11 @@ A successful probe does not establish a saved connection. Reopen from Android se
 
 Failed HTTP writes (non-2xx responses, timeouts, and transport or decode
 errors) record their method, endpoint family, stage, dispatch status and typed
-cause in phone diagnostics. Logs omit authentication values, response bodies
-and conversation content; diagnostics do not change write retry or error
-behavior.
+cause in phone diagnostics. Dashboard writes and multipart uploads enforce
+bounded response/inactivity deadlines and abort their underlying HTTP request on
+timeout or owner close without replaying uncertain writes. Logs omit
+authentication values, response bodies and conversation content; diagnostics do
+not change write retry or error behavior.
 
 A standalone Dashboard can pass HTTP profile/history reads but must fail the chat
 check. `ProfileGateway` checks `session_authority` in the `gateway.ready` event payload

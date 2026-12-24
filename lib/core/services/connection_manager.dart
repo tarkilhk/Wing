@@ -501,9 +501,9 @@ class ConnectionManager {
                 .where((connection) => connection.id == connectionId)
                 .firstOrNull;
           }
-          final metadata = _connectionsFromMaps(_readConnectionMaps())
-              .where((connection) => connection.id == connectionId)
-              .firstOrNull;
+          final metadata = _connectionsFromMaps(
+            _readConnectionMaps(),
+          ).where((connection) => connection.id == connectionId).firstOrNull;
           if (metadata == null) return null;
           final encoded = await _credentialStore.read(
             _credentialKey(connectionId),
@@ -1230,6 +1230,7 @@ class DashboardClient {
   final bool _requiresOAuth;
   final Duration readTimeout;
   late final _reads = DashboardReadTransport(_http, timeout: readTimeout);
+  final _pendingMultipart = <Completer<void>>{};
   final DashboardAuthentication _authentication;
   final DashboardClient? _authenticationOwner;
 
@@ -1360,7 +1361,9 @@ class DashboardClient {
       final trimmed = part.trim();
       final eq = trimmed.indexOf('=');
       if (eq <= 0) continue;
-      merged[trimmed.substring(0, eq).trim()] = trimmed.substring(eq + 1).trim();
+      merged[trimmed.substring(0, eq).trim()] = trimmed
+          .substring(eq + 1)
+          .trim();
     }
     var changed = false;
     for (final entry in rotated.entries) {
@@ -1721,20 +1724,157 @@ class DashboardClient {
     return res;
   }
 
-  Future<T> _withWriteDeadline<T>(
-    Future<T> pending,
-    DateTime? deadline,
-    Duration? timeout,
-  ) {
-    if (deadline == null) return pending;
+  Duration _remainingWriteBudget(DateTime deadline, Duration timeout) {
     final remaining = deadline.difference(DateTime.now());
     if (remaining <= Duration.zero) {
-      return Future<T>.error(TimeoutException('Write timed out', timeout));
+      throw TimeoutException('Write timed out', timeout);
     }
+    return remaining;
+  }
+
+  Future<T> _withWriteDeadline<T>(
+    Future<T> pending,
+    DateTime deadline,
+    Duration timeout, {
+    Duration? cap,
+  }) {
+    final remaining = _remainingWriteBudget(deadline, timeout);
+    final limit = cap != null && cap < remaining ? cap : remaining;
     return pending.timeout(
-      remaining,
+      limit,
       onTimeout: () => throw TimeoutException('Write timed out', timeout),
     );
+  }
+
+  Future<http.Response> _sendAbortableWrite(
+    String method,
+    Uri uri, {
+    required Map<String, String> headers,
+    String? body,
+    required Duration inactivityTimeout,
+    required Duration timeout,
+  }) async {
+    try {
+      return await _reads.request(
+        method,
+        uri,
+        headers: headers,
+        body: body,
+        inactivityTimeout: inactivityTimeout,
+      );
+    } on DashboardReadTimeout {
+      throw TimeoutException('Write timed out', timeout);
+    }
+  }
+
+  Future<http.Response> _sendAbortableMultipart(
+    Uri uri, {
+    required Map<String, String> headers,
+    required String fieldName,
+    required Uint8List bytes,
+    required String filename,
+    required Map<String, String> fields,
+    required Duration inactivityTimeout,
+    required Duration timeout,
+  }) async {
+    if (_closed) throw http.RequestAbortedException(uri);
+    final abort = Completer<void>();
+    _pendingMultipart.add(abort);
+    void cancel() {
+      if (!abort.isCompleted) abort.complete();
+    }
+
+    final request = http.AbortableMultipartRequest(
+      'POST',
+      uri,
+      abortTrigger: abort.future,
+    )..followRedirects = false;
+    for (final entry in headers.entries) {
+      if (entry.key.toLowerCase() == 'content-type') continue;
+      request.headers[entry.key] = entry.value;
+    }
+    request.fields.addAll(fields);
+    request.files.add(
+      http.MultipartFile.fromBytes(fieldName, bytes, filename: filename),
+    );
+
+    final result = Completer<http.Response>();
+    Timer? inactivity;
+    void progress() {
+      if (abort.isCompleted || result.isCompleted) return;
+      inactivity?.cancel();
+      inactivity = Timer(inactivityTimeout, () {
+        if (result.isCompleted) return;
+        result.completeError(TimeoutException('Write timed out', timeout));
+        cancel();
+      });
+    }
+
+    Future<http.Response> receive() async {
+      final streamed = await _http.send(request);
+      progress();
+      if (abort.isCompleted) {
+        await streamed.stream.listen(null).cancel();
+        throw http.RequestAbortedException(uri);
+      }
+      final bodyCompleter = Completer<http.Response>();
+      final buffer = BytesBuilder(copy: false);
+      late final StreamSubscription<List<int>> subscription;
+      subscription = streamed.stream.listen(
+        (chunk) {
+          if (bodyCompleter.isCompleted) return;
+          if (chunk.isNotEmpty) progress();
+          buffer.add(chunk);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!bodyCompleter.isCompleted) {
+            bodyCompleter.completeError(error, stack);
+          }
+        },
+        onDone: () {
+          if (!bodyCompleter.isCompleted) {
+            bodyCompleter.complete(
+              http.Response.bytes(
+                buffer.takeBytes(),
+                streamed.statusCode,
+                headers: streamed.headers,
+                request: request,
+                reasonPhrase: streamed.reasonPhrase,
+              ),
+            );
+          }
+        },
+        cancelOnError: true,
+      );
+      unawaited(
+        abort.future.then((_) async {
+          if (!bodyCompleter.isCompleted) {
+            bodyCompleter.completeError(http.RequestAbortedException(uri));
+          }
+          await subscription.cancel();
+        }),
+      );
+      return bodyCompleter.future;
+    }
+
+    progress();
+    unawaited(
+      receive().then<void>(
+        (response) {
+          if (!result.isCompleted) result.complete(response);
+        },
+        onError: (Object error, StackTrace stack) {
+          if (!result.isCompleted) result.completeError(error, stack);
+        },
+      ),
+    );
+    try {
+      return await result.future;
+    } finally {
+      inactivity?.cancel();
+      cancel();
+      _pendingMultipart.remove(abort);
+    }
   }
 
   Future<Map<String, dynamic>> apiPost(
@@ -1744,14 +1884,19 @@ class DashboardClient {
     bool retried = false,
     DateTime? deadline,
   }) async {
-    final effectiveDeadline =
-        deadline ?? (timeout == null ? null : DateTime.now().add(timeout));
+    final effectiveTimeout = timeout ?? readTimeout;
+    final effectiveDeadline = deadline ?? DateTime.now().add(effectiveTimeout);
     var stage = 'authentication';
     var sent = false;
     try {
       final Map<String, String> headers;
       try {
-        headers = await _authHeaders().timeout(const Duration(seconds: 15));
+        headers = await _withWriteDeadline(
+          _authHeaders(),
+          effectiveDeadline,
+          effectiveTimeout,
+          cap: const Duration(seconds: 15),
+        );
       } catch (error, stack) {
         logConnectionDiagnostic(
           'http.write_failed',
@@ -1761,7 +1906,8 @@ class DashboardClient {
             'auth_retry': retried,
             'stage': stage,
             'sent': false,
-            if (error is DashboardHttpException) 'http_status': error.statusCode,
+            if (error is DashboardHttpException)
+              'http_status': error.statusCode,
           },
           error: error,
           stackTrace: stack,
@@ -1775,17 +1921,19 @@ class DashboardClient {
         rethrow;
       }
       _requireCurrentAccess();
+      final requestTimeout = _remainingWriteBudget(
+        effectiveDeadline,
+        effectiveTimeout,
+      );
       stage = 'request';
-      final response = _http.post(
+      sent = true;
+      final res = await _sendAbortableWrite(
+        'POST',
         Uri.parse('$_baseUrl/api/$endpoint'),
         headers: headers,
         body: body != null ? jsonEncode(body) : null,
-      );
-      sent = true;
-      final res = await _withWriteDeadline(
-        response,
-        effectiveDeadline,
-        timeout,
+        inactivityTimeout: requestTimeout,
+        timeout: effectiveTimeout,
       );
       stage = 'response';
       if (res.statusCode == 401 && !retried) {
@@ -1840,41 +1988,106 @@ class DashboardClient {
     required Uint8List bytes,
     required String filename,
     Map<String, String> fields = const {},
+    Duration? timeout,
     bool retried = false,
+    DateTime? deadline,
   }) async {
-    final headers = await _authHeaders();
-    _requireCurrentAccess();
-    final uri = Uri.parse(
-      '$_baseUrl/api/$endpoint',
-    ).replace(queryParameters: queryParameters);
-    final request = http.MultipartRequest('POST', uri);
-    for (final entry in headers.entries) {
-      if (entry.key.toLowerCase() == 'content-type') continue;
-      request.headers[entry.key] = entry.value;
-    }
-    request.fields.addAll(fields);
-    request.files.add(
-      http.MultipartFile.fromBytes(fieldName, bytes, filename: filename),
-    );
-    final streamed = await _http.send(request);
-    final res = await http.Response.fromStream(streamed);
-    if (res.statusCode == 401 && !retried) {
-      _resetAuth(headers);
-      return apiPostMultipart(
-        endpoint,
-        queryParameters: queryParameters,
+    final effectiveTimeout = timeout ?? readTimeout;
+    final effectiveDeadline = deadline ?? DateTime.now().add(effectiveTimeout);
+    var stage = 'authentication';
+    var sent = false;
+    try {
+      final Map<String, String> headers;
+      try {
+        headers = await _withWriteDeadline(
+          _authHeaders(),
+          effectiveDeadline,
+          effectiveTimeout,
+        );
+      } catch (error, stack) {
+        logConnectionDiagnostic(
+          'http.write_failed',
+          details: {
+            'method': 'POST',
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'auth_retry': retried,
+            'stage': stage,
+            'sent': false,
+            if (error is DashboardHttpException)
+              'http_status': error.statusCode,
+          },
+          error: error,
+          stackTrace: stack,
+        );
+        if (error is SocketException ||
+            error is TimeoutException ||
+            error is http.ClientException ||
+            error is DashboardHttpException && error.statusCode >= 500) {
+          throw DashboardRequestNotSentException(error);
+        }
+        rethrow;
+      }
+      _requireCurrentAccess();
+      final requestTimeout = _remainingWriteBudget(
+        effectiveDeadline,
+        effectiveTimeout,
+      );
+      final uri = Uri.parse(
+        '$_baseUrl/api/$endpoint',
+      ).replace(queryParameters: queryParameters);
+      stage = 'request';
+      sent = true;
+      final res = await _sendAbortableMultipart(
+        uri,
+        headers: headers,
         fieldName: fieldName,
         bytes: bytes,
         filename: filename,
         fields: fields,
-        retried: true,
+        inactivityTimeout: requestTimeout,
+        timeout: effectiveTimeout,
       );
+      stage = 'response';
+      if (res.statusCode == 401 && !retried) {
+        _resetAuth(headers);
+      } else {
+        if (res.statusCode < 200 || res.statusCode >= 300) {
+          throw DashboardHttpException.response(res, endpoint);
+        }
+        _adoptSessionCookies(res, headers);
+        stage = 'decode';
+        return _decodeMapResponse(res);
+      }
+    } catch (failure, stack) {
+      if (stage != 'authentication') {
+        logConnectionDiagnostic(
+          'http.write_failed',
+          details: {
+            'method': 'POST',
+            'endpoint': connectionDiagnosticEndpoint(endpoint),
+            'auth_retry': retried,
+            'stage': stage,
+            'sent': sent,
+            if (failure is DashboardHttpException)
+              'http_status': failure.statusCode,
+          },
+          error: failure,
+          stackTrace: stack,
+        );
+      }
+      rethrow;
     }
-    if (res.statusCode < 200 || res.statusCode >= 300) {
-      throw DashboardHttpException.response(res, endpoint);
-    }
-    _adoptSessionCookies(res, headers);
-    return _decodeMapResponse(res);
+    return apiPostMultipart(
+      endpoint,
+      queryParameters: queryParameters,
+      fieldName: fieldName,
+      bytes: bytes,
+      filename: filename,
+      fields: fields,
+      timeout: timeout,
+      retried: true,
+      deadline: effectiveDeadline,
+    );
   }
 
   Future<Map<String, dynamic>> apiDeleteResult(
@@ -1962,15 +2175,15 @@ class DashboardClient {
         StateError('Owned command retired.'),
       );
     }
-    final effectiveDeadline =
-        deadline ?? (timeout == null ? null : DateTime.now().add(timeout));
+    final effectiveTimeout = timeout ?? readTimeout;
+    final effectiveDeadline = deadline ?? DateTime.now().add(effectiveTimeout);
     var stage = 'authentication';
     var sent = false;
     try {
       final headers = await _withWriteDeadline(
         _authHeaders(),
         effectiveDeadline,
-        timeout,
+        effectiveTimeout,
       );
       final encoded = body != null ? jsonEncode(body) : null;
       _requireCurrentAccess();
@@ -1979,21 +2192,21 @@ class DashboardClient {
           StateError('Owned command retired.'),
         );
       }
+      final requestTimeout = _remainingWriteBudget(
+        effectiveDeadline,
+        effectiveTimeout,
+      );
       stage = 'request';
       final uri = Uri.parse('$_baseUrl/api/$endpoint');
-      final response = switch (method) {
-        'PUT' => _http.put(uri, headers: headers, body: encoded),
-        'POST' => _http.post(uri, headers: headers, body: encoded),
-        'PATCH' => _http.patch(uri, headers: headers, body: encoded),
-        'DELETE' => _http.delete(uri, headers: headers, body: encoded),
-        _ => throw ArgumentError.value(method),
-      };
       onDispatched?.call();
       sent = true;
-      final res = await _withWriteDeadline(
-        response,
-        effectiveDeadline,
-        timeout,
+      final res = await _sendAbortableWrite(
+        method,
+        uri,
+        headers: headers,
+        body: encoded,
+        inactivityTimeout: requestTimeout,
+        timeout: effectiveTimeout,
       );
       stage = 'response';
       if (res.statusCode == 401 && !retried) {
@@ -2058,24 +2271,29 @@ class DashboardClient {
     final uri = Uri.parse(
       '$_baseUrl/api/$endpoint',
     ).replace(queryParameters: query);
-    final request = http.Request(method, uri)
-      ..headers.addAll(
-        await _authHeaders().timeout(const Duration(seconds: 45)),
-      );
-    if (body != null) {
-      request.body = jsonEncode(body);
-    }
     final timeout =
         method == 'POST' &&
             RegExp(r'^cron/jobs/[^/]+/trigger$').hasMatch(endpoint)
         ? const Duration(hours: 24)
+        : readTimeout;
+    final authTimeout = readTimeout < const Duration(seconds: 45)
+        ? readTimeout
         : const Duration(seconds: 45);
-    final response = await _http
-        .send(request)
-        .then(http.Response.fromStream)
-        .timeout(timeout);
+    final headers = await _authHeaders().timeout(
+      authTimeout,
+      onTimeout: () => throw TimeoutException('Write timed out', authTimeout),
+    );
+    _requireCurrentAccess();
+    final response = await _sendAbortableWrite(
+      method,
+      uri,
+      headers: headers,
+      body: body != null ? jsonEncode(body) : null,
+      inactivityTimeout: timeout,
+      timeout: timeout,
+    );
     if (response.statusCode == 401 && !retried) {
-      _resetAuth(request.headers);
+      _resetAuth(headers);
       return cronRequest(method, endpoint, query, body, retried: true);
     }
     if (response.statusCode < 200 || response.statusCode >= 300) {
@@ -2090,13 +2308,16 @@ class DashboardClient {
       }
       throw CronHttpException(response.statusCode, endpoint, detail);
     }
-    _adoptSessionCookies(response, request.headers);
+    _adoptSessionCookies(response, headers);
     return _decodeMapResponse(response);
   }
 
   void close() {
     _closed = true;
     _prewarmedGatewayCredentials = null;
+    for (final abort in _pendingMultipart.toList()) {
+      if (!abort.isCompleted) abort.complete();
+    }
     _reads.close();
     _http.close();
   }

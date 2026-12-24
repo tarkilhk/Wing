@@ -2,8 +2,11 @@ import 'support/wing_client_identity_fixture.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/profile_gateway.dart';
@@ -469,6 +472,254 @@ void main() {
       expect(response.body, 'report');
       expect(tokens, 2);
       expect(reads, 2);
+    },
+  );
+
+  for (final kind in [
+    'apiPost',
+    'apiPut',
+    'apiPatch',
+    'apiDeleteResult',
+    'apiWriteOwned',
+    'apiPostMultipart',
+    'cronRequest',
+  ]) {
+    for (final stage in ['headers', 'body']) {
+      test(
+        '$kind stalled $stage enforces default deadline and closes actual socket',
+        () async {
+          final server = await ServerSocket.bind(
+            InternetAddress.loopbackIPv4,
+            0,
+          );
+          final accepted = Completer<void>();
+          final disconnected = Completer<void>();
+          Socket? peer;
+          final serverSub = server.listen((socket) {
+            peer = socket;
+            var responded = false;
+            socket.listen(
+              (_) {
+                if (!accepted.isCompleted) accepted.complete();
+                if (stage == 'body' && !responded) {
+                  responded = true;
+                  socket.write(
+                    'HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n{"ok":',
+                  );
+                }
+              },
+              onDone: () {
+                if (!disconnected.isCompleted) disconnected.complete();
+              },
+              onError: (Object _) {
+                if (!disconnected.isCompleted) disconnected.complete();
+              },
+            );
+          });
+          final client = DashboardClient(
+            host: '127.0.0.1',
+            port: server.port,
+            proxied: true,
+            readTimeout: const Duration(milliseconds: 150),
+          );
+          addTearDown(() async {
+            client.close();
+            peer?.destroy();
+            await serverSub.cancel();
+            await server.close();
+          });
+
+          var dispatched = false;
+          final Future<Map<String, dynamic>> request = switch (kind) {
+            'apiPost' => client.apiPost('sessions/write', body: {'a': 1}),
+            'apiPut' => client.apiPut('sessions/write', body: {'a': 1}),
+            'apiPatch' => client.apiPatch('sessions/write', body: {'a': 1}),
+            'apiDeleteResult' => client.apiDeleteResult('sessions/write'),
+            'apiWriteOwned' => client.apiWriteOwned(
+              'PATCH',
+              'sessions/write',
+              body: {'a': 1},
+              canDispatch: () => true,
+              onDispatched: () => dispatched = true,
+            ),
+            'apiPostMultipart' => client.apiPostMultipart(
+              'files/upload',
+              fieldName: 'file',
+              bytes: Uint8List.fromList(const [1, 2, 3, 4]),
+              filename: 'sample.bin',
+            ),
+            'cronRequest' => client.cronRequest('POST', 'cron/jobs', const {}, {
+              'name': 'check',
+            }),
+            _ => throw StateError('Unexpected kind: $kind'),
+          };
+          final assertion = expectLater(
+            request,
+            throwsA(
+              isA<TimeoutException>().having(
+                (error) => error is DashboardRequestNotSentException,
+                'not wrapped as unsent after dispatch',
+                isFalse,
+              ),
+            ),
+          );
+          await accepted.future.timeout(const Duration(seconds: 2));
+          await assertion;
+          await disconnected.future.timeout(const Duration(seconds: 2));
+          if (kind == 'apiWriteOwned') {
+            expect(dispatched, isTrue);
+          }
+        },
+      );
+    }
+  }
+
+  for (final kind in ['apiPost', 'apiPostMultipart']) {
+    test(
+      'closing the owner cancels an in-flight $kind and closes the socket',
+      () async {
+        final server = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+        final accepted = Completer<void>();
+        final disconnected = Completer<void>();
+        Socket? peer;
+        final serverSub = server.listen((socket) {
+          peer = socket;
+          socket.listen(
+            (_) {
+              if (!accepted.isCompleted) accepted.complete();
+            },
+            onDone: () {
+              if (!disconnected.isCompleted) disconnected.complete();
+            },
+            onError: (Object _) {
+              if (!disconnected.isCompleted) disconnected.complete();
+            },
+          );
+        });
+        final client = DashboardClient(
+          host: '127.0.0.1',
+          port: server.port,
+          proxied: true,
+          readTimeout: const Duration(seconds: 30),
+        );
+        addTearDown(() async {
+          client.close();
+          peer?.destroy();
+          await serverSub.cancel();
+          await server.close();
+        });
+        final Future<Map<String, dynamic>> request = kind == 'apiPost'
+            ? client.apiPost('sessions/write', body: {'a': 1})
+            : client.apiPostMultipart(
+                'files/upload',
+                fieldName: 'file',
+                bytes: Uint8List.fromList(const [1, 2, 3]),
+                filename: 'sample.bin',
+              );
+        final assertion = expectLater(request, throwsA(isA<Exception>()));
+        await accepted.future.timeout(const Duration(seconds: 2));
+        client.close();
+        await assertion.timeout(const Duration(seconds: 2));
+        await disconnected.future.timeout(const Duration(seconds: 2));
+      },
+    );
+  }
+
+  test(
+    'stalled authentication on owned write and multipart times out without dispatching',
+    () async {
+      final tokenGate = Completer<http.Response>();
+      var writes = 0;
+      var dispatched = 0;
+      final client = DashboardClient(
+        host: 'server',
+        readTimeout: const Duration(milliseconds: 100),
+        httpClient: MockClient((request) async {
+          if (request.url.path == '/') return tokenGate.future;
+          writes++;
+          return http.Response('{"ok":true}', 200);
+        }),
+      );
+      addTearDown(client.close);
+
+      await expectLater(
+        client.apiWriteOwned(
+          'PATCH',
+          'sessions/write',
+          body: {'title': 'hello'},
+          canDispatch: () => true,
+          onDispatched: () => dispatched++,
+        ),
+        throwsA(isA<DashboardRequestNotSentException>()),
+      );
+      await expectLater(
+        client.apiPostMultipart(
+          'files/upload',
+          fieldName: 'file',
+          bytes: Uint8List.fromList(const [1, 2, 3]),
+          filename: 'sample.bin',
+        ),
+        throwsA(isA<DashboardRequestNotSentException>()),
+      );
+      tokenGate.complete(
+        http.Response('window.__HERMES_SESSION_TOKEN__="late";', 200),
+      );
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(writes, 0);
+      expect(dispatched, 0);
+    },
+  );
+
+  test(
+    'apiPostMultipart succeeds, supports one 401 auth retry, and handles progressing bodies',
+    () async {
+      var tokens = 0;
+      var uploads = 0;
+      final server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+      final serverSub = server.listen((request) async {
+        if (request.uri.path == '/') {
+          tokens++;
+          request.response.write(
+            'window.__HERMES_SESSION_TOKEN__="tok-$tokens";',
+          );
+          await request.response.close();
+          return;
+        }
+        await request.drain<void>();
+        uploads++;
+        if (uploads == 1) {
+          request.response.statusCode = HttpStatus.unauthorized;
+          await request.response.close();
+          return;
+        }
+        request.response.headers.contentType = ContentType.json;
+        request.response.write('{"uploaded":');
+        await request.response.flush();
+        await Future<void>.delayed(const Duration(milliseconds: 60));
+        request.response.write('true}');
+        await request.response.close();
+      });
+      final client = DashboardClient(
+        host: '127.0.0.1',
+        port: server.port,
+        readTimeout: const Duration(milliseconds: 150),
+      );
+      addTearDown(() async {
+        client.close();
+        await serverSub.cancel();
+        await server.close(force: true);
+      });
+      final result = await client.apiPostMultipart(
+        'files/upload',
+        fieldName: 'file',
+        bytes: Uint8List.fromList(const [1, 2, 3]),
+        filename: 'sample.bin',
+        fields: const {'profile': 'default'},
+        timeout: const Duration(milliseconds: 250),
+      );
+      expect(result, {'uploaded': true});
+      expect(tokens, 2);
+      expect(uploads, 2);
     },
   );
 }

@@ -330,16 +330,15 @@ class AdministrationRepository {
             required filename,
             fields = const {},
           }) => connectionStatus.observeAccess(
-            () => dashboard
-                .apiPostMultipart(
-                  endpoint,
-                  queryParameters: query.isEmpty ? null : query,
-                  fieldName: fieldName,
-                  bytes: bytes,
-                  filename: filename,
-                  fields: fields,
-                )
-                .timeout(const Duration(seconds: 90)),
+            () => dashboard.apiPostMultipart(
+              endpoint,
+              queryParameters: query.isEmpty ? null : query,
+              fieldName: fieldName,
+              bytes: bytes,
+              filename: filename,
+              fields: fields,
+              timeout: const Duration(seconds: 90),
+            ),
           ),
       ownedMutation:
           (method, endpoint, query, body, canDispatch, onDispatched) async {
@@ -347,17 +346,16 @@ class AdministrationRepository {
             bool active() => dispatchAllowed && canDispatch();
             try {
               return await connectionStatus.observeAccess(
-                () => dashboard
-                    .apiWriteOwned(
-                      method,
-                      Uri.parse(
-                        endpoint,
-                      ).replace(queryParameters: query).toString(),
-                      body: body,
-                      canDispatch: active,
-                      onDispatched: onDispatched,
-                    )
-                    .timeout(const Duration(seconds: 45)),
+                () => dashboard.apiWriteOwned(
+                  method,
+                  Uri.parse(
+                    endpoint,
+                  ).replace(queryParameters: query).toString(),
+                  body: body,
+                  canDispatch: active,
+                  onDispatched: onDispatched,
+                  timeout: const Duration(seconds: 45),
+                ),
               );
             } finally {
               // A timed-out authentication future may still finish. Its command
@@ -370,17 +368,20 @@ class AdministrationRepository {
           path: 'config',
           queryParameters: {'profile': profile},
         ).toString();
-        return connectionStatus.observeAccess(
-          () => dashboard
-              .apiWriteOwned(
+        var dispatchAllowed = true;
+        bool active() => dispatchAllowed && canDispatch();
+        return connectionStatus
+            .observeAccess(
+              () => dashboard.apiWriteOwned(
                 'PUT',
                 path,
                 body: {'profile': profile, 'config': patch},
-                canDispatch: canDispatch,
+                canDispatch: active,
                 onDispatched: onDispatched,
-              )
-              .timeout(const Duration(seconds: 45)),
-        );
+                timeout: const Duration(seconds: 45),
+              ),
+            )
+            .whenComplete(() => dispatchAllowed = false);
       },
       request: (method, endpoint, query, body) async {
         if (endpoint.startsWith('cron/')) {
@@ -391,42 +392,45 @@ class AdministrationRepository {
         final path = Uri.parse(
           endpoint,
         ).replace(queryParameters: query.isEmpty ? null : query).toString();
+        const writeTimeout = Duration(seconds: 45);
         final Future<Map<String, dynamic>> response = switch (method) {
-          'GET' => dashboard.apiGet(endpoint, queryParameters: query),
-          'POST' => dashboard.apiPost(path, body: body),
-          'PUT' => dashboard.apiPut(path, body: body),
-          'PATCH' => dashboard.apiPatch(path, body: body ?? {}),
-          'DELETE' => dashboard.apiDeleteResult(path, body: body),
+          'GET' =>
+            dashboard
+                .apiGet(endpoint, queryParameters: query)
+                .timeout(dashboard.readTimeoutFor(endpoint)),
+          'POST' => dashboard.apiPost(path, body: body, timeout: writeTimeout),
+          'PUT' => dashboard.apiPut(path, body: body, timeout: writeTimeout),
+          'PATCH' => dashboard.apiPatch(
+            path,
+            body: body ?? {},
+            timeout: writeTimeout,
+          ),
+          'DELETE' => dashboard.apiDeleteResult(
+            path,
+            body: body,
+            timeout: writeTimeout,
+          ),
           _ => throw ArgumentError('Unsupported administration request'),
         };
-        return connectionStatus.observeAccess(
-          () => response.timeout(
-            method == 'GET'
-                ? dashboard.readTimeoutFor(endpoint)
-                : const Duration(seconds: 45),
-          ),
-        );
+        return connectionStatus.observeAccess(() => response);
       },
-      gateway: (name) => gateways.putIfAbsent(
-        name,
-        () {
-          final scope = WorkspaceScope(
-            connectionId: connection.id,
-            connectionIdentity: identity,
-            profileName: name,
-          );
-          final gateway = gatewayConnection != null
-              ? gatewayConnection.createSharedRpc(scope)
-              : ProfileGateway.forConnection(
-                  access,
-                  scope,
-                  loadClientIdentity: loadClientIdentity,
-                );
-          return gateway
-            ..connectionStatus = connectionStatus
-            ..reportsLiveChat = false;
-        },
-      ),
+      gateway: (name) => gateways.putIfAbsent(name, () {
+        final scope = WorkspaceScope(
+          connectionId: connection.id,
+          connectionIdentity: identity,
+          profileName: name,
+        );
+        final gateway = gatewayConnection != null
+            ? gatewayConnection.createSharedRpc(scope)
+            : ProfileGateway.forConnection(
+                access,
+                scope,
+                loadClientIdentity: loadClientIdentity,
+              );
+        return gateway
+          ..connectionStatus = connectionStatus
+          ..reportsLiveChat = false;
+      }),
       close: () {
         for (final gateway in gateways.values) {
           gateway.close();
