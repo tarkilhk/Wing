@@ -775,4 +775,283 @@ void main() {
       expect(session.state.verified, isTrue);
     },
   );
+
+  test(
+    'PluginInspectResult decodes capabilities and installPlugin forwards capability_consent only when present',
+    () async {
+      const sha = '055c8653c7d32c616518101732e3349be3b41a95';
+      const capHash = 'abc123def456';
+      final inspected = PluginInspectResult.decode({
+        'ok': true,
+        'agent': true,
+        'desktop': false,
+        'agent_name': 'cards-plugin',
+        'sha': sha,
+        'capabilities': {
+          'declared': ['conversation.cards', 'tools.override'],
+          'hash': capHash,
+          'descriptions': {
+            'conversation.cards': 'Post display-only cards into conversations.',
+            'tools.override': 'Replace built-in tools.',
+          },
+        },
+      });
+      expect(inspected.capabilities, isNotNull);
+      expect(
+        inspected.capabilities!.declared,
+        ['conversation.cards', 'tools.override'],
+      );
+      expect(inspected.capabilities!.hash, capHash);
+      expect(
+        inspected.capabilities!.descriptionFor('conversation.cards'),
+        'Post display-only cards into conversations.',
+      );
+      expect(inspected.capabilityConsent, {'sha': sha, 'hash': capHash});
+
+      // Missing capabilities or missing sha omits consent payload.
+      final withoutCaps = PluginInspectResult.decode({
+        'ok': true,
+        'agent': true,
+        'desktop': false,
+        'sha': sha,
+      });
+      expect(withoutCaps.capabilities, isNull);
+      expect(withoutCaps.capabilityConsent, isNull);
+
+      final withoutSha = PluginInspectResult.decode({
+        'ok': true,
+        'agent': true,
+        'desktop': false,
+        'capabilities': {
+          'declared': ['conversation.cards'],
+          'hash': capHash,
+          'descriptions': {'conversation.cards': 'Post cards.'},
+        },
+      });
+      expect(withoutSha.capabilities, isNotNull);
+      expect(withoutSha.capabilityConsent, isNull);
+
+      // Verify wire RPC params with and without capabilityConsent.
+      final fixture = _PluginsFixture();
+      final sentInstallParams = <Map<String, dynamic>>[];
+      final gateway = ProfileGateway(
+        scope: WorkspaceScope(connectionId: fixture.http.id, profileName: 'work'),
+        get: (_, _) async => throw StateError('Unexpected HTTP read'),
+        discover: () => fixture.server.discover(),
+        connect: () async {},
+        rpc: (method, params) async {
+          if (params['action'] == 'list') {
+            return {
+              'plugins': [fixture.row],
+            };
+          }
+          if (params['action'] == 'install') {
+            sentInstallParams.add({...params});
+            return {
+              'ok': true,
+              'plugin_name': 'cards-plugin',
+              'enabled': true,
+              'restart_required': false,
+              'gateway_reloaded': true,
+            };
+          }
+          return {'ok': true};
+        },
+      );
+      final server = AdministrationRepository(
+        connectionId: fixture.http.id,
+        connectionIdentity: '${fixture.http.id}-cap-consent',
+        connectionLabel: fixture.http.id,
+        request: fixture.http.send,
+        settingsWrite: (_, _, _, _) async =>
+            throw StateError('Unexpected config write'),
+        ownedMutation: (_, _, _, _, _, _) async =>
+            throw StateError('Unexpected HTTP write'),
+        gateway: (_) => gateway,
+      );
+      final session = ProfilePluginsSession(server.profile('work'));
+      addTearDown(() {
+        session.dispose();
+        server.close();
+      });
+
+      await session.refresh();
+      await session.installPlugin(
+        catalogName: 'cards-plugin',
+        inspectedSha: sha,
+        capabilityConsent: inspected.capabilityConsent,
+      );
+      expect(sentInstallParams.last['capability_consent'], {
+        'sha': sha,
+        'hash': capHash,
+      });
+
+      await session.installPlugin(
+        catalogName: 'legacy-plugin',
+        inspectedSha: sha,
+      );
+      expect(sentInstallParams.last.containsKey('capability_consent'), isFalse);
+    },
+  );
+
+  test(
+    'PluginActivationReceipt decodes platforms_restarted, live_now.dashboard_apis, and dashboard_api_failed',
+    () {
+      final liveOnly = PluginActivationReceipt.tryDecodeFromResponse({
+        'restart_required': false,
+        'gateway_reloaded': true,
+        'platforms_restarted': ['telegram', 'discord'],
+        'activation': {
+          'live_now': {
+            'dashboard_apis': ['wing'],
+          },
+        },
+      });
+      expect(liveOnly, isNotNull);
+      expect(liveOnly!.platformsRestarted, ['telegram', 'discord']);
+      expect(liveOnly.liveDashboardApis, ['wing']);
+      expect(liveOnly.dashboardApiFailed, isEmpty);
+      expect(liveOnly.hasLiveNow, isTrue);
+      expect(liveOnly.needsRestart, isFalse);
+      expect(liveOnly.isTransientLiveOnly, isTrue);
+      expect(
+        liveOnly.liveSummaryLines,
+        containsAll([
+          'Gateway reloaded live handlers.',
+          'Platform adapters restarted: telegram, discord.',
+          'Dashboard APIs reloaded: wing.',
+        ]),
+      );
+
+      final withFailedApi = PluginActivationReceipt.tryDecodeFromResponse({
+        'restart_required': false,
+        'gateway_reloaded': true,
+        'activation': {
+          'dashboard_api_failed': ['wing'],
+        },
+      });
+      expect(withFailedApi, isNotNull);
+      expect(withFailedApi!.dashboardApiFailed, ['wing']);
+      expect(withFailedApi.needsRestart, isTrue);
+      expect(withFailedApi.isTransientLiveOnly, isFalse);
+    },
+  );
+
+  test(
+    'toggle and removePlugin parse remote-profile refusal and support force: true retry',
+    () async {
+      final fixture = _PluginsFixture();
+      fixture.row['status'] = 'enabled';
+      final rpcCalls = <Map<String, dynamic>>[];
+      var removed = false;
+      final gateway = ProfileGateway(
+        scope: WorkspaceScope(connectionId: fixture.http.id, profileName: 'work'),
+        get: (_, _) async => throw StateError('Unexpected HTTP read'),
+        discover: () => fixture.server.discover(),
+        connect: () async {},
+        rpc: (method, params) async {
+          rpcCalls.add({...params});
+          if (params['action'] == 'list') {
+            return {
+              'plugins': removed ? const <Map<String, dynamic>>[] : [fixture.row],
+            };
+          }
+          if (params['action'] == 'toggle') {
+            if (params['enable'] == false && params['force'] != true) {
+              throw JsonRpcError(
+                'plugins.manage',
+                "Cannot disable plugin 'Review' while it is running profile 'remote-a' elsewhere. "
+                "Turn it off for profile 'remote-a' first, or pass --force.",
+                code: 5026,
+              );
+            }
+            fixture.row['status'] = params['enable'] == true
+                ? 'enabled'
+                : 'disabled';
+            return {
+              'ok': true,
+              'name': 'tools/review',
+              'unchanged': false,
+              'restart_required': false,
+              'gateway_reloaded': true,
+              'plugin': fixture.row,
+            };
+          }
+          if (params['action'] == 'remove') {
+            if (params['force'] != true) {
+              throw JsonRpcError(
+                'plugins.manage',
+                "Cannot remove plugin 'Review' while it is running profiles 'remote-a', 'remote-b' elsewhere. "
+                "Turn it off for profiles 'remote-a', 'remote-b' first, or pass --force.",
+                code: 5026,
+              );
+            }
+            removed = true;
+            return {'ok': true, 'name': 'tools/review'};
+          }
+          return {'ok': true};
+        },
+      );
+      final server = AdministrationRepository(
+        connectionId: fixture.http.id,
+        connectionIdentity: '${fixture.http.id}-force-override',
+        connectionLabel: fixture.http.id,
+        request: fixture.http.send,
+        settingsWrite: (_, _, _, _) async =>
+            throw StateError('Unexpected config write'),
+        ownedMutation: (_, _, _, _, _, _) async =>
+            throw StateError('Unexpected HTTP write'),
+        gateway: (_) => gateway,
+      );
+      final session = ProfilePluginsSession(server.profile('work'));
+      addTearDown(() {
+        session.dispose();
+        server.close();
+      });
+
+      await session.refresh();
+      await session.toggle(session.state.rows.single, false);
+      expect(session.state.verified, isTrue);
+      expect(session.state.remoteProfileRefusal, isNotNull);
+      expect(session.state.remoteProfileRefusal!.action, 'disable');
+      expect(session.state.remoteProfileRefusal!.profiles, ['remote-a']);
+      expect(session.state.rows.single.enabled, isTrue);
+
+      await session.toggle(session.state.rows.single, false, force: true);
+      expect(session.state.error, isNull);
+      expect(session.state.remoteProfileRefusal, isNull);
+      expect(session.state.rows.single.enabled, isFalse);
+      expect(
+        rpcCalls
+            .where((c) => c['action'] == 'toggle')
+            .last['force'],
+        isTrue,
+      );
+
+      final refusedRemove = await session.removePlugin(session.state.rows.single);
+      expect(refusedRemove, isNull);
+      expect(session.state.verified, isTrue);
+      expect(session.state.remoteProfileRefusal, isNotNull);
+      expect(session.state.remoteProfileRefusal!.action, 'remove');
+      expect(
+        session.state.remoteProfileRefusal!.profiles,
+        ['remote-a', 'remote-b'],
+      );
+
+      final forcedRemove = await session.removePlugin(
+        session.state.rows.single,
+        force: true,
+      );
+      expect(forcedRemove, isNotNull);
+      expect(session.state.error, isNull);
+      expect(session.state.remoteProfileRefusal, isNull);
+      expect(session.state.rows, isEmpty);
+      expect(
+        rpcCalls
+            .where((c) => c['action'] == 'remove')
+            .last['force'],
+        isTrue,
+      );
+    },
+  );
 }

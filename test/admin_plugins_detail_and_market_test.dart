@@ -4055,4 +4055,232 @@ Decision: BLOCKED — Dangerous verdict cannot be overridden.''';
       fixture.http.server.close();
     },
   );
+
+  testWidgets(
+    'Market inspect dialog displays declared capabilities and sends capability_consent on confirm',
+    (tester) async {
+      const inspectedSha = 'obs9876543210abcdef01234567890abcdef1234';
+      const capHash = 'hash-obsidian-caps-01';
+      final fixture = _FullPluginsFixture();
+      final baseRpc = fixture.http.rpcOverride!;
+      final installCalls = <Map<String, dynamic>>[];
+      fixture.http.rpcOverride = (method, params) async {
+        if (params['action'] == 'inspect') {
+          return {
+            'ok': true,
+            'agent': true,
+            'desktop': false,
+            'agent_name': 'obsidian-notes',
+            'sha': inspectedSha,
+            'capabilities': {
+              'declared': ['conversation.cards', 'llm.side_question'],
+              'hash': capHash,
+              'descriptions': {
+                'conversation.cards':
+                    'Post display-only cards into your conversations.',
+                'llm.side_question':
+                    'Ask your agent a short question after each turn.',
+              },
+            },
+            'warnings': <String>[],
+          };
+        }
+        if (params['action'] == 'install') {
+          installCalls.add({...params});
+        }
+        return baseRpc(method, params);
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginsPage(
+            initialMarketTab: true,
+            createSession: () =>
+                ProfilePluginsSession(fixture.http.server.profile('work')),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(
+        find.byKey(const ValueKey('catalog-entry-obsidian-notes')),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-inspect-capabilities')),
+        findsOneWidget,
+      );
+      expect(find.text('Declared capabilities (2)'), findsOneWidget);
+      expect(find.text('conversation.cards'), findsOneWidget);
+      expect(
+        find.text('Post display-only cards into your conversations.'),
+        findsOneWidget,
+      );
+      expect(find.text('llm.side_question'), findsOneWidget);
+      expect(
+        find.text('Ask your agent a short question after each turn.'),
+        findsOneWidget,
+      );
+
+      // Cancel sends no install.
+      await tester.tap(find.byTooltip('Cancel install'));
+      await tester.pumpAndSettle();
+      expect(installCalls, isEmpty);
+
+      // Confirm opens Deploy with approved capabilities and forwards capability_consent.
+      await tester.tap(
+        find.byKey(const ValueKey('catalog-entry-obsidian-notes')),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install plugin'));
+      await tester.pumpAndSettle();
+
+      expect(
+        find.byKey(const ValueKey('plugin-deploy-capabilities-summary')),
+        findsOneWidget,
+      );
+      expect(find.text('Approved capabilities (2)'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('plugin-deploy-confirm')));
+      await tester.pumpAndSettle();
+
+      expect(installCalls, hasLength(1));
+      expect(installCalls.single['inspected_sha'], inspectedSha);
+      expect(installCalls.single['capability_consent'], {
+        'sha': inspectedSha,
+        'hash': capHash,
+      });
+
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      fixture.http.server.close();
+    },
+  );
+
+  testWidgets(
+    'AdminPluginDetailPage surfaces hot-reload receipt fields and confirms forced disable on remote-profile refusal',
+    (tester) async {
+      final fixture = _FullPluginsFixture();
+      final baseRpc = fixture.http.rpcOverride!;
+      final toggleCalls = <Map<String, dynamic>>[];
+      Completer<void>? forceDisableGate;
+      fixture.http.rpcOverride = (method, params) async {
+        if (params['action'] == 'update') {
+          return {
+            'ok': true,
+            'name': 'meshy',
+            'unchanged': false,
+            'restart_required': false,
+            'gateway_reloaded': true,
+            'platforms_restarted': ['telegram'],
+            'activation': {
+              'live_now': {
+                'dashboard_apis': ['meshy'],
+              },
+              'dashboard_api_failed': ['legacy-api'],
+            },
+          };
+        }
+        if (params['action'] == 'toggle') {
+          toggleCalls.add({...params});
+          if (params['enable'] == false && params['force'] != true) {
+            throw JsonRpcError(
+              'plugins.manage',
+              "Cannot disable plugin 'meshy' while it is running profile 'cloud-bot' elsewhere. "
+              "Turn it off for profile 'cloud-bot' first, or pass --force.",
+              code: 5026,
+            );
+          }
+          if (forceDisableGate != null) {
+            await forceDisableGate.future;
+          }
+        }
+        return baseRpc(method, params);
+      };
+
+      final session = ProfilePluginsSession(
+        fixture.http.server.profile('work'),
+      );
+      await session.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDetailPage(session: session, pluginKey: 'meshy'),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 1. Trigger update and verify platforms_restarted, live dashboard_apis, and dashboard_api_failed render.
+      await tester.tap(find.byKey(const ValueKey('plugin-detail-update-row')));
+      await tester.pumpAndSettle();
+      final receiptCard = find.byKey(const ValueKey('plugin-activation-receipt'));
+      expect(receiptCard, findsOneWidget);
+      expect(
+        find.descendant(
+          of: receiptCard,
+          matching: find.textContaining('Platform adapters restarted: telegram.'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: receiptCard,
+          matching: find.textContaining('Dashboard APIs reloaded: meshy.'),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.descendant(
+          of: receiptCard,
+          matching: find.textContaining(
+            'Dashboard API failed to reload (legacy-api); the previous version keeps serving.',
+          ),
+        ),
+        findsOneWidget,
+      );
+
+      // 2. Toggle OFF hits remote-profile refusal -> opens adminConfirmAction dialog.
+      await tester.tap(find.byType(Switch).first);
+      await tester.pumpAndSettle();
+      expect(find.text('Disable meshy anyway?'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(StudioDialog),
+          matching: find.textContaining('cloud-bot'),
+        ),
+        findsOneWidget,
+      );
+
+      // Canceling leaves plugin enabled without sending force: true.
+      await tester.tap(find.byTooltip('Cancel'));
+      await tester.pumpAndSettle();
+      expect(toggleCalls, hasLength(1));
+      expect(toggleCalls.single['force'], isNull);
+      expect(session.state.pluginByKey('meshy')!.enabled, isTrue);
+
+      // Confirming keeps dialog open with busy state while forced disable runs.
+      forceDisableGate = Completer<void>();
+      await tester.tap(find.byType(Switch).first);
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Disable anyway'));
+      await tester.pump();
+      expect(find.text('Disable meshy anyway?'), findsOneWidget);
+      expect(find.bySemanticsLabel('Disabling meshy'), findsOneWidget);
+
+      forceDisableGate.complete();
+      forceDisableGate = null;
+      await tester.pumpAndSettle();
+      expect(find.text('Disable meshy anyway?'), findsNothing);
+      expect(toggleCalls.last['force'], isTrue);
+      expect(session.state.pluginByKey('meshy')!.enabled, isFalse);
+
+      await tester.pump(pluginUpdateConfirmationDuration);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+      session.dispose();
+      fixture.http.server.close();
+    },
+  );
 }

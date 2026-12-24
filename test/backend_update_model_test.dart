@@ -356,4 +356,47 @@ void main() {
     });
     expect(populated?.latestLine, 'Installing hermes-agent from wheel');
   });
+
+  test(
+    'BackendUpdateCheck.fromJson parses stock channel metadata and derives channel selection',
+    () {
+      final check = BackendUpdateCheck.fromJson({
+        'current_version': '1.1.0',
+        'install_method': 'git',
+        'behind': 3,
+        'update_available': true,
+        'can_apply': true,
+        'channel': ' canary ',
+        'branch': ' main ',
+        'source_version': ' 1.2.0-canary.1 ',
+        'ahead_of_release': true,
+        'channel_selectable': true,
+      });
+      expect(check.channel, 'canary');
+      expect(check.branch, 'main');
+      expect(check.sourceVersion, '1.2.0-canary.1');
+      expect(check.aheadOfRelease, isTrue);
+      expect(check.channelSelectable, isTrue);
+
+      final derived = BackendUpdateChannel.fromCheck(check);
+      expect(derived, isNotNull);
+      expect(derived!.name, 'canary');
+      expect(derived.branch, 'main');
+      expect(derived.targetVersion, '1.2.0-canary.1');
+      expect(derived.aheadOfRelease, isTrue);
+      expect(derived.canSelect, isTrue);
+
+      final locked = BackendUpdateCheck.fromJson({
+        'current_version': '1.1.0',
+        'install_method': 'git',
+        'behind': 0,
+        'update_available': false,
+        'can_apply': true,
+        'channel': 'stable',
+        'channel_selectable': false,
+      });
+      expect(locked.channelSelectable, isFalse);
+      expect(BackendUpdateChannel.fromCheck(locked)!.canSelect, isFalse);
+    },
+  );
 }

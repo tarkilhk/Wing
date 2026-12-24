@@ -2,21 +2,34 @@ import 'dart:async';
 
 import 'package:flutter/foundation.dart' show ValueListenable;
 import 'package:flutter/material.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../../models/app_connections.dart';
 import '../../models/messaging_platforms.dart';
+import '../../models/provider_device_sign_in.dart';
+import '../../models/provider_inventory.dart';
 import '../../services/app_connections_session.dart';
 import '../../services/messaging_platforms_session.dart';
 import '../../services/operator_tools_session.dart';
+import '../../services/provider_device_sign_in_session.dart';
 import '../../services/provider_inventory_session.dart';
 import '../../theme/wing_theme.dart';
+import '../../widgets/compact_switch.dart';
 import '../../widgets/read_recovery.dart';
 import '../../widgets/selection_viewport.dart';
+import '../../widgets/studio_error.dart';
+import '../../widgets/studio_form_actions.dart';
 import '../../widgets/studio_loading.dart';
 import 'admin_messaging_platform_page.dart';
 import 'admin_operator_panels.dart';
 import 'admin_widgets.dart';
 import 'connection_suggestions.dart';
+
+Future<bool> _launchCliLoginBrowser(Uri url) => launchUrl(
+  url,
+  mode: LaunchMode.inAppBrowserView,
+  browserConfiguration: const BrowserConfiguration(showTitle: true),
+);
 
 /// App-centric view over model providers, hosted app accounts, MCP servers,
 /// and messaging channels + DM pairing.
@@ -37,6 +50,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
     this.onOpenMessagingPlatform,
     this.onOpenAllMcp,
     this.now = DateTime.now,
+    this.openBrowser = _launchCliLoginBrowser,
   });
 
   final AppConnectionsSession Function() createSession;
@@ -64,6 +78,7 @@ class AdminAppConnectionsPage extends StatefulWidget {
   onOpenMessagingPlatform;
   final Future<void> Function(BuildContext context)? onOpenAllMcp;
   final DateTime Function() now;
+  final Future<bool> Function(Uri url) openBrowser;
   final ValueChanged<String>? onOpenDraft;
 
   @override
@@ -84,8 +99,8 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
   @override
   void initState() {
     super.initState();
-    _session.addListener(_syncCountdownTimer);
-    _syncCountdownTimer();
+    _session.addListener(_onSessionChanged);
+    _onSessionChanged();
     _lifecycle = AppLifecycleListener(
       onResume: () {
         if (mounted && ModalRoute.of(context)?.isCurrent == true) {
@@ -96,6 +111,24 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     unawaited(_session.load());
     _loadPairingIfVisible();
     _loadProviderExtrasIfVisible();
+  }
+
+  void _onSessionChanged() {
+    _syncCountdownTimer();
+    _loadCliAccountsForVisibleProviders();
+  }
+
+  void _loadCliAccountsForVisibleProviders() {
+    if (!mounted) return;
+    for (final item in _session.state.items) {
+      if (item.kind == AppConnectionKind.provider && item.cliLoginAccounts) {
+        if (!_session.cliLoginAccounts.containsKey(item.targetId) &&
+            !_session.isLoadingCliAccounts(item.targetId) &&
+            _session.cliAccountsError(item.targetId) == null) {
+          unawaited(_session.loadCliLoginAccounts(item.targetId));
+        }
+      }
+    }
   }
 
   void _onServiceKeysChanged() {
@@ -174,7 +207,7 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     _countdownTimer = null;
     _clock.dispose();
     _lifecycle.dispose();
-    _session.removeListener(_syncCountdownTimer);
+    _session.removeListener(_onSessionChanged);
     _searchController.dispose();
     _pairingSession?.dispose();
     _serviceKeysSession?.removeListener(_onServiceKeysChanged);
@@ -259,6 +292,51 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
     }
   }
 
+  Future<void> _openCliSignIn(ProviderSignInTarget target) async {
+    final approved = await showDialog<bool>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _CliProviderSignInDialog(
+        createSession: () => _session.createCliSignInSession(target),
+        openBrowser: widget.openBrowser,
+      ),
+    );
+    if (!mounted) return;
+    if (approved == true) {
+      await _session.refreshSource(AppConnectionKind.provider);
+      if (mounted && target.supportsAccounts) {
+        await _session.loadCliLoginAccounts(target.id, force: true);
+      }
+    }
+  }
+
+  Future<void> _removeCliAccount(
+    AppConnectionItem item,
+    ProviderCliAccount account,
+  ) async {
+    final removed = await adminConfirmAction<bool>(
+      context,
+      'Remove ${account.displayLabel}?',
+      'Remove this ${item.name} account from ${_session.profileName}? You can sign in again later.',
+      action: 'Remove account',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+      progressLabel: 'Removing account',
+      onConfirm: () async {
+        final error = await _session.removeCliLoginAccount(
+          item.targetId,
+          account,
+        );
+        return error == null
+            ? const AdminActionResult.completed(true)
+            : AdminActionResult.failed(error);
+      },
+    );
+    if (removed == true && mounted) {
+      await _session.refreshSource(AppConnectionKind.provider);
+    }
+  }
+
   bool _canOpen(AppConnectionItem item) => switch (item.kind) {
     AppConnectionKind.provider => widget.onOpenProvider != null,
     AppConnectionKind.hostedApp => widget.onOpenHostedApp != null,
@@ -310,6 +388,14 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                   }
                   if (_poolSession case final pool?) {
                     futures.add(pool.refresh());
+                  }
+                }
+                for (final item in state.items) {
+                  if (item.kind == AppConnectionKind.provider &&
+                      item.cliLoginAccounts) {
+                    futures.add(
+                      _session.loadCliLoginAccounts(item.targetId, force: true),
+                    );
                   }
                 }
                 await Future.wait(futures);
@@ -396,6 +482,10 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                       retry: state.loading ? null : _session.refresh,
                     ),
                 ],
+                if (_session.toggleError case final toggleError?) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  AdminNotice.error(toggleError),
+                ],
                 const SizedBox(height: WingSpacing.md),
                 if (widget.onOpenDraft case final draft?
                     when _session.suggestions.isNotEmpty)
@@ -428,7 +518,57 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
                 for (final item in visible) ...[
                   _AppConnectionCard(
                     item: item,
+                    profileName: _session.profileName,
                     clock: _clock,
+                    toggling:
+                        item.kind == AppConnectionKind.hostedApp &&
+                        _session.isTogglingConnector(item.targetId),
+                    onToggleAgentAccess:
+                        item.kind == AppConnectionKind.hostedApp &&
+                            item.connected &&
+                            item.enabledForAgent != null
+                        ? (value) => unawaited(
+                            _session.setHostedConnectorEnabled(
+                              item.targetId,
+                              enabled: value,
+                            ),
+                          )
+                        : null,
+                    cliAccounts:
+                        item.kind == AppConnectionKind.provider &&
+                            item.cliLoginAccounts
+                        ? _session.cliLoginAccounts[item.targetId]
+                        : null,
+                    cliAccountsLoading:
+                        item.kind == AppConnectionKind.provider &&
+                        _session.isLoadingCliAccounts(item.targetId),
+                    cliAccountsError:
+                        item.kind == AppConnectionKind.provider
+                        ? _session.cliAccountsError(item.targetId)
+                        : null,
+                    onRetryCliAccounts:
+                        item.kind == AppConnectionKind.provider &&
+                            item.cliLoginAccounts
+                        ? () => unawaited(
+                            _session.loadCliLoginAccounts(
+                              item.targetId,
+                              force: true,
+                            ),
+                          )
+                        : null,
+                    onCliSignIn: item.cliLoginTarget != null
+                        ? (account) => unawaited(
+                            _openCliSignIn(
+                              item.cliLoginTarget!.withAccount(account),
+                            ),
+                          )
+                        : null,
+                    onRemoveCliAccount:
+                        item.kind == AppConnectionKind.provider &&
+                            item.cliLoginAccounts
+                        ? (account) =>
+                            unawaited(_removeCliAccount(item, account))
+                        : null,
                     onTap: _canOpen(item) ? () => _openItem(item) : null,
                   ),
                   const SizedBox(height: WingSpacing.sm),
@@ -509,13 +649,31 @@ class _AdminAppConnectionsPageState extends State<AdminAppConnectionsPage> {
 class _AppConnectionCard extends StatelessWidget {
   const _AppConnectionCard({
     required this.item,
+    required this.profileName,
     required this.clock,
     required this.onTap,
+    this.toggling = false,
+    this.onToggleAgentAccess,
+    this.cliAccounts,
+    this.cliAccountsLoading = false,
+    this.cliAccountsError,
+    this.onRetryCliAccounts,
+    this.onCliSignIn,
+    this.onRemoveCliAccount,
   });
 
   final AppConnectionItem item;
+  final String profileName;
   final ValueListenable<DateTime> clock;
   final VoidCallback? onTap;
+  final bool toggling;
+  final ValueChanged<bool>? onToggleAgentAccess;
+  final List<ProviderCliAccount>? cliAccounts;
+  final bool cliAccountsLoading;
+  final String? cliAccountsError;
+  final VoidCallback? onRetryCliAccounts;
+  final ValueChanged<String>? onCliSignIn;
+  final ValueChanged<ProviderCliAccount>? onRemoveCliAccount;
 
   IconData _kindIcon(AppConnectionItem item) => switch (item.kind) {
     AppConnectionKind.hostedApp => Icons.apps_outlined,
@@ -604,6 +762,173 @@ class _AppConnectionCard extends StatelessWidget {
                     ),
                   ),
                 ],
+                if (item.cliMissing case final missing?) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 2),
+                        child: Icon(
+                          Icons.terminal_outlined,
+                          size: 16,
+                          color: tokens.warning,
+                        ),
+                      ),
+                      const SizedBox(width: WingSpacing.xs),
+                      Expanded(
+                        child: Text(
+                          missing,
+                          key: ValueKey('cli-missing-${item.targetId}'),
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: tokens.muted,
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ],
+                if (onToggleAgentAccess != null &&
+                    item.enabledForAgent != null) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  const Divider(height: 1),
+                  const SizedBox(height: WingSpacing.xs),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              item.enabledForAgent!
+                                  ? 'Enabled for this agent'
+                                  : 'Disabled for this agent',
+                              style: theme.textTheme.labelMedium,
+                            ),
+                            Text(
+                              'Only affects $profileName',
+                              style: theme.textTheme.bodySmall?.copyWith(
+                                color: tokens.muted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                      CompactSwitch(
+                        key: ValueKey('hosted-toggle-${item.targetId}'),
+                        semanticLabel:
+                            'Enable ${item.name} for $profileName',
+                        value: item.enabledForAgent!,
+                        onChanged: toggling ? null : onToggleAgentAccess,
+                      ),
+                    ],
+                  ),
+                ],
+                if (onCliSignIn != null) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  const Divider(height: 1),
+                  const SizedBox(height: WingSpacing.xs),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          item.cliLoginAccounts ? 'CLI accounts' : 'CLI sign-in',
+                          style: theme.textTheme.labelMedium?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      StudioButtonPress(
+                        child: IconButton.filledTonal(
+                          key: ValueKey('cli-sign-in-${item.targetId}'),
+                          tooltip: 'Sign in to ${item.name}',
+                          onPressed: () => onCliSignIn!('primary'),
+                          icon: const Icon(Icons.login_rounded, size: 18),
+                        ),
+                      ),
+                      if (item.cliLoginAccounts) ...[
+                        const SizedBox(width: WingSpacing.xs),
+                        StudioButtonPress(
+                          child: IconButton(
+                            key: ValueKey('cli-add-account-${item.targetId}'),
+                            tooltip: 'Add ${item.name} account',
+                            onPressed: cliAccountsLoading
+                                ? null
+                                : () => onCliSignIn!('new'),
+                            icon: const Icon(
+                              Icons.person_add_outlined,
+                              size: 18,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (cliAccountsError case final error?)
+                    AdminNotice.error(
+                      error,
+                      retry: cliAccountsLoading ? null : onRetryCliAccounts,
+                    ),
+                  if (cliAccounts case final accounts?)
+                    for (final account in accounts) ...[
+                      const SizedBox(height: WingSpacing.xs),
+                      Row(
+                        key: ValueKey(
+                          'cli-account-${item.targetId}-${account.id}',
+                        ),
+                        children: [
+                          Expanded(
+                            child: Wrap(
+                              spacing: WingSpacing.sm,
+                              runSpacing: 2,
+                              crossAxisAlignment: WrapCrossAlignment.center,
+                              children: [
+                                Text(
+                                  account.displayLabel,
+                                  style: theme.textTheme.bodySmall?.copyWith(
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                                _Badge(
+                                  label: account.statusLabel,
+                                  color: account.state == 'active'
+                                      ? tokens.success
+                                      : account.state == 'signed_out'
+                                      ? tokens.warning
+                                      : tokens.muted,
+                                  filled: true,
+                                ),
+                              ],
+                            ),
+                          ),
+                          if (account.canSignIn &&
+                              account.state == 'signed_out')
+                            StudioButtonPress(
+                              child: IconButton(
+                                tooltip: 'Sign in ${account.displayLabel}',
+                                onPressed: () => onCliSignIn!(account.id),
+                                icon: const Icon(Icons.login_rounded, size: 18),
+                              ),
+                            ),
+                          if (onRemoveCliAccount != null)
+                            StudioButtonPress(
+                              child: IconButton(
+                                key: ValueKey(
+                                  'cli-remove-${item.targetId}-${account.id}',
+                                ),
+                                tooltip: 'Remove ${account.displayLabel}',
+                                onPressed: () => onRemoveCliAccount!(account),
+                                icon: Icon(
+                                  Icons.delete_outline,
+                                  size: 18,
+                                  color: tokens.danger,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                    ],
+                ],
               ],
             ),
           ),
@@ -611,6 +936,193 @@ class _AppConnectionCard extends StatelessWidget {
       ),
     );
   }
+}
+
+class _CliProviderSignInDialog extends StatefulWidget {
+  const _CliProviderSignInDialog({
+    required this.createSession,
+    required this.openBrowser,
+  });
+
+  final ProviderDeviceSignInSession Function() createSession;
+  final Future<bool> Function(Uri url) openBrowser;
+
+  @override
+  State<_CliProviderSignInDialog> createState() =>
+      _CliProviderSignInDialogState();
+}
+
+class _CliProviderSignInDialogState extends State<_CliProviderSignInDialog> {
+  late final ProviderDeviceSignInSession _session = widget.createSession();
+  final _code = TextEditingController();
+  bool _openingBrowser = false;
+  Uri? _openedUrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _session.addListener(_onChanged);
+    unawaited(_session.start());
+  }
+
+  void _onChanged() {
+    if (!mounted) return;
+    final url = _session.openUrl;
+    if (_session.pending && url != null && url != _openedUrl) {
+      _openedUrl = url;
+      unawaited(_openBrowser(url));
+    }
+    if (_session.status == ProviderDeviceStatus.approved) {
+      Navigator.pop(context, true);
+    }
+  }
+
+  @override
+  void dispose() {
+    _session.removeListener(_onChanged);
+    _code.dispose();
+    _session.dispose();
+    super.dispose();
+  }
+
+  Future<void> _openBrowser(Uri url) async {
+    if (_openingBrowser) return;
+    setState(() => _openingBrowser = true);
+    try {
+      if (!await widget.openBrowser(url)) {
+        _session.browserUnavailable();
+      }
+    } catch (_) {
+      _session.browserUnavailable();
+    } finally {
+      if (mounted) setState(() => _openingBrowser = false);
+    }
+  }
+
+  Future<void> _submitCode() async {
+    final text = _code.text;
+    FocusScope.of(context).unfocus();
+    final accepted = await _session.submitCallback(text);
+    if (mounted && accepted) {
+      _code.clear();
+    }
+  }
+
+  Future<void> _cancel() async {
+    if (await _session.cancel() && mounted) {
+      Navigator.pop(context, false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: _session,
+    builder: (context, _) {
+      final tokens = WingTokens.of(context);
+      final openUrl = _session.openUrl;
+      final isNew = _session.account == 'new';
+      final title = isNew
+          ? 'Add ${_session.target.name} account'
+          : 'Sign in to ${_session.target.name}';
+      return PopScope(
+        canPop: !_session.pending && !_session.busy,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) unawaited(_cancel());
+        },
+        child: StudioDialog(
+          scrollable: true,
+          title: Text(title),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (_session.starting)
+                const Text('Starting provider CLI sign-in…')
+              else if (_session.pending)
+                Text(
+                  openUrl != null
+                      ? 'Finish sign-in in your browser. If the CLI prompts for a code, paste it below.'
+                      : 'Waiting for sign-in link from the provider CLI…',
+                ),
+              if (_session.cliMessage case final message?) ...[
+                const SizedBox(height: WingSpacing.sm),
+                Text(
+                  message,
+                  style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: tokens.muted,
+                  ),
+                ),
+              ],
+              if (_session.error case final error?) ...[
+                const SizedBox(height: WingSpacing.sm),
+                StudioError(error),
+              ],
+              if (_session.pending && openUrl != null) ...[
+                const SizedBox(height: WingSpacing.sm),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Sign-in page',
+                        style: Theme.of(context).textTheme.labelMedium,
+                      ),
+                    ),
+                    StudioButtonPress(
+                      child: IconButton.filledTonal(
+                        tooltip: 'Open sign-in page',
+                        onPressed: _openingBrowser
+                            ? null
+                            : () => unawaited(_openBrowser(openUrl)),
+                        icon: const Icon(Icons.open_in_new_rounded, size: 18),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
+              if (_session.pending) ...[
+                const SizedBox(height: WingSpacing.sm),
+                viewportSelection(
+                  TextField(
+                    controller: _code,
+                    enabled: _session.canSubmit,
+                    autocorrect: false,
+                    enableSuggestions: false,
+                    decoration: const InputDecoration(
+                      labelText: 'Sign-in code (if requested)',
+                    ),
+                    onSubmitted: (_) => unawaited(_submitCode()),
+                    selectionWidthStyle: .tight,
+                  ),
+                ),
+              ],
+            ],
+          ),
+          actions: [
+            StudioFormActions(
+              onCancel: _session.cancelling
+                  ? null
+                  : () => unawaited(_cancel()),
+              onConfirm: _session.pending && _session.canSubmit
+                  ? () => unawaited(_submitCode())
+                  : _session.canStart
+                  ? () => unawaited(_session.start())
+                  : null,
+              confirmLabel: _session.pending ? 'Submit code' : 'Retry sign-in',
+              confirmIcon: _session.pending
+                  ? Icons.check_rounded
+                  : Icons.refresh,
+              busy: _session.starting || _session.submitting || _session.cancelling,
+              progressLabel: _session.cancelling
+                  ? 'Cancelling sign-in'
+                  : _session.submitting
+                  ? 'Submitting code'
+                  : 'Starting sign-in',
+            ),
+          ],
+        ),
+      );
+    },
+  );
 }
 
 class _Badge extends StatelessWidget {

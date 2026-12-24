@@ -155,8 +155,26 @@ class _HostedConnectionRequestPanelState
     target: target.name,
   );
 
+  Future<void> _skipRemaining() async {
+    final targets = widget.operation.targets
+        .where((target) => target.canSkip)
+        .toList();
+    if (targets.isEmpty) return;
+    await _perform(
+      'Skipping remaining items…',
+      () async {
+        for (final target in targets) {
+          if (!mounted || widget.operation.settled) break;
+          await widget.onRespond(target, skip: true, credentials: const {});
+        }
+      },
+      failure: 'Could not skip remaining items. Check connection status.',
+    );
+  }
+
   Widget _target(HostedConnectionTarget target, bool canAct) {
     final theme = Theme.of(context);
+    final tokens = WingTokens.of(context);
     final active = !widget.operation.settled;
     final step = target.step;
     final showStatus =
@@ -165,11 +183,29 @@ class _HostedConnectionRequestPanelState
         _pending == null;
     final name = target.title;
     final (verb, glyph, pending, failure) = switch (step) {
+      HostedConnectionStep.enable when target.action == 'disable' => (
+        'Disable',
+        Icons.power_off_outlined,
+        'Disabling $name…',
+        'Disable failed. Check connection status.',
+      ),
+      HostedConnectionStep.enable when target.action == 'remove' => (
+        'Remove',
+        Icons.delete_outline_rounded,
+        'Removing $name…',
+        'Remove failed. Check connection status.',
+      ),
       HostedConnectionStep.enable => (
         'Enable',
         Icons.power_settings_new_rounded,
         'Enabling $name…',
         'Enable failed. Check connection status.',
+      ),
+      HostedConnectionStep.install when target.update => (
+        'Update',
+        Icons.system_update_alt_rounded,
+        'Updating $name…',
+        'Update failed. Check connection status.',
       ),
       HostedConnectionStep.install => (
         'Install',
@@ -196,6 +232,15 @@ class _HostedConnectionRequestPanelState
         target.fields.isNotEmpty &&
         (step == HostedConnectionStep.install ||
             step == HostedConnectionStep.retry);
+    final catalogFacts = <String>[
+      if (target.isCatalog) target.kind == 'plugin' ? 'Plugin' : 'Skill',
+      if (target.tier case final tier? when tier.isNotEmpty)
+        '${tier[0].toUpperCase()}${tier.substring(1)}',
+      if (target.scan case final scan?) scan.label,
+      if (target.requiresHermes case final version? when version.isNotEmpty)
+        'Requires Hermes $version',
+      if (target.alreadyInstalled) 'Already installed',
+    ];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
@@ -210,12 +255,28 @@ class _HostedConnectionRequestPanelState
                     Text(
                       target.statusLabel,
                       style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
+                        color: target.isDestructiveAction &&
+                                step == HostedConnectionStep.enable
+                            ? tokens.danger
+                            : theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                 ],
               ),
             ),
+            if (active && !editing && target.isCatalog && target.canSkip)
+              _icon(
+                'Skip $name',
+                Icons.skip_next_rounded,
+                !canAct
+                    ? null
+                    : () => _respond(
+                        target,
+                        'Skipping $name…',
+                        'Could not skip $name. Check connection status.',
+                        skip: true,
+                      ),
+              ),
             if (active &&
                 !editing &&
                 step != null &&
@@ -247,18 +308,63 @@ class _HostedConnectionRequestPanelState
               ),
           ],
         ),
+        if (target.description?.isNotEmpty == true) ...[
+          const SizedBox(height: WingSpacing.xs),
+          Text(target.description!, style: theme.textTheme.bodySmall),
+        ],
+        if (catalogFacts.isNotEmpty) ...[
+          const SizedBox(height: WingSpacing.xs),
+          Text(
+            catalogFacts.join(' · '),
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: target.scan?.status == 'failed'
+                  ? tokens.danger
+                  : target.scan?.status == 'warnings'
+                  ? tokens.warning
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
+        if (target.scan?.summary.isNotEmpty == true)
+          Text(
+            target.scan!.summary,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
         if (target.detail?.isNotEmpty == true)
           Text(target.detail!, style: theme.textTheme.bodySmall),
+        if (target.hint?.isNotEmpty == true)
+          Text(
+            target.hint!,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
         if (target.discoveryError?.isNotEmpty == true)
           StudioError(target.discoveryError!, icon: Icons.cloud_off_outlined),
         if (!editing) ..._feedbackFor(target.name),
         if (target.launch case final launch? when active && target.canSkip) ...[
           const SizedBox(height: WingSpacing.xs),
-          Text(launch.label, style: theme.textTheme.labelSmall),
+          if (target.update && launch.previousTarget?.isNotEmpty == true) ...[
+            Text('Previous target', style: theme.textTheme.labelSmall),
+            viewportSelection(
+              SelectableText(
+                launch.previousTarget!,
+                style: tokens.typography.mono.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+                selectionWidthStyle: .tight,
+              ),
+            ),
+            const SizedBox(height: WingSpacing.xs),
+            Text('New target', style: theme.textTheme.labelSmall),
+          ] else
+            Text(launch.label, style: theme.textTheme.labelSmall),
           viewportSelection(
             SelectableText(
               launch.target,
-              style: WingTokens.of(context).typography.mono,
+              style: tokens.typography.mono,
               selectionWidthStyle: .tight,
             ),
           ),
@@ -292,55 +398,66 @@ class _HostedConnectionRequestPanelState
     );
   }
 
-  Widget _moreActions(bool canAct, bool canRefresh) => StudioButtonPress(
-    child: PopupMenuButton<({HostedConnectionTarget? skip})>(
-      key: ObjectKey(widget.operation),
-      tooltip: 'More connection actions',
-      icon: const Icon(Icons.more_horiz),
-      position: PopupMenuPosition.under,
-      offset: const Offset(0, WingSpacing.xs),
-      requestFocus: true,
-      popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
-          ? AnimationStyle.noAnimation
-          : null,
-      enabled:
-          canRefresh ||
-          canAct && widget.operation.targets.any((target) => target.canSkip),
-      onSelected: (choice) {
-        if (choice.skip case final target?) {
-          if (canAct) {
-            _respond(
-              target,
-              'Skipping ${target.title}…',
-              'Could not skip ${target.title}. Check connection status.',
-              skip: true,
+  Widget _moreActions(bool canAct, bool canRefresh) {
+    final skippable = widget.operation.targets
+        .where((target) => target.canSkip)
+        .toList();
+    return StudioButtonPress(
+      child: PopupMenuButton<({HostedConnectionTarget? skip, bool skipAll})>(
+        key: ObjectKey(widget.operation),
+        tooltip: 'More connection actions',
+        icon: const Icon(Icons.more_horiz),
+        position: PopupMenuPosition.under,
+        offset: const Offset(0, WingSpacing.xs),
+        requestFocus: true,
+        popUpAnimationStyle: MediaQuery.disableAnimationsOf(context)
+            ? AnimationStyle.noAnimation
+            : null,
+        enabled: canRefresh || (canAct && skippable.isNotEmpty),
+        onSelected: (choice) {
+          if (choice.skipAll) {
+            if (canAct) _skipRemaining();
+          } else if (choice.skip case final target?) {
+            if (canAct) {
+              _respond(
+                target,
+                'Skipping ${target.title}…',
+                'Could not skip ${target.title}. Check connection status.',
+                skip: true,
+              );
+            }
+          } else if (canRefresh) {
+            _perform(
+              'Checking connection…',
+              widget.onRefresh,
+              failure: 'Could not check connection status. Try again.',
+              feedback: 'Connection status checked.',
             );
           }
-        } else if (canRefresh) {
-          _perform(
-            'Checking connection…',
-            widget.onRefresh,
-            failure: 'Could not check connection status. Try again.',
-            feedback: 'Connection status checked.',
-          );
-        }
-      },
-      itemBuilder: (context) => [
-        StudioPopupMenuItem(
-          value: (skip: null),
-          enabled: canRefresh,
-          child: const Text('Check connection status'),
-        ),
-        for (final target in widget.operation.targets)
-          if (target.canSkip)
+        },
+        itemBuilder: (context) => [
+          StudioPopupMenuItem(
+            value: (skip: null, skipAll: false),
+            enabled: canRefresh,
+            child: const Text('Check connection status'),
+          ),
+          for (final target in skippable)
             StudioPopupMenuItem(
-              value: (skip: target),
+              value: (skip: target, skipAll: false),
               enabled: canAct,
               child: Text('Skip ${target.title}'),
             ),
-      ],
-    ),
-  );
+          if (skippable.length > 1 ||
+              skippable.any((target) => target.isCatalog))
+            StudioPopupMenuItem(
+              value: (skip: null, skipAll: true),
+              enabled: canAct,
+              child: const Text('Skip remaining'),
+            ),
+        ],
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -349,6 +466,11 @@ class _HostedConnectionRequestPanelState
     final busy = _action != null || widget.working;
     final canAct = widget.canContinue && !busy;
     final canRefresh = widget.canRefresh && !busy;
+    final hasMcp = operation.targets.any((target) => target.kind == 'mcp');
+    final hasCatalog = operation.targets.any((target) => target.isCatalog);
+    final hasSkippableCatalog = operation.targets.any(
+      (target) => target.isCatalog && target.canSkip,
+    );
     return Container(
       padding: const EdgeInsets.all(WingSpacing.md),
       decoration: BoxDecoration(
@@ -361,8 +483,12 @@ class _HostedConnectionRequestPanelState
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           Text(
-            operation.targets.any((target) => target.kind == 'mcp')
+            hasMcp
                 ? 'MCP setup'
+                : hasCatalog
+                ? operation.settled
+                      ? 'Catalog request closed'
+                      : 'Install from catalog'
                 : operation.settled
                 ? 'Connection request closed'
                 : 'Connect apps',
@@ -402,6 +528,12 @@ class _HostedConnectionRequestPanelState
                         : Icons.link_rounded,
                     canAct ? widget.onOpenAccounts : null,
                     primary: operation.isDirectory,
+                  ),
+                if (hasSkippableCatalog)
+                  _icon(
+                    'Skip remaining',
+                    Icons.fast_forward_rounded,
+                    canAct ? _skipRemaining : null,
                   ),
                 _moreActions(canAct, canRefresh),
                 _icon(

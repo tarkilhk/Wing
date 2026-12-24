@@ -63,6 +63,154 @@ final class HostedConnectorAccount {
       List.unmodifiable(_rows(response, 'accounts').map(fromJson));
 }
 
+/// Per-agent connector state from `connectors.list`.
+final class HostedConnectorStatus {
+  const HostedConnectorStatus({
+    required this.connector,
+    required this.enabled,
+    required this.connected,
+    this.connectionStatus,
+    this.statusReason,
+    this.gatewayDisabledTools = const [],
+  });
+
+  final String connector;
+  final bool enabled;
+  final bool connected;
+  final String? connectionStatus;
+  final String? statusReason;
+  final List<String> gatewayDisabledTools;
+
+  static HostedConnectorStatus fromJson(Map row) {
+    final disabledTools = row['gateway_disabled_tools'];
+    if (disabledTools != null &&
+        (disabledTools is! List ||
+            disabledTools.any((item) => item is! String))) {
+      throw const FormatException('Invalid connector gateway_disabled_tools');
+    }
+    return HostedConnectorStatus(
+      connector: _text(row, 'connector'),
+      enabled: _boolean(row, 'enabled'),
+      connected: _boolean(row, 'connected'),
+      connectionStatus: _optionalText(row, 'connection_status'),
+      statusReason: _optionalText(row, 'status_reason'),
+      gatewayDisabledTools: List.unmodifiable(
+        (disabledTools as List?)?.cast<String>() ?? const <String>[],
+      ),
+    );
+  }
+}
+
+/// Snapshot from `connectors.list`.
+final class HostedConnectorList {
+  HostedConnectorList({
+    required this.available,
+    required Iterable<HostedConnectorStatus> connectors,
+  }) : connectors = List.unmodifiable(connectors);
+
+  final bool available;
+  final List<HostedConnectorStatus> connectors;
+
+  late final Map<String, HostedConnectorStatus> bySlug = Map.unmodifiable({
+    for (final row in connectors) row.connector: row,
+  });
+
+  static HostedConnectorList decode(Map<String, dynamic> response) =>
+      HostedConnectorList(
+        available: _boolean(response, 'available'),
+        connectors: _rows(response, 'connectors')
+            .map(HostedConnectorStatus.fromJson),
+      );
+}
+
+/// Scoped member connector policy snapshot from `connectors.policy.get`.
+final class HostedConnectorPolicy {
+  HostedConnectorPolicy({
+    required this.revision,
+    required this.effectiveMode,
+    Iterable<String> disabledConnectors = const [],
+  }) : disabledConnectors = List.unmodifiable(disabledConnectors);
+
+  final String revision;
+  final String effectiveMode;
+  final List<String> disabledConnectors;
+
+  static HostedConnectorPolicy decode(Map<String, dynamic> response) {
+    final effective = response['effective'];
+    if (effective is! Map) {
+      throw const FormatException('Invalid connector policy effective');
+    }
+    String? memberRevision;
+    if (response['layers'] != null) {
+      for (final layer in _rows(response, 'layers')) {
+        if (layer['kind'] == 'member') {
+          memberRevision = _text(layer, 'revision');
+        }
+      }
+    }
+    final revision = memberRevision ?? _text(effective, 'revision');
+    final mode = _text(effective, 'mode');
+    final disabled = effective['disabled_connectors'];
+    if (disabled != null &&
+        (disabled is! List || disabled.any((item) => item is! String))) {
+      throw const FormatException('Invalid connector policy disabled list');
+    }
+    return HostedConnectorPolicy(
+      revision: revision,
+      effectiveMode: mode,
+      disabledConnectors: (disabled as List?)?.cast<String>() ?? const [],
+    );
+  }
+}
+
+/// Policy mutation confirmation from `connectors.policy.set`.
+final class HostedConnectorPolicyUpdate {
+  const HostedConnectorPolicyUpdate({
+    required this.revision,
+    required this.effectiveMode,
+  });
+
+  final String revision;
+  final String effectiveMode;
+
+  static HostedConnectorPolicyUpdate decode(Map<String, dynamic> response) {
+    final effective = response['effective'];
+    if (effective is! Map) {
+      throw const FormatException('Invalid connector policy update');
+    }
+    return HostedConnectorPolicyUpdate(
+      revision: _text(response, 'revision'),
+      effectiveMode: _text(effective, 'mode'),
+    );
+  }
+}
+
+/// Read-only security scan verdict attached to an in-chat catalog row.
+final class HostedCatalogScan {
+  const HostedCatalogScan({required this.status, required this.summary});
+
+  final String status;
+  final String summary;
+
+  String get label => switch (status) {
+    'passed' => 'Scan passed',
+    'warnings' => 'Scan warnings',
+    'failed' => 'Scan failed',
+    _ => status,
+  };
+
+  static HostedCatalogScan? parse(Object? value) {
+    if (value == null) return null;
+    if (value is! Map) {
+      throw const FormatException('Invalid catalog scan');
+    }
+    return HostedCatalogScan(
+      status: _text(value, 'status'),
+      summary: _text(value, 'summary'),
+    );
+  }
+}
+
 /// Scrubbed display facts supplied by Hermes, never executable configuration.
 final class HostedConnectionLaunch {
   HostedConnectionLaunch({
@@ -70,10 +218,12 @@ final class HostedConnectionLaunch {
     required this.target,
     required Iterable<String> environmentNames,
     this.cwd,
+    this.previousTarget,
   }) : environmentNames = List.unmodifiable(environmentNames);
   final String kind, target;
   final List<String> environmentNames;
   final String? cwd;
+  final String? previousTarget;
   String get label => kind == 'stdio' ? 'Runs on server' : 'Connects to';
 
   static HostedConnectionLaunch? parse(Object? value) {
@@ -92,6 +242,7 @@ final class HostedConnectionLaunch {
       target: value['target'] as String,
       environmentNames: (value['env'] as List?)?.cast<String>() ?? const [],
       cwd: _optionalText(value, 'cwd'),
+      previousTarget: _optionalText(value, 'previous_target'),
     );
   }
 }
@@ -134,6 +285,18 @@ final class HostedConnectionTarget {
     this.discoveryError,
     this.launch,
     Iterable<HostedConnectionField> fields = const [],
+    this.update = false,
+    this.toolCount,
+    this.disabled = false,
+    this.removed = false,
+    this.hint,
+    this.display,
+    this.description,
+    this.tier,
+    this.scan,
+    this.requiresHermes,
+    this.alreadyInstalled = false,
+    this.resolved,
   }) : fields = List.unmodifiable(fields);
 
   final String name, kind, action, state;
@@ -141,7 +304,22 @@ final class HostedConnectionTarget {
   final Uri? connectUrl;
   final HostedConnectionLaunch? launch;
   final List<HostedConnectionField> fields;
+  final bool update;
+  final int? toolCount;
+  final bool disabled;
+  final bool removed;
+  final String? hint;
+  final String? display;
+  final String? description;
+  final String? tier;
+  final HostedCatalogScan? scan;
+  final String? requiresHermes;
+  final bool alreadyInstalled;
+  final bool? resolved;
+
   bool get connected => state == 'connected';
+  bool get isCatalog => kind == 'plugin' || kind == 'skill';
+  bool get isDestructiveAction => action == 'remove';
   bool get canSkip => switch (kind) {
     'connector' => const {
       'pending',
@@ -150,42 +328,81 @@ final class HostedConnectionTarget {
       'expired',
     }.contains(state),
     'mcp' => const {'pending', 'initiated', 'failed'}.contains(state),
+    'plugin' || 'skill' =>
+      const {'pending', 'initiated', 'failed'}.contains(state) &&
+          resolved != true,
     _ => false,
   };
 
   HostedConnectionStep? get step => switch ((kind, state)) {
     ('connector', 'failed' || 'expired') ||
     ('mcp', 'failed' || 'expired') => HostedConnectionStep.retry,
-    ('mcp', 'pending') when action == 'enable' => HostedConnectionStep.enable,
+    ('plugin' || 'skill', 'failed' || 'expired') when resolved != true =>
+      HostedConnectionStep.retry,
+    ('mcp', 'pending')
+        when action == 'enable' ||
+            action == 'disable' ||
+            action == 'remove' =>
+      HostedConnectionStep.enable,
     ('mcp', 'pending') when action == 'install' => HostedConnectionStep.install,
+    ('plugin' || 'skill', 'pending') => HostedConnectionStep.install,
     ('mcp', 'initiated') || ('connector', 'pending' || 'initiated')
         when connectUrl != null =>
       HostedConnectionStep.signIn,
-    ('mcp', 'initiated') => HostedConnectionStep.working,
+    ('mcp' || 'plugin' || 'skill', 'initiated') => HostedConnectionStep.working,
     _ => null,
   };
   bool get needsAuthorization => step == HostedConnectionStep.signIn;
   bool hasRequiredCredentials(Map<String, String> values) => fields.every(
     (field) => !field.required || values[field.name]?.isNotEmpty == true,
   );
-  String get title => alias == null ? name : '$name · $alias';
+  String get title {
+    if (isCatalog && display?.isNotEmpty == true) return display!;
+    return alias == null ? name : '$name · $alias';
+  }
+
+  String _withTools(String base) {
+    final count = toolCount;
+    if (count == null) return base;
+    return '$base · $count ${count == 1 ? 'tool' : 'tools'}';
+  }
+
   String get statusLabel => switch (step) {
-    HostedConnectionStep.enable => 'Approval required to enable',
-    HostedConnectionStep.install => 'Approval required to install',
+    HostedConnectionStep.enable => switch (action) {
+      'disable' => 'Approval required to disable',
+      'remove' => 'Approval required to remove',
+      _ => 'Approval required to enable',
+    },
+    HostedConnectionStep.install =>
+      update ? 'Approval required to update' : 'Approval required to install',
     HostedConnectionStep.signIn => 'Browser sign-in ready',
     HostedConnectionStep.working => switch (action) {
       'enable' => 'Enabling…',
+      'disable' => 'Disabling…',
+      'remove' => 'Removing…',
+      'install' when update => 'Updating…',
       'install' => 'Installing…',
       _ => 'Preparing browser sign-in…',
     },
     _ => switch (state) {
       'connected' when discoveryError?.isNotEmpty == true =>
         'Connected · tools unavailable',
-      'connected' when kind == 'mcp' && action == 'enable' => 'Enabled',
-      'connected' when kind == 'mcp' && action == 'install' => 'Installed',
+      'connected' when kind == 'mcp' && (removed || action == 'remove') =>
+        'Removed',
+      'connected' when kind == 'mcp' && (disabled || action == 'disable') =>
+        'Disabled',
+      'connected' when kind == 'mcp' && update => _withTools('Updated'),
+      'connected' when kind == 'mcp' && action == 'enable' =>
+        _withTools('Enabled'),
+      'connected' when kind == 'mcp' && action == 'install' =>
+        _withTools('Installed'),
+      'connected' when kind == 'mcp' => _withTools('Connected'),
+      'connected' when isCatalog && alreadyInstalled => 'Already installed',
+      'connected' when isCatalog => _withTools('Installed'),
       'connected' => 'Connected',
       'pending' => 'Waiting for connection',
       'initiated' => 'Authorization pending',
+      'failed' when isCatalog => 'Install failed',
       'failed' => 'Connection failed',
       'expired' => 'Authorization expired',
       'skipped' => 'Skipped',
@@ -216,6 +433,18 @@ final class HostedConnectionTarget {
               uri.host.isNotEmpty
           ? uri
           : null,
+      update: _optionalBool(row, 'update') ?? false,
+      toolCount: _optionalInt(row, 'tool_count'),
+      disabled: _optionalBool(row, 'disabled') ?? false,
+      removed: _optionalBool(row, 'removed') ?? false,
+      hint: _optionalText(row, 'hint'),
+      display: _optionalText(row, 'display'),
+      description: _optionalText(row, 'description'),
+      tier: _optionalText(row, 'tier'),
+      scan: HostedCatalogScan.parse(row['scan']),
+      requiresHermes: _optionalText(row, 'requires_hermes'),
+      alreadyInstalled: _optionalBool(row, 'already_installed') ?? false,
+      resolved: _optionalBool(row, 'resolved'),
     );
   }
 }
@@ -301,6 +530,18 @@ String? _optionalText(Map row, String key) =>
 bool _boolean(Map row, String key) {
   final value = row[key];
   if (value is! bool) throw FormatException('Invalid connector $key');
+  return value;
+}
+
+bool? _optionalBool(Map row, String key) =>
+    row[key] == null ? null : _boolean(row, key);
+
+int? _optionalInt(Map row, String key) {
+  final value = row[key];
+  if (value == null) return null;
+  if (value is! int || value < 0) {
+    throw FormatException('Invalid connector $key');
+  }
   return value;
 }
 

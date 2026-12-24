@@ -2,6 +2,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/scheduled_task.dart';
 import 'package:wing/core/models/scheduled_task_edit.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/scheduled_tasks_repository.dart';
 import 'support/scheduled_tasks_fixture.dart';
 
@@ -745,4 +746,108 @@ void main() {
     expect(task.changes({'name': 'Review'}), {'name': 'Review'});
     expect(task.scriptOnly, true);
   });
+
+  test(
+    'createPausedTask resolves target then posts paused=true with expected profile/install',
+    () async {
+      final f = ScheduledTasksFixture();
+      addTearDown(f.admin.server.close);
+      const draftId = '11111111-2222-4333-8444-555555555555';
+      f.admin.override = (method, path, query, body) async {
+        if (path == 'cron/jobs/paused/$draftId') {
+          if (method == 'GET') {
+            expect(query['profile'], 'personal');
+            return {'profile': 'personal', 'install_id': 'inst-abc'};
+          }
+          if (method == 'POST') {
+            expect(query, {
+              'profile': 'personal',
+              'expected_profile': 'personal',
+              'expected_install': 'inst-abc',
+            });
+            expect(body!['paused'], isTrue);
+            expect(body['prompt'], 'Draft routine');
+            final created = taskJson(
+              id: 'paused-1',
+              name: 'Draft',
+              state: 'paused',
+            )..addAll({
+              'prompt': body['prompt'],
+              'deliver': body['deliver'],
+            });
+            f.jobs['paused-1'] = created;
+            return {...created};
+          }
+        }
+        return f.send(method, path, query, body);
+      };
+
+      final repo = ScheduledTasksRepository(f.profile);
+      final task = await repo.createPausedTask(
+        {
+          'name': 'Draft',
+          'prompt': 'Draft routine',
+          'schedule': '0 9 * * *',
+          'deliver': 'local',
+        },
+        draftId: draftId,
+      );
+      expect(task.id, 'paused-1');
+      expect(task.enabled, isFalse);
+      expect(task.state, 'paused');
+      expect(
+        f.admin.requests.where(
+          (r) => r.$1 == 'POST' && r.$2 == 'cron/jobs',
+        ),
+        isEmpty,
+      );
+    },
+  );
+
+  for (final code in [404, 409]) {
+    test(
+      'createPausedTask fails closed on HTTP $code and never falls back to POST cron/jobs',
+      () async {
+        final f = ScheduledTasksFixture();
+        addTearDown(f.admin.server.close);
+        f.admin.override = (method, path, query, body) async {
+          if (path.startsWith('cron/jobs/paused/')) {
+            if (code == 404 && method == 'GET') {
+              throw CronHttpException(404, path, 'Not found');
+            }
+            if (method == 'GET') {
+              return {'profile': 'personal', 'install_id': 'inst-abc'};
+            }
+            throw CronHttpException(
+              409,
+              path,
+              'The target machine or profile has changed.',
+            );
+          }
+          return f.send(method, path, query, body);
+        };
+        final repo = ScheduledTasksRepository(f.profile);
+        await expectLater(
+          repo.createPausedTask({
+            'prompt': 'Draft routine',
+            'schedule': '0 9 * * *',
+            'deliver': 'local',
+          }),
+          throwsA(
+            isA<TaskPreflightFailure>().having(
+              (e) => e.message,
+              'message',
+              code == 404
+                  ? contains('does not support saving paused tasks')
+                  : contains('changed before saving'),
+            ),
+          ),
+        );
+        expect(
+          f.admin.requests.where((r) => r.$1 == 'POST' && r.$2 == 'cron/jobs'),
+          isEmpty,
+        );
+      },
+    );
+  }
 }

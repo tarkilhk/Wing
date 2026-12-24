@@ -9,6 +9,7 @@ import 'package:flutter/material.dart';
 
 import '../models/backend_update.dart';
 import '../screens/backend_update_changes_screen.dart';
+import '../services/backend_update_channels.dart';
 import '../services/backend_update_controller.dart';
 
 /// Backend identity and host-wide update controls for one captured connection.
@@ -182,11 +183,18 @@ class _BackendVersionCardState extends State<BackendVersionCard>
   Future<void> _confirmAndStart() async {
     final controller = _controller;
     final approvedChannel = controller.channel;
-    if (!controller.canStart || approvedChannel == null) {
+    if (!controller.canStart) {
       return;
     }
     final label = widget.connectionLabel?.trim();
     final host = label == null || label.isEmpty ? 'this server' : label;
+    final rollbackLabel =
+        approvedChannel?.targetVersion ??
+        controller.check?.rollbackTo ??
+        approvedChannel?.name;
+    final isRollback =
+        controller.check?.rollbackTo != null ||
+        approvedChannel?.rollback == true;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => StudioDialog(
@@ -195,8 +203,9 @@ class _BackendVersionCardState extends State<BackendVersionCard>
         scrollable: true,
         title: Text('Update backend on $host?'),
         content: Text(
-          '${controller.check?.rollbackTo != null || approvedChannel.rollback ? 'This moves the server back to release ${approvedChannel.targetVersion ?? controller.check?.rollbackTo ?? approvedChannel.name}. ' : ''}'
-          'Update the whole server using ${approvedChannel.name}. All profiles may disconnect while Hermes restarts.',
+          '${isRollback && rollbackLabel != null ? 'This moves the server back to release $rollbackLabel. ' : ''}'
+          '${approvedChannel != null ? 'Update the whole server using ${approvedChannel.name}. ' : 'Update the whole server. '}'
+          'All profiles may disconnect while Hermes restarts.',
         ),
         actions: [
           StudioFormActions(
@@ -406,7 +415,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                             ),
                           ),
                         ),
-                        if (channel?.canSelect != false)
+                        if (check?.channelSelectable != false &&
+                            channel?.canSelect != false)
                           StudioButtonPress(
                             child: IconButton(
                               tooltip: 'Change update channel',
@@ -418,7 +428,8 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                           ),
                       ],
                     ),
-                  if (channel?.targetVersion case final version?)
+                  if ((check?.sourceVersion ?? channel?.targetVersion)
+                      case final version?)
                     Text(
                       'Release: $version',
                       style: tokens.typography.label.copyWith(
@@ -616,9 +627,7 @@ class _BackendVersionCardState extends State<BackendVersionCard>
                               icon: const Icon(Icons.notes_outlined, size: 18),
                             ),
                           ),
-                        if (check?.canStart == true &&
-                            channel?.error == null &&
-                            channel?.targetSha != null)
+                        if (check?.canStart == true && channel?.error == null)
                           StudioButtonPress(
                             child: IconButton.filled(
                               tooltip: 'Update backend',
@@ -716,7 +725,11 @@ String _checkStatus(
         : 'Update availability unknown.';
   }
   if (check.failed) return 'Could not check for updates.';
-  if (channel?.aheadOfRelease == true) return 'Newer than the stable release';
+  if (check.aheadOfRelease || channel?.aheadOfRelease == true) {
+    return channel?.name == 'canary'
+        ? 'Newer than the canary release'
+        : 'Newer than the stable release';
+  }
   if (check.rollbackTo != null || channel?.rollback == true) {
     return 'Switch to an older release';
   }
@@ -809,12 +822,17 @@ class _BackendChannelDialogState extends State<_BackendChannelDialog> {
         _error = 'This server is no longer selected. Close this editor.';
       } else if (widget.controller.canSelectChannel) {
         _initial = widget.controller.channel;
-        if (!{'stable', 'main', _initial!.name}.contains(_choice)) {
+        if (!{
+          ...backendUpdateSelectableChannels,
+          _initial!.name,
+        }.contains(_choice)) {
           _choice = _initial!.name;
         }
       } else {
         _error =
-            'The current channel is unavailable. Check again to enable saving.';
+            widget.controller.check?.channelSelectable == false
+            ? 'Update channel is managed and cannot be changed.'
+            : 'The current channel is unavailable. Check again to enable saving.';
       }
     });
   }
@@ -892,14 +910,18 @@ class _BackendChannelDialogState extends State<_BackendChannelDialog> {
               items: [
                 const DropdownMenuItem(
                   value: 'stable',
-                  child: Text('Stable releases'),
+                  child: Text('Stable'),
+                ),
+                const DropdownMenuItem(
+                  value: 'canary',
+                  child: Text('Canary'),
                 ),
                 const DropdownMenuItem(
                   value: 'main',
-                  child: Text('Main branch'),
+                  child: Text('Main (Every commit)'),
                 ),
                 if (_initial != null &&
-                    !{'stable', 'main'}.contains(_initial!.name))
+                    !backendUpdateSelectableChannels.contains(_initial!.name))
                   DropdownMenuItem(
                     value: _initial!.name,
                     child: Text(_initial!.name),
@@ -912,13 +934,12 @@ class _BackendChannelDialogState extends State<_BackendChannelDialog> {
           ),
           const SizedBox(height: 12),
           if (_choice != null)
-            Text(
-              _choice == 'main'
-                  ? 'Follow commits on main.'
-                  : _choice == 'stable'
-                  ? 'Follow published releases.'
-                  : 'Keep the configured preview channel.',
-            ),
+            Text(switch (_choice) {
+              'main' => 'Follow every commit on main.',
+              'canary' => 'Follow canary prerelease builds.',
+              'stable' => 'Follow published stable releases.',
+              _ => 'Keep the configured preview channel.',
+            }),
           const Text('Changes the whole server without installing an update.'),
           if (_error != null) StudioError(_error!),
         ],

@@ -31,6 +31,11 @@ class BackendUpdateCheck {
   final bool failed;
   final List<BackendUpdateCommit> commits;
   final BackendUpdateComparisonSource comparisonSource;
+  final String? channel;
+  final String? branch;
+  final String? sourceVersion;
+  final bool aheadOfRelease;
+  final bool? channelSelectable;
 
   const BackendUpdateCheck({
     required this.currentVersion,
@@ -43,6 +48,11 @@ class BackendUpdateCheck {
     required this.failed,
     required this.commits,
     this.comparisonSource = BackendUpdateComparisonSource.hermes,
+    this.channel,
+    this.branch,
+    this.sourceVersion,
+    this.aheadOfRelease = false,
+    this.channelSelectable,
   });
 
   factory BackendUpdateCheck.fromJson(Map<String, dynamic> value) {
@@ -68,6 +78,13 @@ class BackendUpdateCheck {
         if (value['commits'] case final List rows)
           for (final row in rows.take(20)) ?BackendUpdateCommit.fromJson(row),
       ]),
+      channel: text('channel'),
+      branch: text('branch'),
+      sourceVersion: text('source_version'),
+      aheadOfRelease: value['ahead_of_release'] == true,
+      channelSelectable: value['channel_selectable'] is bool
+          ? value['channel_selectable'] as bool
+          : null,
     );
   }
 
@@ -86,12 +103,18 @@ class BackendUpdateCheck {
     failed: failed,
     commits: commits == null ? this.commits : List.unmodifiable(commits),
     comparisonSource: comparisonSource ?? this.comparisonSource,
+    channel: channel,
+    branch: branch,
+    sourceVersion: sourceVersion,
+    aheadOfRelease: aheadOfRelease,
+    channelSelectable: channelSelectable,
   );
 
   bool get canStart => !failed && canApply == true && updateAvailable == true;
 }
 
-/// One stock source-check observation, bound to a single install and profile home.
+/// Stock update channel observation derived from `/api/hermes/update/check`
+/// or `/api/hermes/update/channel`.
 class BackendUpdateChannel {
   const BackendUpdateChannel({
     required this.installId,
@@ -107,18 +130,41 @@ class BackendUpdateChannel {
     required this.rollback,
     required this.fetchedAt,
     this.repository,
+    this.selectable,
   });
+
+  static BackendUpdateChannel? fromCheck(BackendUpdateCheck check) {
+    final name = check.channel ?? (check.branch != null ? 'main' : null);
+    if (name == null) return null;
+    return BackendUpdateChannel(
+      installId: '',
+      installPath: '',
+      home: '',
+      name: name,
+      branch: check.branch,
+      currentSha: '',
+      targetSha: null,
+      targetVersion: check.sourceVersion,
+      error: null,
+      aheadOfRelease: check.aheadOfRelease,
+      rollback: check.rollbackTo != null,
+      fetchedAt: 0,
+      selectable: check.channelSelectable,
+    );
+  }
 
   final String installId, installPath, home, name, currentSha;
   final String? branch, targetSha, targetVersion, error, repository;
   final bool aheadOfRelease, rollback;
   final int fetchedAt;
+  final bool? selectable;
 
   String get label => name == 'main' && branch != null && branch != 'main'
       ? 'Branch: $branch'
       : 'Channel: $name';
 
-  bool get canSelect => name != 'main' || branch == 'main';
+  bool get canSelect =>
+      selectable ?? (name != 'main' || branch == null || branch == 'main');
 
   bool sameInstallation(BackendUpdateChannel other) =>
       installId == other.installId &&
@@ -131,7 +177,9 @@ class BackendUpdateChannel {
       sameInstallation(other) &&
       name == other.name &&
       branch == other.branch &&
-      (name == 'main' || targetSha == other.targetSha) &&
+      (name == 'main' ||
+          (targetSha == other.targetSha &&
+              targetVersion == other.targetVersion)) &&
       rollback == other.rollback;
 }
 

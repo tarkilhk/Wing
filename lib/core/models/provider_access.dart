@@ -25,6 +25,17 @@ class ProviderAccess {
     _ => row['name'] as String? ?? id,
   };
   bool get external => row['flow'] == 'external';
+  String? get cliMissing {
+    final value = row['cli_missing'];
+    if (value is! String) return null;
+    final trimmed = value.trim();
+    return trimmed.isEmpty ? null : trimmed;
+  }
+
+  bool get supportsCliLogin =>
+      external && row['cli_login'] is Map && cliMissing == null;
+  bool get supportsCliLoginAccounts =>
+      supportsCliLogin && (row['cli_login'] as Map)['accounts'] == true;
   DateTime? get accessExpiresAt => providerStatusDate(status['expires_at']);
   DateTime? get refreshExpiresAt =>
       providerStatusDate(status['refresh_token_expires_at']);
@@ -55,18 +66,25 @@ class ProviderAccess {
   bool get needsAttention =>
       state == ProviderAccessState.expired ||
       state == ProviderAccessState.unknown;
-  String get detail => switch (state) {
-    ProviderAccessState.connected => 'Credentials detected by the server.',
-    ProviderAccessState.expired when canRefresh =>
-      'A refresh token is stored. Automatic renewal has not been checked.',
-    ProviderAccessState.expired when external =>
-      'Renew the token in the provider\'s tool on the server.',
-    ProviderAccessState.expired => 'Sign in again to renew access.',
-    ProviderAccessState.signedOut => 'No sign-in detected for this provider.',
-    ProviderAccessState.external =>
-      'Check the provider\'s tool on the server. Its sign-in could not be verified.',
-    ProviderAccessState.unknown => 'Check status to read this provider again.',
-  };
+  String get detail {
+    if (cliMissing case final missing?) return missing;
+    return switch (state) {
+      ProviderAccessState.connected => 'Credentials detected by the server.',
+      ProviderAccessState.expired when canRefresh =>
+        'A refresh token is stored. Automatic renewal has not been checked.',
+      ProviderAccessState.expired when supportsCliLogin =>
+        'Sign in again through the provider CLI to renew access.',
+      ProviderAccessState.expired when external =>
+        'Renew the token in the provider\'s tool on the server.',
+      ProviderAccessState.expired => 'Sign in again to renew access.',
+      ProviderAccessState.signedOut => 'No sign-in detected for this provider.',
+      ProviderAccessState.external when supportsCliLogin =>
+        'Sign in through the provider CLI on the server.',
+      ProviderAccessState.external =>
+        'Check the provider\'s tool on the server. Its sign-in could not be verified.',
+      ProviderAccessState.unknown => 'Check status to read this provider again.',
+    };
+  }
   String get signInLabel => hasCredential ? 'Sign in again' : 'Sign in';
   int get sortOrder => state == ProviderAccessState.connected
       ? 0

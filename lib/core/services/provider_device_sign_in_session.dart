@@ -26,7 +26,14 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
   ProviderDeviceStatus? get status => _status;
   String? get error => _error;
   String? get accountEmail => _accountEmail;
+  String? get cliMessage => _cliMessage;
+  String? get account => _account ?? target.account;
+  Uri? get authUrl => _cliAuthUrl ?? _session?.authUrl;
+  Uri? get callbackUrl => _cliCallbackUrl ?? _session?.callbackUri;
+  Uri? get openUrl =>
+      _cliAuthUrl ?? _cliCallbackUrl ?? _session?.verificationUrl;
   bool get isPkce => target.isPkce;
+  bool get isCliLogin => target.isCliLogin;
   bool get manualOnly => _manualOnly;
   bool get callbackAccepted => _callbackAccepted;
   bool get starting => _starting;
@@ -42,6 +49,10 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
   ProviderDeviceStatus? _status;
   String? _error;
   String? _accountEmail;
+  String? _cliMessage;
+  String? _account;
+  Uri? _cliAuthUrl;
+  Uri? _cliCallbackUrl;
   OAuthLoopback? _listener;
   bool _starting = false,
       _polling = false,
@@ -73,7 +84,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
   bool get canSubmit =>
       !_disposed &&
       pending &&
-      isPkce &&
+      (isPkce || isCliLogin) &&
       !_starting &&
       !_submitting &&
       !_cancelling &&
@@ -108,15 +119,23 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     }
   }
 
-  Future<void> start() async {
+  Future<void> start({String? account}) async {
     if (!canStart) {
       return;
     }
     final generation = ++_generation;
     var dispatchActive = true, dispatched = false;
+    final effectiveAccount =
+        (account ?? target.account)?.trim().isNotEmpty == true
+        ? (account ?? target.account)!.trim()
+        : 'primary';
     _starting = true;
     _error = null;
     _accountEmail = null;
+    _cliMessage = null;
+    _cliAuthUrl = null;
+    _cliCallbackUrl = null;
+    _account = isCliLogin ? effectiveAccount : null;
     _callbackAccepted = false;
     _manualOnly = false;
     _changed();
@@ -131,7 +150,10 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
         'POST',
         '$_providerPath/start',
         {'profile': profile.name},
-        {'profile': profile.name},
+        {
+          'profile': profile.name,
+          if (isCliLogin) 'account': effectiveAccount,
+        },
         () => dispatchActive && _owns(generation),
         () => dispatched = true,
       );
@@ -189,6 +211,13 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       _listener = listener;
       _manualOnly = manualOnly;
       _session = returned;
+      if (returned.isCliLogin) {
+        _cliAuthUrl = returned.authUrl;
+        _cliCallbackUrl = returned.callbackUri;
+        if (returned.account != null) {
+          _account = returned.account;
+        }
+      }
       _status = ProviderDeviceStatus.pending;
       _unknownStart = false;
       _pollBlocked = false;
@@ -228,7 +257,9 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     }
     final validated = owned.validateCallbackInput(input);
     if (validated == null) {
-      _error = owned.callbackUri != null
+      _error = owned.isCliLogin
+          ? 'Enter the sign-in code requested by the CLI.'
+          : owned.callbackUri != null
           ? 'Paste the complete callback URL from this sign-in attempt.'
           : 'Enter the authorization code or callback URL from this sign-in attempt.';
       _changed();
@@ -268,6 +299,29 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       _status = outcome.status;
       if (outcome.accountEmail != null) {
         _accountEmail = outcome.accountEmail;
+      }
+      if (owned.isCliLogin) {
+        if (outcome.authUrl != null) {
+          _cliAuthUrl = outcome.authUrl;
+        }
+        if (outcome.callbackUrl != null) {
+          _cliCallbackUrl = outcome.callbackUrl;
+        }
+        if (outcome.cliMessage != null) {
+          _cliMessage = outcome.cliMessage;
+        }
+        if (outcome.account != null) {
+          _account = outcome.account;
+        }
+        if (outcome.authUrl != null ||
+            outcome.callbackUrl != null ||
+            outcome.account != null) {
+          _session = owned.withCliUrls(
+            authUrl: outcome.authUrl,
+            callbackUrl: outcome.callbackUrl,
+            account: outcome.account,
+          );
+        }
       }
       _pollBlocked = false;
       if (outcome.status == ProviderDeviceStatus.approved) {
@@ -360,6 +414,29 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
       _status = outcome.status;
       if (outcome.accountEmail != null) {
         _accountEmail = outcome.accountEmail;
+      }
+      if (owned.isCliLogin) {
+        if (outcome.authUrl != null) {
+          _cliAuthUrl = outcome.authUrl;
+        }
+        if (outcome.callbackUrl != null) {
+          _cliCallbackUrl = outcome.callbackUrl;
+        }
+        if (outcome.cliMessage != null) {
+          _cliMessage = outcome.cliMessage;
+        }
+        if (outcome.account != null) {
+          _account = outcome.account;
+        }
+        if (outcome.authUrl != null ||
+            outcome.callbackUrl != null ||
+            outcome.account != null) {
+          _session = owned.withCliUrls(
+            authUrl: outcome.authUrl,
+            callbackUrl: outcome.callbackUrl,
+            account: outcome.account,
+          );
+        }
       }
       _pollBlocked = false;
       _error = outcome.status == ProviderDeviceStatus.error
@@ -475,7 +552,7 @@ class ProviderDeviceSignInSession extends ChangeNotifier {
     if (_disposed) {
       return;
     }
-    _error = isPkce
+    _error = (isPkce || isCliLogin)
         ? 'Could not open the sign-in page. Try again.'
         : 'Could not open the browser. Try opening the sign-in address below.';
     _changed();

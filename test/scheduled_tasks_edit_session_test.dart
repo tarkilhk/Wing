@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/model_choice.dart';
 import 'package:wing/core/models/scheduled_task.dart';
 import 'package:wing/core/models/scheduled_task_edit.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/scheduled_task_edit_session.dart';
 import 'package:wing/core/services/scheduled_tasks_controller.dart';
 import 'package:wing/core/services/scheduled_tasks_repository.dart';
@@ -1146,6 +1147,82 @@ void main() {
       expect(session.state.dirty, true);
       expect(await session.save(), TaskEditOutcome.blocked);
       expect(fixture.mutations, 1);
+    },
+  );
+
+  test(
+    'savePaused creates paused draft via dedicated route, fails closed on 404/409, and stays hidden for edits',
+    () async {
+      final editSession = ScheduledTaskEditSession(
+        controller,
+        original: controller.task('morning'),
+      );
+      addTearDown(editSession.dispose);
+      expect(editSession.state.canSavePaused, isFalse);
+      editSession.setSavePaused(true);
+      expect(editSession.state.savePaused, isFalse);
+
+      var failCode = 404;
+      final pausedEndpoints = <String>[];
+      fixture.admin.override = (method, path, query, body) async {
+        if (path.startsWith('cron/jobs/paused/')) {
+          pausedEndpoints.add('$method $path');
+          if (failCode == 404) {
+            throw CronHttpException(404, path, 'Not found');
+          }
+          if (method == 'GET') {
+            return {'profile': 'personal', 'install_id': 'inst-1'};
+          }
+          if (failCode == 409) {
+            throw CronHttpException(409, path, 'Changed');
+          }
+          final created = taskJson(
+            id: 'paused-new',
+            name: body?['name'] as String? ?? 'Paused draft',
+            state: 'paused',
+          )..addAll({
+            'prompt': body?['prompt'] ?? 'Audit open PRs',
+            'deliver': body?['deliver'] ?? 'local',
+          });
+          fixture.jobs['paused-new'] = created;
+          return {...created};
+        }
+        return fixture.send(method, path, query, body);
+      };
+
+      final session = ScheduledTaskEditSession(controller, now: () => now);
+      addTearDown(session.dispose);
+      expect(session.state.canSavePaused, isTrue);
+      session.setText(TaskEditText.name, 'Weekly audit');
+      session.setText(TaskEditText.prompt, 'Audit open PRs');
+      session.setSavePaused(true);
+      expect(session.state.savePaused, isTrue);
+
+      // 404 fails closed without falling back to POST cron/jobs.
+      expect(await session.save(), TaskEditOutcome.failed);
+      expect(session.state.error, contains('does not support saving paused'));
+      expect(session.state.dirty, isTrue);
+      expect(
+        fixture.admin.requests.where(
+          (r) => r.$1 == 'POST' && r.$2 == 'cron/jobs',
+        ),
+        isEmpty,
+      );
+
+      // 409 fails closed and reuses the same draft UUID while unmodified.
+      failCode = 409;
+      expect(await session.save(), TaskEditOutcome.failed);
+      expect(session.state.error, contains('changed before saving'));
+      expect(pausedEndpoints[0].split(' ').last, pausedEndpoints[1].split(' ').last);
+
+      // Success creates paused task and refreshes list.
+      failCode = 0;
+      expect(await session.save(), TaskEditOutcome.confirmed);
+      expect(session.state.dirty, isFalse);
+      final saved = controller.task('paused-new');
+      expect(saved, isNotNull);
+      expect(saved!.enabled, isFalse);
+      expect(saved.state, 'paused');
     },
   );
 }

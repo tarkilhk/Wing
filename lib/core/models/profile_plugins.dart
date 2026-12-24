@@ -217,6 +217,9 @@ final class PluginActivationReceipt {
     Map<String, List<String>> activatedNow = const {},
     Iterable<PluginLiveServer> liveMcpServers = const [],
     Iterable<PluginLiveSkill> liveSkills = const [],
+    Iterable<String> liveDashboardApis = const [],
+    Iterable<String> platformsRestarted = const [],
+    Iterable<String> dashboardApiFailed = const [],
     Map<String, List<String>> deferred = const {},
     Iterable<String> missingDependencies = const [],
     Iterable<String> missingIn = const [],
@@ -229,6 +232,9 @@ final class PluginActivationReceipt {
        }),
        liveMcpServers = List.unmodifiable(liveMcpServers),
        liveSkills = List.unmodifiable(liveSkills),
+       liveDashboardApis = List.unmodifiable(liveDashboardApis),
+       platformsRestarted = List.unmodifiable(platformsRestarted),
+       dashboardApiFailed = List.unmodifiable(dashboardApiFailed),
        deferred = Map.unmodifiable({
          for (final entry in deferred.entries)
            entry.key: List<String>.unmodifiable(entry.value),
@@ -239,6 +245,9 @@ final class PluginActivationReceipt {
   final Map<String, List<String>> activatedNow;
   final List<PluginLiveServer> liveMcpServers;
   final List<PluginLiveSkill> liveSkills;
+  final List<String> liveDashboardApis;
+  final List<String> platformsRestarted;
+  final List<String> dashboardApiFailed;
   final Map<String, List<String>> deferred;
   final List<String> missingDependencies;
   final List<String> missingIn;
@@ -248,6 +257,8 @@ final class PluginActivationReceipt {
 
   bool get hasLiveNow =>
       gatewayReloaded ||
+      platformsRestarted.isNotEmpty ||
+      liveDashboardApis.isNotEmpty ||
       activatedNow.values.any((list) => list.isNotEmpty) ||
       liveMcpServers.isNotEmpty ||
       liveSkills.isNotEmpty;
@@ -258,6 +269,7 @@ final class PluginActivationReceipt {
       restartRequired ||
       missingDependencies.isNotEmpty ||
       missingIn.isNotEmpty ||
+      dashboardApiFailed.isNotEmpty ||
       (loadError != null && loadError!.isNotEmpty);
 
   /// True when the receipt only reports immediate live activation with no
@@ -269,6 +281,10 @@ final class PluginActivationReceipt {
   /// activation banners.
   List<String> get liveSummaryLines => [
     if (gatewayReloaded) 'Gateway reloaded live handlers.',
+    if (platformsRestarted.isNotEmpty)
+      'Platform adapters restarted: ${platformsRestarted.join(', ')}.',
+    if (liveDashboardApis.isNotEmpty)
+      'Dashboard APIs reloaded: ${liveDashboardApis.join(', ')}.',
     for (final entry in activatedNow.entries)
       '${entry.key.replaceAll('_', ' ')}: ${entry.value.join(', ')}',
     for (final server in liveMcpServers)
@@ -276,6 +292,14 @@ final class PluginActivationReceipt {
           ? 'MCP ${server.name}: connected (${server.tools.length} ${server.tools.length == 1 ? 'tool' : 'tools'})'
           : 'MCP ${server.name}: ${server.error ?? 'not connected'}',
   ];
+
+  static List<String> _decodeNonEmptyStrings(Object? raw) {
+    if (raw is! List) return const [];
+    return [
+      for (final item in raw)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+  }
 
   static Map<String, List<String>> _decodeStringMap(Object? raw) {
     if (raw is! Map) return const {};
@@ -296,14 +320,21 @@ final class PluginActivationReceipt {
   ) {
     final hasRestart = response['restart_required'] is bool;
     final hasReloaded = response['gateway_reloaded'] is bool;
+    final platformsRestarted = _decodeNonEmptyStrings(
+      response['platforms_restarted'],
+    );
     final rawActivation = response['activation'];
-    if (!hasRestart && !hasReloaded && rawActivation is! Map) {
+    if (!hasRestart &&
+        !hasReloaded &&
+        platformsRestarted.isEmpty &&
+        rawActivation is! Map) {
       return null;
     }
     final activation = rawActivation is Map ? rawActivation : const {};
     final liveNow = activation['live_now'];
     final mcpServers = <PluginLiveServer>[];
     final skills = <PluginLiveSkill>[];
+    var dashboardApis = const <String>[];
     if (liveNow is Map) {
       if (liveNow['mcp_servers'] is List) {
         for (final row in liveNow['mcp_servers'] as List) {
@@ -319,14 +350,21 @@ final class PluginActivationReceipt {
           }
         }
       }
+      dashboardApis = _decodeNonEmptyStrings(liveNow['dashboard_apis']);
     }
     final rawDeps = activation['missing_dependencies'];
     final rawMissingIn = activation['missing_in'];
     final rawLoadError = activation['load_error'];
+    final dashboardApiFailed = _decodeNonEmptyStrings(
+      activation['dashboard_api_failed'],
+    );
     return PluginActivationReceipt(
       activatedNow: _decodeStringMap(activation['activated_now']),
       liveMcpServers: mcpServers,
       liveSkills: skills,
+      liveDashboardApis: dashboardApis,
+      platformsRestarted: platformsRestarted,
+      dashboardApiFailed: dashboardApiFailed,
       deferred: _decodeStringMap(activation['deferred']),
       missingDependencies: rawDeps is List
           ? rawDeps.whereType<String>()
@@ -858,6 +896,132 @@ final class PluginCatalogEntry {
   }
 }
 
+/// Capability disclosure returned by pre-install `plugins.manage inspect`.
+final class PluginCapabilityDisclosure {
+  PluginCapabilityDisclosure({
+    required Iterable<String> declared,
+    required this.hash,
+    Map<String, String> descriptions = const {},
+  }) : declared = List.unmodifiable(declared),
+       descriptions = Map.unmodifiable(descriptions);
+
+  final List<String> declared;
+  final String hash;
+  final Map<String, String> descriptions;
+
+  bool get isEmpty => declared.isEmpty;
+  bool get isNotEmpty => declared.isNotEmpty;
+
+  String descriptionFor(String capabilityId) =>
+      descriptions[capabilityId] ?? '';
+
+  /// Builds the wire `capability_consent` object (`{sha, hash}`) for
+  /// `plugins.manage install`, or `null` when any required part is absent.
+  Map<String, String>? toConsentPayload(String? sha) {
+    final trimmedSha = sha?.trim();
+    final trimmedHash = hash.trim();
+    if (declared.isEmpty ||
+        trimmedSha == null ||
+        trimmedSha.isEmpty ||
+        trimmedHash.isEmpty) {
+      return null;
+    }
+    return {'sha': trimmedSha, 'hash': trimmedHash};
+  }
+
+  static PluginCapabilityDisclosure? tryDecode(Object? raw) {
+    if (raw is! Map) return null;
+    final rawDeclared = raw['declared'];
+    final rawHash = raw['hash'];
+    if (rawDeclared is! List ||
+        rawHash is! String ||
+        rawHash.trim().isEmpty) {
+      return null;
+    }
+    final declared = [
+      for (final item in rawDeclared)
+        if (item is String && item.trim().isNotEmpty) item.trim(),
+    ];
+    if (declared.isEmpty) return null;
+    final descriptions = <String, String>{};
+    final rawDescriptions = raw['descriptions'];
+    if (rawDescriptions is Map) {
+      for (final entry in rawDescriptions.entries) {
+        if (entry.key is String && entry.value is String) {
+          final key = (entry.key as String).trim();
+          final value = (entry.value as String).trim();
+          if (key.isNotEmpty && value.isNotEmpty) {
+            descriptions[key] = value;
+          }
+        }
+      }
+    }
+    return PluginCapabilityDisclosure(
+      declared: declared,
+      hash: rawHash.trim(),
+      descriptions: descriptions,
+    );
+  }
+}
+
+/// Structured refusal when Hermes blocks disabling or removing a plugin
+/// because it is actively running one or more profiles elsewhere unless
+/// retried with `force: true`.
+final class PluginRemoteProfileRefusal {
+  const PluginRemoteProfileRefusal({
+    required this.action,
+    required this.pluginName,
+    required this.message,
+    this.profiles = const [],
+  });
+
+  final String action;
+  final String pluginName;
+  final String message;
+  final List<String> profiles;
+
+  static final RegExp _pattern = RegExp(
+    r"cannot\s+(disable|remove)\s+plugin\s+'([^']+)'\s+while\s+it\s+is\s+running\s+profiles?\s+(.+?)\s+elsewhere\.",
+    caseSensitive: false,
+  );
+  static final RegExp _quotedProfilePattern = RegExp(r"'([^']+)'");
+
+  static PluginRemoteProfileRefusal? tryParse(
+    String? message, {
+    String? fallbackAction,
+    String? fallbackPluginName,
+  }) {
+    if (message == null || message.trim().isEmpty) return null;
+    final trimmed = message.trim();
+    final match = _pattern.firstMatch(trimmed);
+    if (match != null) {
+      final profiles = [
+        for (final m in _quotedProfilePattern.allMatches(match.group(3)!))
+          if (m.group(1) != null && m.group(1)!.isNotEmpty) m.group(1)!,
+      ];
+      return PluginRemoteProfileRefusal(
+        action: match.group(1)!.toLowerCase(),
+        pluginName: match.group(2)!,
+        message: trimmed,
+        profiles: List.unmodifiable(profiles),
+      );
+    }
+    final lower = trimmed.toLowerCase();
+    if (lower.contains('elsewhere') &&
+        lower.contains('profile') &&
+        lower.contains('--force')) {
+      return PluginRemoteProfileRefusal(
+        action:
+            fallbackAction ??
+            (lower.contains('remove') ? 'remove' : 'disable'),
+        pluginName: fallbackPluginName ?? '',
+        message: trimmed,
+      );
+    }
+    return null;
+  }
+}
+
 /// Result of pre-install `plugins.manage` `inspect` (read-only).
 final class PluginInspectResult {
   PluginInspectResult({
@@ -867,6 +1031,7 @@ final class PluginInspectResult {
     this.agentName,
     this.desktopName,
     this.sha,
+    this.capabilities,
     Iterable<String> warnings = const [],
     this.insecure = false,
     this.error,
@@ -878,12 +1043,16 @@ final class PluginInspectResult {
   final String? agentName;
   final String? desktopName;
   final String? sha;
+  final PluginCapabilityDisclosure? capabilities;
   final List<String> warnings;
   final bool insecure;
   final String? error;
 
   String get shortSha =>
       sha == null ? '' : (sha!.length > 10 ? sha!.substring(0, 10) : sha!);
+
+  Map<String, String>? get capabilityConsent =>
+      capabilities?.toConsentPayload(sha);
 
   static PluginInspectResult decode(Map<String, dynamic> response) {
     if (response['ok'] is! bool) {
@@ -900,6 +1069,9 @@ final class PluginInspectResult {
           ? response['desktop_name'] as String
           : null,
       sha: response['sha'] is String ? response['sha'] as String : null,
+      capabilities: PluginCapabilityDisclosure.tryDecode(
+        response['capabilities'],
+      ),
       warnings: response['warnings'] is List
           ? (response['warnings'] as List).whereType<String>()
           : const [],
@@ -1369,6 +1541,7 @@ final class ProfilePluginsState {
     required this.retryable,
     required this.acknowledgement,
     required this.maintenance,
+    this.remoteProfileRefusal,
     this.autoUpdate,
     this.autoUpdateLoading = false,
     this.autoUpdateLoaded = false,
@@ -1396,6 +1569,7 @@ final class ProfilePluginsState {
   final bool verified, retryable;
   final bool hasObservation;
   final String? error;
+  final PluginRemoteProfileRefusal? remoteProfileRefusal;
   final ProfilePluginAcknowledgement? acknowledgement;
   final PluginMaintenanceResult? maintenance;
   final PluginAutoUpdateState? autoUpdate;

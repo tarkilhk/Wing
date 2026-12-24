@@ -188,6 +188,10 @@ final class AppConnectionItem {
     this.description,
     this.pluginName,
     this.quotaWindow,
+    this.enabledForAgent,
+    this.cliMissing,
+    this.cliLoginTarget,
+    this.cliLoginAccounts = false,
   });
 
   final String id;
@@ -203,6 +207,10 @@ final class AppConnectionItem {
   final String? description;
   final String? pluginName;
   final AppConnectionQuotaWindow? quotaWindow;
+  final bool? enabledForAgent;
+  final String? cliMissing;
+  final ProviderSignInTarget? cliLoginTarget;
+  final bool cliLoginAccounts;
 
   bool get hasActiveAccount => kind == AppConnectionKind.hostedApp && connected;
 
@@ -269,43 +277,60 @@ final class AppConnectionItem {
     required String profileName,
     AppConnectionQuotaWindow? quotaWindow,
   }) {
-    final accountSummary = switch (entry.state) {
-      ProviderAccessState.connected => 'Signed in · ${entry.sourceLabel}',
-      ProviderAccessState.expired => 'Expired · ${entry.sourceLabel}',
-      ProviderAccessState.signedOut => 'Not signed in',
-      ProviderAccessState.external => 'External sign-in · ${entry.sourceLabel}',
-      ProviderAccessState.unknown => 'Sign-in status unavailable',
-    };
-    final agentAccessSummary = switch (entry.state) {
-      ProviderAccessState.connected => 'Default model & routing · $profileName',
-      ProviderAccessState.expired => 'Paused until renewed for $profileName',
-      ProviderAccessState.signedOut =>
-        'Not enabled for $profileName until signed in',
-      ProviderAccessState.external => 'Managed externally for $profileName',
-      ProviderAccessState.unknown => 'Access for $profileName not confirmed',
-    };
-    final (statusLabel, statusTone) = switch (entry.state) {
-      ProviderAccessState.connected => (
-        'Connected',
-        AppConnectionStatusTone.ready,
-      ),
-      ProviderAccessState.expired => (
-        'Sign in again',
-        AppConnectionStatusTone.attention,
-      ),
-      ProviderAccessState.signedOut => (
-        'Not signed in',
-        AppConnectionStatusTone.muted,
-      ),
-      ProviderAccessState.external => (
-        'Check external sign-in',
-        AppConnectionStatusTone.attention,
-      ),
-      ProviderAccessState.unknown => (
-        'Status unavailable',
-        AppConnectionStatusTone.error,
-      ),
-    };
+    final cliMissing = entry.cliMissing;
+    final cliTarget = entry.signIn?.isCliLogin == true ? entry.signIn : null;
+    final accountSummary = cliMissing != null
+        ? 'CLI not installed'
+        : switch (entry.state) {
+            ProviderAccessState.connected => 'Signed in · ${entry.sourceLabel}',
+            ProviderAccessState.expired => 'Expired · ${entry.sourceLabel}',
+            ProviderAccessState.signedOut => 'Not signed in',
+            ProviderAccessState.external =>
+              cliTarget != null
+                  ? 'CLI sign-in available'
+                  : 'External sign-in · ${entry.sourceLabel}',
+            ProviderAccessState.unknown => 'Sign-in status unavailable',
+          };
+    final agentAccessSummary = cliMissing != null
+        ? 'Install provider CLI on server for $profileName'
+        : switch (entry.state) {
+            ProviderAccessState.connected =>
+              'Default model & routing · $profileName',
+            ProviderAccessState.expired =>
+              'Paused until renewed for $profileName',
+            ProviderAccessState.signedOut =>
+              'Not enabled for $profileName until signed in',
+            ProviderAccessState.external =>
+              cliTarget != null
+                  ? 'Sign in with provider CLI for $profileName'
+                  : 'Managed externally for $profileName',
+            ProviderAccessState.unknown =>
+              'Access for $profileName not confirmed',
+          };
+    final (statusLabel, statusTone) = cliMissing != null
+        ? ('CLI missing', AppConnectionStatusTone.attention)
+        : switch (entry.state) {
+            ProviderAccessState.connected => (
+              'Connected',
+              AppConnectionStatusTone.ready,
+            ),
+            ProviderAccessState.expired => (
+              'Sign in again',
+              AppConnectionStatusTone.attention,
+            ),
+            ProviderAccessState.signedOut => (
+              'Not signed in',
+              AppConnectionStatusTone.muted,
+            ),
+            ProviderAccessState.external => (
+              cliTarget != null ? 'Sign in ready' : 'Check external sign-in',
+              AppConnectionStatusTone.attention,
+            ),
+            ProviderAccessState.unknown => (
+              'Status unavailable',
+              AppConnectionStatusTone.error,
+            ),
+          };
     return AppConnectionItem(
       id: 'provider:${entry.id}',
       targetId: entry.id,
@@ -315,9 +340,12 @@ final class AppConnectionItem {
       agentAccessSummary: agentAccessSummary,
       statusLabel: statusLabel,
       statusTone: statusTone,
-      connected: entry.state == ProviderAccessState.connected,
-      needsAttention: entry.needsAttention,
+      connected: cliMissing == null && entry.state == ProviderAccessState.connected,
+      needsAttention: entry.needsAttention || cliMissing != null,
       quotaWindow: quotaWindow,
+      cliMissing: cliMissing,
+      cliLoginTarget: cliTarget,
+      cliLoginAccounts: entry.supportsCliLoginAccounts,
     );
   }
 
@@ -325,6 +353,7 @@ final class AppConnectionItem {
     required List<HostedConnector> catalog,
     required List<HostedConnectorAccount> accounts,
     required String profileName,
+    Map<String, HostedConnectorStatus>? connectorStatuses,
   }) {
     final items = <AppConnectionItem>[];
     final seenSlugs = <String>{};
@@ -342,6 +371,10 @@ final class AppConnectionItem {
         (a) => a.status == 'failed' || a.status == 'revoked',
       );
       final hasExpired = liveAccounts.any((a) => a.status == 'expired');
+      final agentStatus = connectorStatuses?[slug];
+      final enabledForAgent = activeAccounts.isNotEmpty
+          ? agentStatus?.enabled
+          : null;
 
       final String accountSummary;
       if (activeAccounts.length == 1) {
@@ -359,7 +392,9 @@ final class AppConnectionItem {
 
       final String agentAccessSummary;
       if (activeAccounts.isNotEmpty) {
-        agentAccessSummary = 'Enabled for $profileName';
+        agentAccessSummary = enabledForAgent == false
+            ? 'Disabled for $profileName'
+            : 'Enabled for $profileName';
       } else if (hasPending) {
         agentAccessSummary = 'Requested by $profileName';
       } else if (liveAccounts.isNotEmpty) {
@@ -370,6 +405,9 @@ final class AppConnectionItem {
 
       final (String statusLabel, AppConnectionStatusTone statusTone) = () {
         if (activeAccounts.isNotEmpty) {
+          if (enabledForAgent == false) {
+            return ('Disabled for agent', AppConnectionStatusTone.muted);
+          }
           if (hasError || hasExpired || hasPending) {
             return ('Connected · attention', AppConnectionStatusTone.attention);
           }
@@ -404,6 +442,7 @@ final class AppConnectionItem {
         needsAttention:
             statusTone == AppConnectionStatusTone.attention ||
             statusTone == AppConnectionStatusTone.error,
+        enabledForAgent: enabledForAgent,
       );
     }
 

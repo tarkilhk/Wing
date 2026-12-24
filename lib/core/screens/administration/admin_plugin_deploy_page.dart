@@ -581,6 +581,51 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
     _scrollToTopForBanner();
 
     await _session.remove(targetProfiles);
+    if (!mounted || _session.remoteProfileRefusals.isEmpty) return;
+    await _promptForceRemoveIfRefused();
+  }
+
+  Future<void> _promptForceRemoveIfRefused() async {
+    if (!mounted) return;
+    final refusals = _session.remoteProfileRefusals;
+    if (refusals.isEmpty) return;
+    final target = _session.state.target;
+    final refusedProfiles = refusals.keys.toSet();
+    final affected = {
+      for (final refusal in refusals.values) ...refusal.profiles,
+    }.toList()..sort();
+    final affectedCopy = affected.isEmpty
+        ? 'another profile'
+        : affected.length == 1
+        ? 'profile "${affected.single}"'
+        : 'profiles ${affected.map((p) => '"$p"').join(', ')}';
+    await adminConfirmAction<bool>(
+      context,
+      'Remove ${target.displayName} anyway?',
+      '${target.displayName} is currently running $affectedCopy elsewhere. '
+      'Turn it off there first for a clean handoff, or remove it anyway to override the check.',
+      action: 'Remove anyway',
+      actionIcon: Icons.delete_outline,
+      destructive: true,
+      progressLabel: 'Removing ${target.displayName}',
+      onConfirm: () async {
+        await _session.remove(refusedProfiles, force: true);
+        final stillFailed = _session.state.profiles
+            .where(
+              (row) =>
+                  refusedProfiles.contains(row.profile.name) &&
+                  row.isTerminalFailure,
+            )
+            .toList();
+        if (stillFailed.isNotEmpty) {
+          return AdminActionResult.failed(
+            stillFailed.first.outcomeSummary ??
+                'Could not remove ${target.displayName}.',
+          );
+        }
+        return const AdminActionResult.completed(true);
+      },
+    );
   }
 
   @override
@@ -745,7 +790,14 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                                   : 'Retry ${failedNames.length} failed profiles',
                               onPressed: () => unawaited(
                                 isRemoveMode
-                                    ? _confirmAndRunRemove(failedNames)
+                                    ? (_session.remoteProfileRefusals.isNotEmpty &&
+                                              failedNames.any(
+                                                _session
+                                                    .remoteProfileRefusals
+                                                    .containsKey,
+                                              )
+                                          ? _promptForceRemoveIfRefused()
+                                          : _confirmAndRunRemove(failedNames))
                                     : _runDeploy(failedNames),
                               ),
                               icon: const Icon(Icons.refresh),
@@ -844,6 +896,43 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
                     color: tokens.muted,
                   ),
                 ),
+                if (_session.inspectedCapabilities case final caps?
+                    when caps.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.sm),
+                  Card(
+                    key: const ValueKey('plugin-deploy-capabilities-summary'),
+                    margin: EdgeInsets.zero,
+                    child: Padding(
+                      padding: const EdgeInsets.all(WingSpacing.md),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          Text(
+                            'Approved capabilities (${caps.declared.length})',
+                            style: theme.textTheme.labelMedium?.copyWith(
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: WingSpacing.xs),
+                          for (var i = 0; i < caps.declared.length; i++) ...[
+                            if (i > 0) const SizedBox(height: WingSpacing.xs),
+                            Text(
+                              caps.declared[i],
+                              style: tokens.typography.mono.copyWith(
+                                fontWeight: FontWeight.w600,
+                              ),
+                            ),
+                            if (caps.descriptionFor(caps.declared[i])
+                                case final desc when desc.isNotEmpty) ...[
+                              const SizedBox(height: 2),
+                              Text(desc, style: theme.textTheme.bodySmall),
+                            ],
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
                 const SizedBox(height: WingSpacing.md),
               ] else ...[
                 Text(

@@ -17,6 +17,8 @@ class ProfileCapability {
   final String? platformLabel;
   final String? category;
   final String? provenance;
+  final String? path;
+  final String? revoked;
   final List<String> tools;
   final bool hasTools;
 
@@ -30,9 +32,17 @@ class ProfileCapability {
     required this.platformLabel,
     required this.category,
     required this.provenance,
+    this.path,
+    this.revoked,
     required Iterable<String> tools,
     required this.hasTools,
   }) : tools = List.unmodifiable(tools);
+
+  bool get isRevoked => revoked != null && revoked!.isNotEmpty;
+
+  String get identityKey => path ?? name;
+
+  bool get pickable => !isRevoked;
 
   ProfileCapabilityGroup get group => !enabled
       ? ProfileCapabilityGroup.disabled
@@ -44,7 +54,7 @@ class ProfileCapability {
 
   String subtitle(ProfileCapabilityKind kind) =>
       kind == ProfileCapabilityKind.skills
-      ? '${category ?? 'Skill'} · ${provenance ?? 'Installed'}'
+      ? '${isRevoked ? 'Revoked · ' : ''}${category ?? 'Skill'} · ${provenance ?? 'Installed'}'
       : '${enabled ? 'Enabled' : 'Off'} · ${configured == null
             ? 'Setup status unavailable'
             : configured!
@@ -52,7 +62,9 @@ class ProfileCapability {
             : 'Setup needed'}${platformLabel == null ? '' : ' · $platformLabel'}';
 
   bool matches(String query) =>
-      '$name $title $description'.toLowerCase().contains(query.toLowerCase());
+      '$name $title $description ${revoked ?? ''}'.toLowerCase().contains(
+        query.toLowerCase(),
+      );
 
   bool matchesFilter(ProfileCapabilityFilter filter) => switch (filter) {
     ProfileCapabilityFilter.all => true,
@@ -70,6 +82,8 @@ class ProfileCapability {
     platformLabel: platformLabel,
     category: category,
     provenance: provenance,
+    path: path,
+    revoked: revoked,
     tools: tools,
     hasTools: hasTools,
   );
@@ -80,13 +94,12 @@ class ProfileCapability {
   ) {
     final data = response['data'];
     if (data is! List) throw const FormatException('Invalid capability list');
-    final names = <String>{};
+    final keys = <String>{};
     final rows = <ProfileCapability>[];
     for (final value in data) {
       if (value is! Map ||
           value['name'] is! String ||
           (value['name'] as String).isEmpty ||
-          !names.add(value['name'] as String) ||
           value['enabled'] is! bool ||
           (kind == ProfileCapabilityKind.tools &&
               value['configured'] is! bool)) {
@@ -100,12 +113,22 @@ class ProfileCapability {
         return field as String?;
       }
 
+      final name = value['name'] as String;
+      final rawPath = text('path');
+      final path = rawPath != null && rawPath.isNotEmpty ? rawPath : null;
+      final rawRevoked = text('revoked')?.trim();
+      final revoked =
+          rawRevoked != null && rawRevoked.isNotEmpty ? rawRevoked : null;
+      final key = path ?? name;
+      if (!keys.add(key)) {
+        throw const FormatException('Invalid capability row');
+      }
+
       final tools = value['tools'];
       if (tools != null &&
           (tools is! List || tools.any((item) => item is! String))) {
         throw const FormatException('Invalid capability tools');
       }
-      final name = value['name'] as String;
       rows.add(
         ProfileCapability(
           name: name,
@@ -119,6 +142,8 @@ class ProfileCapability {
           platformLabel: text('platform_label'),
           category: text('category'),
           provenance: text('provenance'),
+          path: path,
+          revoked: revoked,
           tools: tools == null ? const [] : tools.cast<String>(),
           hasTools: tools != null,
         ),
@@ -169,4 +194,6 @@ class ProfileCapabilitiesState {
   bool get busy => operation != ProfileCapabilitiesOperation.idle;
   bool get saving => operation == ProfileCapabilitiesOperation.saving;
   bool get canToggle => verified && !loading && !busy;
+  List<ProfileCapability> get selectableSkills =>
+      List.unmodifiable(rows.where((row) => row.pickable));
 }

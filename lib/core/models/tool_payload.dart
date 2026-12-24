@@ -1,5 +1,63 @@
 import 'dart:convert';
 
+/// Delivery disposition reported on settled connector tool results.
+enum ToolEffectDisposition { outcomeUnknown, notSent }
+
+/// Detects Hermes connector delivery disposition from a decoded tool payload
+/// (and optional raw output). [ToolEffectDisposition.outcomeUnknown] takes
+/// precedence over [ToolEffectDisposition.notSent] because an earlier
+/// transmission may have already taken effect remotely.
+ToolEffectDisposition? detectToolEffectDisposition(
+  Object? decoded, {
+  String? raw,
+}) {
+  var sawNotSent = false;
+
+  bool isNotSentText(Object? value) =>
+      value is String &&
+      value.trimLeft().toLowerCase().startsWith('not sent:');
+
+  bool isUnknownCode(Object? value) => value == 'OUTCOME_UNKNOWN';
+
+  bool inspectMap(Map map) {
+    if (map['effect_disposition'] == 'unknown' || isUnknownCode(map['code'])) {
+      return true;
+    }
+    final error = map['error'];
+    if (error is Map) {
+      if (isUnknownCode(error['code']) ||
+          error['effect_disposition'] == 'unknown') {
+        return true;
+      }
+      if (isNotSentText(error['message'])) {
+        sawNotSent = true;
+      }
+    } else if (isNotSentText(error)) {
+      sawNotSent = true;
+    }
+    if (isNotSentText(map['message']) || isNotSentText(map['detail'])) {
+      sawNotSent = true;
+    }
+    final results = map['results'];
+    if (results is List) {
+      for (final entry in results) {
+        if (entry is Map && inspectMap(entry)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  if (decoded is Map && inspectMap(decoded)) {
+    return ToolEffectDisposition.outcomeUnknown;
+  }
+  if (sawNotSent || isNotSentText(decoded) || isNotSentText(raw)) {
+    return ToolEffectDisposition.notSent;
+  }
+  return null;
+}
+
 /// Decode delivered JSON for presentation, preserving raw output at its source.
 Object? decodeToolPayload(String? raw) {
   if (raw == null) return null;

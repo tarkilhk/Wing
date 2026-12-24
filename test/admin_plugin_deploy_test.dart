@@ -2928,4 +2928,97 @@ void main() {
       },
     );
   }
+
+  testWidgets(
+    'AdminPluginDeployPage remove mode confirms forced removal via adminConfirmAction on remote-profile refusal',
+    (tester) async {
+      final fixture = _MultiProfilePluginsFixture(
+        profileNames: const ['default', 'work'],
+      );
+      addTearDown(fixture.http.server.close);
+      fixture.pluginsByProfile['default'] = [
+        {
+          'key': 'cloud-runner',
+          'name': 'cloud-runner',
+          'source': 'user',
+          'description': 'Runs remote profiles',
+          'status': 'enabled',
+          'version': '1.0.0',
+        },
+      ];
+      final baseRpc = fixture.http.rpcOverride!;
+      Completer<void>? forceRemoveGate;
+      final removeCalls = <Map<String, dynamic>>[];
+      fixture.http.rpcOverride = (method, params) async {
+        if (params['action'] == 'remove') {
+          removeCalls.add({...params});
+          if (params['force'] != true) {
+            throw JsonRpcError(
+              'plugins.manage',
+              "Cannot remove plugin 'cloud-runner' while it is running profile 'work' elsewhere. "
+              "Turn it off for profile 'work' first, or pass --force.",
+              code: 5026,
+            );
+          }
+          if (forceRemoveGate != null) {
+            await forceRemoveGate.future;
+          }
+        }
+        return baseRpc(method, params);
+      };
+
+      final currentSession = fixture.sessionFor('default');
+      addTearDown(currentSession.dispose);
+      await currentSession.refresh();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminPluginDeployPage(
+            initialMode: PluginMultiProfileMode.remove,
+            initialSelection: PluginMultiProfileInitialSelection.currentProfile,
+            allowRemoveMode: true,
+            createSession: () =>
+                PluginMultiProfileDeploySession.fromProfileSession(
+                  currentSession,
+                  const PluginDeployTarget(
+                    displayName: 'cloud-runner',
+                    pluginKey: 'cloud-runner',
+                  ),
+                ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byKey(const ValueKey('plugin-remove-confirm')));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.byKey(const ValueKey('plugin-remove-dialog-confirm')),
+      );
+      await tester.pumpAndSettle();
+
+      // Refusal triggers adminConfirmAction override dialog.
+      expect(find.text('Remove cloud-runner anyway?'), findsOneWidget);
+      expect(find.textContaining('profile "work"'), findsOneWidget);
+
+      // Confirm keeps dialog open with busy state while forced remove runs.
+      forceRemoveGate = Completer<void>();
+      await tester.tap(find.byTooltip('Remove anyway'));
+      await tester.pump();
+      expect(find.text('Remove cloud-runner anyway?'), findsOneWidget);
+      expect(find.bySemanticsLabel('Removing cloud-runner'), findsOneWidget);
+
+      forceRemoveGate.complete();
+      forceRemoveGate = null;
+      await tester.pumpAndSettle();
+
+      expect(find.text('Remove cloud-runner anyway?'), findsNothing);
+      expect(removeCalls, hasLength(2));
+      expect(removeCalls.first['force'], isNull);
+      expect(removeCalls.last['force'], isTrue);
+      expect(find.text('Removed'), findsWidgets);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

@@ -156,6 +156,43 @@ Future<bool> _showPluginCapabilityConsentDialog(
       false;
 }
 
+/// Prompts the user to confirm disabling [plugin] with `force: true` when
+/// Hermes refused because the plugin is currently running another profile
+/// elsewhere. Uses [adminConfirmAction] so the dialog stays open with
+/// `StudioFormActions(busy: true)` while the forced disable runs.
+Future<bool> confirmForceDisablePlugin({
+  required BuildContext context,
+  required ProfilePluginsSession session,
+  required ProfilePlugin plugin,
+  required PluginRemoteProfileRefusal refusal,
+}) async {
+  final affected = refusal.profiles.isEmpty
+      ? 'another profile'
+      : refusal.profiles.length == 1
+      ? 'profile "${refusal.profiles.single}"'
+      : 'profiles ${refusal.profiles.map((p) => '"$p"').join(', ')}';
+  final confirmed = await adminConfirmAction<bool>(
+    context,
+    'Disable ${plugin.name} anyway?',
+    '${plugin.name} is currently running $affected elsewhere. '
+    'Turn it off there first for a clean handoff, or disable it anyway to override the check.',
+    action: 'Disable anyway',
+    actionIcon: Icons.power_settings_new,
+    destructive: true,
+    progressLabel: 'Disabling ${plugin.name}',
+    onConfirm: () async {
+      final current = session.state.pluginByKey(plugin.key) ?? plugin;
+      await session.toggle(current, false, force: true);
+      final error = session.state.error;
+      if (error != null) {
+        return AdminActionResult.failed(error);
+      }
+      return const AdminActionResult.completed(true);
+    },
+  );
+  return confirmed == true;
+}
+
 /// Prompts the user to review and explicitly approve handing off a concrete
 /// terminal-only `hermes plugins ...` command to Hermes chat.
 Future<bool> confirmAndRunPluginTerminalAction({
@@ -556,6 +593,18 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
     _clearUpdateBanner(clearTransientActivation: true);
     await _session.toggle(plugin, enabled);
     if (!mounted) return;
+    if (!enabled) {
+      final refusal = _session.state.remoteProfileRefusal;
+      if (refusal != null) {
+        await confirmForceDisablePlugin(
+          context: context,
+          session: _session,
+          plugin: plugin,
+          refusal: refusal,
+        );
+        if (!mounted) return;
+      }
+    }
     final state = _session.state;
     if (state.error == null && state.acknowledgement?.restartRequired == true) {
       adminMessage(
@@ -830,13 +879,19 @@ class _AdminPluginDetailPageState extends State<AdminPluginDetailPage> {
         onDismissed: _clearAbsorbedLiveActivation,
       );
     } else {
+      final detailText =
+          activation != null &&
+              activation.dashboardApiFailed.isNotEmpty &&
+              !activation.restartRequired
+          ? 'Dashboard API failed to reload (${activation.dashboardApiFailed.join(', ')}); the previous version keeps serving.'
+          : activation?.needsRestart == true
+          ? 'Restart Hermes to finish applying this update.'
+          : 'Plugin reloaded on Hermes.';
       _operation.succeed(
         title: resolvedVersion.isNotEmpty
             ? 'Updated to v$resolvedVersion'
             : 'Updated ${outcome.name}',
-        detail: activation?.needsRestart == true
-            ? 'Restart Hermes to finish applying this update.'
-            : 'Plugin reloaded on Hermes.',
+        detail: detailText,
         semanticsLabel: 'Updated ${outcome.name}',
         duration: pluginUpdateConfirmationDuration,
         onDismissed: _clearAbsorbedLiveActivation,
@@ -1776,6 +1831,8 @@ class _ActivationReceiptBanner extends StatelessWidget {
         'Restart required in: ${receipt.missingIn.join(', ')}',
       if (receipt.restartRequired && receipt.missingIn.isEmpty)
         'Restart Hermes to finish applying this plugin.',
+      if (receipt.dashboardApiFailed.isNotEmpty)
+        'Dashboard API failed to reload (${receipt.dashboardApiFailed.join(', ')}); the previous version keeps serving.',
       if (receipt.loadError != null) 'Load error: ${receipt.loadError}',
     ];
 
@@ -1925,10 +1982,14 @@ class _ActivationReceiptBanner extends StatelessWidget {
                       Text('• $line', style: theme.textTheme.bodySmall),
                   ],
                   if (restartLines.isNotEmpty) ...[
-                    if (liveLines.isNotEmpty || deferredLines.isNotEmpty)
+                    if (hasLiveSection || deferredLines.isNotEmpty)
                       const SizedBox(height: WingSpacing.sm),
                     Text(
-                      'Needs restart',
+                      receipt.restartRequired ||
+                              receipt.missingDependencies.isNotEmpty ||
+                              receipt.missingIn.isNotEmpty
+                          ? 'Needs restart'
+                          : 'Reload warnings',
                       style: theme.textTheme.titleSmall?.copyWith(
                         color: tokens.warning,
                         fontWeight: FontWeight.w600,

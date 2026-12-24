@@ -641,4 +641,146 @@ void main() {
       expect(received?.queryParameters['code'], 'real-1');
     });
   });
+
+  group('U23: CLI-backed provider sign-in (cli_login)', () {
+    test(
+      'ProviderAccess & ProviderSignInTarget parse cli_missing and cli_login metadata',
+      () {
+        final missingAccess = ProviderAccess({
+          'id': 'claude-code',
+          'name': 'Claude Code',
+          'flow': 'external',
+          'cli_missing': 'Install the Claude Code CLI on the server first.',
+          'cli_login': {'accounts': true},
+          'status': {'logged_in': false},
+        });
+        expect(
+          missingAccess.cliMissing,
+          'Install the Claude Code CLI on the server first.',
+        );
+        expect(missingAccess.supportsCliLogin, isFalse);
+        expect(ProviderSignInTarget.tryFromAccess(missingAccess), isNull);
+        final missingEntry = ProviderInventoryEntry(missingAccess);
+        expect(missingEntry.cliMissing, missingAccess.cliMissing);
+        expect(missingEntry.statusLabel, 'CLI not installed');
+
+        final cliAccess = ProviderAccess({
+          'id': 'claude-code',
+          'name': 'Claude Code',
+          'flow': 'external',
+          'cli_login': {'accounts': true},
+          'status': {'logged_in': false},
+        });
+        expect(cliAccess.supportsCliLogin, isTrue);
+        expect(cliAccess.supportsCliLoginAccounts, isTrue);
+        final target = ProviderSignInTarget.tryFromAccess(cliAccess);
+        expect(target, isNotNull);
+        expect(target!.flow, ProviderSignInFlow.cliLogin);
+        expect(target.isCliLogin, isTrue);
+        expect(target.supportsAccounts, isTrue);
+        expect(target.account, 'primary');
+        expect(target.withAccount('new').account, 'new');
+      },
+    );
+
+    test(
+      'ProviderDeviceSignInSession runs cli_login start, polls URLs, submits pending code, and approves',
+      () async {
+        final f = ProviderEditFixture()
+          ..startResponse = {
+            'session_id': 'cli-session-1',
+            'flow': 'cli_login',
+            'account': 'new',
+            'expires_in': 900,
+            'poll_interval': 1,
+          }
+          ..pollResponse = {
+            'session_id': 'cli-session-1',
+            'status': 'pending',
+            'account': 'new',
+            'auth_url': 'https://claude.ai/oauth/authorize?code=1',
+            'callback_url': 'http://127.0.0.1:41234/callback',
+            'cli_message': 'Paste code from browser',
+          }
+          ..submitResponse = {'ok': true, 'status': 'pending'};
+        final mutations = <(String, Set<ProfileHealthMutation>)>[];
+        f.server.addProfileMutationListener(
+          (profile, kinds) => mutations.add((profile, kinds)),
+        );
+        final session = ProviderDeviceSignInSession(
+          f.server.profile('personal'),
+          const ProviderSignInTarget(
+            id: 'claude-code',
+            name: 'Claude Code',
+            flow: ProviderSignInFlow.cliLogin,
+            supportsAccounts: true,
+            account: 'new',
+          ),
+        );
+        addTearDown(session.dispose);
+
+        await session.start();
+        expect(session.pending, isTrue);
+        expect(session.account, 'new');
+        expect(session.authUrl, isNull);
+        final startReq = f.requests.singleWhere(
+          (r) => r.$1 == 'POST' && r.$2 == 'providers/oauth/claude-code/start',
+        );
+        expect(startReq.$4, {'profile': 'personal', 'account': 'new'});
+
+        await session.poll();
+        expect(
+          session.authUrl,
+          Uri.parse('https://claude.ai/oauth/authorize?code=1'),
+        );
+        expect(
+          session.callbackUrl,
+          Uri.parse('http://127.0.0.1:41234/callback'),
+        );
+        expect(session.cliMessage, 'Paste code from browser');
+
+        // Submit code returns ok:true + status:pending for cli_login.
+        expect(await session.submitCallback('paste-code-99'), isTrue);
+        expect(session.pending, isTrue);
+        expect(session.canSubmit, isTrue);
+        expect(f.submits.single.$3, {
+          'session_id': 'cli-session-1',
+          'code': 'paste-code-99',
+        });
+
+        // Next poll approves and notifies providerAccess health mutation.
+        f.pollResponse = {
+          'session_id': 'cli-session-1',
+          'status': 'approved',
+          'account': 'new',
+        };
+        await session.poll();
+        expect(session.status, ProviderDeviceStatus.approved);
+        expect(session.pending, isFalse);
+        expect(mutations, hasLength(1));
+        expect(mutations.single.$2, {ProfileHealthMutation.providerAccess});
+      },
+    );
+
+    test(
+      'cli_login rejects mismatched start flow and cancels returned session',
+      () async {
+        final f = ProviderEditFixture(); // returns flow: device_code
+        final session = ProviderDeviceSignInSession(
+          f.server.profile('personal'),
+          const ProviderSignInTarget(
+            id: 'claude-code',
+            name: 'Claude Code',
+            flow: ProviderSignInFlow.cliLogin,
+          ),
+        );
+        addTearDown(session.dispose);
+
+        await session.start();
+        expect(session.session, isNull);
+        expect(session.unknownStart, isTrue);
+        expect(f.cancelled, ['owned-session']);
+      },
+    );
+  });
 }

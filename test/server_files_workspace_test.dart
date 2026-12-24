@@ -85,18 +85,47 @@ class _FakeServerFilesHost {
   };
 
   final requests = <(String, Object?)>[];
+  bool fsRenameSupported = false;
   Completer<void>? readDirectoryGate;
   Completer<void>? uploadGate;
+  Completer<void>? renameGate;
   Completer<void>? deleteGate;
   Completer<void>? readTextGate;
   Completer<void>? writeTextGate;
   bool failUpload = false;
+  Object? renameError;
 
   ServerFilesRepository createRepository({
     bool allowDelete = true,
   }) => ServerFilesRepository(
     read: (endpoint, query) async {
       requests.add((endpoint, query));
+      if (endpoint == 'status') {
+        return {'fs_rename': fsRenameSupported};
+      }
+      if (endpoint == 'fs/stat') {
+        final path = query['path']!;
+        final parent = ServerReferencePath.pathContext.dirname(path);
+        final rows = directories[parent];
+        final match = rows
+            ?.where((row) => row['path'] == path && row['is_directory'] == false)
+            .firstOrNull;
+        if (match == null) {
+          throw const DashboardHttpException(
+            404,
+            'fs/stat',
+            responseDetail: 'File not found',
+          );
+        }
+        final size = match['size'] as int;
+        final mtime = (match['mtime'] as num).toDouble();
+        return {
+          'path': path,
+          'size': size,
+          'mtimeMs': mtime * 1000.0,
+          'stamp': 'stamp-$path-$size-$mtime',
+        };
+      }
       if (endpoint == 'files') {
         if (readDirectoryGate != null) await readDirectoryGate!.future;
         final path = query['path'] ?? '/srv/project';
@@ -168,6 +197,42 @@ class _FakeServerFilesHost {
         directories[parent]?.add(entry);
         fileContents[path] = utf8.decode(bytes, allowMalformed: true);
         return {'ok': true, 'path': path, 'entry': entry};
+      }
+      if (endpoint == 'fs/rename') {
+        if (renameGate != null) await renameGate!.future;
+        if (renameError != null) throw renameError!;
+        final oldPath = body['path'] as String;
+        final newName = body['name'] as String;
+        final parent = ServerReferencePath.pathContext.dirname(oldPath);
+        final newPath = ServerReferencePath.pathContext.join(parent, newName);
+        final rows = directories[parent];
+        final existing = rows?.where((row) => row['path'] == oldPath).firstOrNull;
+        if (existing == null) {
+          throw const DashboardHttpException(
+            404,
+            'fs/rename',
+            responseDetail: 'File not found',
+          );
+        }
+        if (rows!.any((row) => row['path'] == newPath)) {
+          throw const DashboardHttpException(
+            409,
+            'fs/rename',
+            responseDetail: 'Path already exists',
+          );
+        }
+        existing['name'] = newName;
+        existing['path'] = newPath;
+        if (existing['is_directory'] == true) {
+          final movedChildren = directories.remove(oldPath);
+          if (movedChildren != null) {
+            directories[newPath] = movedChildren;
+          }
+        } else {
+          final content = fileContents.remove(oldPath);
+          if (content != null) fileContents[newPath] = content;
+        }
+        return {'ok': true, 'path': newPath};
       }
       throw StateError('Unexpected write $endpoint');
     },
@@ -370,7 +435,16 @@ void main() {
 
       final doc = await session.readTextForEdit('/srv/project/README.md');
       expect(doc.preview.text, '# Hello Project');
-      expect(doc.baseline, const RemoteFileFingerprint(size: 15, mtime: 100.0));
+      expect(
+        doc.baseline,
+        const RemoteFileFingerprint(
+          size: 15,
+          mtime: 100.0,
+          stamp: 'stamp-/srv/project/README.md-15-100.0',
+        ),
+      );
+      expect(host.requests.where((r) => r.$1 == 'fs/stat'), hasLength(1));
+      expect(host.requests.where((r) => r.$1 == 'files'), isEmpty);
 
       // Mutate file externally -> saveTextEdit must refuse overwrite.
       host.mutateFileExternally(
@@ -1127,6 +1201,127 @@ void main() {
         find.byKey(const ValueKey('server-files-error')),
         findsOneWidget,
       );
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'ServerFilesScreen shows icon-only Rename only when fs_rename is supported, holds StudioDialog busy state, recovers on 501, and tracks renamed path',
+    (tester) async {
+      final host = _FakeServerFilesHost()..fsRenameSupported = false;
+      late ServerFilesWorkspaceSession session;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: ServerFilesScreen(
+            initialPath: '/srv/project',
+            createSession: () {
+              session = ServerFilesWorkspaceSession(
+                repository: host.createRepository(),
+                remoteFiles: OwnedRemoteFiles(
+                  source: host.createRemoteFilesSource(),
+                  profileName: 'work',
+                  storedSessionId: null,
+                  release: () {},
+                ),
+                isCurrent: () => true,
+                rootPath: '/srv/project',
+              );
+              return session;
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Hidden when status.fs_rename is false.
+      expect(
+        find.byKey(const ValueKey('server-file-rename-/srv/project/README.md')),
+        findsNothing,
+      );
+
+      // Refresh after fs_rename becomes true -> Rename icon appears on rows.
+      host.fsRenameSupported = true;
+      await session.refresh();
+      await tester.pumpAndSettle();
+      final renameButton = find.byKey(
+        const ValueKey('server-file-rename-/srv/project/README.md'),
+      );
+      expect(renameButton, findsOneWidget);
+      expect(tester.getSize(renameButton).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(renameButton).height, greaterThanOrEqualTo(48));
+
+      // Open Rename dialog -> reject path separator client-side without network call.
+      await tester.tap(renameButton);
+      await tester.pumpAndSettle();
+      await tester.enterText(
+        find.byKey(const ValueKey('server-files-rename-input')),
+        'sub/README.md',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('server-files-rename-confirm')));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Enter a valid name without path separators.'),
+        findsOneWidget,
+      );
+      expect(host.requests.where((r) => r.$1 == 'fs/rename'), isEmpty);
+
+      // Held 501 failure keeps dialog open with busy StudioFormActions then surfaces error inline.
+      host.renameGate = Completer<void>();
+      host.renameError = const DashboardHttpException(
+        501,
+        'fs/rename',
+        responseDetail: 'Atomic rename is not supported on this filesystem',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('server-files-rename-input')),
+        'OVERVIEW.md',
+      );
+      await tester.pump();
+      await tester.tap(find.byKey(const ValueKey('server-files-rename-confirm')));
+      await tester.pump();
+      expect(
+        find.byKey(const ValueKey('server-files-rename-confirm')),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel('Renaming file'), findsOneWidget);
+      host.renameGate!.complete();
+      await tester.pumpAndSettle();
+      expect(
+        find.descendant(
+          of: find.byType(AlertDialog),
+          matching: find.text(
+            'Atomic rename is not supported on this filesystem.',
+          ),
+        ),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('server-files-rename-input')),
+        findsOneWidget,
+      );
+
+      // Retry succeeds -> closes dialog, refreshes directory, and tracks updated path.
+      host.renameGate = null;
+      host.renameError = null;
+      await tester.tap(find.byKey(const ValueKey('server-files-rename-confirm')));
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('server-files-rename-input')),
+        findsNothing,
+      );
+      expect(find.text('OVERVIEW.md'), findsOneWidget);
+      expect(find.text('README.md'), findsNothing);
+      expect(
+        session.resolvePath('/srv/project/README.md'),
+        '/srv/project/OVERVIEW.md',
+      );
+      // Reading via old path transparently resolves to renamed path for open viewers/editors.
+      final preview = await session.readText('/srv/project/README.md');
+      expect(preview.path, '/srv/project/OVERVIEW.md');
+      expect(preview.text, '# Hello Project');
       expect(tester.takeException(), isNull);
     },
   );

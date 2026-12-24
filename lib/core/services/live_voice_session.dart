@@ -115,7 +115,29 @@ class LiveVoiceSession extends ChangeNotifier {
     return text;
   }
 
+  void _appendRecentSpeech(bool user, String text) {
+    final cleaned = text.trim();
+    if (cleaned.isEmpty) return;
+    final line = '${user ? 'User' : 'Voice'}: ${_bounded(cleaned)}';
+    _recentSpeech = _speechTail(
+      _recentSpeech.isEmpty ? line : '$_recentSpeech\n$line',
+    );
+  }
+
+  void _flushSpeakerBuffer(bool user) {
+    final pending = user ? _input : _output;
+    if (user) {
+      _input = '';
+    } else {
+      _output = '';
+    }
+    _appendRecentSpeech(user, pending);
+  }
+
   void _completePendingSpeaker(bool user) {
+    if (_protocol.isLiveApi) {
+      _flushSpeakerBuffer(user);
+    }
     final index = _pendingSpeech.remove(user);
     if (index == null) return;
     final turns = _transcripts[_conversation?.key];
@@ -371,9 +393,11 @@ class LiveVoiceSession extends ChangeNotifier {
         }
         _changed();
       case VoiceTranscript():
-        if (_protocol.isLiveApi && !parsed.complete) {
+        if (_protocol.isLiveApi &&
+            !parsed.complete &&
+            parsed.text.isNotEmpty) {
           // API mode emits deltas without turn.done; switching speakers seals
-          // the opposite speaker's pending transcript bubble cleanly.
+          // and flushes the opposite speaker's pending transcript cleanly.
           _completePendingSpeaker(!parsed.user);
         }
         final spoken = _recordSpeech(parsed);
@@ -388,9 +412,7 @@ class LiveVoiceSession extends ChangeNotifier {
         }
         var accumulated = parsed.user ? _input : _output;
         if (parsed.complete) {
-          _recentSpeech = _speechTail(
-            '$_recentSpeech\n${parsed.user ? 'User' : 'Voice'}: ${_bounded(spoken)}',
-          );
+          _appendRecentSpeech(parsed.user, spoken);
           accumulated = '';
         } else {
           accumulated = _bounded(accumulated + parsed.text);
@@ -448,15 +470,19 @@ class LiveVoiceSession extends ChangeNotifier {
       if (request.action == 'invalid' || request.text.trim().isEmpty) {
         throw const FormatException('Invalid voice request');
       }
+      if (_protocol.isLiveApi) {
+        _completePendingSpeaker(true);
+        _completePendingSpeaker(false);
+      }
       result = await conversation.delegate(
         request.action,
         request.text,
         delegationId: request.id,
         voiceContext: _speechTail(
           [
-            _recentSpeech,
-            if (_input.isNotEmpty) 'User: $_input',
-            if (_output.isNotEmpty) 'Voice: $_output',
+            if (_recentSpeech.isNotEmpty) _recentSpeech,
+            if (_input.trim().isNotEmpty) 'User: ${_input.trim()}',
+            if (_output.trim().isNotEmpty) 'Voice: ${_output.trim()}',
           ].join('\n'),
         ),
       );

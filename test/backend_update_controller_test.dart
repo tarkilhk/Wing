@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/backend_update.dart';
 import 'package:wing/core/models/hermes_profile.dart';
 import 'package:wing/core/services/backend_update_controller.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/profile_gateway.dart';
 import 'package:wing/core/services/profiles_repository.dart';
 
@@ -22,6 +23,8 @@ const _available = <String, dynamic>{
 class _UpdateHost {
   final source = BackendUpdateChannelFixture();
   Map<String, dynamic> checkResponse = _available;
+  bool? channelSelectable;
+  bool omitChannelMetadata = false;
   Map<String, dynamic> statusResponse = {
     'name': 'hermes-update',
     'running': true,
@@ -46,22 +49,50 @@ class _UpdateHost {
     'summary': {'outcome': 'success'},
   };
   Completer<Map<String, dynamic>>? pendingPost;
+  Completer<Map<String, dynamic>>? pendingChannelPost;
   Completer<Map<String, dynamic>>? pendingCheck;
   Completer<Map<String, dynamic>>? pendingStatus;
+  Object? channelPostError;
   bool postFails = false;
   bool statusFails = false;
   final reads = <(String, Map<String, String>)>[];
   final posts = <(String, Map<String, dynamic>)>[];
+  final channelPosts = <(String, Map<String, dynamic>)>[];
+
+  Map<String, dynamic> _stockCheckPayload([Map<String, dynamic>? base]) {
+    final payload = Map<String, dynamic>.of(base ?? checkResponse);
+    final selectable =
+        channelSelectable ??
+        (payload['can_apply'] == true &&
+            (source.channel != 'main' ||
+                source.branch == null ||
+                source.branch == 'main'));
+    if (!omitChannelMetadata) {
+      payload.putIfAbsent('channel', () => source.channel);
+      if (source.branch != null) {
+        payload.putIfAbsent('branch', () => source.branch);
+      }
+      if (source.targetVersion != null) {
+        payload.putIfAbsent('source_version', () => source.targetVersion);
+      }
+      payload.putIfAbsent('ahead_of_release', () => source.aheadOfRelease);
+      payload.putIfAbsent('channel_selectable', () => selectable);
+      if (source.rollback) {
+        payload.putIfAbsent('rollback_to', () => source.targetVersion ?? '0.21.6');
+      }
+    }
+    return payload;
+  }
+
+  BackendUpdateChannel get approvedChannel =>
+      BackendUpdateChannel.fromCheck(
+        BackendUpdateCheck.fromJson(_stockCheckPayload()),
+      )!;
 
   late final gateway = ProfileGateway(
     scope: WorkspaceScope(connectionId: 'host', profileName: 'work'),
     get: (endpoint, query) async {
       reads.add((endpoint, query));
-      if (endpoint == 'hermes/update/check' && source.refreshCache) {
-        source.fetchedAt++;
-      }
-      final metadata = source.read(endpoint, query);
-      if (metadata != null) return metadata;
       if (endpoint == 'actions/hermes-update/status' && statusFails) {
         throw TimeoutException('gateway restarting');
       }
@@ -71,17 +102,41 @@ class _UpdateHost {
           'version': checkResponse['current_version'],
           'commit': BackendUpdateChannelFixture.currentSha,
         },
-        'hermes/update/check' => pendingCheck?.future ?? checkResponse,
+        'hermes/update/check' =>
+          pendingCheck != null
+              ? _stockCheckPayload(await pendingCheck!.future)
+              : _stockCheckPayload(),
         'hermes/update/receipt' => receiptResponse,
         'actions/hermes-update/status' =>
           pendingStatus?.future ?? statusResponse,
         _ => throw StateError('Unexpected update read: $endpoint'),
       };
     },
-    ownedPut: source.put,
+    ownedPut: (endpoint, body, canDispatch, onDispatched) async {
+      throw StateError('Legacy PUT should not be called: $endpoint');
+    },
     ownedPost: (endpoint, body, canDispatch, onDispatched) async {
       if (!canDispatch()) throw StateError('Retired');
       onDispatched();
+      if (Uri.parse(endpoint).path == 'hermes/update/channel') {
+        channelPosts.add((endpoint, body));
+        if (pendingChannelPost != null) {
+          return pendingChannelPost!.future;
+        }
+        if (channelPostError != null) throw channelPostError!;
+        final next = body['channel'] as String;
+        source
+          ..channel = next
+          ..branch = next == 'main' ? 'main' : null
+          ..targetVersion = next == 'main'
+              ? null
+              : next == 'canary'
+              ? '1.2.0-canary.1'
+              : '0.21.7'
+          ..rollback = false
+          ..aheadOfRelease = false;
+        return _stockCheckPayload();
+      }
       posts.add((endpoint, body));
       if (postFails) throw TimeoutException('lost acknowledgement');
       return pendingPost?.future ?? postResponse;
@@ -112,7 +167,7 @@ Future<BackendUpdateController> _started(_UpdateHost host) async {
   );
   expect(
     await controller.startUpdate(
-      approvedChannel: host.source.approved,
+      approvedChannel: host.approvedChannel,
       canDispatch: () => true,
     ),
     isTrue,
@@ -194,10 +249,10 @@ void main() {
         host.reads.where((r) => r.$1 == 'hermes/update/check'),
         hasLength(checks),
       );
-      expect(restoredStore.current?.targetSha, host.source.targetSha);
+      expect(restoredStore.current?.actionId, 'action-1');
       expect(
         await restored.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isFalse,
@@ -233,7 +288,7 @@ void main() {
         store: host.source.updates,
       );
       final start = first.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       );
       await Future<void>.delayed(Duration.zero);
@@ -268,7 +323,7 @@ void main() {
       addTearDown(first.dispose);
       addTearDown(second.dispose);
       final start = first.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       );
       await Future<void>.delayed(Duration.zero);
@@ -276,7 +331,7 @@ void main() {
       expect(second.canSelectChannel, isFalse);
       expect(
         await second.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isFalse,
@@ -302,7 +357,7 @@ void main() {
         store: host.source.updates,
       );
       await first.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       );
       first.dispose();
@@ -335,7 +390,7 @@ void main() {
   );
 
   test(
-    'current stock protocol verifies the channel and exact update target',
+    'current stock protocol verifies channel, selectable flag and update target without file scraping',
     () async {
       final host = _UpdateHost();
       final controller = BackendUpdateController(
@@ -349,93 +404,69 @@ void main() {
       expect(controller.phase, BackendUpdatePhase.ready);
       expect(controller.message, isNull);
       expect(controller.channel?.name, 'main');
-      expect(controller.channel?.targetSha, host.source.targetSha);
+      expect(controller.check?.channelSelectable, isTrue);
       expect(controller.canStart, isTrue);
       expect(controller.canSelectChannel, isTrue);
       expect(host.posts, isEmpty);
-      expect(host.source.writes, isEmpty);
+      expect(host.channelPosts, isEmpty);
+      expect(
+        host.reads.map((r) => r.$1).toSet(),
+        {'health', 'hermes/update/check'},
+      );
     },
   );
 
-  for (final protocol in [4, 99, null]) {
-    test(
-      'channel protocol $protocol does not block a valid update target',
-      () async {
-        final host = _UpdateHost();
-        host.source.identityOverrides['channelProtocol'] = protocol;
-        final controller = BackendUpdateController(
-          host.gateway,
-          store: host.source.updates,
-        );
-        addTearDown(controller.dispose);
-
-        await controller.checkForUpdate();
-
-        expect(controller.phase, BackendUpdatePhase.ready);
-        expect(controller.message, isNull);
-        expect(controller.channel?.name, 'main');
-        expect(controller.channel?.targetSha, host.source.targetSha);
-        expect(controller.canStart, isTrue);
-        expect(controller.canSelectChannel, isTrue);
-        expect(controller.canOpenChannelEditor, isTrue);
-        expect(host.posts, isEmpty);
-        expect(host.source.writes, isEmpty);
-      },
-    );
-  }
-
   test(
-    'multiple refreshed installations with the same revision remain ambiguous',
+    'channel_selectable false locks channel selection while allowing check observations',
     () async {
-      final host = _UpdateHost();
-      host.source.ambiguous = true;
+      final host = _UpdateHost()..channelSelectable = false;
       final controller = BackendUpdateController(
         host.gateway,
         store: host.source.updates,
       );
       addTearDown(controller.dispose);
       await controller.checkForUpdate();
-      expect(controller.channel, isNull);
-      expect(controller.canStart, isFalse);
+      expect(controller.channel?.name, 'main');
+      expect(controller.canOpenChannelEditor, isFalse);
       expect(controller.canSelectChannel, isFalse);
+      expect(
+        await controller.selectChannel(
+          'canary',
+          controller.channel!,
+          canDispatch: () => true,
+        ),
+        isFalse,
+      );
+      expect(host.channelPosts, isEmpty);
+    },
+  );
+
+  test(
+    'retired update authority prevents dispatch after a held check',
+    () async {
+      final host = _UpdateHost();
+      final controller = BackendUpdateController(
+        host.gateway,
+        store: host.source.updates,
+      );
+      addTearDown(controller.dispose);
+      await controller.checkForUpdate();
+      final approved = controller.channel!;
+      final held = Completer<Map<String, dynamic>>();
+      host.pendingCheck = held;
+      var current = true;
+      final action = controller.startUpdate(
+        approvedChannel: approved,
+        canDispatch: () => current,
+      );
+      await Future<void>.delayed(Duration.zero);
+      current = false;
+      held.complete(_available);
+      expect(await action, isFalse);
       expect(host.posts, isEmpty);
     },
   );
 
-  for (final operation in ['save', 'update']) {
-    test(
-      'retired $operation authority prevents dispatch after a held check',
-      () async {
-        final host = _UpdateHost();
-        final controller = BackendUpdateController(
-          host.gateway,
-          store: host.source.updates,
-        );
-        addTearDown(controller.dispose);
-        await controller.checkForUpdate();
-        final approved = controller.channel!;
-        final held = Completer<Map<String, dynamic>>();
-        host.pendingCheck = held;
-        var current = true;
-        final action = operation == 'save'
-            ? controller.selectChannel(
-                'stable',
-                approved,
-                canDispatch: () => current,
-              )
-            : controller.startUpdate(
-                approvedChannel: approved,
-                canDispatch: () => current,
-              );
-        await Future<void>.delayed(Duration.zero);
-        current = false;
-        held.complete(_available);
-        expect(await action, isFalse);
-        expect(host.source.writes, isEmpty);
-        expect(host.posts, isEmpty);
-      },
-    );
-  }
   test(
     'stable errors retain verified channel selection without offering an update',
     () async {
@@ -449,8 +480,7 @@ void main() {
       host.source
         ..channel = 'stable'
         ..branch = null
-        ..targetSha = null
-        ..error = 'release-unavailable';
+        ..targetSha = null;
       final controller = BackendUpdateController(
         host.gateway,
         store: host.source.updates,
@@ -482,7 +512,7 @@ void main() {
   });
 
   test(
-    'channel save is sparse, confirmed, rechecked and never installs an update',
+    'selectChannel posts to hermes/update/channel supporting stable, canary, main and never installs an update',
     () async {
       final host = _UpdateHost();
       final controller = BackendUpdateController(
@@ -492,10 +522,10 @@ void main() {
       addTearDown(controller.dispose);
       await controller.checkForUpdate();
       final approved = controller.channel!;
-      final held = Completer<void>();
-      host.source.pendingWrite = held;
+      final held = Completer<Map<String, dynamic>>();
+      host.pendingChannelPost = held;
       final save = controller.selectChannel(
-        'stable',
+        'canary',
         approved,
         canDispatch: () => true,
       );
@@ -505,39 +535,86 @@ void main() {
       expect(controller.canSelectChannel, isFalse);
       expect(
         await controller.selectChannel(
-          'stable',
+          'canary',
           approved,
           canDispatch: () => true,
         ),
         isFalse,
       );
-      expect(host.source.writes, hasLength(1));
-      expect(host.source.writes.single.$1, 'config?profile=work');
-      expect(host.source.writes.single.$2, {
-        'config': {
-          'update': {
-            'installs': {
-              BackendUpdateChannelFixture.installId: {
-                'path': BackendUpdateChannelFixture.root,
-                'channel': 'stable',
-              },
-            },
-          },
-        },
+      expect(host.channelPosts, hasLength(1));
+      expect(host.channelPosts.single.$1, 'hermes/update/channel?profile=work');
+      expect(host.channelPosts.single.$2, {'channel': 'canary'});
+      held.complete({
+        ..._available,
+        'channel': 'canary',
+        'source_version': '1.2.0-canary.1',
+        'channel_selectable': true,
       });
-      held.complete();
       expect(await save, isTrue);
       expect(controller.channelSaving, isFalse);
-      expect(controller.channel?.name, 'stable');
+      expect(controller.channel?.name, 'canary');
+      expect(controller.check?.sourceVersion, '1.2.0-canary.1');
       expect(host.posts, isEmpty);
+
+      // Switch from canary to stable.
+      host.pendingChannelPost = null;
       expect(
-        host.reads.where((read) => read.$1 == 'hermes/update/check'),
-        hasLength(3),
+        await controller.selectChannel(
+          'stable',
+          controller.channel!,
+          canDispatch: () => true,
+        ),
+        isTrue,
       );
+      expect(controller.channel?.name, 'stable');
+      expect(controller.check?.sourceVersion, '0.21.7');
     },
   );
 
-  test('unconfirmed channel readback clears eligibility', () async {
+  for (final code in [403, 409]) {
+    test(
+      'HTTP $code on channel switch surfaces clean error without changing prior selection',
+      () async {
+        final host = _UpdateHost();
+        final controller = BackendUpdateController(
+          host.gateway,
+          store: host.source.updates,
+        );
+        addTearDown(controller.dispose);
+        await controller.checkForUpdate();
+        expect(controller.channel?.name, 'main');
+        final priorCheck = controller.check;
+
+        host.channelPostError = DashboardHttpException(
+          code,
+          'hermes/update/channel',
+          responseDetail: code == 403
+              ? 'Update channel is managed and cannot be changed.'
+              : 'Cannot change the update channel while an update is running.',
+        );
+        expect(
+          await controller.selectChannel(
+            'stable',
+            controller.channel!,
+            canDispatch: () => true,
+          ),
+          isFalse,
+        );
+        expect(controller.channelSaving, isFalse);
+        expect(controller.channel?.name, 'main');
+        expect(controller.check, same(priorCheck));
+        expect(
+          controller.message,
+          code == 403
+              ? 'Update channel is managed and cannot be changed.'
+              : 'Cannot change the update channel while an update is running.',
+        );
+        expect(host.posts, isEmpty);
+      },
+    );
+  }
+
+  test('unconfirmed channel response keeps prior selection and surfaces error', () async {
     final host = _UpdateHost();
     final controller = BackendUpdateController(
       host.gateway,
@@ -545,7 +622,8 @@ void main() {
     );
     addTearDown(controller.dispose);
     await controller.checkForUpdate();
-    host.source.wrongReadback = true;
+    host.pendingChannelPost = Completer<Map<String, dynamic>>()
+      ..complete({..._available, 'channel': 'other', 'channel_selectable': true});
     expect(
       await controller.selectChannel(
         'stable',
@@ -555,7 +633,7 @@ void main() {
       isFalse,
     );
     expect(controller.channelSaving, isFalse);
-    expect(controller.canStart, isFalse);
+    expect(controller.channel?.name, 'main');
     expect(controller.message, contains('could not be confirmed'));
     expect(host.posts, isEmpty);
   });
@@ -571,7 +649,6 @@ void main() {
       addTearDown(controller.dispose);
       await controller.checkForUpdate();
       final approved = controller.channel!;
-      host.source.targetSha = '4444444444444444444444444444444444444444';
       expect(
         await controller.startUpdate(
           approvedChannel: approved,
@@ -591,7 +668,8 @@ void main() {
         if (changed == 'release target') {
           host.source
             ..channel = 'stable'
-            ..branch = null;
+            ..branch = null
+            ..targetVersion = '0.21.6';
         }
         final controller = BackendUpdateController(
           host.gateway,
@@ -607,7 +685,7 @@ void main() {
         } else if (changed == 'rollback') {
           host.source.rollback = true;
         } else {
-          host.source.targetSha = '4444444444444444444444444444444444444444';
+          host.source.targetVersion = '0.21.7';
         }
         expect(
           await controller.startUpdate(
@@ -617,36 +695,6 @@ void main() {
           isFalse,
         );
         expect(controller.message, contains('changed'));
-        expect(host.posts, isEmpty);
-      },
-    );
-  }
-
-  for (final malformed in ['stale', 'root', 'home', 'head']) {
-    test(
-      '$malformed metadata cannot identify an update installation',
-      () async {
-        final host = _UpdateHost();
-        switch (malformed) {
-          case 'stale':
-            host.source.refreshCache = false;
-          case 'root':
-            host.source.identityOverrides['root'] = '/another/install';
-          case 'home':
-            host.source.identityOverrides['home'] = '/another/home';
-          case 'head':
-            host.source.statusOverrides['currentSha'] = 'bad';
-        }
-        final controller = BackendUpdateController(
-          host.gateway,
-          store: host.source.updates,
-        );
-        addTearDown(controller.dispose);
-        await controller.checkForUpdate();
-        expect(controller.channel, isNull);
-        expect(controller.canStart, isFalse);
-        expect(controller.canSelectChannel, isFalse);
-        expect(host.source.writes, isEmpty);
         expect(host.posts, isEmpty);
       },
     );
@@ -687,7 +735,7 @@ void main() {
     expect(controller.check!.canStart, isTrue);
     expect(
       await controller.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       ),
       isTrue,
@@ -722,7 +770,7 @@ void main() {
 
     expect(
       await controller.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       ),
       isFalse,
@@ -748,7 +796,7 @@ void main() {
 
     expect(
       await controller.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       ),
       isTrue,
@@ -776,7 +824,7 @@ void main() {
 
     expect(
       await controller.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       ),
       isFalse,
@@ -1142,7 +1190,7 @@ void main() {
         };
       expect(
         await controller.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isTrue,
@@ -1198,7 +1246,7 @@ void main() {
         ..pendingStatus = null;
       expect(
         await controller.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isTrue,
@@ -1243,7 +1291,7 @@ void main() {
       addTearDown(controller.dispose);
       expect(
         await controller.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isFalse,
@@ -1252,7 +1300,7 @@ void main() {
       expect(controller.requestOutstanding, isTrue);
       expect(
         await controller.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isFalse,
@@ -1273,7 +1321,7 @@ void main() {
 
       expect(
         await controller.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isFalse,
@@ -1343,7 +1391,7 @@ void main() {
       expect(controller.canStart, isFalse);
       expect(
         await controller.startUpdate(
-          approvedChannel: host.source.approved,
+          approvedChannel: host.approvedChannel,
           canDispatch: () => true,
         ),
         isFalse,
@@ -1411,13 +1459,13 @@ void main() {
     controller.addListener(() => notifications++);
 
     final first = controller.startUpdate(
-      approvedChannel: host.source.approved,
+      approvedChannel: host.approvedChannel,
       canDispatch: () => true,
     );
     await Future<void>.delayed(Duration.zero);
     expect(
       await controller.startUpdate(
-        approvedChannel: host.source.approved,
+        approvedChannel: host.approvedChannel,
         canDispatch: () => true,
       ),
       isFalse,
@@ -1429,156 +1477,6 @@ void main() {
     expect(await first, isFalse);
     expect(notifications, before);
   });
-
-  test(
-    'official checkout enriches unavailable Hermes comparison from GitHub and skips fallback during update start',
-    () async {
-      final host = _UpdateHost()
-        ..checkResponse = {
-          ..._available,
-          'behind': -1,
-          'commits': <Map<String, dynamic>>[],
-        };
-      host.source.identityOverrides['origin'] =
-          'https://github.com/NousResearch/hermes-agent.git';
-      final compareCalls = <(String, String, String)>[];
-      final controller = BackendUpdateController(
-        host.gateway,
-        store: host.source.updates,
-        compareCommits: (repo, base, target) async {
-          compareCalls.add((repo, base, target));
-          return BackendUpdateComparison(
-            behind: 423,
-            commits: [
-              BackendUpdateCommit(
-                summary: 'Newest upstream fix',
-                sha: '750c82d',
-                author: 'Ada',
-                date: DateTime.utc(2026, 12, 11, 1, 25),
-              ),
-            ],
-          );
-        },
-      );
-      addTearDown(controller.dispose);
-
-      await controller.checkForUpdate();
-      expect(compareCalls, [
-        (
-          'NousResearch/hermes-agent',
-          BackendUpdateChannelFixture.currentSha,
-          host.source.targetSha!,
-        ),
-      ]);
-      expect(controller.phase, BackendUpdatePhase.ready);
-      expect(controller.check?.behind, 423);
-      expect(controller.check?.commits.single.summary, 'Newest upstream fix');
-      expect(
-        controller.check?.comparisonSource,
-        BackendUpdateComparisonSource.github,
-      );
-      expect(controller.canStart, isTrue);
-
-      // Starting an update performs a pre-flight check without redundant GitHub compare.
-      final started = await controller.startUpdate(
-        approvedChannel: controller.channel!,
-        canDispatch: () => true,
-      );
-      expect(started, isTrue);
-      expect(compareCalls, hasLength(1));
-    },
-  );
-
-  test(
-    'GitHub comparison fallback is skipped for forks, rollbacks, complete Hermes checks and preserves availability on failure',
-    () async {
-      var compareCalls = 0;
-      Future<BackendUpdateComparison?> reader(
-        String repo,
-        String base,
-        String target,
-      ) async {
-        compareCalls++;
-        throw StateError('github down');
-      }
-
-      // Non-official fork never contacts GitHub.
-      final forkHost = _UpdateHost()
-        ..checkResponse = {..._available, 'behind': -1};
-      forkHost.source.identityOverrides['origin'] =
-          'https://github.com/my-org/hermes-agent.git';
-      final forkController = BackendUpdateController(
-        forkHost.gateway,
-        store: forkHost.source.updates,
-        compareCommits: reader,
-      );
-      addTearDown(forkController.dispose);
-      await forkController.checkForUpdate();
-      expect(compareCalls, 0);
-      expect(forkController.check?.behind, isNull);
-      expect(forkController.canStart, isTrue);
-
-      // Rollback never contacts GitHub.
-      final rollbackHost = _UpdateHost()
-        ..checkResponse = {..._available, 'behind': -1, 'rollback_to': '0.21.6'};
-      rollbackHost.source
-        ..channel = 'stable'
-        ..branch = null
-        ..rollback = true
-        ..identityOverrides['origin'] =
-            'https://github.com/NousResearch/hermes-agent.git';
-      final rollbackController = BackendUpdateController(
-        rollbackHost.gateway,
-        store: rollbackHost.source.updates,
-        compareCommits: reader,
-      );
-      addTearDown(rollbackController.dispose);
-      await rollbackController.checkForUpdate();
-      expect(compareCalls, 0);
-
-      // Complete Hermes check never contacts GitHub.
-      final completeHost = _UpdateHost()
-        ..checkResponse = {
-          ..._available,
-          'behind': 2,
-          'commits': [
-            {'summary': 'From Hermes', 'sha': 'abc1234', 'at': 1789646400},
-          ],
-        };
-      completeHost.source.identityOverrides['origin'] =
-          'https://github.com/NousResearch/hermes-agent.git';
-      final completeController = BackendUpdateController(
-        completeHost.gateway,
-        store: completeHost.source.updates,
-        compareCommits: reader,
-      );
-      addTearDown(completeController.dispose);
-      await completeController.checkForUpdate();
-      expect(compareCalls, 0);
-      expect(
-        completeController.check?.comparisonSource,
-        BackendUpdateComparisonSource.hermes,
-      );
-
-      // Official origin whose GitHub fallback fails keeps Hermes update available.
-      final failingHost = _UpdateHost()
-        ..checkResponse = {..._available, 'behind': -1};
-      failingHost.source.identityOverrides['origin'] =
-          'https://github.com/NousResearch/hermes-agent.git';
-      final failingController = BackendUpdateController(
-        failingHost.gateway,
-        store: failingHost.source.updates,
-        compareCommits: reader,
-      );
-      addTearDown(failingController.dispose);
-      await failingController.checkForUpdate();
-      expect(compareCalls, 1);
-      expect(failingController.phase, BackendUpdatePhase.ready);
-      expect(failingController.check?.behind, isNull);
-      expect(failingController.check?.commits, isEmpty);
-      expect(failingController.canStart, isTrue);
-    },
-  );
 
   test(
     'latestLogLine exposes freshest output only while tracked update is running and reachable',

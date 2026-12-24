@@ -10,10 +10,22 @@ enum ProviderDeviceStatus {
 }
 
 class ProviderSignInOutcome {
-  const ProviderSignInOutcome(this.status, {this.accountEmail, this.message});
+  const ProviderSignInOutcome(
+    this.status, {
+    this.accountEmail,
+    this.message,
+    this.authUrl,
+    this.callbackUrl,
+    this.cliMessage,
+    this.account,
+  });
   final ProviderDeviceStatus status;
   final String? accountEmail;
   final String? message;
+  final Uri? authUrl;
+  final Uri? callbackUrl;
+  final String? cliMessage;
+  final String? account;
 }
 
 /// Current stock's attempt identity and display fields, bound to a captured route.
@@ -28,20 +40,39 @@ class ProviderDeviceSession {
     this.userCode,
     this.callbackUri,
     this.expectedState,
+    this.account,
   });
 
   final String id;
   final ProviderSignInFlow flow;
   final String? userCode;
-  final Uri verificationUrl;
+  final Uri? verificationUrl;
   final Uri? callbackUri;
   final String? expectedState;
+  final String? account;
   final Duration pollInterval;
   final DateTime deadline;
   static const maximumLifetime = Duration(minutes: 15);
 
   bool get isPkce => flow == ProviderSignInFlow.pkce;
-  Uri get authUrl => verificationUrl;
+  bool get isCliLogin => flow == ProviderSignInFlow.cliLogin;
+  Uri? get authUrl => verificationUrl;
+
+  ProviderDeviceSession withCliUrls({
+    Uri? authUrl,
+    Uri? callbackUrl,
+    String? account,
+  }) => ProviderDeviceSession._(
+    id: id,
+    flow: flow,
+    verificationUrl: authUrl ?? callbackUrl ?? verificationUrl,
+    callbackUri: callbackUrl ?? callbackUri,
+    expectedState: expectedState,
+    account: account ?? this.account,
+    userCode: userCode,
+    pollInterval: pollInterval,
+    deadline: deadline,
+  );
 
   /// Extracts only the canonical returned identity for cleanup. This cannot
   /// establish display validity, approval, or permission to replay a start.
@@ -70,6 +101,20 @@ class ProviderDeviceSession {
     final deadline = now.add(
       Duration(seconds: expires.clamp(1, maximumLifetime.inSeconds)),
     );
+    if (expectedFlow == ProviderSignInFlow.cliLogin) {
+      if (data['flow'] != 'cli_login') {
+        throw const FormatException('Unsupported sign-in session');
+      }
+      return ProviderDeviceSession._(
+        id: id,
+        flow: ProviderSignInFlow.cliLogin,
+        verificationUrl: _safeHttpUri(data['auth_url']),
+        callbackUri: _safeHttpUri(data['callback_url']),
+        account: _boundedString(data['account'], maxLength: 100),
+        pollInterval: Duration(seconds: interval.clamp(1, 60)),
+        deadline: deadline,
+      );
+    }
     if (expectedFlow == ProviderSignInFlow.pkce) {
       final rawUrl = data['auth_url'];
       final uri = rawUrl is String ? Uri.tryParse(rawUrl) : null;
@@ -127,6 +172,14 @@ class ProviderDeviceSession {
   /// Rejects wrong listeners, mismatched state, duplicate parameters, or blank input
   /// locally so a mistake never burns the server's single-claim PKCE session.
   String? validateCallbackInput(String raw) {
+    if (isCliLogin) {
+      final cleaned = raw.trim();
+      if (cleaned.isEmpty ||
+          RegExp(r'[\x00-\x1f\x7f]').hasMatch(cleaned)) {
+        return null;
+      }
+      return cleaned;
+    }
     if (!isPkce) {
       return null;
     }
@@ -213,6 +266,14 @@ class ProviderDeviceSession {
       status,
       accountEmail: _boundedString(data['account_email'], maxLength: 200),
       message: _boundedString(data['error_message'], maxLength: 400),
+      authUrl: isCliLogin ? _safeHttpUri(data['auth_url']) : null,
+      callbackUrl: isCliLogin ? _safeHttpUri(data['callback_url']) : null,
+      cliMessage: isCliLogin
+          ? _boundedString(data['cli_message'], maxLength: 400)
+          : null,
+      account: isCliLogin
+          ? _boundedString(data['account'], maxLength: 100)
+          : null,
     );
   }
 
@@ -223,7 +284,11 @@ class ProviderDeviceSession {
       throw const FormatException('Sign-in submit response malformed');
     }
     final status = _parseStatus(rawStatus);
-    if (ok != (status == ProviderDeviceStatus.approved)) {
+    final expectedOk = isCliLogin
+        ? status == ProviderDeviceStatus.approved ||
+              status == ProviderDeviceStatus.pending
+        : status == ProviderDeviceStatus.approved;
+    if (ok != expectedOk) {
       throw const FormatException('Sign-in submit status mismatch');
     }
     return ProviderSignInOutcome(
@@ -245,6 +310,18 @@ ProviderDeviceStatus _parseStatus(String value) => switch (value) {
   'cancelled' => ProviderDeviceStatus.cancelled,
   _ => throw const FormatException('Unsupported sign-in status'),
 };
+
+Uri? _safeHttpUri(Object? value) {
+  if (value is! String) return null;
+  final uri = Uri.tryParse(value.trim());
+  if (uri == null ||
+      !{'http', 'https'}.contains(uri.scheme) ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  return uri;
+}
 
 bool _validCallbackUri(Uri? uri) =>
     uri != null &&

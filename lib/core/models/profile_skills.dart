@@ -8,36 +8,61 @@ final class InstalledSkill {
     this.provenance,
     this.usage, {
     required this.locked,
+    this.enabled = true,
+    this.path,
+    this.revoked,
   });
   final String name, description, provenance;
   final int usage;
   final bool locked;
-  bool get editable => provenance == 'agent' && !name.startsWith('memory:');
+  final bool enabled;
+  final String? path;
+  final String? revoked;
+  bool get isRevoked => revoked != null && revoked!.isNotEmpty;
+  String get identityKey => path ?? name;
+  bool get editable =>
+      !isRevoked && provenance == 'agent' && !name.startsWith('memory:');
+  bool get lockable => !isRevoked;
+  bool get pickable => !isRevoked;
   bool get uninstallable => provenance == 'hub';
   bool matches(String query) =>
-      '$name $description'.toLowerCase().contains(query.toLowerCase());
+      '$name $description ${revoked ?? ''}'.toLowerCase().contains(
+        query.toLowerCase(),
+      );
 
   static List<InstalledSkill> decode(Map<String, dynamic> response) {
     final rows = response['data'];
     if (rows is! List) throw const FormatException('Invalid skill library');
-    final names = <String>{};
-    return List.unmodifiable([
-      for (final row in rows)
-        if (row is Map &&
-            row['usage'] is int &&
-            row['enabled'] is bool &&
-            row['locked'] is bool &&
-            names.add(_text(row, 'name')))
-          InstalledSkill(
-            _text(row, 'name'),
-            _text(row, 'description', empty: true),
-            _text(row, 'provenance'),
-            row['usage'] as int,
-            locked: row['locked'] as bool,
-          )
-        else
-          throw const FormatException('Invalid installed skill'),
-    ]);
+    final keys = <String>{};
+    final decoded = <InstalledSkill>[];
+    for (final row in rows) {
+      if (row is! Map ||
+          row['usage'] is! int ||
+          row['enabled'] is! bool ||
+          row['locked'] is! bool) {
+        throw const FormatException('Invalid installed skill');
+      }
+      final name = _text(row, 'name');
+      final path = _optionalString(row, 'path');
+      final revoked = _optionalTrimmed(row, 'revoked');
+      final key = path ?? name;
+      if (!keys.add(key)) {
+        throw const FormatException('Invalid installed skill');
+      }
+      decoded.add(
+        InstalledSkill(
+          name,
+          _text(row, 'description', empty: true),
+          _text(row, 'provenance'),
+          row['usage'] as int,
+          locked: row['locked'] as bool,
+          enabled: row['enabled'] as bool,
+          path: path,
+          revoked: revoked,
+        ),
+      );
+    }
+    return List.unmodifiable(decoded);
   }
 }
 
@@ -120,8 +145,20 @@ final class HubUpdatesObservation {
 }
 
 final class SkillPreview {
-  const SkillPreview(this.name, this.source, this.trust, this.content);
+  SkillPreview(
+    this.name,
+    this.source,
+    this.trust,
+    this.content, {
+    Iterable<String> files = const [],
+    this.repo,
+    Iterable<String> tags = const [],
+  }) : files = List.unmodifiable(files),
+       tags = List.unmodifiable(tags);
   final String name, source, trust, content;
+  final List<String> files;
+  final String? repo;
+  final List<String> tags;
   static SkillPreview decode(Map<String, dynamic> response, String identifier) {
     if (response['identifier'] != identifier) {
       throw const FormatException(
@@ -133,6 +170,145 @@ final class SkillPreview {
       _text(response, 'source', empty: true),
       _text(response, 'trust_level'),
       _text(response, 'skill_md', empty: true),
+      files: _optionalStringList(response, 'files'),
+      repo: _optionalTrimmed(response, 'repo'),
+      tags: _optionalStringList(response, 'tags', trim: true),
+    );
+  }
+}
+
+enum SkillScanPolicy {
+  allow,
+  ask,
+  block;
+
+  static SkillScanPolicy parse(String value) => switch (value) {
+    'allow' => SkillScanPolicy.allow,
+    'ask' => SkillScanPolicy.ask,
+    'block' => SkillScanPolicy.block,
+    _ => throw const FormatException('Invalid skill security scan policy'),
+  };
+}
+
+final class SkillSecurityFinding {
+  const SkillSecurityFinding({
+    required this.severity,
+    required this.category,
+    required this.description,
+    this.file,
+    this.line,
+  });
+
+  final String severity;
+  final String category;
+  final String description;
+  final String? file;
+  final int? line;
+
+  String? get location {
+    if (file == null || file!.isEmpty) return null;
+    return line != null ? '$file:$line' : file;
+  }
+}
+
+final class SkillSecurityScan {
+  SkillSecurityScan({
+    required this.verdict,
+    required this.summary,
+    required this.policy,
+    required this.policyReason,
+    Iterable<SkillSecurityFinding> findings = const [],
+    Map<String, int> severityCounts = const {},
+    this.revokedNotice,
+  }) : findings = List.unmodifiable(findings),
+       severityCounts = Map.unmodifiable(severityCounts);
+
+  factory SkillSecurityScan.revoked(String notice) {
+    final trimmed = notice.trim();
+    final message = trimmed.isEmpty
+        ? 'This skill has been revoked and cannot be installed.'
+        : trimmed;
+    return SkillSecurityScan(
+      verdict: 'revoked',
+      summary: message,
+      policy: SkillScanPolicy.block,
+      policyReason: message,
+      revokedNotice: message,
+    );
+  }
+
+  final String verdict;
+  final String summary;
+  final SkillScanPolicy policy;
+  final String policyReason;
+  final List<SkillSecurityFinding> findings;
+  final Map<String, int> severityCounts;
+  final String? revokedNotice;
+
+  bool get isRevoked => revokedNotice != null && revokedNotice!.isNotEmpty;
+  bool get blocksInstall => isRevoked || policy == SkillScanPolicy.block;
+  bool get requiresReviewConfirmation =>
+      !blocksInstall && policy == SkillScanPolicy.ask;
+
+  static SkillSecurityScan decode(
+    Map<String, dynamic> response,
+    String identifier,
+  ) {
+    final returnedId = response['identifier'];
+    if (returnedId != null && returnedId != identifier) {
+      throw const FormatException(
+        'Skill security scan belongs to another catalog entry',
+      );
+    }
+    final verdict = _text(response, 'verdict');
+    final summary = _text(response, 'summary', empty: true);
+    final policy = SkillScanPolicy.parse(_text(response, 'policy'));
+    final policyReason = _text(response, 'policy_reason', empty: true);
+    final rawFindings = response['findings'];
+    if (rawFindings != null && rawFindings is! List) {
+      throw const FormatException('Invalid skill scan findings');
+    }
+    final findings = <SkillSecurityFinding>[];
+    if (rawFindings is List) {
+      for (final row in rawFindings) {
+        if (row is! Map) {
+          throw const FormatException('Invalid skill scan finding');
+        }
+        final line = row['line'];
+        if (line != null && line is! int) {
+          throw const FormatException('Invalid skill scan finding line');
+        }
+        findings.add(
+          SkillSecurityFinding(
+            severity: _text(row, 'severity'),
+            category: _text(row, 'category', empty: true),
+            description: _text(row, 'description', empty: true),
+            file: _optionalString(row, 'file'),
+            line: line as int?,
+          ),
+        );
+      }
+    }
+    final rawCounts = response['severity_counts'];
+    if (rawCounts != null && rawCounts is! Map) {
+      throw const FormatException('Invalid skill scan severity counts');
+    }
+    final counts = <String, int>{};
+    if (rawCounts is Map) {
+      for (final entry in rawCounts.entries) {
+        if (entry.key is! String || entry.value is! int) {
+          throw const FormatException('Invalid skill scan severity count');
+        }
+        counts[entry.key as String] = entry.value as int;
+      }
+    }
+    return SkillSecurityScan(
+      verdict: verdict,
+      summary: summary,
+      policy: policy,
+      policyReason: policyReason,
+      findings: findings,
+      severityCounts: counts,
     );
   }
 }
@@ -149,8 +325,10 @@ final class SkillPreviewRoute {
 }
 
 final class SkillEditorRoute {
-  SkillEditorRoute(this.name, this.initial);
+  SkillEditorRoute(this.name, this.initial, {this.path});
   final String name, initial;
+  final String? path;
+  String get identityKey => path ?? name;
 }
 
 final class SkillEditObservation {
@@ -173,6 +351,8 @@ final class ProfileSkillsState {
     required Iterable<HubSkill> catalog,
     required this.instructions,
     required this.preview,
+    this.previewScan,
+    this.previewScanError,
     required this.edit,
     required this.phase,
     required this.verified,
@@ -189,12 +369,16 @@ final class ProfileSkillsState {
   final List<HubSkill> catalog;
   final SkillInstructions? instructions;
   final SkillPreview? preview;
+  final SkillSecurityScan? previewScan;
+  final String? previewScanError;
   final SkillEditObservation? edit;
   final SkillsPhase phase;
   final bool verified, hasObservation, partial, reviewRequired;
   final String? error, notice;
   final HubUpdatesObservation hubUpdates;
   final bool explicitRead;
+  List<InstalledSkill> get pickableInstalled =>
+      List.unmodifiable(installed.where((skill) => skill.pickable));
   bool get showingReadProgress =>
       phase == SkillsPhase.reading && (explicitRead || !hasObservation);
   bool get busy => phase != SkillsPhase.idle;
@@ -221,4 +405,41 @@ String _text(Map row, String key, {bool empty = false}) {
     throw const FormatException('Invalid skill metadata');
   }
   return value;
+}
+
+String? _optionalString(Map row, String key) {
+  final value = row[key];
+  if (value == null) return null;
+  if (value is! String) {
+    throw const FormatException('Invalid skill metadata');
+  }
+  return value.isEmpty ? null : value;
+}
+
+String? _optionalTrimmed(Map row, String key) {
+  final value = _optionalString(row, key);
+  if (value == null) return null;
+  final trimmed = value.trim();
+  return trimmed.isEmpty ? null : trimmed;
+}
+
+List<String> _optionalStringList(
+  Map row,
+  String key, {
+  bool trim = false,
+}) {
+  final value = row[key];
+  if (value == null) return const [];
+  if (value is! List) {
+    throw const FormatException('Invalid skill metadata');
+  }
+  final out = <String>[];
+  for (final item in value) {
+    if (item is! String) {
+      throw const FormatException('Invalid skill metadata');
+    }
+    final normalized = trim ? item.trim() : item;
+    if (normalized.isNotEmpty) out.add(normalized);
+  }
+  return out;
 }

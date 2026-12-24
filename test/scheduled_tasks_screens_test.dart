@@ -25,6 +25,7 @@ import 'package:wing/core/widgets/studio_select.dart';
 import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/models/scheduled_task.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'support/scheduled_tasks_fixture.dart';
 
 void main() {
@@ -2016,4 +2017,114 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Open tasks'), findsOneWidget);
   });
+
+  testWidgets(
+    'new task editor Save paused shows immediate pending feedback, fails closed on 404, and creates paused task on retry',
+    (tester) async {
+      var failWith404 = true;
+      Completer<void>? pausedGate;
+      fixture.admin.override = (method, path, query, body) async {
+        if (path.startsWith('cron/jobs/paused/')) {
+          if (pausedGate != null) await pausedGate.future;
+          if (failWith404) {
+            throw CronHttpException(404, path, 'Not found');
+          }
+          if (method == 'GET') {
+            return {'profile': 'personal', 'install_id': 'inst-ui'};
+          }
+          final created = taskJson(
+            id: 'paused-ui',
+            name: body?['name'] as String? ?? 'Paused UI task',
+            state: 'paused',
+          )..addAll({
+            'prompt': body?['prompt'] ?? 'Prepare Monday summary',
+            'deliver': body?['deliver'] ?? 'local',
+          });
+          fixture.jobs['paused-ui'] = created;
+          return {...created};
+        }
+        return fixture.send(method, path, query, body);
+      };
+
+      final c = await controller();
+      await show(
+        tester,
+        Builder(
+          builder: (context) => Scaffold(
+            body: TextButton(
+              onPressed: () => Navigator.of(context).push<void>(
+                MaterialPageRoute<void>(
+                  builder: (_) => AdminScheduledTaskEditorPage(controller: c),
+                ),
+              ),
+              child: const Text('New routine'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('New routine'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Instructions'),
+        'Prepare Monday summary',
+      );
+      await tester.pump();
+
+      final savePausedTile = find.byKey(
+        const ValueKey('task-editor-save-paused'),
+      );
+      await tester.scrollUntilVisible(
+        savePausedTile,
+        200,
+        scrollable: find.byType(Scrollable).first,
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(savePausedTile);
+      await tester.pumpAndSettle();
+
+      // Commit tooltip updates to Save paused task.
+      final commitButton = find.byTooltip('Save paused task');
+      expect(commitButton, findsOneWidget);
+
+      // Hold the request to verify immediate StudioFormActions(busy: true) feedback.
+      pausedGate = Completer<void>();
+      await tester.tap(commitButton);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 50));
+      final footer = find.byType(StudioFormActions);
+      expect(tester.widget<StudioFormActions>(footer).busy, isTrue);
+      expect(
+        find.descendant(
+          of: footer,
+          matching: find.byType(CircularProgressIndicator),
+        ),
+        findsOneWidget,
+      );
+
+      // Release 404 -> editor stays open with error and draft preserved.
+      pausedGate.complete();
+      pausedGate = null;
+      await tester.pumpAndSettle();
+      expect(
+        find.textContaining('does not support saving paused tasks'),
+        findsOneWidget,
+      );
+      expect(
+        fixture.admin.requests.where(
+          (r) => r.$1 == 'POST' && r.$2 == 'cron/jobs',
+        ),
+        isEmpty,
+      );
+
+      // Retry succeeding -> creates paused task and pops back.
+      failWith404 = false;
+      await tester.tap(find.byTooltip('Save paused task'));
+      await tester.pumpAndSettle();
+      expect(find.text('New routine'), findsOneWidget);
+      expect(c.task('paused-ui')?.state, 'paused');
+      expect(c.task('paused-ui')?.enabled, isFalse);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

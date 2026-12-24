@@ -2226,11 +2226,6 @@
       "feature": "app-preferences-backup",
       "library": "lib/core/services/wing_plugin_releases.dart"
     },
-    "lib/core/services/wing_plugin_session.dart": {
-      "role": "application",
-      "feature": "app-preferences-backup",
-      "library": "lib/core/services/wing_plugin_session.dart"
-    },
     "lib/core/services/workspace_connection_failure.dart": {
       "role": "utility",
       "feature": "connections",
@@ -3105,11 +3100,6 @@
       "role": "view",
       "feature": "app-shell",
       "library": "lib/core/widgets/wing_app_bar.dart"
-    },
-    "lib/core/widgets/wing_plugin_page.dart": {
-      "role": "view",
-      "feature": "app-preferences-backup",
-      "library": "lib/core/widgets/wing_plugin_page.dart"
     },
     "lib/core/widgets/wing_plugin_settings_card.dart": {
       "role": "view",

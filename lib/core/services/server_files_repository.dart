@@ -23,6 +23,32 @@ typedef ServerFilesDelete =
       bool Function() canDispatch,
     );
 
+/// Lightweight change metadata returned by stock `GET /api/fs/stat`.
+final class ServerFileStat {
+  const ServerFileStat({
+    required this.path,
+    required this.size,
+    required this.stamp,
+    this.mtimeMs,
+  });
+
+  final String path;
+  final int size;
+  final String stamp;
+  final double? mtimeMs;
+
+  double? get mtimeSeconds => mtimeMs == null ? null : mtimeMs! / 1000.0;
+
+  ServerReferenceEntry toEntry() => ServerReferenceEntry(
+    name: ServerReferencePath.pathContext.basename(path),
+    path: path,
+    directory: false,
+    size: size,
+    mime: null,
+    mtime: mtimeSeconds,
+  );
+}
+
 /// Stock server-file transport, canonical path admission and confirmed writes.
 /// Captured consumers own timing, cancellation and whole-workflow budgets.
 final class ServerFilesRepository {
@@ -38,8 +64,14 @@ final class ServerFilesRepository {
   final ServerFilesWrite? writeTextEntry;
 
   bool get canUpload => write != null;
+  bool get canRename => write != null;
   bool get canDelete => deleteEntry != null;
   bool get canWriteText => writeTextEntry != null || write != null;
+
+  Future<bool> readRenameCapability() async {
+    final response = await read('status', const {});
+    return response['fs_rename'] == true;
+  }
 
   Future<String> defaultDirectory() async {
     final response = await read('fs/default-cwd', const {});
@@ -126,24 +158,52 @@ final class ServerFilesRepository {
     );
   }
 
-  /// Stats a single file or directory by listing its parent directory.
-  /// Returns `null` when the entry (or its parent directory) no longer exists.
-  Future<ServerReferenceEntry?> stat(String path) async {
+  /// Reads lightweight change metadata via stock `GET /api/fs/stat`.
+  /// Returns `null` when the file no longer exists (HTTP 404).
+  Future<ServerFileStat?> statMetadata(
+    String path, {
+    String? sessionId,
+  }) async {
     ServerReferencePath.admit(path);
-    final parent = ServerReferencePath.pathContext.dirname(path);
-    final name = ServerReferencePath.pathContext.basename(path);
-    late final ServerReferenceDirectory listing;
+    final trimmedSession = sessionId?.trim();
+    late final Map<String, dynamic> response;
     try {
-      listing = await directory(parent);
+      response = await read('fs/stat', {
+        'path': path,
+        if (trimmedSession != null && trimmedSession.isNotEmpty)
+          'session_id': trimmedSession,
+      });
     } on DashboardHttpException catch (error) {
       if (error.statusCode == 404) return null;
       rethrow;
     }
-    return listing.entries.where((e) => e.path == path).firstOrNull ??
-        listing.entries
-            .where((e) => listing.path == parent && e.name == name)
-            .firstOrNull;
+    final target = response['path'];
+    final size = response['size'];
+    final stamp = response['stamp'];
+    final rawMtimeMs = response['mtimeMs'];
+    if (target is! String ||
+        size is! int ||
+        size < 0 ||
+        stamp is! String ||
+        stamp.trim().isEmpty ||
+        (rawMtimeMs != null && rawMtimeMs is! num)) {
+      throw const FormatException('Invalid server file stat.');
+    }
+    ServerReferencePath.admit(target);
+    return ServerFileStat(
+      path: target,
+      size: size,
+      stamp: stamp.trim(),
+      mtimeMs: rawMtimeMs is num ? rawMtimeMs.toDouble() : null,
+    );
   }
+
+  /// Stats a single file via stock `GET /api/fs/stat`.
+  /// Returns `null` when the file no longer exists (HTTP 404).
+  Future<ServerReferenceEntry?> stat(
+    String path, {
+    String? sessionId,
+  }) async => (await statMetadata(path, sessionId: sessionId))?.toEntry();
 
   Future<ServerReferenceEntry> entry(
     String path, {
@@ -417,5 +477,100 @@ final class ServerFilesRepository {
     }
     final byteSize = response['byteSize'];
     return byteSize is int ? byteSize : utf8.encode(content).length;
+  }
+
+  /// Renames a file or directory in place via stock `POST /api/fs/rename`.
+  Future<String> renameEntry(
+    String path,
+    String newName, {
+    required bool Function() canDispatch,
+  }) async {
+    ServerReferencePath.admit(path);
+    if (path == '/') {
+      throw const FormatException('Cannot rename the filesystem root.');
+    }
+    final trimmed = newName.trim();
+    if (trimmed.isEmpty ||
+        trimmed == '.' ||
+        trimmed == '..' ||
+        trimmed.contains('/') ||
+        trimmed.contains('\\') ||
+        trimmed.contains(RegExp(r'[\x00-\x1f]')) ||
+        ServerReferencePath.pathContext.basename(trimmed) != trimmed) {
+      throw const FormatException(
+        'Enter a valid name without path separators.',
+      );
+    }
+    final parent = ServerReferencePath.pathContext.dirname(path);
+    final targetPath = ServerReferencePath.pathContext.join(parent, trimmed);
+    ServerReferencePath.admit(targetPath);
+    final send = write;
+    if (send == null) {
+      throw StateError('Server file renaming is unavailable.');
+    }
+    late final Map<String, dynamic> response;
+    try {
+      response = await send('fs/rename', {
+        'path': path,
+        'name': trimmed,
+      }, canDispatch);
+    } on DashboardRequestNotSentException {
+      rethrow;
+    } on DashboardHttpException catch (error) {
+      if (error.statusCode == 501) {
+        final raw = error.responseDetail;
+        final text = raw is String ? raw.trim() : '';
+        final lower = text.toLowerCase();
+        if (lower.contains('atomic_rename_unsupported') ||
+            lower.contains('atomic rename')) {
+          throw StateError(
+            'Atomic rename is not supported on this filesystem.',
+          );
+        }
+        if (lower.contains('rename_backend_unsupported') ||
+            lower.contains('terminal backend')) {
+          throw StateError(
+            'Renaming is not supported for this server workspace backend.',
+          );
+        }
+        throw StateError(
+          text.isNotEmpty ? text : 'Renaming is not supported on this server.',
+        );
+      }
+      if (error.statusCode == 409) {
+        throw StateError('A file or folder with that name already exists.');
+      }
+      if (error.statusCode == 404) {
+        throw StateError('This item no longer exists on the server.');
+      }
+      if (error.statusCode == 403) {
+        throw StateError('Hermes denied permission to rename this item.');
+      }
+      if (error.statusCode == 400) {
+        final detail = error.responseDetail is String
+            ? (error.responseDetail as String).trim()
+            : '';
+        throw StateError(
+          detail.isNotEmpty
+              ? detail
+              : 'Enter a valid name without path separators.',
+        );
+      }
+      throw StateError(
+        'Could not rename this item. Check permissions and try again.',
+      );
+    } catch (_) {
+      throw StateError(
+        'Could not rename this item. Check the connection and try again.',
+      );
+    }
+    final renamed = response['path'];
+    if (response['ok'] != true ||
+        renamed is! String ||
+        renamed.trim().isEmpty) {
+      throw StateError('Hermes did not confirm renaming this item.');
+    }
+    ServerReferencePath.admit(renamed);
+    return renamed;
   }
 }

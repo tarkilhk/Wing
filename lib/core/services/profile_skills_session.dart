@@ -26,6 +26,8 @@ class ProfileSkillsSession extends ChangeNotifier {
   List<HubSkill> _catalog = const [];
   SkillInstructions? _instructions;
   SkillPreview? _preview;
+  SkillSecurityScan? _previewScan;
+  String? _previewScanError;
   SkillEditObservation? _edit;
   SkillDetailRoute? _detail;
   SkillPreviewRoute? _previewRoute;
@@ -48,13 +50,15 @@ class ProfileSkillsSession extends ChangeNotifier {
     catalog: _catalog,
     instructions: _instructions,
     preview: _preview,
+    previewScan: _previewScan,
+    previewScanError: _previewScanError,
     edit: _edit,
     phase: _phase,
     verified: _verified,
     hasObservation: _detail != null
         ? _instructions != null
         : _previewRoute != null
-        ? _preview != null
+        ? (_preview != null || _previewScan?.isRevoked == true)
         : _hub
         ? _catalogChecked
         : _libraryChecked,
@@ -151,11 +155,56 @@ class ProfileSkillsSession extends ChangeNotifier {
 
   Future<List<InstalledSkill>> _readInstalled() async =>
       InstalledSkill.decode(await _profile.read('skills'));
-  Future<SkillInstructions> _readInstructions(String name) async =>
-      SkillInstructions.decode(
-        await _profile.read('skills/content', {'name': name}),
-        name,
-      );
+  Future<SkillInstructions> _readInstructions(
+    String name, {
+    String? path,
+  }) async => SkillInstructions.decode(
+    await _profile.read('skills/content', {
+      'name': name,
+      if (path != null && path.isNotEmpty) 'path': path,
+    }),
+    name,
+  );
+
+  Future<(SkillPreview?, String?)> _readHubPreview(String identifier) async {
+    try {
+      final response = await _profile.read('skills/hub/preview', {
+        'identifier': identifier,
+      });
+      return (SkillPreview.decode(response, identifier), null);
+    } on DashboardHttpException catch (error) {
+      if (error.statusCode == 409) {
+        return (
+          null,
+          error.serverMessage ??
+              'This skill has been revoked and cannot be installed.',
+        );
+      }
+      rethrow;
+    }
+  }
+
+  Future<(SkillSecurityScan?, String?)> _readHubScan(String identifier) async {
+    try {
+      final response = await _profile.read('skills/hub/scan', {
+        'identifier': identifier,
+      });
+      return (SkillSecurityScan.decode(response, identifier), null);
+    } on DashboardHttpException catch (error) {
+      if (error.statusCode == 409) {
+        return (
+          SkillSecurityScan.revoked(
+            error.serverMessage ??
+                'This skill has been revoked and cannot be installed.',
+          ),
+          null,
+        );
+      }
+      return (null, administrationError(error));
+    } catch (error) {
+      return (null, administrationError(error));
+    }
+  }
 
   Future<(List<HubSkill>, bool)> _readHub(String query) async {
     final result = await _profile.read(
@@ -242,6 +291,8 @@ class ProfileSkillsSession extends ChangeNotifier {
       );
     }
     _preview = null;
+    _previewScan = null;
+    _previewScanError = null;
     return _previewRoute = SkillPreviewRoute(skill);
   }
 
@@ -260,6 +311,8 @@ class ProfileSkillsSession extends ChangeNotifier {
   void releasePreview(SkillPreviewRoute route) {
     if (!identical(_previewRoute, route)) return;
     _previewRoute = null;
+    _previewScan = null;
+    _previewScanError = null;
     if (_phase == SkillsPhase.reading) {
       ++_generation;
       _phase = SkillsPhase.idle;
@@ -272,11 +325,24 @@ class ProfileSkillsSession extends ChangeNotifier {
     () => identical(_detail, route),
     () async {
       final rows = await _readInstalled();
-      final matches = rows.where((s) => s.name == route.skill.name);
+      final matches = rows.where(
+        (s) => s.identityKey == route.skill.identityKey,
+      );
       if (matches.length != 1) {
         throw const AdministrationFailure('This skill is no longer installed.');
       }
-      final content = await _readInstructions(route.skill.name);
+      final matched = matches.single;
+      SkillInstructions content;
+      try {
+        content = await _readInstructions(matched.name, path: matched.path);
+      } on DashboardHttpException catch (error) {
+        if (matched.isRevoked &&
+            (error.statusCode == 404 || error.statusCode == 409)) {
+          content = SkillInstructions(matched.name, '', matched.path);
+        } else {
+          rethrow;
+        }
+      }
       return () {
         _installed = rows;
         _libraryChecked = true;
@@ -286,14 +352,24 @@ class ProfileSkillsSession extends ChangeNotifier {
   );
   Future<void> loadPreview(SkillPreviewRoute route) =>
       _readChild(() => identical(_previewRoute, route), () async {
-        final preview = SkillPreview.decode(
-          await _profile.read('skills/hub/preview', {
-            'identifier': route.skill.identifier,
-          }),
-          route.skill.identifier,
-        );
+        final previewFuture = _readHubPreview(route.skill.identifier);
+        final scanFuture = _readHubScan(route.skill.identifier);
+        final (preview, previewRevoked) = await previewFuture;
+        final (scan, scanError) = await scanFuture;
+        if (preview == null && previewRevoked != null) {
+          final effectiveScan = scan != null && scan.isRevoked
+              ? scan
+              : SkillSecurityScan.revoked(previewRevoked);
+          return () {
+            _preview = null;
+            _previewScan = effectiveScan;
+            _previewScanError = null;
+          };
+        }
         return () {
           _preview = preview;
+          _previewScan = scan;
+          _previewScanError = scan == null ? scanError : null;
         };
       });
   Future<void> _readChild(
@@ -333,8 +409,9 @@ class ProfileSkillsSession extends ChangeNotifier {
     }
   }
 
-  InstalledSkill? currentSkill(SkillDetailRoute route) =>
-      _installed.where((s) => s.name == route.skill.name).firstOrNull;
+  InstalledSkill? currentSkill(SkillDetailRoute route) => _installed
+      .where((s) => s.identityKey == route.skill.identityKey)
+      .firstOrNull;
   bool canEdit(SkillDetailRoute route) =>
       identical(_detail, route) &&
       state.canMutate &&
@@ -347,7 +424,12 @@ class ProfileSkillsSession extends ChangeNotifier {
   bool canSetLocked(SkillDetailRoute route) =>
       identical(_detail, route) &&
       state.canMutate &&
-      currentSkill(route) != null;
+      currentSkill(route)?.lockable == true;
+  bool canInstall(SkillPreviewRoute route) =>
+      identical(_previewRoute, route) &&
+      state.canMutate &&
+      _preview != null &&
+      _previewScan?.blocksInstall != true;
 
   Future<bool> setLocked(SkillDetailRoute route, bool locked) async {
     final before = currentSkill(route);
@@ -359,9 +441,10 @@ class ProfileSkillsSession extends ChangeNotifier {
       child: () => identical(_detail, route),
       preflight: () async {
         final current = (await _readInstalled())
-            .where((s) => s.name == before.name)
+            .where((s) => s.identityKey == before.identityKey)
             .firstOrNull;
         if (current == null ||
+            current.isRevoked ||
             current.provenance != before.provenance ||
             current.locked != before.locked) {
           throw const AdministrationFailure(
@@ -371,7 +454,11 @@ class ProfileSkillsSession extends ChangeNotifier {
       },
       method: 'PUT',
       path: 'skills/lock',
-      body: {'name': before.name, 'locked': locked},
+      body: {
+        'name': before.name,
+        'locked': locked,
+        if (before.path != null && before.path!.isNotEmpty) 'path': before.path,
+      },
       ack: (result) =>
           result['ok'] == true &&
           result['name'] == before.name &&
@@ -381,7 +468,9 @@ class ProfileSkillsSession extends ChangeNotifier {
           : 'Skill unlocked for agent edits.',
       after: () async {
         final rows = await _readInstalled();
-        final confirmed = rows.where((s) => s.name == before.name).firstOrNull;
+        final confirmed = rows
+            .where((s) => s.identityKey == before.identityKey)
+            .firstOrNull;
         if (confirmed == null || confirmed.locked != locked) {
           throw const AdministrationFailure(
             'The skill lock could not be verified. Refresh to check it.',
@@ -403,8 +492,13 @@ class ProfileSkillsSession extends ChangeNotifier {
       );
     }
     final content = _instructions!;
+    final current = currentSkill(route);
     _edit = SkillEditObservation(content.content, content.content, false);
-    return _editor = SkillEditorRoute(content.name, content.content);
+    return _editor = SkillEditorRoute(
+      content.name,
+      content.content,
+      path: current?.path,
+    );
   }
 
   void releaseEditor(SkillEditorRoute editor) {
@@ -473,12 +567,14 @@ class ProfileSkillsSession extends ChangeNotifier {
       if (!active()) return;
       final rows = await _readInstalled();
       if (!active()) return;
-      if (!rows.any((s) => s.name == editor.name && s.editable)) {
+      if (!rows.any(
+        (s) => s.identityKey == editor.identityKey && s.editable,
+      )) {
         throw const AdministrationFailure(
           'This skill’s origin changed. Your draft is kept.',
         );
       }
-      final current = await _readInstructions(editor.name);
+      final current = await _readInstructions(editor.name, path: editor.path);
       if (!active()) return;
       if (current.content == desired) {
         _edit = SkillEditObservation(desired, _edit!.draft, false);
@@ -494,7 +590,12 @@ class ProfileSkillsSession extends ChangeNotifier {
       final result = await _send(
         'PUT',
         'skills/content',
-        {'name': editor.name, 'content': desired},
+        {
+          'name': editor.name,
+          'content': desired,
+          if (editor.path != null && editor.path!.isNotEmpty)
+            'path': editor.path,
+        },
         active,
         () => dispatched = true,
       );
@@ -508,7 +609,7 @@ class ProfileSkillsSession extends ChangeNotifier {
       _verified = false;
       _emit();
       if (!live()) return;
-      final after = await _readInstructions(editor.name);
+      final after = await _readInstructions(editor.name, path: editor.path);
       if (!live()) return;
       _instructions = after;
       _verified = true;
@@ -551,7 +652,9 @@ class ProfileSkillsSession extends ChangeNotifier {
       child: () => identical(_detail, route),
       preflight: () async {
         final rows = await _readInstalled();
-        if (!rows.any((s) => s.name == route.skill.name && s.editable)) {
+        if (!rows.any(
+          (s) => s.identityKey == route.skill.identityKey && s.editable,
+        )) {
           throw const AdministrationFailure(
             'This skill’s origin changed. Refresh and review.',
           );
@@ -564,7 +667,7 @@ class ProfileSkillsSession extends ChangeNotifier {
       notice: 'Skill archived.',
       after: () async {
         final rows = await _readInstalled();
-        if (rows.any((s) => s.name == route.skill.name)) {
+        if (rows.any((s) => s.identityKey == route.skill.identityKey)) {
           throw const AdministrationFailure(
             'Archive acknowledged, but this name is still in the library. Refresh to review.',
           );
@@ -591,7 +694,7 @@ class ProfileSkillsSession extends ChangeNotifier {
       () => identical(_detail, route),
       () async {
         if (!(await _readInstalled()).any(
-          (s) => s.name == route.skill.name && s.uninstallable,
+          (s) => s.identityKey == route.skill.identityKey && s.uninstallable,
         )) {
           throw const AdministrationFailure(
             'This is no longer an installed Hub skill.',
@@ -621,9 +724,7 @@ class ProfileSkillsSession extends ChangeNotifier {
     required Future<bool> Function() confirm,
     required Future<void> Function(AdministrationOperationSession) showResult,
   }) async {
-    if (!identical(_previewRoute, route) ||
-        !state.canMutate ||
-        _preview == null) {
+    if (!canInstall(route)) {
       return;
     }
     await _operation(
@@ -633,12 +734,20 @@ class ProfileSkillsSession extends ChangeNotifier {
       showResult,
       () => identical(_previewRoute, route),
       () async {
-        SkillPreview.decode(
-          await _profile.read('skills/hub/preview', {
-            'identifier': route.skill.identifier,
-          }),
+        final (preview, previewRevoked) = await _readHubPreview(
           route.skill.identifier,
         );
+        if (preview == null && previewRevoked != null) {
+          throw AdministrationFailure(previewRevoked);
+        }
+        final (scan, _) = await _readHubScan(route.skill.identifier);
+        if (scan != null && scan.blocksInstall) {
+          throw AdministrationFailure(
+            scan.policyReason.isNotEmpty
+                ? scan.policyReason
+                : 'Hermes blocked installation of this skill.',
+          );
+        }
       },
     );
   }
@@ -805,4 +914,4 @@ class ProfileSkillsSession extends ChangeNotifier {
 
 bool _rejected(Object error) =>
     error is DashboardHttpException &&
-    const {400, 401, 403, 404, 405, 422}.contains(error.statusCode);
+    const {400, 401, 403, 404, 405, 409, 422}.contains(error.statusCode);

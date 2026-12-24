@@ -34,6 +34,7 @@ final class ToolCallPresentation {
     this.progress,
     this.filenameTarget,
     this.exchangeReceipts = const [],
+    this.effectDisposition,
   });
 
   final String name;
@@ -50,6 +51,7 @@ final class ToolCallPresentation {
   final ToolCallOutcome outcome;
   final ToolActivityDetails activityDetails;
   final List<BotExchangeReceipt> exchangeReceipts;
+  final ToolEffectDisposition? effectDisposition;
 
   /// Exact supplied resource for inspecting a compact filename subtitle.
   final String? filenameTarget;
@@ -63,6 +65,13 @@ final class ToolCallPresentation {
 
   /// One compact input fact; raw targets and inputs remain unmodified.
   final String subtitle;
+
+  /// Concise semantic pill label for settled connector failure dispositions.
+  String? get dispositionLabel => switch (effectDisposition) {
+    ToolEffectDisposition.outcomeUnknown => 'Outcome unknown',
+    ToolEffectDisposition.notSent => 'Not sent',
+    null => null,
+  };
 
   /// Exceptions replace the input subtitle; normal completion adds no notice.
   String? get notice => switch (outcome) {
@@ -191,14 +200,21 @@ final class ToolCallPresentation {
         ? ToolCallOutcome.completed
         : ToolCallOutcome.running;
     var status = completed ? 'Completed' : 'Running';
+    final effectDisposition = completed
+        ? detectToolEffectDisposition(output, raw: result)
+        : null;
     if (completed) {
-      final error = _firstText(data, const ['error']);
+      final errorObj = data['error'];
+      final error =
+          _firstText(data, const ['error']) ??
+          (errorObj is Map ? _firstText(errorObj, const ['message']) : null);
       final exit = data['exit_code'];
       if (data['success'] == false ||
           data['ok'] == false ||
           data['isError'] == true ||
           error != null ||
           data['error'] == true ||
+          errorObj is Map ||
           const ['error', 'timeout', 'interrupted'].contains(data['status']) ||
           (exit is num && exit != 0)) {
         outcome = ToolCallOutcome.error;
@@ -239,6 +255,20 @@ final class ToolCallPresentation {
     }
     if (completed && activityDetails.receiptStatus != null) {
       status = activityDetails.receiptStatus!;
+    }
+    if (completed && effectDisposition != null) {
+      switch (effectDisposition) {
+        case ToolEffectDisposition.outcomeUnknown:
+          outcome = ToolCallOutcome.warning;
+          if (status == 'Completed' || status == 'Failed') {
+            status = 'Outcome unknown';
+          }
+        case ToolEffectDisposition.notSent:
+          outcome = ToolCallOutcome.error;
+          if (status == 'Completed' || status == 'Failed') {
+            status = 'Not sent';
+          }
+      }
     }
     final inputSummary =
         labels.isNotEmpty && labels.first.preview.trim().isNotEmpty
@@ -285,6 +315,7 @@ final class ToolCallPresentation {
       durationSeconds: durationSeconds,
       startedAt: completed ? null : startedAt,
       exchangeReceipts: exchangeReceipts,
+      effectDisposition: effectDisposition,
     );
   }
 }

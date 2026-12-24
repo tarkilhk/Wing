@@ -113,11 +113,56 @@ class _AdminSkillLibraryPageState extends State<AdminSkillLibraryPage> {
             ),
             for (final skill in matches)
               StudioButtonPress(
+                key: ValueKey(skill.identityKey),
                 child: ListTile(
-                  title: Text(skill.name),
-                  subtitle: Text(
-                    '${skill.provenance} · ${skill.usage} recorded uses${skill.locked ? ' · Locked against agent edits' : ''}',
-                  ),
+                  title: skill.isRevoked
+                      ? Wrap(
+                          spacing: WingSpacing.sm,
+                          runSpacing: WingSpacing.xs,
+                          crossAxisAlignment: WrapCrossAlignment.center,
+                          children: [
+                            Text(skill.name),
+                            AdminStatusPill(
+                              label: 'Revoked',
+                              color: WingTokens.of(context).danger,
+                            ),
+                          ],
+                        )
+                      : Text(skill.name),
+                  subtitle: skill.isRevoked
+                      ? Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${skill.provenance} · ${skill.usage} recorded uses',
+                            ),
+                            const SizedBox(height: WingSpacing.xs),
+                            Text(
+                              skill.revoked!,
+                              style: WingTokens.of(context).typography.body
+                                  .copyWith(
+                                    fontSize: 13,
+                                    height: 1.35,
+                                    color: WingTokens.of(context).danger,
+                                  ),
+                            ),
+                            const SizedBox(height: WingSpacing.xs),
+                            Text(
+                              skill.uninstallable
+                                  ? 'Disabled · Open to uninstall this Hub skill.'
+                                  : 'Disabled · Open for removal instructions.',
+                              style: WingTokens.of(context).typography.label
+                                  .copyWith(
+                                    color: WingTokens.of(context).muted,
+                                    fontWeight: FontWeight.w400,
+                                    letterSpacing: 0,
+                                  ),
+                            ),
+                          ],
+                        )
+                      : Text(
+                          '${skill.provenance} · ${skill.usage} recorded uses${skill.locked ? ' · Locked against agent edits' : ''}',
+                        ),
                   trailing: const Icon(Icons.chevron_right),
                   onTap: state.canMutate ? () => _open(skill) : null,
                 ),
@@ -280,7 +325,9 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
         name: instructions.name,
         content: instructions.content,
         sourcePath: instructions.sourcePath,
-        description: current.description,
+        description: current.isRevoked && current.description == current.revoked
+            ? null
+            : current.description,
       );
       return SkillDocumentViewer(
         document: document,
@@ -338,17 +385,42 @@ class _AdminSkillDetailState extends State<AdminSkillDetail> {
                   0,
                 ),
               ),
-              Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: WingSpacing.md,
-                  vertical: WingSpacing.xs,
+              if (current.isRevoked)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.45,
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.md,
+                      WingSpacing.sm,
+                      WingSpacing.md,
+                      WingSpacing.xs,
+                    ),
+                    child: StudioError(
+                      current.revoked!,
+                      detail: current.uninstallable
+                          ? 'This skill is disabled and cannot be enabled, edited, or locked. Use Skill actions to uninstall it from ${_session.profileName}.'
+                          : current.path != null
+                          ? 'This skill is disabled and cannot be enabled, edited, or locked. Remove ${current.path} on the server to clear this notice.'
+                          : 'This skill is disabled and cannot be enabled, edited, or locked. Remove this skill folder on the server to clear this notice.',
+                      severity: StudioErrorSeverity.error,
+                      announce: false,
+                    ),
+                  ),
+                )
+              else
+                Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: WingSpacing.md,
+                    vertical: WingSpacing.xs,
+                  ),
+                  child: Text(
+                    current.locked
+                        ? 'Locked against agent edits'
+                        : 'Agent edits are not locked',
+                  ),
                 ),
-                child: Text(
-                  current.locked
-                      ? 'Locked against agent edits'
-                      : 'Agent edits are not locked',
-                ),
-              ),
               Expanded(
                 child: _SkillsRead(
                   session: _session,
@@ -791,20 +863,76 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
     super.dispose();
   }
 
+  Future<bool> _confirmAskInstall(SkillSecurityScan scan) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (context) {
+          final tokens = WingTokens.of(context);
+          final reason = scan.policyReason.isNotEmpty
+              ? scan.policyReason
+              : 'Security scan flagged this skill for review before installation.';
+          final summary =
+              scan.summary.isNotEmpty && scan.summary != scan.policyReason
+              ? scan.summary
+              : null;
+          return StudioDialog(
+            scrollable: true,
+            title: const Text('Install despite security review?'),
+            content: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                StudioError(
+                  reason,
+                  detail: summary,
+                  severity: StudioErrorSeverity.noResult,
+                  announce: false,
+                ),
+                if (scan.findings.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  for (var i = 0; i < scan.findings.length; i++) ...[
+                    if (i > 0) const SizedBox(height: WingSpacing.xs),
+                    _SkillScanFindingRow(finding: scan.findings[i]),
+                  ],
+                ],
+                const SizedBox(height: WingSpacing.md),
+                Text(
+                  'Install ${_route.skill.identifier} into ${_session.profileName}?',
+                  style: tokens.typography.body.copyWith(fontSize: 14),
+                ),
+              ],
+            ),
+            actions: [
+              StudioFormActions(
+                onCancel: () => Navigator.pop(context, false),
+                onConfirm: () => Navigator.pop(context, true),
+                confirmLabel: 'Install anyway',
+                confirmIcon: Icons.download_outlined,
+                destructive: true,
+              ),
+            ],
+          );
+        },
+      ) ??
+      false;
+
   Future<void> _install() async {
     var confirmed = false;
     var openedResult = false;
+    final scan = _session.state.previewScan;
     await _session.install(
       _route,
       confirm: () async {
-        final ok = await adminConfirm(
-          context,
-          'Install this skill?',
-          'Install ${_route.skill.identifier} into ${_session.profileName}. Review its source and instructions first.',
-          action: 'Install',
-          actionIcon: Icons.download_outlined,
-          destructive: false,
-        );
+        final ok = scan != null && scan.requiresReviewConfirmation
+            ? await _confirmAskInstall(scan)
+            : await adminConfirm(
+                context,
+                'Install this skill?',
+                'Install ${_route.skill.identifier} into ${_session.profileName}. Review its source and instructions first.',
+                action: 'Install',
+                actionIcon: Icons.download_outlined,
+                destructive: false,
+              );
         if (ok && mounted) {
           confirmed = true;
           _operation.start(
@@ -835,12 +963,44 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
       semanticsLabel: 'Skill install finished',
     );
   }
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: _session,
     builder: (context, _) {
       final state = _session.state;
       final preview = state.preview;
+      final scan = state.previewScan;
+      if (preview == null && scan?.isRevoked == true) {
+        return AdminPage(
+          title: _route.skill.name,
+          scope: _session.scopeLabel,
+          actions: const [
+            StudioButtonPress(
+              child: IconButton(
+                tooltip: 'Install skill',
+                onPressed: null,
+                icon: Icon(Icons.download_outlined),
+              ),
+            ),
+          ],
+          child: StudioPageLoading(
+            active: state.phase == SkillsPhase.reading,
+            label: 'Refreshing skill preview',
+            child: StudioRefresh(
+              available: true,
+              enabled: !state.busy,
+              label: 'Refreshing skill preview',
+              onRefresh: () => _session.loadPreview(_route),
+              child: ListView(
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.all(WingSpacing.lg),
+                children: [_SkillSecurityScanPanel(scan: scan!)],
+              ),
+            ),
+          ),
+        );
+      }
       if (preview == null) {
         return AdminPage(
           title: 'Skill preview',
@@ -857,7 +1017,16 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
         name: preview.name,
         content: preview.content,
         description: _route.skill.description,
+        tags: preview.tags.isNotEmpty ? preview.tags : null,
       );
+      final metaParts = [
+        _session.scopeLabel,
+        if (preview.source.isNotEmpty) preview.source,
+        preview.trust,
+        ?preview.repo,
+        if (preview.files.isNotEmpty)
+          '${preview.files.length} ${preview.files.length == 1 ? 'file' : 'files'}',
+      ];
       return SkillDocumentViewer(
         document: document,
         actions: [
@@ -865,12 +1034,17 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
             label: 'Install skill',
             icon: Icons.download_outlined,
             busy: state.saving,
-            onPressed: state.canMutate ? _install : null,
+            onPressed: _session.canInstall(_route) ? _install : null,
           ),
         ],
         bodyBuilder: (context, body) => StudioPageLoading(
-          active: state.saving || state.phase == SkillsPhase.result,
-          label: 'Installing skill',
+          active:
+              state.saving ||
+              state.phase == SkillsPhase.reading ||
+              state.phase == SkillsPhase.result,
+          label: state.saving || state.phase == SkillsPhase.result
+              ? 'Installing skill'
+              : 'Refreshing skill preview',
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
@@ -886,12 +1060,44 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
               Padding(
                 padding: const EdgeInsets.all(WingSpacing.sm),
                 child: Text(
-                  '${_session.scopeLabel} · ${preview.source} · ${preview.trust}',
+                  metaParts.join(' · '),
                   style: WingTokens.of(context).typography.label.copyWith(
                     color: WingTokens.of(context).muted,
                   ),
                 ),
               ),
+              if (scan != null)
+                ConstrainedBox(
+                  constraints: BoxConstraints(
+                    maxHeight: MediaQuery.sizeOf(context).height * 0.42,
+                  ),
+                  child: SingleChildScrollView(
+                    padding: const EdgeInsets.fromLTRB(
+                      WingSpacing.sm,
+                      0,
+                      WingSpacing.sm,
+                      WingSpacing.xs,
+                    ),
+                    child: _SkillSecurityScanPanel(scan: scan),
+                  ),
+                )
+              else if (state.previewScanError != null)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(
+                    WingSpacing.sm,
+                    0,
+                    WingSpacing.sm,
+                    WingSpacing.xs,
+                  ),
+                  child: Text(
+                    'Security scan unavailable.',
+                    style: WingTokens.of(context).typography.label.copyWith(
+                      color: WingTokens.of(context).muted,
+                      fontWeight: FontWeight.w400,
+                      letterSpacing: 0,
+                    ),
+                  ),
+                ),
               Expanded(
                 child: _SkillsRead(
                   session: _session,
@@ -912,6 +1118,189 @@ class _AdminSkillPreviewState extends State<AdminSkillPreview> {
       );
     },
   );
+}
+
+class _SkillSecurityScanPanel extends StatelessWidget {
+  const _SkillSecurityScanPanel({required this.scan});
+
+  final SkillSecurityScan scan;
+
+  static String _verdictLabel(String verdict) {
+    final trimmed = verdict.trim();
+    if (trimmed.isEmpty) return 'Unknown';
+    return '${trimmed[0].toUpperCase()}${trimmed.substring(1)}';
+  }
+
+  static String? _countsSubtitle(Map<String, int> counts) {
+    final parts = <String>[];
+    for (final sev in const ['critical', 'high', 'medium', 'low']) {
+      final count = counts[sev] ?? 0;
+      if (count > 0) parts.add('$count $sev');
+    }
+    return parts.isEmpty ? null : parts.join(' · ');
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final Color accent;
+    final IconData icon;
+    final String policyLabel;
+    if (scan.isRevoked) {
+      accent = tokens.danger;
+      icon = Icons.gpp_bad_outlined;
+      policyLabel = 'Revoked';
+    } else {
+      switch (scan.policy) {
+        case SkillScanPolicy.block:
+          accent = tokens.danger;
+          icon = Icons.gpp_bad_outlined;
+          policyLabel = 'Blocked';
+        case SkillScanPolicy.ask:
+          accent = tokens.warning;
+          icon = Icons.gpp_maybe_outlined;
+          policyLabel = 'Review required';
+        case SkillScanPolicy.allow:
+          accent = tokens.success;
+          icon = Icons.verified_user_outlined;
+          policyLabel = 'Allowed';
+      }
+    }
+    final counts = _countsSubtitle(scan.severityCounts);
+    final subtitleParts = [
+      'Verdict: ${_verdictLabel(scan.verdict)}',
+      ?counts,
+    ];
+    final reason = scan.policyReason.isNotEmpty
+        ? scan.policyReason
+        : scan.summary;
+    final extraSummary =
+        scan.summary.isNotEmpty && scan.summary != reason ? scan.summary : null;
+    final guidance = scan.isRevoked
+        ? 'Installation is disabled because this skill has been revoked.'
+        : scan.blocksInstall
+        ? 'Installation is blocked by Hermes security policy.'
+        : scan.requiresReviewConfirmation
+        ? 'Review these findings; explicit confirmation is required to install.'
+        : null;
+    return AdminStatusCard(
+      key: const ValueKey('skill-security-scan-panel'),
+      icon: icon,
+      iconColor: accent,
+      title: 'Security scan',
+      trailingMeta: AdminStatusPill(label: policyLabel, color: accent),
+      subtitle: subtitleParts.join(' · '),
+      detail: reason.isNotEmpty ? reason : null,
+      body:
+          (extraSummary != null ||
+              guidance != null ||
+              scan.findings.isNotEmpty)
+          ? Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                if (extraSummary != null)
+                  Text(
+                    extraSummary,
+                    style: tokens.typography.body.copyWith(
+                      fontSize: 13,
+                      height: 1.35,
+                      color: tokens.onSurface,
+                    ),
+                  ),
+                if (guidance != null) ...[
+                  if (extraSummary != null)
+                    const SizedBox(height: WingSpacing.xs),
+                  Text(
+                    guidance,
+                    style: tokens.typography.label.copyWith(
+                      color: scan.blocksInstall ? tokens.danger : tokens.muted,
+                      fontWeight: FontWeight.w500,
+                      letterSpacing: 0,
+                    ),
+                  ),
+                ],
+                if (scan.findings.isNotEmpty) ...[
+                  if (extraSummary != null || guidance != null)
+                    const SizedBox(height: WingSpacing.sm),
+                  for (var i = 0; i < scan.findings.length; i++) ...[
+                    if (i > 0) const SizedBox(height: WingSpacing.xs),
+                    _SkillScanFindingRow(finding: scan.findings[i]),
+                  ],
+                ],
+              ],
+            )
+          : null,
+    );
+  }
+}
+
+class _SkillScanFindingRow extends StatelessWidget {
+  const _SkillScanFindingRow({required this.finding});
+
+  final SkillSecurityFinding finding;
+
+  @override
+  Widget build(BuildContext context) {
+    final tokens = WingTokens.of(context);
+    final severityLower = finding.severity.toLowerCase();
+    final Color color = switch (severityLower) {
+      'critical' || 'high' => tokens.danger,
+      'medium' => tokens.warning,
+      _ => tokens.muted,
+    };
+    return Container(
+      padding: const EdgeInsets.all(WingSpacing.sm),
+      decoration: BoxDecoration(
+        color: tokens.surface,
+        borderRadius: WingRadius.control,
+        border: Border.all(color: tokens.border),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Wrap(
+            spacing: WingSpacing.sm,
+            runSpacing: WingSpacing.xs,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              AdminStatusPill(
+                label: finding.severity.toUpperCase(),
+                color: color,
+              ),
+              if (finding.category.isNotEmpty)
+                Text(
+                  finding.category,
+                  style: tokens.typography.label.copyWith(
+                    color: tokens.onSurface,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 0,
+                  ),
+                ),
+              if (finding.location case final loc?)
+                Text(
+                  loc,
+                  style: tokens.typography.mono.copyWith(
+                    fontSize: 12,
+                    color: tokens.muted,
+                  ),
+                ),
+            ],
+          ),
+          if (finding.description.isNotEmpty) ...[
+            const SizedBox(height: WingSpacing.xs),
+            Text(
+              finding.description,
+              style: tokens.typography.body.copyWith(
+                fontSize: 13,
+                height: 1.35,
+                color: tokens.onSurface,
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 /// Read progress/recovery are presentation; the session decides retry eligibility.

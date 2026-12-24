@@ -104,13 +104,19 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
     ProfileCapabilityKind kind,
     String name,
     bool enabled, {
+    String? path,
     required Future<bool> Function(ProfileCapability row) confirm,
   }) async {
     if (_disposed || !_state.canToggle || _state.kind != kind) return;
-    final matches = _state.rows.where((row) => row.name == name);
+    final matches = _state.rows.where((row) {
+      if (path != null && path.isNotEmpty) {
+        return row.path == path;
+      }
+      return row.name == name;
+    });
     if (matches.length != 1) return;
     final row = matches.single;
-    if (row.enabled == enabled) return;
+    if (row.isRevoked || row.enabled == enabled) return;
     final generation = _generation;
     bool active() =>
         !_disposed && generation == _generation && kind == _state.kind;
@@ -142,7 +148,7 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
       final Map<String, dynamic> result;
       if (kind == ProfileCapabilityKind.tools) {
         result = await _gateway.toggleToolset(
-          name,
+          row.name,
           enabled,
           platform: row.platform,
           canDispatch: active,
@@ -151,12 +157,16 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
       } else {
         result = await _gateway.putOwned(
           'skills/toggle',
-          {'name': name, 'enabled': enabled},
+          {
+            'name': row.name,
+            'enabled': enabled,
+            if (row.path != null && row.path!.isNotEmpty) 'path': row.path,
+          },
           canDispatch: active,
           onDispatched: () => dispatched = true,
         );
         if (result['ok'] != true ||
-            result['name'] != name ||
+            result['name'] != row.name ||
             result['enabled'] != enabled) {
           throw const FormatException('The skill change was not acknowledged');
         }
@@ -164,7 +174,9 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
       if (!active()) return;
       _publish(
         rows: _state.rows.map(
-          (item) => item.name == name ? item.withEnabled(enabled) : item,
+          (item) => item.identityKey == row.identityKey
+              ? item.withEnabled(enabled)
+              : item,
         ),
         error: null,
         notice: result['post_setup_started'] != null
@@ -195,10 +207,16 @@ class ProfileCapabilitiesSession extends ChangeNotifier {
     }
   }
 
-  Future<ProfileSkillInstructions?> instructions(String name) async {
+  Future<ProfileSkillInstructions?> instructions(
+    String name, {
+    String? path,
+  }) async {
     if (_disposed) return null;
     final generation = _generation;
-    final result = await _gateway.read('skills/content', {'name': name});
+    final result = await _gateway.read('skills/content', {
+      'name': name,
+      if (path != null && path.isNotEmpty) 'path': path,
+    });
     if (_disposed || generation != _generation) return null;
     if (result['name'] != name || result['content'] is! String) {
       throw const FormatException('Invalid skill content');

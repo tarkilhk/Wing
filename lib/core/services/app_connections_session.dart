@@ -8,6 +8,8 @@ import 'connector_inventory.dart';
 import '../models/provider_access.dart';
 import '../models/provider_inventory.dart';
 import 'messaging_platforms_session.dart';
+import 'provider_device_sign_in_session.dart';
+import 'ws_client.dart';
 
 /// One route's search, filter and suggestion projection. The connection owns
 /// inventory reads, so closing a page never cancels another reader's work.
@@ -43,6 +45,11 @@ class AppConnectionsSession extends ChangeNotifier {
   int _explicitReads = 0;
   bool _starting = false;
   bool _disposed = false;
+  final _togglingConnectors = <String>{};
+  String? _toggleError;
+  final _cliAccounts = <String, List<ProviderCliAccount>>{};
+  final _loadingCliAccounts = <String>{};
+  final _cliAccountsErrors = <String, String>{};
 
   int _notificationDepth = 0;
   String _query = '';
@@ -52,8 +59,18 @@ class AppConnectionsSession extends ChangeNotifier {
   int _lastTestsHash = 0;
 
   bool get loading => _sources.any((source) => source.loading);
+  bool get toggling => _togglingConnectors.isNotEmpty;
+  bool isTogglingConnector(String slug) => _togglingConnectors.contains(slug);
+  String? get toggleError => _toggleError;
+  Map<String, List<ProviderCliAccount>> get cliLoginAccounts =>
+      Map.unmodifiable(_cliAccounts);
+  bool isLoadingCliAccounts(String providerId) =>
+      _loadingCliAccounts.contains(providerId);
+  String? cliAccountsError(String providerId) => _cliAccountsErrors[providerId];
   bool get showProgress =>
       _explicitReads > 0 ||
+      _togglingConnectors.isNotEmpty ||
+      _loadingCliAccounts.isNotEmpty ||
       _inventory.sources.values.any(
         (source) => source.loading && source.value == null,
       );
@@ -121,7 +138,10 @@ class AppConnectionsSession extends ChangeNotifier {
     if (providers != null) {
       final windows = _inventory.quota.value ?? const {};
       for (final row in administrationRows(providers['providers'])) {
-        final entry = ProviderInventoryEntry(ProviderAccess(row));
+        final id = row['id'];
+        final extras = id is String ? _profile.providerCliExtrasFor(id) : null;
+        final enriched = extras == null ? row : {...row, ...extras};
+        final entry = ProviderInventoryEntry(ProviderAccess(enriched));
         items.add(
           AppConnectionItem.fromProvider(
             entry,
@@ -140,6 +160,7 @@ class AppConnectionsSession extends ChangeNotifier {
           catalog: hosted.catalog,
           accounts: hosted.accounts,
           profileName: profileName,
+          connectorStatuses: _profile.cachedHostedConnectorStatuses,
         ),
       );
     }
@@ -317,6 +338,140 @@ class AppConnectionsSession extends ChangeNotifier {
 
   Future<void> refreshSource(AppConnectionKind kind) =>
       _load(explicit: true, changed: kind);
+
+  /// Toggles whether a connected hosted app is enabled for this profile (agent),
+  /// passing `expected_revision` and refreshing policy revision cleanly on
+  /// `POLICY_CONFLICT`.
+  Future<bool> setHostedConnectorEnabled(
+    String slug, {
+    required bool enabled,
+  }) async {
+    if (_disposed || _togglingConnectors.contains(slug)) return false;
+    _togglingConnectors.add(slug);
+    _toggleError = null;
+    _emit();
+    _profile.server.retain();
+    try {
+      var policy = _profile.cachedHostedConnectorPolicy;
+      policy ??= await _profile.readHostedConnectorPolicy();
+      if (_disposed) return false;
+      await _profile.setHostedConnectorEnabled(
+        slug,
+        enabled: enabled,
+        expectedRevision: policy.revision,
+      );
+      if (_disposed) return false;
+      await _profile.readHostedConnectorList();
+      if (!_disposed) {
+        _recompute();
+      }
+      return true;
+    } catch (failure) {
+      if (_disposed) return false;
+      final reason = failure is JsonRpcError ? failure.reason : null;
+      if (reason == 'POLICY_CONFLICT') {
+        try {
+          await Future.wait<Object>([
+            _profile.readHostedConnectorPolicy(),
+            _profile.readHostedConnectorList(),
+          ]);
+        } catch (_) {
+          // Retain the conflict explanation even if refresh fails.
+        }
+        if (!_disposed) {
+          _toggleError =
+              'App access changed elsewhere. The latest state is loaded — try again.';
+          _recompute();
+        }
+        return false;
+      }
+      _toggleError = switch (reason) {
+        'NEEDS_NOUS_AUTH' => 'Sign in to Nous for this profile, then retry.',
+        'NOT_OWNER' || 'FORBIDDEN_SCOPE' || 'ORG_ACCESS_DENIED' =>
+          'This profile cannot change app access for this organization.',
+        'ORG_REQUIRED' =>
+          'Select an organization in your Nous account before continuing.',
+        _ => administrationError(failure, writing: true),
+      };
+      _emit();
+      return false;
+    } finally {
+      _profile.server.release();
+      _togglingConnectors.remove(slug);
+      if (!_disposed) _emit();
+    }
+  }
+
+  void dismissToggleError() {
+    if (_disposed || _toggleError == null) return;
+    _toggleError = null;
+    _emit();
+  }
+
+  /// Creates an owned CLI-backed provider sign-in session for [target].
+  ProviderDeviceSignInSession createCliSignInSession(
+    ProviderSignInTarget target,
+  ) => ProviderDeviceSignInSession(_profile, target);
+
+  /// Loads pooled accounts for a CLI-backed provider (`GET .../accounts`).
+  Future<void> loadCliLoginAccounts(
+    String providerId, {
+    bool force = false,
+  }) async {
+    if (_disposed || _loadingCliAccounts.contains(providerId)) return;
+    if (!force && _cliAccounts.containsKey(providerId)) return;
+    _loadingCliAccounts.add(providerId);
+    _cliAccountsErrors.remove(providerId);
+    _emit();
+    _profile.server.retain();
+    try {
+      final accounts = await _profile.readCliLoginAccounts(providerId);
+      if (!_disposed) {
+        _cliAccounts[providerId] = accounts;
+      }
+    } catch (failure) {
+      if (!_disposed) {
+        _cliAccountsErrors[providerId] = administrationError(failure);
+      }
+    } finally {
+      _profile.server.release();
+      _loadingCliAccounts.remove(providerId);
+      if (!_disposed) _emit();
+    }
+  }
+
+  /// Removes one pooled CLI account (`DELETE .../accounts/{entry_id}`).
+  /// Returns `null` on success, or a user-facing error message on failure.
+  Future<String?> removeCliLoginAccount(
+    String providerId,
+    ProviderCliAccount account,
+  ) async {
+    if (_disposed) return 'Connections screen closed.';
+    var dispatchActive = true;
+    _profile.server.retain();
+    try {
+      await _profile.removeCliLoginAccount(
+        providerId,
+        account.id,
+        canDispatch: () => dispatchActive && !_disposed,
+        onDispatched: () {},
+      );
+      if (!_disposed) {
+        final refreshed = await _profile.readCliLoginAccounts(providerId);
+        if (!_disposed) {
+          _cliAccounts[providerId] = refreshed;
+          _cliAccountsErrors.remove(providerId);
+          _emit();
+        }
+      }
+      return null;
+    } catch (failure) {
+      return administrationError(failure, writing: true);
+    } finally {
+      dispatchActive = false;
+      _profile.server.release();
+    }
+  }
 
   @override
   void dispose() {

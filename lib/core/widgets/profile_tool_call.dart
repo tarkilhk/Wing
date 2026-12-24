@@ -1,4 +1,5 @@
 import '../models/chat_output.dart';
+import '../models/tool_payload.dart';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 
@@ -119,7 +120,33 @@ class ProfileToolCall extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(fontSize: 12, height: 1.5, color: colors.muted),
           ),
-        if (call.notice == null && call.filenameTarget != null)
+        if (call.dispositionLabel case final badge?)
+          Wrap(
+            spacing: 6,
+            runSpacing: 2,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _ToolDispositionPill(
+                label: badge,
+                color: call.effectDisposition ==
+                        ToolEffectDisposition.outcomeUnknown
+                    ? colors.warning
+                    : colors.danger,
+              ),
+              if (call.notice case final notice? when notice != badge)
+                Text(
+                  notice,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    height: 1.5,
+                    color: statusColor,
+                  ),
+                ),
+            ],
+          )
+        else if (call.notice == null && call.filenameTarget != null)
           ResourceFilename(
             target: call.filenameTarget!,
             label: call.subtitle,
@@ -295,6 +322,34 @@ class _DeferredToolOutputState extends State<_DeferredToolOutput> {
       ],
     );
   }
+}
+
+class _ToolDispositionPill extends StatelessWidget {
+  const _ToolDispositionPill({required this.label, required this.color});
+
+  final String label;
+  final Color color;
+
+  @override
+  Widget build(BuildContext context) => Container(
+    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+    decoration: BoxDecoration(
+      color: color.withValues(alpha: 0.14),
+      borderRadius: WingRadius.control,
+      border: Border.all(color: color.withValues(alpha: 0.35)),
+    ),
+    child: Text(
+      label,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        fontSize: 11,
+        fontWeight: FontWeight.w600,
+        height: 1.3,
+        color: color,
+      ),
+    ),
+  );
 }
 
 class _RawToolValue extends StatelessWidget {

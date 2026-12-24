@@ -426,4 +426,214 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  test(
+    'ProfileCapability.decode allows colliding names with distinct paths and rejects true duplicates',
+    () {
+      const revokedNotice =
+          'Revoked by security advisory #88: exfiltrates tokens. Remove from disk immediately.';
+      final rows = ProfileCapability.decode({
+        'data': [
+          {
+            'name': 'research',
+            'description': 'Clean research skill',
+            'category': 'productivity',
+            'provenance': 'agent',
+            'path': '/profiles/work/skills/clean/research',
+            'enabled': true,
+          },
+          {
+            'name': 'research',
+            'description': revokedNotice,
+            'category': 'productivity',
+            'provenance': 'hub',
+            'path': '/profiles/work/skills/revoked/research',
+            'enabled': false,
+            'revoked': '  $revokedNotice  ',
+          },
+        ],
+      }, ProfileCapabilityKind.skills);
+
+      expect(rows, hasLength(2));
+      expect(rows[0].isRevoked, isFalse);
+      expect(rows[0].identityKey, '/profiles/work/skills/clean/research');
+      expect(rows[0].pickable, isTrue);
+      expect(rows[1].isRevoked, isTrue);
+      expect(rows[1].revoked, revokedNotice);
+      expect(rows[1].identityKey, '/profiles/work/skills/revoked/research');
+      expect(rows[1].pickable, isFalse);
+
+      // Genuine duplicate sharing exact path is still rejected.
+      expect(
+        () => ProfileCapability.decode({
+          'data': [
+            {
+              'name': 'research',
+              'path': '/profiles/work/skills/clean/research',
+              'enabled': true,
+            },
+            {
+              'name': 'research',
+              'path': '/profiles/work/skills/clean/research',
+              'enabled': false,
+            },
+          ],
+        }, ProfileCapabilityKind.skills),
+        throwsFormatException,
+      );
+
+      // Genuine duplicate sharing name without path is still rejected.
+      expect(
+        () => ProfileCapability.decode({
+          'data': [
+            {'name': 'research', 'enabled': true},
+            {'name': 'research', 'enabled': false},
+          ],
+        }, ProfileCapabilityKind.skills),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'Capabilities skills renders colliding clean and revoked rows, disables revoked toggle, and forwards path',
+    (tester) async {
+      const revokedNotice =
+          'Revoked due to malicious shell payload in advisory #99. This full revocation notice must never be clipped or ellipsized in the interface.';
+      const cleanPath = '/profiles/work/skills/clean/research';
+      const revokedPath = '/profiles/work/skills/revoked/research';
+      var cleanEnabled = true;
+      Map<String, dynamic>? toggleBody;
+      Map<String, String>? contentQuery;
+      late ProfileCapabilitiesSession session;
+
+      final gateway = _gateway(
+        get: (path, query) async {
+          if (path == 'skills/content') {
+            contentQuery = query;
+            return {
+              'name': 'research',
+              'content': 'Clean research instructions.',
+              'path': '$cleanPath/SKILL.md',
+            };
+          }
+          expect(path, 'skills');
+          return {
+            'data': [
+              {
+                'name': 'research',
+                'description': 'Clean research skill',
+                'category': 'productivity',
+                'provenance': 'agent',
+                'path': cleanPath,
+                'enabled': cleanEnabled,
+              },
+              {
+                'name': 'research',
+                'description': revokedNotice,
+                'category': 'productivity',
+                'provenance': 'hub',
+                'path': revokedPath,
+                'enabled': false,
+                'revoked': revokedNotice,
+              },
+            ],
+          };
+        },
+        put: (path, body) async {
+          toggleBody = body;
+          cleanEnabled = body['enabled'] == true;
+          return {'ok': true, 'name': 'research', 'enabled': cleanEnabled};
+        },
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ProfileCapabilitiesScreen(
+            onToolSetup: (_) async {},
+            onLibrary: () async {},
+            onHub: () async {},
+            onPlugins: () async {},
+            onConnectedApps: () async {},
+            onMcpConnectors: () async {},
+            createSession: () => session = ProfileCapabilitiesSession(gateway),
+            connectionLabel: 'Server A',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Installed skills'));
+      await tester.pumpAndSettle();
+
+      expect(session.state.rows, hasLength(2));
+      expect(session.state.selectableSkills, hasLength(1));
+      expect(session.state.selectableSkills.single.path, cleanPath);
+
+      // Full unclipped revocation notice renders without ellipsis or maxLines.
+      final noticeFinder = find.text(revokedNotice);
+      expect(noticeFinder, findsOneWidget);
+      final noticeWidget = tester.widget<Text>(noticeFinder);
+      expect(noticeWidget.maxLines, isNull);
+      expect(noticeWidget.overflow, isNull);
+      expect(find.text('Revoked'), findsOneWidget);
+
+      // Clean row switch is enabled; revoked row switch is disabled.
+      final cleanTile = find.byKey(
+        const ValueKey((ProfileCapabilityKind.skills, cleanPath)),
+      );
+      final revokedTile = find.byKey(
+        const ValueKey((ProfileCapabilityKind.skills, revokedPath)),
+      );
+      expect(cleanTile, findsOneWidget);
+      expect(revokedTile, findsOneWidget);
+
+      final cleanSwitch = tester.widget<Switch>(
+        find.descendant(of: cleanTile, matching: find.byType(Switch)),
+      );
+      final revokedSwitch = tester.widget<Switch>(
+        find.descendant(of: revokedTile, matching: find.byType(Switch)),
+      );
+      expect(cleanSwitch.onChanged, isNotNull);
+      expect(revokedSwitch.onChanged, isNull);
+      expect(revokedSwitch.value, isFalse);
+
+      // Direct session toggle on revoked row is ignored and sends no write.
+      await session.toggle(
+        ProfileCapabilityKind.skills,
+        'research',
+        true,
+        path: revokedPath,
+        confirm: (_) async => true,
+      );
+      expect(toggleBody, isNull);
+
+      // Toggling the clean row forwards its path.
+      await tester.tap(
+        find.descendant(of: cleanTile, matching: find.byType(Switch)),
+      );
+      await tester.pumpAndSettle();
+      expect(toggleBody, {
+        'name': 'research',
+        'enabled': false,
+        'path': cleanPath,
+      });
+
+      // Reading instructions on the clean row forwards its path.
+      await tester.tap(
+        find.descendant(
+          of: cleanTile,
+          matching: find.byTooltip('Read instructions for research'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.settleMarkdown();
+      expect(contentQuery, {
+        'name': 'research',
+        'path': cleanPath,
+        'profile': 'work',
+      });
+      expect(find.byType(SkillDocumentViewer), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
 }

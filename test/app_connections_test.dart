@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/services/administration_repository.dart';
+import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/services/profile_overview_session.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -912,6 +913,9 @@ void main() {
       var baseModelOptionsReads = 0;
 
       f.http.override = (method, path, query, body) async {
+        if (path == 'profiles/active') {
+          return {'current': 'work', 'active': 'work'};
+        }
         if (path == 'providers/oauth') {
           return {
             'providers': [
@@ -1092,6 +1096,264 @@ void main() {
       );
       expect(find.textContaining('Monthly allowance · 45.0%'), findsOneWidget);
       expect(find.textContaining('Gemini 7d · 27%'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'U16: per-agent connected app switch toggles with expected_revision, busy feedback, and POLICY_CONFLICT recovery',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      final baseHttp = f.http.override!;
+      f.http.override = (method, path, query, body) async {
+        if (path == 'profiles/active') {
+          return {'current': 'work', 'active': 'work'};
+        }
+        return baseHttp(method, path, query, body);
+      };
+      final baseRpc = f.http.rpcOverride!;
+      var gmailEnabled = true;
+      var revision = '01JAAAAAAAAAAAAAAAAAAAAAAA';
+      var conflictOnce = true;
+      final toggleGate = Completer<void>();
+      var holdToggle = false;
+      final setParams = <Map<String, dynamic>>[];
+
+      f.http.rpcOverride = (method, params) async {
+        if (method == 'connectors.list') {
+          return {
+            'available': true,
+            'connectors': [
+              {
+                'connector': 'gmail',
+                'enabled': gmailEnabled,
+                'connected': true,
+                'connection_status': 'active',
+                'status_reason': null,
+                'gateway_disabled_tools': <String>[],
+              },
+            ],
+          };
+        }
+        if (method == 'connectors.policy.get') {
+          return {
+            'layers': [
+              {
+                'kind': 'member',
+                'revision': revision,
+                'body': {'mode': 'unrestricted'},
+              },
+            ],
+            'effective': {
+              'version': 1,
+              'revision': revision,
+              'issued_at_ms': 1700000000000,
+              'mode': 'unrestricted',
+            },
+          };
+        }
+        if (method == 'connectors.policy.set') {
+          setParams.add(Map<String, dynamic>.of(params));
+          if (holdToggle) {
+            holdToggle = false;
+            await toggleGate.future;
+          }
+          if (conflictOnce) {
+            conflictOnce = false;
+            revision = '01JBBBBBBBBBBBBBBBBBBBBBBB';
+            throw JsonRpcError(
+              method,
+              'Connector policy changed. Refresh and try again.',
+              reason: 'POLICY_CONFLICT',
+            );
+          }
+          final change = params['change'] as Map;
+          gmailEnabled = change['enabled'] as bool;
+          revision = '01JCCCCCCCCCCCCCCCCCCCCCCC';
+          return {
+            'revision': revision,
+            'effective': {
+              'version': 1,
+              'revision': revision,
+              'issued_at_ms': 1700000001000,
+              'mode': 'unrestricted',
+            },
+          };
+        }
+        return baseRpc(method, params);
+      };
+
+      final profile = f.http.server.profile('work');
+      addTearDown(f.http.server.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(
+              profile,
+              initialFilter: AppConnectionsFilter.hostedApps,
+            ),
+            onOpenHostedApp: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Enabled for this agent'), findsOneWidget);
+      expect(find.text('Only affects work'), findsOneWidget);
+      final toggle = find.byKey(const ValueKey('hosted-toggle-gmail'));
+      expect(toggle, findsOneWidget);
+
+      // First toggle hits POLICY_CONFLICT, shows busy state while held, then refreshes revision.
+      holdToggle = true;
+      await tester.tap(toggle);
+      await tester.pump();
+      expect(
+        tester
+            .widget<Switch>(
+              find.descendant(of: toggle, matching: find.byType(Switch)),
+            )
+            .onChanged,
+        isNull,
+      );
+      toggleGate.complete();
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('changed elsewhere'), findsOneWidget);
+      expect(find.text('Enabled for this agent'), findsOneWidget);
+
+      // Second toggle succeeds using the refreshed revision.
+      await tester.tap(toggle);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Disabled for this agent'), findsOneWidget);
+      expect(gmailEnabled, isFalse);
+      expect(setParams, hasLength(2));
+      expect(setParams[0]['expected_revision'], '01JAAAAAAAAAAAAAAAAAAAAAAA');
+      expect(setParams[1]['expected_revision'], '01JBBBBBBBBBBBBBBBBBBBBBBB');
+      expect(setParams[1]['change'], {
+        'type': 'connector',
+        'connector': 'gmail',
+        'enabled': false,
+      });
+
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'U23: displays cli_missing guidance, loads pooled CLI accounts, and confirms account removal with busy dialog',
+    (tester) async {
+      final f = _ConnectionsFixture();
+      final baseHttp = f.http.override!;
+      final accounts = <Map<String, dynamic>>[
+        {
+          'id': 'acc-1',
+          'label': 'Work Claude',
+          'state': 'active',
+          'reset_at': null,
+          'can_sign_in': true,
+        },
+        {
+          'id': 'acc-2',
+          'label': 'Personal Claude',
+          'state': 'signed_out',
+          'reset_at': null,
+          'can_sign_in': true,
+        },
+      ];
+      final deleteGate = Completer<void>();
+
+      f.http.override = (method, path, query, body) async {
+        if (path == 'profiles/active') {
+          return {'current': 'work', 'active': 'work'};
+        }
+        if (path == 'providers/oauth') {
+          return {
+            'providers': [
+              {
+                'id': 'claude-code',
+                'name': 'Claude Code',
+                'flow': 'external',
+                'cli_login': {'accounts': true},
+                'status': {'logged_in': true, 'source_label': 'Claude CLI'},
+              },
+              {
+                'id': 'gemini-cli',
+                'name': 'Gemini CLI',
+                'flow': 'external',
+                'cli_missing': 'Install `gemini` on the server to use this provider.',
+                'cli_login': {'accounts': false},
+                'status': {'logged_in': false},
+              },
+            ],
+          };
+        }
+        if (path == 'providers/oauth/claude-code/accounts' && method == 'GET') {
+          return {'provider': 'claude-code', 'accounts': [...accounts]};
+        }
+        if (path == 'providers/oauth/claude-code/accounts/acc-1' &&
+            method == 'DELETE') {
+          await deleteGate.future;
+          accounts.removeWhere((row) => row['id'] == 'acc-1');
+          return {'ok': true, 'provider': 'claude-code'};
+        }
+        return baseHttp(method, path, query, body);
+      };
+
+      final profile = f.http.server.profile('work');
+      addTearDown(f.http.server.close);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminAppConnectionsPage(
+            createSession: () => AppConnectionsSession(
+              profile,
+              initialFilter: AppConnectionsFilter.providers,
+            ),
+            onOpenProvider: (_, _) async {},
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // cli_missing install guidance renders and omits CLI sign-in actions.
+      expect(
+        find.text('Install `gemini` on the server to use this provider.'),
+        findsOneWidget,
+      );
+      expect(find.byKey(const ValueKey('cli-sign-in-gemini-cli')), findsNothing);
+
+      // Pooled accounts list renders for cli_login.accounts == true.
+      expect(
+        find.byKey(const ValueKey('cli-sign-in-claude-code')),
+        findsOneWidget,
+      );
+      expect(
+        find.byKey(const ValueKey('cli-add-account-claude-code')),
+        findsOneWidget,
+      );
+      expect(find.text('Work Claude'), findsOneWidget);
+      expect(find.text('Personal Claude'), findsOneWidget);
+
+      // Remove pooled account opens adminConfirmAction dialog and stays busy while held.
+      await tester.tap(find.byKey(const ValueKey('cli-remove-claude-code-acc-1')));
+      await tester.pumpAndSettle();
+      expect(find.text('Remove Work Claude?'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Remove account'));
+      await tester.pump();
+      // Dialog stays open while DELETE is in flight.
+      expect(find.text('Remove Work Claude?'), findsOneWidget);
+
+      deleteGate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('Remove Work Claude?'), findsNothing);
+      expect(find.text('Work Claude'), findsNothing);
+      expect(find.text('Personal Claude'), findsOneWidget);
 
       await tester.pumpWidget(const SizedBox.shrink());
     },

@@ -238,43 +238,136 @@ void main() {
     expect(listing.entries.single.mtime, 1730000123.5);
   });
 
-  test('stat lists parent directory and returns null on missing or 404', () async {
-    var missingParent = false;
+  test('stat calls GET fs/stat and returns null on 404', () async {
+    var missing = false;
+    var includeMtime = true;
     final files = ServerFilesRepository(
       read: (endpoint, query) async {
-        expect(endpoint, 'files');
-        expect(query, {'path': '/srv/project'});
-        if (missingParent) {
+        expect(endpoint, 'fs/stat');
+        expect(query['path'], '/srv/project/notes.md');
+        if (missing) {
           throw const DashboardHttpException(
             404,
-            'files',
-            responseDetail: 'Path not found',
+            'fs/stat',
+            responseDetail: 'File not found',
           );
         }
         return {
-          'path': '/srv/project',
-          'parent': '/srv',
-          'entries': [
-            {
-              'name': 'notes.md',
-              'path': '/srv/project/notes.md',
-              'is_directory': false,
-              'size': 42,
-              'mtime': 100.25,
-              'mime_type': 'text/markdown',
-            },
-          ],
+          'path': '/srv/project/notes.md',
+          'size': 42,
+          'stamp': 'abc123stamp',
+          if (includeMtime) 'mtimeMs': 100250.0,
         };
       },
       write: null,
     );
+    final meta = await files.statMetadata(
+      '/srv/project/notes.md',
+      sessionId: 'sess-1',
+    );
+    expect(meta, isNotNull);
+    expect(meta!.size, 42);
+    expect(meta.stamp, 'abc123stamp');
+    expect(meta.mtimeMs, 100250.0);
+    expect(meta.mtimeSeconds, 100.25);
+
     final found = await files.stat('/srv/project/notes.md');
     expect(found, isNotNull);
     expect(found!.size, 42);
     expect(found.mtime, 100.25);
-    expect(await files.stat('/srv/project/absent.md'), isNull);
-    missingParent = true;
+
+    includeMtime = false;
+    final sshStat = await files.statMetadata('/srv/project/notes.md');
+    expect(sshStat, isNotNull);
+    expect(sshStat!.mtimeMs, isNull);
+    expect(sshStat.stamp, 'abc123stamp');
+
+    missing = true;
     expect(await files.stat('/srv/project/notes.md'), isNull);
+  });
+
+  test('readRenameCapability reads fs_rename from GET /api/status', () async {
+    var supported = true;
+    final files = ServerFilesRepository(
+      read: (endpoint, query) async {
+        expect(endpoint, 'status');
+        expect(query, isEmpty);
+        return {'fs_rename': supported};
+      },
+      write: null,
+    );
+    expect(await files.readRenameCapability(), isTrue);
+    supported = false;
+    expect(await files.readRenameCapability(), isFalse);
+  });
+
+  test('renameEntry sends POST fs/rename, rejects invalid names and surfaces 501 cleanly', () async {
+    final calls = <(String, Map<String, dynamic>)>[];
+    Object? nextError;
+    final files = ServerFilesRepository(
+      read: (_, _) async => {},
+      write: (endpoint, body, canDispatch) async {
+        expect(canDispatch(), isTrue);
+        if (nextError != null) throw nextError;
+        calls.add((endpoint, body));
+        return {'ok': true, 'path': '/srv/project/${body['name']}'};
+      },
+    );
+
+    final renamed = await files.renameEntry(
+      '/srv/project/old.md',
+      'new.md',
+      canDispatch: () => true,
+    );
+    expect(renamed, '/srv/project/new.md');
+    expect(calls, hasLength(1));
+    expect(calls.single.$1, 'fs/rename');
+    expect(calls.single.$2, {'path': '/srv/project/old.md', 'name': 'new.md'});
+
+    for (final bad in ['', '   ', '.', '..', 'a/b.md', r'a\b.md', '.env']) {
+      await expectLater(
+        files.renameEntry('/srv/project/old.md', bad, canDispatch: () => true),
+        throwsFormatException,
+      );
+    }
+    await expectLater(
+      files.renameEntry('/', 'root2', canDispatch: () => true),
+      throwsFormatException,
+    );
+    expect(calls, hasLength(1));
+
+    nextError = const DashboardHttpException(
+      501,
+      'fs/rename',
+      responseDetail: 'Atomic rename is not supported on this filesystem',
+    );
+    await expectLater(
+      files.renameEntry('/srv/project/old.md', 'new2.md', canDispatch: () => true),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('Atomic rename is not supported'),
+        ),
+      ),
+    );
+
+    nextError = const DashboardHttpException(
+      501,
+      'fs/rename',
+      responseDetail:
+          "Filesystem rename is not supported for terminal backend 'docker'",
+    );
+    await expectLater(
+      files.renameEntry('/srv/project/old.md', 'new3.md', canDispatch: () => true),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('workspace backend'),
+        ),
+      ),
+    );
   });
 
   test('delete sends JSON body with recursive flag and guards root/credentials', () async {

@@ -8,8 +8,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:wing/core/models/profile_skills.dart';
 import 'package:wing/core/screens/administration/admin_operations_page.dart';
 import 'package:wing/core/screens/administration/admin_skills_page.dart';
+import 'package:wing/core/services/connection_manager.dart'
+    show DashboardHttpException;
 import 'package:wing/core/services/profile_skills_session.dart';
 import 'package:wing/core/theme/wing_theme.dart';
+import 'package:wing/core/widgets/studio_form_actions.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_operation_banner.dart';
 import 'support/administration_fixture.dart';
@@ -496,6 +499,644 @@ void main() {
 
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  test(
+    'U02: InstalledSkill.decode allows colliding names with distinct paths, rejects exact duplicates, and marks revoked non-editable/non-pickable',
+    () {
+      const revokedNotice =
+          'Revoked by security advisory #42: credential exfiltration detected. Uninstall immediately.';
+      final rows = InstalledSkill.decode({
+        'data': [
+          {
+            'name': 'research',
+            'description': 'Clean research skill',
+            'provenance': 'agent',
+            'path': '/profiles/personal/skills/clean/research',
+            'locked': false,
+            'usage': 4,
+            'enabled': true,
+          },
+          {
+            'name': 'research',
+            'description': revokedNotice,
+            'provenance': 'agent',
+            'path': '/profiles/personal/skills/revoked/research',
+            'locked': false,
+            'usage': 0,
+            'enabled': false,
+            'revoked': '  $revokedNotice  ',
+          },
+        ],
+      });
+
+      expect(rows, hasLength(2));
+      expect(rows[0].isRevoked, isFalse);
+      expect(rows[0].editable, isTrue);
+      expect(rows[0].lockable, isTrue);
+      expect(rows[0].pickable, isTrue);
+      expect(rows[0].identityKey, '/profiles/personal/skills/clean/research');
+
+      expect(rows[1].isRevoked, isTrue);
+      expect(rows[1].revoked, revokedNotice);
+      expect(rows[1].editable, isFalse);
+      expect(rows[1].lockable, isFalse);
+      expect(rows[1].pickable, isFalse);
+      expect(rows[1].identityKey, '/profiles/personal/skills/revoked/research');
+
+      // Duplicate exact path still rejected.
+      expect(
+        () => InstalledSkill.decode({
+          'data': [
+            {
+              'name': 'research',
+              'description': 'A',
+              'provenance': 'agent',
+              'path': '/profiles/personal/skills/clean/research',
+              'locked': false,
+              'usage': 1,
+              'enabled': true,
+            },
+            {
+              'name': 'research',
+              'description': 'B',
+              'provenance': 'hub',
+              'path': '/profiles/personal/skills/clean/research',
+              'locked': false,
+              'usage': 0,
+              'enabled': false,
+            },
+          ],
+        }),
+        throwsFormatException,
+      );
+
+      // Duplicate name with null path still rejected.
+      expect(
+        () => InstalledSkill.decode({
+          'data': [
+            {
+              'name': 'research',
+              'description': 'A',
+              'provenance': 'agent',
+              'locked': false,
+              'usage': 1,
+              'enabled': true,
+            },
+            {
+              'name': 'research',
+              'description': 'B',
+              'provenance': 'hub',
+              'locked': false,
+              'usage': 0,
+              'enabled': false,
+            },
+          ],
+        }),
+        throwsFormatException,
+      );
+    },
+  );
+
+  test(
+    'U02: path-targeted content, lock, and edit mutations select exact skill and disable revoked mutations',
+    () async {
+      const cleanPath = '/profiles/personal/skills/clean/research';
+      const revokedPath = '/profiles/personal/skills/revoked/research';
+      const revokedNotice =
+          'Revoked due to supply-chain compromise. Uninstall from this profile.';
+      var cleanLocked = false;
+      var cleanContent = 'Initial clean instructions';
+      final contentQueries = <Map<String, String>>[];
+      Map<String, dynamic>? lockBody;
+      Map<String, dynamic>? saveBody;
+
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') {
+          return {'current': 'personal', 'active': 'personal'};
+        }
+        if (path == 'skills') {
+          return {
+            'data': [
+              {
+                'name': 'research',
+                'description': 'Clean research skill',
+                'provenance': 'agent',
+                'path': cleanPath,
+                'locked': cleanLocked,
+                'usage': 3,
+                'enabled': true,
+              },
+              {
+                'name': 'research',
+                'description': revokedNotice,
+                'provenance': 'hub',
+                'path': revokedPath,
+                'locked': false,
+                'usage': 0,
+                'enabled': false,
+                'revoked': revokedNotice,
+              },
+            ],
+          };
+        }
+        if (path == 'skills/content' && method == 'GET') {
+          contentQueries.add(Map<String, String>.from(query));
+          if (query['path'] == cleanPath) {
+            return {
+              'name': 'research',
+              'content': cleanContent,
+              'path': '$cleanPath/SKILL.md',
+            };
+          }
+          if (query['path'] == revokedPath) {
+            return {
+              'name': 'research',
+              'content': '# Revoked skill',
+              'path': '$revokedPath/SKILL.md',
+            };
+          }
+          throw const DashboardHttpException(409, 'skills/content');
+        }
+        if (path == 'skills/lock' && method == 'PUT') {
+          lockBody = Map<String, dynamic>.from(body!);
+          expect(body['path'], cleanPath);
+          cleanLocked = body['locked'] as bool;
+          return {'ok': true, 'name': 'research', 'locked': cleanLocked};
+        }
+        if (path == 'skills/content' && method == 'PUT') {
+          saveBody = Map<String, dynamic>.from(body!);
+          expect(body['path'], cleanPath);
+          cleanContent = body['content'] as String;
+          return {'success': true};
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      final session = ProfileSkillsSession.library(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(session.dispose);
+      await session.refresh();
+      expect(session.state.installed, hasLength(2));
+      expect(session.state.pickableInstalled, hasLength(1));
+      expect(session.state.pickableInstalled.single.path, cleanPath);
+
+      // Select clean skill -> content, lock, and save all forward cleanPath.
+      final cleanSkill = session.state.installed.firstWhere(
+        (s) => !s.isRevoked,
+      );
+      final cleanRoute = session.openSkill(cleanSkill);
+      await session.loadDetail(cleanRoute);
+      expect(contentQueries.last['path'], cleanPath);
+      expect(session.canEdit(cleanRoute), isTrue);
+      expect(session.canSetLocked(cleanRoute), isTrue);
+
+      final lockedOk = await session.setLocked(cleanRoute, true);
+      expect(lockedOk, isTrue);
+      expect(lockBody?['path'], cleanPath);
+      expect(session.currentSkill(cleanRoute)?.locked, isTrue);
+
+      final editor = session.openEditor(cleanRoute);
+      session.edit(editor, 'Updated clean instructions');
+      await session.save(editor);
+      expect(saveBody?['path'], cleanPath);
+      expect(session.state.instructions?.content, 'Updated clean instructions');
+      session.releaseEditor(editor);
+      session.releaseDetail(cleanRoute);
+
+      // Select revoked skill -> edit and lock disabled, uninstall allowed for hub.
+      final revokedSkill = session.state.installed.firstWhere(
+        (s) => s.isRevoked,
+      );
+      final revokedRoute = session.openSkill(revokedSkill);
+      await session.loadDetail(revokedRoute);
+      expect(contentQueries.last['path'], revokedPath);
+      expect(session.canEdit(revokedRoute), isFalse);
+      expect(session.canSetLocked(revokedRoute), isFalse);
+      expect(session.canUninstall(revokedRoute), isTrue);
+      expect(await session.setLocked(revokedRoute, true), isFalse);
+      session.releaseDetail(revokedRoute);
+    },
+  );
+
+  testWidgets(
+    'U02: AdminSkillLibraryPage and AdminSkillDetail show full unclipped revocation notice and disable lock/edit',
+    (tester) async {
+      const cleanPath = '/profiles/personal/skills/clean/research';
+      const revokedPath = '/profiles/personal/skills/revoked/research';
+      const revokedNotice =
+          'Revoked by Hermes security team (CVE-2026-9999): exfiltrates environment secrets over HTTPS. Remove this skill immediately from every profile.';
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      fixture.override = (_, path, query, _) async => switch (path) {
+        'profiles' => {
+          'profiles': [
+            {'name': 'personal'},
+          ],
+        },
+        'profiles/active' => {'current': 'personal', 'active': 'personal'},
+        'skills' => {
+          'data': [
+            {
+              'name': 'research',
+              'description': 'Clean research skill',
+              'provenance': 'agent',
+              'path': cleanPath,
+              'locked': false,
+              'usage': 2,
+              'enabled': true,
+            },
+            {
+              'name': 'research',
+              'description': revokedNotice,
+              'provenance': 'hub',
+              'path': revokedPath,
+              'locked': false,
+              'usage': 0,
+              'enabled': false,
+              'revoked': revokedNotice,
+            },
+          ],
+        },
+        'skills/content' => {
+          'name': 'research',
+          'content': '# Revoked skill body',
+          'path': '${query['path']}/SKILL.md',
+        },
+        _ => throw StateError('Unexpected request $path'),
+      };
+
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillLibraryPage(
+            createSession: () => ProfileSkillsSession.library(
+              fixture.server.profile('personal'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('research'), findsNWidgets(2));
+      expect(find.text('Revoked'), findsOneWidget);
+      final libraryNotice = find.text(revokedNotice);
+      expect(libraryNotice, findsOneWidget);
+      final libraryText = tester.widget<Text>(libraryNotice);
+      expect(libraryText.maxLines, isNull);
+      expect(libraryText.overflow, isNull);
+
+      // Open revoked skill detail.
+      await tester.tap(find.byKey(const ValueKey(revokedPath)));
+      await tester.pumpAndSettle();
+      expect(find.byType(AdminSkillDetail), findsOneWidget);
+      final detailNotice = find.text(revokedNotice);
+      expect(detailNotice, findsOneWidget);
+      final detailText = tester.widget<Text>(detailNotice);
+      expect(detailText.maxLines, isNull);
+      expect(detailText.overflow, isNull);
+      expect(
+        find.textContaining('Use Skill actions to uninstall it'),
+        findsOneWidget,
+      );
+
+      // Open Skill actions: Lock is disabled, Edit/Archive absent, Uninstall enabled.
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      final lockButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.lock_open_outlined),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(lockButton.onPressed, isNull);
+      expect(find.byTooltip('Edit instructions'), findsNothing);
+      expect(find.byTooltip('Archive skill'), findsNothing);
+      final uninstallButton = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.delete_outline),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(uninstallButton.onPressed, isNotNull);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'U22: SkillPreview parses files/repo/tags and SkillSecurityScan parses verdict/policy/findings/severity_counts',
+    () {
+      final preview = SkillPreview.decode({
+        'identifier': 'acme/deploy',
+        'name': 'deploy',
+        'source': 'github',
+        'trust_level': 'community',
+        'repo': 'acme/skills',
+        'tags': ['devops', 'ci'],
+        'files': ['SKILL.md', 'scripts/deploy.sh'],
+        'skill_md': '# Deploy',
+      }, 'acme/deploy');
+      expect(preview.repo, 'acme/skills');
+      expect(preview.tags, ['devops', 'ci']);
+      expect(preview.files, ['SKILL.md', 'scripts/deploy.sh']);
+
+      final scan = SkillSecurityScan.decode({
+        'identifier': 'acme/deploy',
+        'verdict': 'dangerous',
+        'summary': '1 high finding detected',
+        'policy': 'block',
+        'policy_reason': 'Blocked: downloads and executes remote shell script.',
+        'findings': [
+          {
+            'severity': 'high',
+            'category': 'shell',
+            'file': 'scripts/deploy.sh',
+            'line': 14,
+            'description': 'Pipes curl output directly into bash.',
+          },
+        ],
+        'severity_counts': {'critical': 0, 'high': 1, 'medium': 0, 'low': 0},
+      }, 'acme/deploy');
+      expect(scan.verdict, 'dangerous');
+      expect(scan.policy, SkillScanPolicy.block);
+      expect(scan.blocksInstall, isTrue);
+      expect(scan.requiresReviewConfirmation, isFalse);
+      expect(scan.findings, hasLength(1));
+      expect(scan.findings.single.location, 'scripts/deploy.sh:14');
+      expect(scan.severityCounts['high'], 1);
+
+      expect(
+        () => SkillSecurityScan.decode({
+          'identifier': 'acme/deploy',
+          'verdict': 'unknown',
+          'summary': '',
+          'policy': 'invalid-policy',
+          'policy_reason': '',
+        }, 'acme/deploy'),
+        throwsFormatException,
+      );
+    },
+  );
+
+  testWidgets(
+    'U22: AdminSkillPreview renders scan findings, disables Install on policy=block, requires StudioDialog confirmation on policy=ask, and handles 409 revoked',
+    (tester) async {
+      final installAction = skillHubActionName('install', 'acme/deploy');
+      Map<String, dynamic>? scanPayload;
+      Object? scanError;
+      Object? previewError;
+      var installCalls = 0;
+
+      final fixture = AdministrationFixture();
+      addTearDown(fixture.server.close);
+      fixture.override = (method, path, query, body) async {
+        if (path == 'profiles') {
+          return {
+            'profiles': [
+              {'name': 'personal'},
+            ],
+          };
+        }
+        if (path == 'profiles/active') {
+          return {'current': 'personal', 'active': 'personal'};
+        }
+        if (path == 'skills') return _library;
+        if (path == 'skills/hub/official') {
+          return {
+            'skills': [
+              {
+                'name': 'deploy',
+                'description': 'Deploy helper',
+                'source': 'github',
+                'identifier': 'acme/deploy',
+              },
+            ],
+          };
+        }
+        if (path == 'skills/hub/preview') {
+          if (previewError case final error?) throw error;
+          return {
+            'identifier': 'acme/deploy',
+            'name': 'deploy',
+            'source': 'github',
+            'trust_level': 'community',
+            'repo': 'acme/skills',
+            'tags': ['devops', 'ci'],
+            'files': ['SKILL.md', 'scripts/deploy.sh'],
+            'skill_md': '# Deploy\n\nAutomates deployment.',
+          };
+        }
+        if (path == 'skills/hub/scan') {
+          if (scanError case final error?) throw error;
+          return scanPayload!;
+        }
+        if (path == 'skills/hub/install') {
+          installCalls++;
+          return {'ok': true, 'name': installAction, 'pid': 512};
+        }
+        if (path == 'actions/$installAction/status') {
+          return {
+            'name': installAction,
+            'pid': 512,
+            'running': false,
+            'exit_code': 0,
+            'lines': ['Installed deploy.'],
+          };
+        }
+        throw StateError('Unexpected $method $path');
+      };
+
+      // 1. policy == 'block' disables Install and shows findings & policy_reason.
+      scanPayload = {
+        'identifier': 'acme/deploy',
+        'verdict': 'dangerous',
+        'summary': '1 high finding',
+        'policy': 'block',
+        'policy_reason': 'Blocked due to remote shell execution.',
+        'findings': [
+          {
+            'severity': 'high',
+            'category': 'shell',
+            'file': 'scripts/deploy.sh',
+            'line': 14,
+            'description': 'Pipes curl output into sh.',
+          },
+        ],
+        'severity_counts': {'critical': 0, 'high': 1, 'medium': 0, 'low': 0},
+      };
+      final blockSession = ProfileSkillsSession.hub(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(blockSession.dispose);
+      await blockSession.refresh();
+      final blockRoute = blockSession.openPreview(
+        blockSession.state.catalog.single,
+      );
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillPreview(
+            key: const ValueKey('preview-block'),
+            session: blockSession,
+            route: blockRoute,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.byKey(const ValueKey('skill-security-scan-panel')), findsOneWidget);
+      expect(find.text('Blocked'), findsOneWidget);
+      expect(find.text('Blocked due to remote shell execution.'), findsOneWidget);
+      expect(find.text('Pipes curl output into sh.'), findsOneWidget);
+      expect(find.text('scripts/deploy.sh:14'), findsOneWidget);
+      expect(find.textContaining('acme/skills'), findsOneWidget);
+      expect(find.textContaining('2 files'), findsOneWidget);
+      expect(blockSession.canInstall(blockRoute), isFalse);
+
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      final blockedInstallBtn = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.download_outlined),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(blockedInstallBtn.onPressed, isNull);
+
+      // 2. policy == 'ask' requires explicit StudioDialog confirmation (never raw AlertDialog).
+      scanPayload = {
+        'identifier': 'acme/deploy',
+        'verdict': 'caution',
+        'summary': '1 medium finding',
+        'policy': 'ask',
+        'policy_reason': 'Review requested: accesses outbound network.',
+        'findings': [
+          {
+            'severity': 'medium',
+            'category': 'network',
+            'file': 'SKILL.md',
+            'line': 8,
+            'description': 'Contacts external webhook endpoint.',
+          },
+        ],
+        'severity_counts': {'critical': 0, 'high': 0, 'medium': 1, 'low': 0},
+      };
+      final askSession = ProfileSkillsSession.hub(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(askSession.dispose);
+      await askSession.refresh();
+      final askRoute = askSession.openPreview(askSession.state.catalog.single);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('app-ask'),
+          theme: wingTheme(Brightness.light),
+          home: AdminSkillPreview(
+            key: const ValueKey('preview-ask'),
+            session: askSession,
+            route: askRoute,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Review required'), findsOneWidget);
+      expect(
+        find.text('Review requested: accesses outbound network.'),
+        findsOneWidget,
+      );
+      expect(askSession.canInstall(askRoute), isTrue);
+
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install skill'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(StudioDialog), findsOneWidget);
+      expect(find.byType(StudioFormActions), findsOneWidget);
+      expect(find.text('Install despite security review?'), findsOneWidget);
+
+      // Canceling sends zero install requests.
+      await tester.tap(find.byTooltip('Cancel'));
+      await tester.pumpAndSettle();
+      expect(installCalls, 0);
+
+      // Confirming via Install anyway proceeds with install.
+      await tester.tap(find.byTooltip('Skill actions'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install skill'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Install anyway'));
+      await tester.pumpAndSettle();
+      expect(installCalls, 1);
+      expect(find.byType(AdminActionPage), findsOneWidget);
+
+      // 3. HTTP 409 revocation on scan disables Install and displays full revocation notice.
+      const revoked409 =
+          'Skill acme/deploy was revoked on 2026-12-23 due to malicious payload.';
+      scanError = const DashboardHttpException(
+        409,
+        'skills/hub/scan',
+        responseDetail: revoked409,
+      );
+      previewError = const DashboardHttpException(
+        409,
+        'skills/hub/preview',
+        responseDetail: revoked409,
+      );
+      final revokedSession = ProfileSkillsSession.hub(
+        fixture.server.profile('personal'),
+      );
+      addTearDown(revokedSession.dispose);
+      await revokedSession.refresh();
+      final revokedRoute = revokedSession.openPreview(
+        revokedSession.state.catalog.single,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('app-revoked'),
+          theme: wingTheme(Brightness.dark),
+          home: AdminSkillPreview(
+            key: const ValueKey('preview-revoked'),
+            session: revokedSession,
+            route: revokedRoute,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(revokedSession.state.previewScan?.isRevoked, isTrue);
+      expect(revokedSession.canInstall(revokedRoute), isFalse);
+      expect(find.text('Revoked'), findsOneWidget);
+      expect(find.text(revoked409), findsOneWidget);
+      final revokedInstallBtn = tester.widget<IconButton>(
+        find.ancestor(
+          of: find.byIcon(Icons.download_outlined),
+          matching: find.byType(IconButton),
+        ),
+      );
+      expect(revokedInstallBtn.onPressed, isNull);
+      expect(tester.takeException(), isNull);
     },
   );
 }

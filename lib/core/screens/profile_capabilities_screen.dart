@@ -71,7 +71,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
   }
 
   Future<void> _toggleCapability(ProfileCapability row, bool value) async {
-    if (!_state.canToggle) return;
+    if (!_state.canToggle || row.isRevoked) return;
     final targetKind = _kind;
     final needsConfirmation =
         targetKind == ProfileCapabilityKind.tools &&
@@ -95,6 +95,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
       targetKind,
       row.name,
       value,
+      path: row.path,
       confirm: (target) async {
         final approved = await _confirmEnable(target);
         if (approved && mounted) {
@@ -139,9 +140,12 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
       ) ==
       true;
 
-  Future<void> _readSkill(String name) async {
+  Future<void> _readSkill(ProfileCapability row) async {
     try {
-      final instructions = await _session.instructions(name);
+      final instructions = await _session.instructions(
+        row.name,
+        path: row.path,
+      );
       if (!mounted || instructions == null) return;
       final document = SkillDocument.fromReceived(
         name: instructions.name,
@@ -434,7 +438,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                                 ),
                               ),
                             ExpansionTile(
-                              key: ValueKey((_kind, name)),
+                              key: ValueKey((_kind, row.identityKey)),
                               tilePadding: const EdgeInsets.symmetric(
                                 horizontal: 16,
                               ),
@@ -445,14 +449,79 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                                 16,
                                 12,
                               ),
-                              title: Text(
-                                title,
-                                style: theme.textTheme.bodyLarge,
-                              ),
-                              subtitle: Text(
-                                row.subtitle(_kind),
-                                style: metadataStyle,
-                              ),
+                              title: row.isRevoked
+                                  ? Wrap(
+                                      spacing: WingSpacing.sm,
+                                      runSpacing: WingSpacing.xs,
+                                      crossAxisAlignment:
+                                          WrapCrossAlignment.center,
+                                      children: [
+                                        Text(
+                                          title,
+                                          style: theme.textTheme.bodyLarge,
+                                        ),
+                                        Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: WingSpacing.sm,
+                                            vertical: 2,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: WingTokens.of(
+                                              context,
+                                            ).danger.withValues(alpha: 0.14),
+                                            borderRadius: WingRadius.control,
+                                            border: Border.all(
+                                              color: WingTokens.of(
+                                                context,
+                                              ).danger.withValues(alpha: 0.35),
+                                            ),
+                                          ),
+                                          child: Text(
+                                            'Revoked',
+                                            style: theme.textTheme.labelSmall
+                                                ?.copyWith(
+                                                  color: WingTokens.of(
+                                                    context,
+                                                  ).danger,
+                                                  fontWeight: FontWeight.w600,
+                                                ),
+                                          ),
+                                        ),
+                                      ],
+                                    )
+                                  : Text(
+                                      title,
+                                      style: theme.textTheme.bodyLarge,
+                                    ),
+                              subtitle: row.isRevoked
+                                  ? Column(
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        Text(
+                                          row.subtitle(_kind),
+                                          style: metadataStyle,
+                                        ),
+                                        const SizedBox(height: WingSpacing.xs),
+                                        Text(
+                                          row.revoked!,
+                                          style: WingTokens.of(context)
+                                              .typography
+                                              .body
+                                              .copyWith(
+                                                fontSize: 13,
+                                                height: 1.35,
+                                                color: WingTokens.of(
+                                                  context,
+                                                ).danger,
+                                              ),
+                                        ),
+                                      ],
+                                    )
+                                  : Text(
+                                      row.subtitle(_kind),
+                                      style: metadataStyle,
+                                    ),
                               trailing: Row(
                                 mainAxisSize: MainAxisSize.min,
                                 children: [
@@ -463,7 +532,7 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                                         child: IconButton(
                                           tooltip:
                                               'Read instructions for $title',
-                                          onPressed: () => _readSkill(name),
+                                          onPressed: () => _readSkill(row),
                                           icon: const Icon(
                                             Icons.visibility_outlined,
                                           ),
@@ -473,7 +542,8 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                                   CompactSwitch(
                                     semanticLabel: 'Enable $title',
                                     value: row.enabled,
-                                    onChanged: !_state.canToggle
+                                    onChanged:
+                                        (!_state.canToggle || row.isRevoked)
                                         ? null
                                         : (value) =>
                                               _toggleCapability(row, value),
@@ -483,7 +553,17 @@ class _ProfileCapabilitiesScreenState extends State<ProfileCapabilitiesScreen> {
                               expandedCrossAxisAlignment:
                                   CrossAxisAlignment.start,
                               children: [
-                                Text(row.description),
+                                if (row.isRevoked)
+                                  Text(
+                                    row.provenance == 'hub'
+                                        ? 'This skill is revoked and disabled. Open Skill library to uninstall it from ${_session.profileName}.'
+                                        : row.path != null
+                                        ? 'This skill is revoked and disabled. Remove ${row.path} on the server to clear this notice.'
+                                        : 'This skill is revoked and disabled. Remove this skill folder on the server to clear this notice.',
+                                    style: metadataStyle,
+                                  )
+                                else
+                                  Text(row.description),
                                 if (!_skills)
                                   StudioButtonPress(
                                     child: IconButton(

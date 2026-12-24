@@ -8,9 +8,12 @@ import 'package:wing/core/widgets/profile_saved_agents.dart';
 
 import 'helpers/pump_markdown_widget.dart';
 import 'package:wing/core/models/gateway_todo.dart';
+import 'package:wing/core/models/tool_payload.dart';
 import 'package:wing/core/models/transcript_message.dart';
 import 'package:wing/core/presentation/saved_activity.dart';
 import 'package:wing/core/presentation/agent_task_presentation.dart';
+import 'package:wing/core/presentation/tool_call_presentation.dart';
+import 'package:wing/core/widgets/profile_tool_call.dart';
 
 TranscriptToolResult call(String name, Object output, {Object? args}) =>
     TranscriptToolResult.fromRow({
@@ -691,4 +694,127 @@ void main() {
       );
     }
   }
+
+  group('U19: connector failure disposition pills', () {
+    test(
+      'detectToolEffectDisposition classifies OUTCOME_UNKNOWN, effect_disposition unknown, and Not sent',
+      () {
+        expect(
+          detectToolEffectDisposition({
+            'effect_disposition': 'unknown',
+            'error': 'Timeout after send',
+          }),
+          ToolEffectDisposition.outcomeUnknown,
+        );
+        expect(
+          detectToolEffectDisposition({
+            'error': {
+              'code': 'OUTCOME_UNKNOWN',
+              'message': 'STOPPED: outcome is unknown.',
+            },
+          }),
+          ToolEffectDisposition.outcomeUnknown,
+        );
+        expect(
+          detectToolEffectDisposition({
+            'results': [
+              {
+                'name': 'connectors__gmail__send_email',
+                'error': {
+                  'code': 'OUTCOME_UNKNOWN',
+                  'message': 'STOPPED: an earlier attempt was already sent.',
+                },
+              },
+              {
+                'name': 'connectors__slack__post_message',
+                'error': {
+                  'code': 'BATCH_STOPPED',
+                  'message': 'Not sent: an earlier call in the batch was rejected.',
+                },
+              },
+            ],
+          }),
+          ToolEffectDisposition.outcomeUnknown,
+        );
+        expect(
+          detectToolEffectDisposition({
+            'error': {
+              'code': 'AUTH_REFUSED',
+              'message': 'Not sent: the connector gateway refused the sign-in.',
+            },
+          }),
+          ToolEffectDisposition.notSent,
+        );
+        expect(
+          detectToolEffectDisposition(
+            'Not sent: connector disabled for this agent.',
+          ),
+          ToolEffectDisposition.notSent,
+        );
+        expect(
+          detectToolEffectDisposition({'ok': true, 'result': 'Sent'}),
+          isNull,
+        );
+      },
+    );
+
+    for (final brightness in Brightness.values) {
+      testWidgets(
+        'ProfileToolCall renders Outcome unknown and Not sent pills cleanly (${brightness.name}, 200% text)',
+        (tester) async {
+          tester.view.physicalSize = const Size(320, 844);
+          tester.view.devicePixelRatio = 1;
+          addTearDown(tester.view.reset);
+
+          final unknownCall = ToolCallPresentation.saved(
+            call('connectors__gmail__send_email', {
+              'effect_disposition': 'unknown',
+              'error': {
+                'code': 'OUTCOME_UNKNOWN',
+                'message':
+                    'STOPPED: this call was sent, but no answer showed how it ended.',
+              },
+            }),
+          );
+          final notSentCall = ToolCallPresentation.saved(
+            call('connectors__slack__post_message', {
+              'error': {
+                'code': 'AUTH_REFUSED',
+                'message':
+                    'Not sent: the connector gateway refused the sign-in.',
+              },
+            }),
+          );
+          expect(unknownCall.outcome, ToolCallOutcome.warning);
+          expect(unknownCall.dispositionLabel, 'Outcome unknown');
+          expect(notSentCall.outcome, ToolCallOutcome.error);
+          expect(notSentCall.dispositionLabel, 'Not sent');
+
+          await tester.pumpWidget(
+            MaterialApp(
+              theme: wingTheme(brightness),
+              builder: (context, child) => MediaQuery(
+                data: MediaQuery.of(
+                  context,
+                ).copyWith(textScaler: const TextScaler.linear(2.0)),
+                child: child!,
+              ),
+              home: Scaffold(
+                body: ListView(
+                  children: [
+                    ProfileToolCall(call: unknownCall),
+                    ProfileToolCall(call: notSentCall),
+                  ],
+                ),
+              ),
+            ),
+          );
+          await tester.pumpAndSettle();
+          expect(find.text('Outcome unknown'), findsOneWidget);
+          expect(find.text('Not sent'), findsOneWidget);
+          expect(tester.takeException(), isNull);
+        },
+      );
+    }
+  });
 }

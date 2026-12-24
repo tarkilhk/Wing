@@ -1,7 +1,10 @@
+import 'package:uuid/uuid.dart';
+
 import '../models/scheduled_task.dart';
 import '../models/scheduled_task_edit.dart';
 import 'administration_repository.dart';
 import 'bots_repository.dart';
+import 'connection_manager.dart' show DashboardHttpException;
 
 /// A request refused before any task mutation was dispatched.
 class TaskPreflightFailure extends AdministrationFailure {
@@ -77,6 +80,89 @@ class ScheduledTasksRepository {
       await profile.write('POST', 'cron/jobs', values),
     );
     _verifyOutputWrapping(result, values['wrap_response']);
+    return result;
+  }
+
+  /// Creates a routine in paused state using the dedicated stock paused-draft
+  /// route (`GET` + `POST /api/cron/jobs/paused/{draft_id}`). Fails closed on
+  /// 404/409 and never falls back to `POST /api/cron/jobs`.
+  Future<ScheduledTask> createPausedTask(
+    Map<String, dynamic> values, {
+    String? draftId,
+  }) async {
+    final id = (draftId ?? const Uuid().v4()).trim();
+    if (id.isEmpty) {
+      throw const TaskPreflightFailure('Invalid paused draft identifier.');
+    }
+    final endpoint = 'cron/jobs/paused/${Uri.encodeComponent(id)}';
+    await profile.requireProfile();
+
+    late final Map<String, dynamic> target;
+    try {
+      target = await profile.read(endpoint);
+    } on DashboardHttpException catch (error) {
+      if (error.statusCode == 404) {
+        throw const TaskPreflightFailure(
+          'This Hermes server does not support saving paused tasks. Update Hermes or create the task normally.',
+        );
+      }
+      if (error.statusCode == 409) {
+        throw const TaskPreflightFailure(
+          'The target server or profile changed before saving. Refresh and try again.',
+        );
+      }
+      rethrow;
+    }
+
+    final expectedProfile = target['profile'];
+    final expectedInstall = target['install_id'];
+    if (expectedProfile is! String ||
+        expectedProfile.trim().isEmpty ||
+        expectedInstall is! String ||
+        expectedInstall.trim().isEmpty) {
+      throw const TaskPreflightFailure(
+        'Could not verify the target server and profile for paused creation.',
+      );
+    }
+    if (expectedProfile != profile.name) {
+      throw const TaskPreflightFailure(
+        'The target profile changed before saving. Refresh and try again.',
+      );
+    }
+
+    late final Map<String, dynamic> response;
+    try {
+      response = await profile.server.request(
+        'POST',
+        endpoint,
+        {
+          'profile': profile.name,
+          'expected_profile': expectedProfile,
+          'expected_install': expectedInstall,
+        },
+        {...values, 'paused': true, 'profile': profile.name},
+      );
+    } on DashboardHttpException catch (error) {
+      if (error.statusCode == 404) {
+        throw const TaskPreflightFailure(
+          'This Hermes server does not support saving paused tasks. Update Hermes or create the task normally.',
+        );
+      }
+      if (error.statusCode == 409) {
+        throw const TaskPreflightFailure(
+          'The target server or profile changed before saving. Refresh and try again.',
+        );
+      }
+      rethrow;
+    }
+    if (response['ok'] == false && response['confirm_required'] != true) {
+      throw AdministrationFailure.rejected(response);
+    }
+    final result = _mutationResult(response);
+    _verifyOutputWrapping(result, values['wrap_response']);
+    if (result.enabled) {
+      throw const TaskMutationUncertain();
+    }
     return result;
   }
 

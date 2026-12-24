@@ -9,7 +9,7 @@ enum ProviderInventoryFilter {
   final String label;
 }
 
-enum ProviderSignInFlow { deviceCode, pkce }
+enum ProviderSignInFlow { deviceCode, pkce, cliLogin }
 
 /// Passive identity for stock in-app provider sign-in routes, never a credential.
 class ProviderSignInTarget {
@@ -17,15 +17,37 @@ class ProviderSignInTarget {
     required this.id,
     required this.name,
     this.flow = ProviderSignInFlow.deviceCode,
+    this.supportsAccounts = false,
+    this.account,
   });
   final String id, name;
   final ProviderSignInFlow flow;
+  final bool supportsAccounts;
+  final String? account;
 
   bool get isPkce => flow == ProviderSignInFlow.pkce;
+  bool get isCliLogin => flow == ProviderSignInFlow.cliLogin;
+
+  ProviderSignInTarget withAccount(String account) => ProviderSignInTarget(
+    id: id,
+    name: name,
+    flow: flow,
+    supportsAccounts: supportsAccounts,
+    account: account,
+  );
 
   static ProviderSignInTarget? tryFromAccess(ProviderAccess access) {
     if (access.id.isEmpty) {
       return null;
+    }
+    if (access.supportsCliLogin) {
+      return ProviderSignInTarget(
+        id: access.id,
+        name: access.name,
+        flow: ProviderSignInFlow.cliLogin,
+        supportsAccounts: access.supportsCliLoginAccounts,
+        account: 'primary',
+      );
     }
     final flow = switch (access.row['flow']) {
       'device_code' => ProviderSignInFlow.deviceCode,
@@ -47,11 +69,70 @@ class ProviderSignInTarget {
   }
 }
 
+/// One pooled external CLI login account from `GET /api/providers/oauth/{id}/accounts`.
+final class ProviderCliAccount {
+  const ProviderCliAccount({
+    required this.id,
+    required this.label,
+    required this.state,
+    required this.canSignIn,
+    this.resetAt,
+  });
+
+  final String id;
+  final String label;
+  final String state;
+  final bool canSignIn;
+  final DateTime? resetAt;
+
+  String get displayLabel => label.trim().isEmpty ? id : label.trim();
+
+  String get statusLabel => switch (state) {
+    'active' => 'Active',
+    'signed_out' => 'Signed out',
+    'rate_limited' || 'cooldown' => 'Rate limited',
+    'disabled' => 'Disabled',
+    _ => state.replaceAll('_', ' '),
+  };
+
+  static ProviderCliAccount fromJson(Map row) {
+    final id = row['id'];
+    final label = row['label'];
+    final state = row['state'];
+    final canSignIn = row['can_sign_in'];
+    if (id is! String ||
+        id.trim().isEmpty ||
+        label is! String ||
+        state is! String ||
+        canSignIn is! bool) {
+      throw const FormatException('Invalid CLI login account row');
+    }
+    return ProviderCliAccount(
+      id: id,
+      label: label,
+      state: state,
+      canSignIn: canSignIn,
+      resetAt: providerStatusDate(row['reset_at']),
+    );
+  }
+
+  static List<ProviderCliAccount> decode(Map<String, dynamic> response) {
+    final rows = response['accounts'];
+    if (rows is! List || rows.any((row) => row is! Map)) {
+      throw const FormatException('Invalid CLI login accounts response');
+    }
+    return List.unmodifiable(
+      rows.cast<Map>().map(ProviderCliAccount.fromJson),
+    );
+  }
+}
+
 String providerInventoryStatus(ProviderAccess access) => switch (access.state) {
   ProviderAccessState.connected => 'Credentials detected',
   ProviderAccessState.expired => 'Access token expired',
   ProviderAccessState.signedOut => 'No sign-in stored',
-  ProviderAccessState.external => 'Check external sign-in',
+  ProviderAccessState.external =>
+    access.cliMissing != null ? 'CLI not installed' : 'Check external sign-in',
   ProviderAccessState.unknown => 'Status unavailable',
 };
 
@@ -61,7 +142,11 @@ class ProviderInventoryEntry {
       name = access.name,
       state = access.state,
       statusLabel = providerInventoryStatus(access),
-      sourceLabel = access.external
+      sourceLabel = access.cliMissing != null
+          ? 'CLI not installed'
+          : access.supportsCliLogin
+          ? 'Managed via CLI'
+          : access.external
           ? 'Managed externally'
           : access.status['source_label'] is String
           ? access.status['source_label'] as String
@@ -69,12 +154,16 @@ class ProviderInventoryEntry {
       expiresAt = access.expiresAt,
       hasCredential = access.hasCredential,
       sortOrder = access.sortOrder,
+      cliMissing = access.cliMissing,
+      supportsCliLoginAccounts = access.supportsCliLoginAccounts,
       signIn = ProviderSignInTarget.tryFromAccess(access);
   final String id, name, statusLabel, sourceLabel;
   final ProviderAccessState state;
   final DateTime? expiresAt;
   final bool hasCredential;
   final int sortOrder;
+  final String? cliMissing;
+  final bool supportsCliLoginAccounts;
   final ProviderSignInTarget? signIn;
   bool get needsAttention =>
       state == ProviderAccessState.expired ||

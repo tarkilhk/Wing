@@ -180,9 +180,17 @@ class _AdminScheduledTaskEditorPageState
         bottom: StudioFormActions(
           onCancel: saving ? null : () => Navigator.maybePop(context),
           onConfirm: !state.canSubmit ? null : save,
-          confirmLabel: editing ? 'Save changes' : 'Create task',
+          confirmLabel: editing
+              ? 'Save changes'
+              : state.savePaused
+              ? 'Save paused task'
+              : 'Create task',
           busy: saving,
-          progressLabel: editing ? 'Saving task' : 'Creating task',
+          progressLabel: editing
+              ? 'Saving task'
+              : state.savePaused
+              ? 'Saving paused task'
+              : 'Creating task',
         ),
         child: ListView(
           controller: scroll,
@@ -466,6 +474,21 @@ class _AdminScheduledTaskEditorPageState
                   ],
                 ),
               ),
+              if (state.canSavePaused)
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 24),
+                  child: TaskSurface(
+                    child: StudioSelectionTile(
+                      key: const ValueKey('task-editor-save-paused'),
+                      value: state.savePaused,
+                      onChanged: saving ? null : session.setSavePaused,
+                      title: const Text('Save paused'),
+                      subtitle: const Text(
+                        'Create this task paused so you can review it before it runs.',
+                      ),
+                    ),
+                  ),
+                ),
               Padding(
                 padding: const EdgeInsets.only(bottom: 24),
                 child: TaskSurface(

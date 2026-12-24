@@ -56,25 +56,42 @@ Future<PickedUploadFile?> pickServerUploadFile() async {
 
 @immutable
 final class RemoteFileFingerprint {
-  const RemoteFileFingerprint({required this.size, required this.mtime});
+  const RemoteFileFingerprint({
+    required this.size,
+    required this.mtime,
+    this.stamp,
+  });
 
   factory RemoteFileFingerprint.fromEntry(ServerReferenceEntry entry) =>
       RemoteFileFingerprint(size: entry.size, mtime: entry.mtime);
 
+  factory RemoteFileFingerprint.fromStat(ServerFileStat stat) =>
+      RemoteFileFingerprint(
+        size: stat.size,
+        mtime: stat.mtimeSeconds,
+        stamp: stat.stamp,
+      );
+
   final int? size;
   final double? mtime;
+  final String? stamp;
 
-  bool matches(RemoteFileFingerprint other) =>
-      size == other.size && mtime == other.mtime;
+  bool matches(RemoteFileFingerprint other) {
+    if (stamp != null && other.stamp != null) {
+      return stamp == other.stamp;
+    }
+    return size == other.size && mtime == other.mtime;
+  }
 
   @override
   bool operator ==(Object other) =>
       other is RemoteFileFingerprint &&
       other.size == size &&
-      other.mtime == mtime;
+      other.mtime == mtime &&
+      other.stamp == stamp;
 
   @override
-  int get hashCode => Object.hash(size, mtime);
+  int get hashCode => Object.hash(size, mtime, stamp);
 }
 
 enum RemoteFileStatStatus { unchanged, changed, missing }
@@ -153,9 +170,11 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   bool _disposed = false;
   bool _mutating = false;
   bool _quietRefresh = false;
+  bool _fsRenameSupported = false;
   int _operationToken = 0;
   String? _operationLabel;
   String? _actionError;
+  final Map<String, String> _renamedPaths = <String, String>{};
 
   bool get _active => !_disposed && _isCurrent();
 
@@ -164,6 +183,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   List<ServerReferenceEntry> get folders => _browser.folders;
   List<ServerReferenceEntry> get files => _browser.files;
   Set<String> get changedPaths => _browser.changedPaths;
+  Map<String, String> get renamedPaths => Map.unmodifiable(_renamedPaths);
   String? get displayedPath => _browser.displayedPath;
   String? get error => _actionError ?? _browser.error;
   bool get loading => _browser.busy;
@@ -196,9 +216,51 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
       _repository.canUpload &&
       filePicker != null;
 
+  bool get fsRenameSupported => _fsRenameSupported && _repository.canRename;
+
+  bool get canRename =>
+      !busy && _active && directory != null && fsRenameSupported;
+
   bool get canDelete => _repository.canDelete;
 
   bool get canWriteText => _repository.canWriteText;
+
+  /// Resolves [path] through any renames performed in this workspace session
+  /// so open previews and editors track the updated server path.
+  String resolvePath(String path) {
+    var current = path;
+    for (var hop = 0; hop < 16; hop++) {
+      final exact = _renamedPaths[current];
+      if (exact != null && exact != current) {
+        current = exact;
+        continue;
+      }
+      String? next;
+      for (final mapping in _renamedPaths.entries) {
+        final prefix = '${mapping.key}/';
+        if (current.startsWith(prefix)) {
+          next = '${mapping.value}/${current.substring(prefix.length)}';
+          break;
+        }
+      }
+      if (next == null || next == current) break;
+      current = next;
+    }
+    return current;
+  }
+
+  Future<void> _loadRenameCapability() async {
+    if (!_active || !_repository.canRename) return;
+    try {
+      final supported = await _repository.readRenameCapability();
+      if (_active && _fsRenameSupported != supported) {
+        _fsRenameSupported = supported;
+        notifyListeners();
+      }
+    } catch (_) {
+      // Fail closed when status cannot confirm fs_rename.
+    }
+  }
 
   void _browserChanged() {
     if (!_disposed) notifyListeners();
@@ -242,6 +304,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   Future<void> open([String? initialPath]) async {
     if (!_active || _mutating) return;
+    unawaited(_loadRenameCapability());
     await _runNavigation(
       'Loading files',
       () => _browser.open(initialPath ?? rootPath),
@@ -266,6 +329,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
   Future<void> refresh({bool quiet = false}) async {
     if (!_active || _mutating) return;
     if (quiet && (_browser.busy || directory == null)) return;
+    unawaited(_loadRenameCapability());
     final isQuiet = quiet && directory != null;
     await _runNavigation('Refreshing files', _browser.refresh, quiet: isQuiet);
   }
@@ -285,6 +349,48 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
       return await _browser.createFolder(name);
     } finally {
       if (!_disposed) {
+        _operationLabel = null;
+        notifyListeners();
+      }
+    }
+  }
+
+  Future<String?> renameEntry(
+    ServerReferenceEntry entry,
+    String newName,
+  ) async {
+    if (!_active || busy || !fsRenameSupported) return null;
+    _mutating = true;
+    _actionError = null;
+    _operationLabel = entry.directory ? 'Renaming folder' : 'Renaming file';
+    notifyListeners();
+    try {
+      final renamedPath = await _repository.renameEntry(
+        entry.path,
+        newName,
+        canDispatch: () => _active,
+      );
+      if (!_active) return null;
+      _renamedPaths[entry.path] = renamedPath;
+      _browser.clearChangedPath(entry.path);
+      _mutating = false;
+      _operationLabel = 'Refreshing files';
+      notifyListeners();
+      await _browser.refresh();
+      return _active ? renamedPath : null;
+    } on DashboardRequestNotSentException {
+      return null;
+    } catch (error) {
+      if (_active) {
+        _actionError = _friendlyError(
+          error,
+          fallback: 'Could not rename "${entry.name}". Try again.',
+        );
+      }
+      return null;
+    } finally {
+      if (!_disposed) {
+        _mutating = false;
         _operationLabel = null;
         notifyListeners();
       }
@@ -396,7 +502,11 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   Future<ServerReferenceEntry?> statFile(String path) async {
     _requireActive();
-    final entry = await _repository.stat(path);
+    final targetPath = resolvePath(path);
+    final entry = await _repository.stat(
+      targetPath,
+      sessionId: storedSessionId,
+    );
     _requireActive();
     return entry;
   }
@@ -405,35 +515,46 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     String path,
     RemoteFileFingerprint? baseline,
   ) async {
-    final latest = await statFile(path);
+    _requireActive();
+    final targetPath = resolvePath(path);
+    final latest = await _repository.statMetadata(
+      targetPath,
+      sessionId: storedSessionId,
+    );
+    _requireActive();
     if (latest == null) {
       return const RemoteFileStatCheck(status: RemoteFileStatStatus.missing);
     }
-    final fingerprint = RemoteFileFingerprint.fromEntry(latest);
+    final fingerprint = RemoteFileFingerprint.fromStat(latest);
+    final entry = latest.toEntry();
     if (baseline != null && !baseline.matches(fingerprint)) {
       return RemoteFileStatCheck(
         status: RemoteFileStatStatus.changed,
-        entry: latest,
+        entry: entry,
         fingerprint: fingerprint,
       );
     }
     return RemoteFileStatCheck(
       status: RemoteFileStatStatus.unchanged,
-      entry: latest,
+      entry: entry,
       fingerprint: fingerprint,
     );
   }
 
   Future<EditableTextDocument> readTextForEdit(String path) async {
     _requireActive();
-    ServerReferenceEntry? metadata;
+    final targetPath = resolvePath(path);
+    ServerFileStat? metadata;
     try {
-      metadata = await _repository.stat(path);
+      metadata = await _repository.statMetadata(
+        targetPath,
+        sessionId: storedSessionId,
+      );
     } catch (_) {
       metadata = null;
     }
     _requireActive();
-    final preview = await _remoteFiles.readText(path);
+    final preview = await _remoteFiles.readText(targetPath);
     _requireActive();
     if (preview.binary) {
       throw StateError('Binary files cannot be edited as text.');
@@ -443,7 +564,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     }
     final baseline = metadata == null
         ? null
-        : RemoteFileFingerprint.fromEntry(metadata);
+        : RemoteFileFingerprint.fromStat(metadata);
     return EditableTextDocument(preview: preview, baseline: baseline);
   }
 
@@ -458,24 +579,28 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     if (!canWriteText) {
       throw StateError('Server file editing is unavailable.');
     }
+    final targetPath = resolvePath(path);
     if (baseline != null) {
-      final latest = await _repository.stat(path);
+      final latest = await _repository.statMetadata(
+        targetPath,
+        sessionId: storedSessionId,
+      );
       _requireActive();
       if (latest == null) {
         throw const RemoteFileConflictException(
           'This file was moved or deleted on the server. Copy your changes before closing.',
         );
       }
-      final latestFingerprint = RemoteFileFingerprint.fromEntry(latest);
+      final latestFingerprint = RemoteFileFingerprint.fromStat(latest);
       if (!baseline.matches(latestFingerprint)) {
         throw RemoteFileConflictException(
           'This file changed on the server since you opened it. Reload to avoid overwriting newer changes.',
-          latest: latest,
+          latest: latest.toEntry(),
         );
       }
     }
     await _repository.writeText(
-      path: path,
+      path: targetPath,
       content: content,
       sessionId: storedSessionId,
       canDispatch: () => _active,
@@ -483,7 +608,7 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
     _requireActive();
     ServerReferenceEntry? updated;
     try {
-      updated = await _repository.stat(path);
+      updated = await _repository.stat(targetPath, sessionId: storedSessionId);
     } catch (_) {
       updated = null;
     }
@@ -495,14 +620,14 @@ final class ServerFilesWorkspaceSession extends ChangeNotifier {
 
   Future<RemoteTextPreview> readText(String path) async {
     _requireActive();
-    final preview = await _remoteFiles.readText(path);
+    final preview = await _remoteFiles.readText(resolvePath(path));
     _requireActive();
     return preview;
   }
 
   Future<RemoteFileDownload> download(String path) async {
     _requireActive();
-    final file = await _remoteFiles.download(path);
+    final file = await _remoteFiles.download(resolvePath(path));
     _requireActive();
     return file;
   }

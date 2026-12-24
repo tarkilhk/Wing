@@ -20,7 +20,12 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
     required this._currentProfileName,
     this._currentProfileSession,
     Future<WingPluginRelease> Function({bool forceRefresh})? readWingRelease,
+    Map<String, String>? capabilityConsent,
+    this.inspectedCapabilities,
   }) : _readWingRelease = readWingRelease ?? readWingPluginRelease,
+       _capabilityConsent = capabilityConsent == null
+           ? null
+           : Map<String, String>.unmodifiable(capabilityConsent),
        _state = PluginMultiProfileDeployState(
          target: target,
          loadingInventory: true,
@@ -38,13 +43,17 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   /// [ProfilePluginsSession], keeping [AdministrationRepository] out of views.
   factory PluginMultiProfileDeploySession.fromProfileSession(
     ProfilePluginsSession session,
-    PluginDeployTarget target,
-  ) => PluginMultiProfileDeploySession(
+    PluginDeployTarget target, {
+    Map<String, String>? capabilityConsent,
+    PluginCapabilityDisclosure? inspectedCapabilities,
+  }) => PluginMultiProfileDeploySession(
     server: session.profile.server,
     target: target,
     currentProfileName: session.profileName,
     currentProfileSession: session,
     readWingRelease: session.readWingRelease,
+    capabilityConsent: capabilityConsent,
+    inspectedCapabilities: inspectedCapabilities,
   );
 
   static const int _inventoryConcurrency = 3;
@@ -53,9 +62,15 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   final String _currentProfileName;
   final ProfilePluginsSession? _currentProfileSession;
   final Future<WingPluginRelease> Function({bool forceRefresh}) _readWingRelease;
+  final Map<String, String>? _capabilityConsent;
+  final PluginCapabilityDisclosure? inspectedCapabilities;
+  final Map<String, PluginRemoteProfileRefusal> _remoteProfileRefusals = {};
 
   PluginMultiProfileDeployState _state;
   PluginMultiProfileDeployState get state => _state;
+  Map<String, String>? get capabilityConsent => _capabilityConsent;
+  Map<String, PluginRemoteProfileRefusal> get remoteProfileRefusals =>
+      Map.unmodifiable(_remoteProfileRefusals);
 
   String get connectionId => _server.connectionId;
   String get connectionLabel => _server.connectionLabel;
@@ -123,6 +138,7 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   /// when switching between Install/sync and Remove modes).
   void resetRunResults() {
     if (_disposed || _state.deploying) return;
+    _remoteProfileRefusals.clear();
     _publish(
       PluginMultiProfileDeployState(
         target: _state.target,
@@ -188,6 +204,7 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   /// plugin inventory in bounded parallel batches.
   Future<void> load({bool forceRefresh = false}) async {
     if (_disposed || _state.deploying) return;
+    _remoteProfileRefusals.clear();
     final generation = ++_generation;
     _server.retain();
     try {
@@ -726,7 +743,12 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
   /// Sequentially uninstalls [target] from each user-installed profile in
   /// [selectedProfileNames]. Bundled plugins and profiles without the plugin
   /// are skipped truthfully; errors on one profile never abort remaining ones.
-  Future<void> remove(Set<String> selectedProfileNames) async {
+  /// Pass [force] true only after the user explicitly confirms overriding a
+  /// remote-profile refusal.
+  Future<void> remove(
+    Set<String> selectedProfileNames, {
+    bool force = false,
+  }) async {
     if (_disposed || _state.deploying || _state.loadingInventory) return;
     final target = _state.target;
     final queue = [
@@ -735,6 +757,9 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
           row.profile.name,
     ];
     if (queue.isEmpty) return;
+    for (final name in queue) {
+      _remoteProfileRefusals.remove(name);
+    }
 
     final generation = ++_generation;
     _cancelRequested = false;
@@ -870,9 +895,13 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
             continue;
           }
 
-          final outcome = await session.removePlugin(existing);
+          final outcome = await session.removePlugin(existing, force: force);
           if (_disposed || generation != _generation) return;
           if (outcome == null || session.state.error != null) {
+            final refusal = session.state.remoteProfileRefusal;
+            if (!force && refusal != null) {
+              _remoteProfileRefusals[profileName] = refusal;
+            }
             updateRow(
               profileName,
               (row) => row.copyWith(
@@ -1108,6 +1137,7 @@ class PluginMultiProfileDeploySession extends ChangeNotifier {
         repo: target.repo,
         displayName: target.displayName,
         inspectedSha: target.inspectedSha,
+        capabilityConsent: _capabilityConsent,
         enable: true,
         force: force,
       );

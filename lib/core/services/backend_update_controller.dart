@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:uuid/uuid.dart';
 
 import '../models/backend_update.dart';
+import 'connection_manager.dart' show DashboardHttpException;
 import 'profile_gateway.dart';
 import 'backend_update_channels.dart';
 import 'backend_update_store.dart';
@@ -61,13 +62,8 @@ class BackendUpdateController extends ChangeNotifier {
     this.gateway, {
     required this.store,
     this.cloudManaged = false,
-    BackendUpdateComparisonReader? compareCommits,
   }) {
-    _channels = BackendUpdateChannels(
-      gateway,
-      readHealth: _readHealth,
-      compareCommits: compareCommits,
-    );
+    _channels = BackendUpdateChannels(gateway);
     if (!cloudManaged) {
       store.addListener(_trackingChanged);
       if (store.loaded) {
@@ -230,8 +226,7 @@ class BackendUpdateController extends ChangeNotifier {
       !_requestOutstanding &&
       phase != BackendUpdatePhase.running &&
       check?.canStart == true &&
-      channel?.error == null &&
-      channel?.targetSha != null;
+      channel?.error == null;
 
   bool get canOpenChannelEditor =>
       !cloudManaged &&
@@ -242,18 +237,19 @@ class BackendUpdateController extends ChangeNotifier {
       !_requestOutstanding &&
       phase != BackendUpdatePhase.running &&
       check?.canApply != false &&
+      check?.channelSelectable != false &&
       channel?.canSelect != false;
 
   bool get canSelectChannel =>
       canOpenChannelEditor &&
       !checking &&
       check?.canApply == true &&
-      channel?.canSelect == true;
+      check?.channelSelectable == true &&
+      channel != null &&
+      channel!.canSelect;
 
-  Future<(BackendUpdateCheck, BackendUpdateChannel?)> _readUpdateCheck({
-    bool enrichComparison = true,
-  }) async {
-    return _channels.check(enrichComparison: enrichComparison);
+  Future<(BackendUpdateCheck, BackendUpdateChannel?)> _readUpdateCheck() async {
+    return _channels.check();
   }
 
   void _publishCheck(BackendUpdateCheck next, BackendUpdateChannel? track) {
@@ -265,14 +261,11 @@ class BackendUpdateController extends ChangeNotifier {
       installedVersion = version;
       versionStale = false;
     }
-    final identityMissing = next.canApply == true && track == null;
-    phase = next.failed || identityMissing || track?.error != null
+    phase = next.failed || track?.error != null
         ? BackendUpdatePhase.unknown
         : BackendUpdatePhase.ready;
     message = next.failed
         ? next.message ?? 'Update availability could not be checked. Try again.'
-        : identityMissing
-        ? 'The update channel could not be verified. Check for updates again.'
         : track?.error != null
         ? 'The ${track!.name} channel could not be checked. Try again.'
         : next.behind == 0
@@ -383,7 +376,7 @@ class BackendUpdateController extends ChangeNotifier {
   }
 
   Future<bool> startUpdate({
-    required BackendUpdateChannel approvedChannel,
+    BackendUpdateChannel? approvedChannel,
     required bool Function() canDispatch,
   }) async {
     if (!cloudManaged && (!await _loadTracking() || _disposed)) return false;
@@ -408,7 +401,7 @@ class BackendUpdateController extends ChangeNotifier {
     var posted = false;
     BackendUpdateAttempt? attempt;
     try {
-      final (fresh, track) = await _readUpdateCheck(enrichComparison: false);
+      final (fresh, track) = await _readUpdateCheck();
       if (!_currentCheck(generation)) return false;
       if (!canDispatch()) {
         phase = BackendUpdatePhase.refused;
@@ -417,17 +410,15 @@ class BackendUpdateController extends ChangeNotifier {
         return false;
       }
       _publishCheck(fresh, track);
-      if (track == null || !approvedChannel.sameUpdateIntent(track)) {
+      if (approvedChannel != null &&
+          (track == null || !approvedChannel.sameUpdateIntent(track))) {
         phase = BackendUpdatePhase.refused;
         message = track == null
             ? 'The update channel could not be verified. Nothing was started.'
             : 'The update channel or target changed. Review it before updating.';
         return false;
       }
-      if (!fresh.canStart ||
-          fresh.failed ||
-          track.error != null ||
-          track.targetSha == null) {
+      if (!fresh.canStart || fresh.failed || track?.error != null) {
         phase = BackendUpdatePhase.refused;
         message = fresh.failed
             ? fresh.message ??
@@ -442,10 +433,14 @@ class BackendUpdateController extends ChangeNotifier {
 
       attempt = BackendUpdateAttempt(
         requestId: const Uuid().v4(),
-        installId: track.installId,
-        installPath: track.installPath,
-        home: track.home,
-        targetSha: track.targetSha!,
+        installId: track != null && track.installId.isNotEmpty
+            ? track.installId
+            : null,
+        installPath: track != null && track.installPath.isNotEmpty
+            ? track.installPath
+            : null,
+        home: track != null && track.home.isNotEmpty ? track.home : null,
+        targetSha: track?.targetSha,
         startedAt: DateTime.now().toUtc(),
       );
       if (!await store.reserve(attempt)) return false;
@@ -530,65 +525,69 @@ class BackendUpdateController extends ChangeNotifier {
     }
   }
 
+  static String? _cleanErrorDetail(Object? raw) {
+    if (raw is! String) return null;
+    final cleaned = raw.replaceAll(RegExp(r'[\x00-\x08\x0b-\x1f]'), '').trim();
+    if (cleaned.isEmpty) return null;
+    return cleaned.length > 500 ? '${cleaned.substring(0, 500)}…' : cleaned;
+  }
+
   Future<bool> selectChannel(
     String name,
     BackendUpdateChannel approved, {
     required bool Function() canDispatch,
   }) async {
+    final targetChannel = name.trim().toLowerCase();
     if (_disposed ||
         !canDispatch() ||
         !canSelectChannel ||
-        name == channel?.name ||
-        !{'stable', 'main'}.contains(name)) {
+        targetChannel == channel?.name ||
+        !backendUpdateSelectableChannels.contains(targetChannel)) {
+      return false;
+    }
+    if (channel == null ||
+        approved.name != channel!.name ||
+        approved.branch != channel!.branch) {
+      message = 'The server update channel changed. Review it before saving.';
+      _notify();
       return false;
     }
     final generation = ++_checkGeneration;
     channelSaving = true;
     message = null;
     _notify();
-    var saved = false;
     try {
-      final (fresh, track) = await _readUpdateCheck(enrichComparison: false);
-      if (!_currentCheck(generation) || !canDispatch() || _requestOutstanding) {
-        return false;
-      }
-      _publishCheck(fresh, track);
-      if (fresh.canApply != true ||
-          track == null ||
-          !track.canSelect ||
-          !approved.sameInstallation(track) ||
-          approved.name != track.name ||
-          approved.branch != track.branch) {
-        message = 'The server update channel changed. Review it before saving.';
-        return false;
-      }
-      await _channels.save(
-        track,
-        name,
+      final next = await _channels.selectChannel(
+        targetChannel,
         canDispatch: () =>
             _currentCheck(generation) && canDispatch() && !_requestOutstanding,
       );
       if (!_currentCheck(generation)) return false;
-      saved = true;
-      check = null;
-      channel = null;
-      final (next, nextTrack) = await _readUpdateCheck();
-      if (!_currentCheck(generation)) return false;
-      _publishCheck(next, nextTrack);
-      if (nextTrack?.name != name) {
-        phase = BackendUpdatePhase.unknown;
+      final nextTrack = BackendUpdateChannel.fromCheck(next);
+      if (nextTrack?.name != targetChannel) {
         message =
-            'The $name channel was saved, but its update check could not be confirmed. Check again.';
+            'The $targetChannel channel could not be confirmed. Try again.';
+        return false;
       }
+      _publishCheck(next, nextTrack);
       return true;
+    } on DashboardHttpException catch (error) {
+      if (!_currentCheck(generation)) return false;
+      final detail = _cleanErrorDetail(error.responseDetail);
+      message = switch (error.statusCode) {
+        403 => detail ?? 'Update channel is managed and cannot be changed.',
+        409 =>
+          detail ??
+              'Cannot change the update channel while an update is running or on a non-git install.',
+        400 => detail ?? 'That update channel is not supported by this server.',
+        503 =>
+          detail ?? 'Configuration storage is currently unavailable. Try again.',
+        _ => detail ?? 'The channel save could not be confirmed. Try again.',
+      };
+      return false;
     } catch (_) {
       if (!_currentCheck(generation)) return false;
-      check = null;
-      channel = null;
-      phase = BackendUpdatePhase.unknown;
-      message = saved
-          ? 'The $name channel was saved, but its update check failed. Check again.'
-          : 'The channel save could not be confirmed. Try again.';
+      message = 'The channel save could not be confirmed. Try again.';
       return false;
     } finally {
       if (_currentCheck(generation)) {

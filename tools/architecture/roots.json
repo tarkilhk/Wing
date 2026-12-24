@@ -7240,11 +7240,6 @@
       "provenance": "intentional-untracked"
     },
     {
-      "path": "lib/core/services/wing_plugin_session.dart",
-      "area": "lib",
-      "provenance": "intentional-untracked"
-    },
-    {
       "path": "lib/core/services/workspace_connection_failure.dart",
       "area": "lib",
       "provenance": "tracked"
@@ -8116,11 +8111,6 @@
     },
     {
       "path": "lib/core/widgets/wing_app_bar.dart",
-      "area": "lib",
-      "provenance": "intentional-untracked"
-    },
-    {
-      "path": "lib/core/widgets/wing_plugin_page.dart",
       "area": "lib",
       "provenance": "intentional-untracked"
     },

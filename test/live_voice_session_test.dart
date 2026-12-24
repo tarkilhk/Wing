@@ -7,6 +7,27 @@ import 'package:wing/core/models/transcript_timeline.dart';
 
 import 'support/live_voice_fixture.dart';
 
+class _RecordingVoiceChat extends VoiceChatFixture {
+  _RecordingVoiceChat({super.protocol});
+  final voiceContexts = <String>[];
+
+  @override
+  Future<String> delegate(
+    String action,
+    String text, {
+    String voiceContext = '',
+    required String delegationId,
+  }) {
+    voiceContexts.add(voiceContext);
+    return super.delegate(
+      action,
+      text,
+      voiceContext: voiceContext,
+      delegationId: delegationId,
+    );
+  }
+}
+
 void main() {
   late VoiceChatFixture chat;
   late VoiceTransportFixture transport;
@@ -452,6 +473,114 @@ void main() {
       });
       await Future.wait([start, end]);
       expect(chat.releasedSessions, ['olg_late']);
+    },
+  );
+
+  test(
+    'Live API flushes speaker buffers on speaker switch and before delegation without concatenation',
+    () async {
+      final apiChat = _RecordingVoiceChat(protocol: 'live');
+      addTearDown(apiChat.dispose);
+      await voice.start(apiChat);
+      await settleVoice();
+
+      // Turn 1: user -> voice
+      transport.event({'type': 'session.input_transcript.delta', 'delta': 'Hello '});
+      transport.event({'type': 'session.input_transcript.delta', 'delta': 'Hermes'});
+      transport.event({'type': 'session.output_transcript.delta', 'delta': 'Hi '});
+      transport.event({'type': 'session.output_transcript.delta', 'delta': 'there'});
+
+      // Turn 2: user -> voice
+      transport.event({
+        'type': 'session.input_transcript.delta',
+        'delta': 'Check my calendar',
+      });
+      transport.event({
+        'type': 'session.output_transcript.delta',
+        'delta': 'Checking now',
+      });
+
+      // Turn 3: user -> delegate
+      transport.event({
+        'type': 'session.input_transcript.delta',
+        'delta': 'Also check email',
+      });
+      transport.event({
+        'type': 'session.delegation.created',
+        'delegation': {'id': 'del-1', 'type': 'delegation', 'target': 'client'},
+      });
+      await settleVoice();
+
+      expect(apiChat.voiceContexts, hasLength(1));
+      expect(apiChat.voiceContexts.single.split('\n'), [
+        'User: Hello Hermes',
+        'Voice: Hi there',
+        'User: Check my calendar',
+        'Voice: Checking now',
+        'User: Also check email',
+      ]);
+
+      // Subsequent user turn + delegation must not concatenate onto Turn 3.
+      transport.event({
+        'type': 'session.output_transcript.delta',
+        'delta': 'On it',
+      });
+      transport.event({
+        'type': 'session.input_transcript.delta',
+        'delta': 'Send the draft',
+      });
+      transport.event({
+        'type': 'session.delegation.created',
+        'delegation': {'id': 'del-2', 'type': 'delegation', 'target': 'client'},
+      });
+      await settleVoice();
+
+      expect(apiChat.voiceContexts, hasLength(2));
+      expect(apiChat.voiceContexts.last.split('\n'), [
+        'User: Hello Hermes',
+        'Voice: Hi there',
+        'User: Check my calendar',
+        'Voice: Checking now',
+        'User: Also check email',
+        'Voice: On it',
+        'User: Send the draft',
+      ]);
+    },
+  );
+
+  test(
+    'frameless_bidi voiceContext keeps distinct lines without duplicating completed turns',
+    () async {
+      final bidiChat = _RecordingVoiceChat(protocol: 'frameless_bidi');
+      addTearDown(bidiChat.dispose);
+      await voice.start(bidiChat);
+      await settleVoice();
+
+      transport.event({
+        'type': 'input_transcript.added',
+        'item': {'id': 'u1', 'text': 'First question'},
+      });
+      transport.event({
+        'type': 'turn.done',
+        'turn': {'id': 'tu1', 'role': 'user', 'transcript': 'First question'},
+      });
+      transport.event({
+        'type': 'output_transcript.added',
+        'item': {'id': 'a1', 'text': 'First answer'},
+      });
+      transport.event({
+        'type': 'turn.done',
+        'turn': {'id': 'ta1', 'role': 'assistant', 'transcript': 'First answer'},
+      });
+      transport.delegate('d1', 'Run the report');
+      await settleVoice();
+
+      expect(bidiChat.voiceContexts, hasLength(1));
+      expect(bidiChat.voiceContexts.single.split('\n'), [
+        'User: First question',
+        'Voice: First answer',
+        'User: Run the report',
+      ]);
     },
   );
 }

@@ -1,10 +1,12 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:uuid/uuid.dart';
 
 import '../models/model_choice.dart';
 import '../models/scheduled_task.dart';
 import '../models/scheduled_task_edit.dart';
+import 'connection_manager.dart' show CronHttpException;
 import 'scheduled_tasks_controller.dart';
 import 'scheduled_tasks_repository.dart';
 
@@ -89,6 +91,7 @@ class ScheduledTaskEditState {
     required this.graceMinutes,
     required this.catchUp,
     required this.outputWrapping,
+    this.savePaused = false,
   });
   final String name, prompt, timezone, graceMinutes;
   final TaskCatchUp catchUp;
@@ -107,7 +110,9 @@ class ScheduledTaskEditState {
       canSubmit,
       editing,
       scriptOnly,
-      customEndpoint;
+      customEndpoint,
+      savePaused;
+  bool get canSavePaused => !editing && template == null;
   final String? error, targetError, roomError, modelError, templateError;
   final List<String> conflicts;
 }
@@ -179,7 +184,12 @@ class ScheduledTaskEditSession extends ChangeNotifier {
   final _loads = <TaskEditCatalog, int>{};
   final _pendingLoads = <TaskEditCatalog>{};
   final _loadErrors = <TaskEditCatalog, String>{};
-  bool _disposed = false, _dirty = false, _saving = false, _reviewing = false;
+  bool _disposed = false,
+      _dirty = false,
+      _saving = false,
+      _reviewing = false,
+      _savePaused = false;
+  String? _pausedDraftId;
   int _saveGeneration = 0;
   int _reviewGeneration = 0, _revision = 0;
   ScheduledTaskConflictReview? _activeReview;
@@ -298,6 +308,7 @@ class ScheduledTaskEditSession extends ChangeNotifier {
     editing: _baseline != null,
     scriptOnly: _baseline?.scriptOnly == true,
     customEndpoint: _baseline?.text('base_url').isNotEmpty == true,
+    savePaused: _baseline == null && _template == null && _savePaused,
   );
   bool get loadingRooms => _pendingLoads.contains(TaskEditCatalog.rooms);
   bool get loadingDestinations =>
@@ -313,11 +324,19 @@ class ScheduledTaskEditSession extends ChangeNotifier {
     _revision++;
     _reviewGeneration++;
     _activeReview = null;
+    _pausedDraftId = null;
     _reviewing = false;
     _dirty = true;
     _error = null;
     _conflicts = const [];
     _emit();
+  }
+
+  void setSavePaused(bool value) {
+    if (_disposed || _saving || _baseline != null || _template != null) return;
+    if (_savePaused == value) return;
+    _savePaused = value;
+    _changed();
   }
 
   void setText(TaskEditText field, String value) {
@@ -427,6 +446,7 @@ class ScheduledTaskEditSession extends ChangeNotifier {
       if (selected == null || !selected.supported) return;
       _template = selected;
       _templateValues = selected.initialValues;
+      _savePaused = false;
     }
     _changed();
   }
@@ -611,9 +631,11 @@ class ScheduledTaskEditSession extends ChangeNotifier {
     return TaskReviewOutcome.applied;
   }
 
-  Future<TaskEditOutcome> save() async {
+  Future<TaskEditOutcome> save({bool? paused}) async {
     if (_disposed) return TaskEditOutcome.disposed;
     if (!state.canSubmit) return TaskEditOutcome.blocked;
+    final createPaused =
+        _baseline == null && _template == null && (paused ?? _savePaused);
     String? problem;
     if (_template == null) {
       problem =
@@ -647,6 +669,16 @@ class ScheduledTaskEditSession extends ChangeNotifier {
           _template!,
           _template!.submission(_templateValues, _deliveryIds.join(',')),
         );
+      } else if (createPaused) {
+        final draftId = _pausedDraftId ??= const Uuid().v4();
+        result = await controller.repository.createPausedTask(
+          _values(),
+          draftId: draftId,
+        );
+        if (!_disposed && generation == _saveGeneration) {
+          _pausedDraftId = null;
+          await controller.refresh();
+        }
       } else {
         result = await controller.save(_values(), original: _baseline);
       }
@@ -659,6 +691,15 @@ class ScheduledTaskEditSession extends ChangeNotifier {
     } catch (error) {
       if (_disposed || generation != _saveGeneration) {
         return TaskEditOutcome.disposed;
+      }
+      if (createPaused) {
+        final uncertain =
+            error is TaskMutationUncertain ||
+            (error is CronHttpException && error.uncertain);
+        _error = uncertain
+            ? 'Result not confirmed. The server may have received this request. Refresh and review before sending it again.'
+            : taskFailure(error);
+        return uncertain ? TaskEditOutcome.uncertain : TaskEditOutcome.failed;
       }
       _error = controller.error ?? taskFailure(error);
       if (error is TaskEditConflict) _conflicts = error.fields;

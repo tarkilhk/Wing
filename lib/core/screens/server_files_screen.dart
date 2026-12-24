@@ -80,6 +80,14 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
     );
   }
 
+  Future<void> _openRenameDialog(ServerReferenceEntry entry) async {
+    await showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _RenameItemDialog(session: _session, entry: entry),
+    );
+  }
+
   Future<void> _confirmDelete(ServerReferenceEntry entry) async {
     await showDialog<void>(
       context: context,
@@ -264,6 +272,15 @@ class _ServerFilesScreenState extends State<ServerFilesScreen>
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (_session.fsRenameSupported)
+              _iconAction(
+                key: ValueKey('server-file-rename-${entry.path}'),
+                tooltip: 'Rename ${entry.name}',
+                icon: Icons.drive_file_rename_outline,
+                onPressed: _session.busy
+                    ? null
+                    : () => unawaited(_openRenameDialog(entry)),
+              ),
             if (_session.canDelete)
               _iconAction(
                 key: ValueKey('server-file-delete-${entry.path}'),
@@ -649,6 +666,115 @@ class _DeleteItemDialogState extends State<_DeleteItemDialog> {
                 : 'Deleting file',
             onCancel: _pending ? null : () => Navigator.of(context).pop(),
             onConfirm: _pending ? null : () => unawaited(_confirm()),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _RenameItemDialog extends StatefulWidget {
+  const _RenameItemDialog({required this.session, required this.entry});
+
+  final ServerFilesWorkspaceSession session;
+  final ServerReferenceEntry entry;
+
+  @override
+  State<_RenameItemDialog> createState() => _RenameItemDialogState();
+}
+
+class _RenameItemDialogState extends State<_RenameItemDialog> {
+  late final TextEditingController _controller = TextEditingController(
+    text: widget.entry.name,
+  );
+  bool _pending = false;
+  String? _error;
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _submit() async {
+    final trimmed = _controller.text.trim();
+    if (_pending || trimmed.isEmpty || trimmed == widget.entry.name) return;
+    if (trimmed == '.' ||
+        trimmed == '..' ||
+        trimmed.contains('/') ||
+        trimmed.contains('\\')) {
+      setState(() {
+        _error = 'Enter a valid name without path separators.';
+      });
+      return;
+    }
+    setState(() {
+      _pending = true;
+      _error = null;
+    });
+    final renamed = await widget.session.renameEntry(widget.entry, trimmed);
+    if (!mounted) return;
+    if (renamed != null) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() {
+        _pending = false;
+        _error =
+            widget.session.error ??
+            'Could not rename "${widget.entry.name}". Try again.';
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final entry = widget.entry;
+    final trimmed = _controller.text.trim();
+    final canSubmit = !_pending && trimmed.isNotEmpty && trimmed != entry.name;
+    return PopScope(
+      canPop: !_pending,
+      child: StudioDialog(
+        scrollable: true,
+        title: Text(entry.directory ? 'Rename folder' : 'Rename file'),
+        content: SizedBox(
+          width: 340,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              viewportSelection(
+                TextField(
+                  key: const ValueKey('server-files-rename-input'),
+                  controller: _controller,
+                  enabled: !_pending,
+                  autofocus: true,
+                  onChanged: (_) => setState(() => _error = null),
+                  onSubmitted: (_) => unawaited(_submit()),
+                  decoration: InputDecoration(
+                    labelText: entry.directory ? 'Folder name' : 'File name',
+                  ),
+                  selectionWidthStyle: .tight,
+                ),
+              ),
+              if (_error case final error?) ...[
+                const SizedBox(height: WingSpacing.sm),
+                StudioError(error),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          StudioFormActions(
+            cancelKey: const ValueKey('server-files-rename-cancel'),
+            confirmKey: const ValueKey('server-files-rename-confirm'),
+            cancelLabel: 'Cancel',
+            confirmLabel: entry.directory ? 'Rename folder' : 'Rename file',
+            busy: _pending,
+            progressLabel: entry.directory
+                ? 'Renaming folder'
+                : 'Renaming file',
+            onCancel: _pending ? null : () => Navigator.of(context).pop(),
+            onConfirm: canSubmit ? () => unawaited(_submit()) : null,
           ),
         ],
       ),

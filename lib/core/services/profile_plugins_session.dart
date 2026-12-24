@@ -88,6 +88,8 @@ class ProfilePluginsSession extends ChangeNotifier {
     bool? verified,
     String? error,
     bool clearError = false,
+    PluginRemoteProfileRefusal? remoteProfileRefusal,
+    bool clearRemoteProfileRefusal = false,
     bool? retryable,
     ProfilePluginAcknowledgement? acknowledgement,
     PluginMaintenanceResult? maintenance,
@@ -119,6 +121,9 @@ class ProfilePluginsSession extends ChangeNotifier {
     phase: phase ?? _state.phase,
     verified: verified ?? _state.verified,
     error: clearError ? null : (error ?? _state.error),
+    remoteProfileRefusal: (clearError || clearRemoteProfileRefusal)
+        ? null
+        : (remoteProfileRefusal ?? _state.remoteProfileRefusal),
     retryable: retryable ?? _state.retryable,
     acknowledgement: acknowledgement ?? _state.acknowledgement,
     maintenance: clearMaintenance ? null : (maintenance ?? _state.maintenance),
@@ -350,7 +355,11 @@ class ProfilePluginsSession extends ChangeNotifier {
     }
   }
 
-  Future<void> toggle(ProfilePlugin opening, bool enabled) async {
+  Future<void> toggle(
+    ProfilePlugin opening,
+    bool enabled, {
+    bool force = false,
+  }) async {
     if (_disposed ||
         !_state.canToggle ||
         !_state.rows.any((row) => identical(row, opening))) {
@@ -360,6 +369,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     final previous = _state;
     var rows = previous.rows;
     var dispatched = false;
+    var refusedCleanly = false;
     ProfilePluginAcknowledgement? acknowledgement;
     _profile.server.retain();
     try {
@@ -396,12 +406,36 @@ class ProfilePluginsSession extends ChangeNotifier {
         if (!_active(generation)) {
           return;
         }
-        final response = await _profile.gateway.togglePlugin(
-          opening.key,
-          enabled,
-          canDispatch: () => _active(generation),
-          onDispatched: () => dispatched = true,
-        );
+        final Map<String, dynamic> response;
+        if (force) {
+          await _profile.gateway.connect();
+          if (!_active(generation)) {
+            return;
+          }
+          dispatched = true;
+          response = await _profile.gateway.call('plugins.manage', {
+            'action': 'toggle',
+            'key': opening.key,
+            'enable': enabled,
+            'force': true,
+          });
+        } else {
+          response = await _profile.gateway.togglePlugin(
+            opening.key,
+            enabled,
+            canDispatch: () => _active(generation),
+            onDispatched: () => dispatched = true,
+          );
+        }
+        if (response['ok'] == false) {
+          refusedCleanly = true;
+          throw AdministrationFailure(
+            'Hermes refused to update ${opening.name}.',
+            serverError: response['error'] is String
+                ? response['error'] as String
+                : null,
+          );
+        }
         acknowledgement = ProfilePluginAcknowledgement.decode(
           response,
           opening.key,
@@ -439,10 +473,27 @@ class ProfilePluginsSession extends ChangeNotifier {
       if (!_active(generation)) {
         return;
       }
+      final cleanRefusal =
+          acknowledgement == null &&
+          (refusedCleanly || _isServerRpcRefusal(error));
+      final rawServerMessage = error is JsonRpcError
+          ? error.message
+          : error is AdministrationFailure
+          ? (error.serverError ?? error.message)
+          : null;
+      final remoteRefusal = cleanRefusal && !enabled && !force
+          ? PluginRemoteProfileRefusal.tryParse(
+              rawServerMessage,
+              fallbackAction: 'disable',
+              fallbackPluginName: opening.name,
+            )
+          : null;
       final message = acknowledgement != null
           ? error is AdministrationFailure
                 ? error.message
                 : 'Plugin change saved. Current inventory is unavailable; refresh to check it.'
+          : cleanRefusal
+          ? _readError(error)
           : dispatched
           ? 'Plugin change could not be confirmed. Refresh before trying again.'
           : _readError(error);
@@ -450,9 +501,11 @@ class ProfilePluginsSession extends ChangeNotifier {
         _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
-          verified: false,
-          hasObservation: previous.hasObservation,
+          verified: cleanRefusal,
+          hasObservation: cleanRefusal ? true : previous.hasObservation,
           error: message,
+          remoteProfileRefusal: remoteRefusal,
+          clearRemoteProfileRefusal: remoteRefusal == null,
           retryable: false,
           acknowledgement: acknowledgement ?? previous.acknowledgement,
           activations: _withActivation(opening.key, acknowledgement?.activation),
@@ -708,7 +761,10 @@ class ProfilePluginsSession extends ChangeNotifier {
   }
 
   /// Removes a user-installed plugin and surfaces `cleared_memory_provider`.
-  Future<PluginRemoveOutcome?> removePlugin(ProfilePlugin plugin) async {
+  Future<PluginRemoveOutcome?> removePlugin(
+    ProfilePlugin plugin, {
+    bool force = false,
+  }) async {
     if (_disposed || !_state.canToggle || !plugin.isUserInstall) return null;
     final generation = ++_generation;
     var rows = _state.rows;
@@ -727,7 +783,11 @@ class ProfilePluginsSession extends ChangeNotifier {
       );
       if (!_active(generation)) return null;
       final response = await _callPluginsRpc(
-        {'action': 'remove', 'name': plugin.key},
+        {
+          'action': 'remove',
+          'name': plugin.key,
+          if (force) 'force': true,
+        },
         mutation: true,
         isActive: () => _active(generation),
         onDispatched: () => dispatched = true,
@@ -760,8 +820,22 @@ class ProfilePluginsSession extends ChangeNotifier {
       return outcome;
     } catch (error) {
       if (!_active(generation)) return outcome;
+      final cleanRefusal =
+          outcome == null && (refusedCleanly || _isServerRpcRefusal(error));
       final definite =
           _isServerRpcRefusal(error) || error is AdministrationFailure;
+      final rawServerMessage = error is JsonRpcError
+          ? error.message
+          : error is AdministrationFailure
+          ? (error.serverError ?? error.message)
+          : null;
+      final remoteRefusal = cleanRefusal && !force
+          ? PluginRemoteProfileRefusal.tryParse(
+              rawServerMessage,
+              fallbackAction: 'remove',
+              fallbackPluginName: plugin.name,
+            )
+          : null;
       final message = outcome != null
           ? 'Plugin removed. Current inventory is unavailable; refresh to check it.'
           : definite
@@ -773,8 +847,10 @@ class ProfilePluginsSession extends ChangeNotifier {
         _copyState(
           rows: rows,
           phase: ProfilePluginsPhase.idle,
-          verified: refusedCleanly,
+          verified: cleanRefusal,
           error: message,
+          remoteProfileRefusal: remoteRefusal,
+          clearRemoteProfileRefusal: remoteRefusal == null,
           retryable: false,
         ),
       );
@@ -853,6 +929,7 @@ class ProfilePluginsSession extends ChangeNotifier {
     String? repo,
     String? displayName,
     String? inspectedSha,
+    Map<String, String>? capabilityConsent,
     String? ref,
     bool enable = true,
     bool force = false,
@@ -864,6 +941,15 @@ class ProfilePluginsSession extends ChangeNotifier {
         (trimmedRepo == null || trimmedRepo.isEmpty)) {
       return null;
     }
+    final consentSha = capabilityConsent?['sha']?.trim();
+    final consentHash = capabilityConsent?['hash']?.trim();
+    final wireCapabilityConsent =
+        consentSha != null &&
+            consentSha.isNotEmpty &&
+            consentHash != null &&
+            consentHash.isNotEmpty
+        ? {'sha': consentSha, 'hash': consentHash}
+        : null;
     final fallbackName = (displayName?.trim().isNotEmpty ?? false)
         ? displayName!.trim()
         : (trimmedCatalog != null && trimmedCatalog.isNotEmpty)
@@ -904,6 +990,7 @@ class ProfilePluginsSession extends ChangeNotifier {
             'repo': trimmedRepo,
           if (inspectedSha != null && inspectedSha.isNotEmpty)
             'inspected_sha': inspectedSha,
+          'capability_consent': ?wireCapabilityConsent,
           if (ref != null && ref.isNotEmpty) 'ref': ref,
           'enable': enable,
           if (force) 'force': true,

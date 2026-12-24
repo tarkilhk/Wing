@@ -34,6 +34,7 @@ const _available = <String, dynamic>{
 class _UpdateHost {
   final source = BackendUpdateChannelFixture();
   Map<String, dynamic> checkResponse = _available;
+  bool? channelSelectable;
   Map<String, dynamic> statusResponse = {
     'running': true,
     'action_id': 'action-1',
@@ -60,17 +61,48 @@ class _UpdateHost {
   Completer<Map<String, dynamic>>? pendingCheck;
   Completer<Map<String, dynamic>>? pendingStatus;
   Completer<Map<String, dynamic>>? pendingCancel;
+  Completer<Map<String, dynamic>>? pendingChannelPost;
+  Object? channelPostError;
   bool statusFails = false;
   bool receiptFails = false;
   final reads = <(String, Map<String, String>)>[];
   final posts = <(String, Map<String, dynamic>)>[];
+  final channelPosts = <(String, Map<String, dynamic>)>[];
+
+  Map<String, dynamic> _stockCheckPayload([Map<String, dynamic>? base]) {
+    final payload = Map<String, dynamic>.of(base ?? checkResponse);
+    if (source.metadataUnavailable) {
+      return payload;
+    }
+    final selectable =
+        channelSelectable ??
+        (payload['can_apply'] == true &&
+            (source.channel != 'main' ||
+                source.branch == null ||
+                source.branch == 'main'));
+    if (payload['can_apply'] != false) {
+      payload.putIfAbsent('channel', () => source.channel);
+      if (source.branch != null) {
+        payload.putIfAbsent('branch', () => source.branch);
+      }
+      if (source.targetVersion != null) {
+        payload.putIfAbsent('source_version', () => source.targetVersion);
+      }
+      payload.putIfAbsent('ahead_of_release', () => source.aheadOfRelease);
+      payload.putIfAbsent('channel_selectable', () => selectable);
+      if (source.rollback) {
+        payload.putIfAbsent('rollback_to', () => source.targetVersion ?? '0.21.6');
+      }
+    } else {
+      payload.putIfAbsent('channel_selectable', () => false);
+    }
+    return payload;
+  }
 
   late final ProfileGateway gateway = ProfileGateway(
     scope: WorkspaceScope(connectionId: 'host', profileName: 'work'),
     get: (endpoint, query) async {
       reads.add((endpoint, query));
-      final metadata = source.read(endpoint, query);
-      if (metadata != null) return metadata;
       if (endpoint == 'health') {
         if (pendingHealth != null) return pendingHealth!.future;
         return {
@@ -80,8 +112,9 @@ class _UpdateHost {
         };
       }
       if (endpoint == 'hermes/update/check') {
-        source.fetchedAt++;
-        return pendingCheck?.future ?? checkResponse;
+        return pendingCheck != null
+            ? _stockCheckPayload(await pendingCheck!.future)
+            : _stockCheckPayload();
       }
       if (endpoint == 'hermes/update/receipt') {
         if (receiptFails) {
@@ -97,10 +130,35 @@ class _UpdateHost {
       }
       return pendingStatus?.future ?? statusResponse;
     },
-    ownedPut: source.put,
+    ownedPut: (endpoint, body, canDispatch, onDispatched) async {
+      throw StateError('Legacy PUT should not be called: $endpoint');
+    },
     ownedPost: (endpoint, body, canDispatch, onDispatched) async {
       if (!canDispatch()) throw StateError('Retired');
       onDispatched();
+      if (Uri.parse(endpoint).path == 'hermes/update/channel') {
+        channelPosts.add((endpoint, body));
+        if (pendingChannelPost != null) {
+          return pendingChannelPost!.future;
+        }
+        if (source.pendingWrite != null) {
+          await source.pendingWrite!.future;
+        }
+        if (channelPostError != null) throw channelPostError!;
+        if (source.saveFails) throw StateError('Save failed');
+        final next = body['channel'] as String;
+        source
+          ..channel = next
+          ..branch = next == 'main' ? 'main' : null
+          ..targetVersion = next == 'main'
+              ? null
+              : next == 'canary'
+              ? '1.2.0-canary.1'
+              : '0.21.7'
+          ..rollback = false
+          ..aheadOfRelease = false;
+        return _stockCheckPayload();
+      }
       posts.add((endpoint, body));
       if (Uri.parse(endpoint).path == 'hermes/update/cancel') {
         return pendingCancel!.future;
@@ -346,7 +404,8 @@ void main() {
           final host = _UpdateHost();
           host.source
             ..channel = 'stable'
-            ..branch = null;
+            ..branch = null
+            ..targetVersion = '0.21.5';
           tester.view.physicalSize = const Size(390, 844);
           tester.view.devicePixelRatio = 1;
           addTearDown(tester.view.reset);
@@ -375,15 +434,12 @@ void main() {
           await tester.pumpAndSettle();
           const message =
               'The update channel or target changed. Review it before updating.';
-          for (final sha in [
-            '3333333333333333333333333333333333333333',
-            '4444444444444444444444444444444444444444',
-          ]) {
+          for (final version in ['0.21.6', '0.21.7']) {
             final update = find.byTooltip('Update backend');
             await tester.ensureVisible(update);
             await tester.tap(update);
             await tester.pumpAndSettle();
-            host.source.targetSha = sha;
+            host.source.targetVersion = version;
             await tester.tap(find.byTooltip('Update backend').last);
             await tester.pumpAndSettle();
             expect(host.posts, isEmpty);
@@ -500,10 +556,7 @@ void main() {
             ),
           );
           await tester.pumpAndSettle();
-          expect(
-            find.textContaining('The update channel could not be verified.'),
-            findsOneWidget,
-          );
+          expect(find.text('Channel unavailable'), findsOneWidget);
           expect(find.byTooltip('Change update channel'), findsOneWidget);
           await snapshot(
             tester,
@@ -533,13 +586,13 @@ void main() {
           host.pendingCheck = null;
           await tester.tap(find.byTooltip('Check update channel'));
           await tester.pumpAndSettle();
-          expect(find.text('Main branch'), findsOneWidget);
+          expect(find.text('Main (Every commit)'), findsOneWidget);
           expect(find.byTooltip('Save update channel'), findsOneWidget);
           await snapshot(tester, '${brightness.name}-$scale-channel-recovered');
-          expect(host.source.writes, isEmpty);
-          await tester.tap(find.text('Main branch'));
+          expect(host.channelPosts, isEmpty);
+          await tester.tap(find.text('Main (Every commit)'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Stable releases').last);
+          await tester.tap(find.text('Stable').last);
           await tester.pumpAndSettle();
           final save = Completer<void>();
           host.source.pendingWrite = save;
@@ -550,7 +603,7 @@ void main() {
           await tester.pumpAndSettle();
           expect(find.byType(AlertDialog), findsNothing);
           expect(find.text('Channel: stable'), findsOneWidget);
-          expect(host.source.writes, hasLength(1));
+          expect(host.channelPosts, hasLength(1));
           expect(host.posts, isEmpty);
           expect(tester.takeException(), isNull);
         },
@@ -1026,9 +1079,9 @@ void main() {
           await tester.ensureVisible(find.byTooltip('Change update channel'));
           await tester.tap(find.byTooltip('Change update channel'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Stable releases'));
+          await tester.tap(find.text('Stable'));
           await tester.pumpAndSettle();
-          await tester.tap(find.text('Main branch').last);
+          await tester.tap(find.text('Main (Every commit)').last);
           await tester.pumpAndSettle();
           expectUsableDialog(tester, 'Update channel', 'Save update channel');
           final saveRect = tester.getRect(
@@ -1078,7 +1131,7 @@ void main() {
           await snapshot(tester, '${brightness.name}-$scale-saving');
           write.complete();
           await tester.pumpAndSettle();
-          expect(find.text('Main branch'), findsOneWidget);
+          expect(find.text('Main (Every commit)'), findsOneWidget);
           expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(
             find.text('The channel save could not be confirmed. Try again.'),
@@ -1100,7 +1153,7 @@ void main() {
             find.text('Update available · 2 commits behind main'),
             findsOneWidget,
           );
-          expect(host.source.writes, hasLength(2));
+          expect(host.channelPosts, hasLength(2));
           expect(host.posts, isEmpty);
           expect(tester.takeException(), isNull);
           await snapshot(tester, '${brightness.name}-$scale-main');
@@ -1381,14 +1434,14 @@ void main() {
           );
           held.complete(_available);
           await tester.pumpAndSettle();
-          expect(find.text('Main branch'), findsOneWidget);
+          expect(find.text('Main (Every commit)'), findsOneWidget);
           expect(find.byType(CircularProgressIndicator), findsNothing);
           expect(
             host.reads.where((r) => r.$1 == 'hermes/update/check'),
             hasLength(2),
           );
           expect(host.posts, isEmpty);
-          expect(host.source.writes, isEmpty);
+          expect(host.channelPosts, isEmpty);
           await tester.tap(find.byTooltip('Cancel'));
           await tester.pumpAndSettle();
         },
@@ -1427,7 +1480,7 @@ void main() {
         host.pendingCheck = null;
         await tester.tap(find.byTooltip('Check update channel'));
         await tester.pumpAndSettle();
-        expect(find.text('Main branch'), findsOneWidget);
+        expect(find.text('Main (Every commit)'), findsOneWidget);
         expect(
           find.textContaining('Check again to enable saving'),
           findsNothing,
@@ -1436,7 +1489,7 @@ void main() {
         await tester.pumpAndSettle();
       }
       expect(host.posts, isEmpty);
-      expect(host.source.writes, isEmpty);
+      expect(host.channelPosts, isEmpty);
       expect(tester.takeException(), isNull);
     });
   }
@@ -1448,14 +1501,13 @@ void main() {
     await showCard(tester, host);
     await tester.pumpAndSettle();
     await openConfirmation(tester);
-    host.source.targetSha = '4444444444444444444444444444444444444444';
     await tester.tap(find.byTooltip('Update backend').last);
     await settleTrackedUpdate(tester);
     expect(host.posts, hasLength(1));
     expect(find.textContaining('Review it before updating'), findsNothing);
   });
 
-  for (final next in ['main', 'stable']) {
+  for (final next in ['main', 'canary', 'stable']) {
     testWidgets('channel refresh reconciles a retired preview with $next', (
       tester,
     ) async {
@@ -1477,17 +1529,23 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(
-        find.text(next == 'main' ? 'Main branch' : 'Stable releases'),
+        find.text(
+          next == 'main'
+              ? 'Main (Every commit)'
+              : next == 'canary'
+              ? 'Canary'
+              : 'Stable',
+        ),
         findsOneWidget,
       );
       expect(find.text('pm-preview'), findsNothing);
-      expect(host.source.writes, isEmpty);
+      expect(host.channelPosts, isEmpty);
       await tester.tap(find.byTooltip('Cancel'));
       await tester.pumpAndSettle();
     });
   }
 
-  testWidgets('channel refresh preserves a supported unsaved choice', (
+  testWidgets('channel refresh preserves a supported unsaved choice and saves Canary', (
     tester,
   ) async {
     final host = _UpdateHost();
@@ -1500,7 +1558,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('pm-preview').last);
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Stable releases').last);
+    await tester.tap(find.text('Canary').last);
     await tester.pumpAndSettle();
     host.source
       ..channel = 'main'
@@ -1508,14 +1566,54 @@ void main() {
     await tester.tap(find.byTooltip('Check update channel'));
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
-    expect(find.text('Stable releases'), findsOneWidget);
-    expect(host.source.writes, isEmpty);
+    expect(find.text('Canary'), findsOneWidget);
+    expect(host.channelPosts, isEmpty);
     await tester.tap(find.byTooltip('Save update channel'));
     await tester.pumpAndSettle();
     expect(find.byType(AlertDialog), findsNothing);
-    expect(find.text('Channel: stable'), findsOneWidget);
-    expect(host.source.writes, hasLength(1));
+    expect(find.text('Channel: canary'), findsOneWidget);
+    expect(find.text('Release: 1.2.0-canary.1'), findsOneWidget);
+    expect(host.channelPosts, hasLength(1));
+    expect(host.channelPosts.single.$1, 'hermes/update/channel?profile=work');
+    expect(host.channelPosts.single.$2, {'channel': 'canary'});
   });
+
+  testWidgets(
+    'channel_selectable false hides channel editor and 403/409 errors keep prior selection',
+    (tester) async {
+      final host = _UpdateHost()..channelSelectable = false;
+      await showCard(tester, host);
+      await tester.pumpAndSettle();
+      expect(find.text('Channel: main'), findsOneWidget);
+      expect(find.byTooltip('Change update channel'), findsNothing);
+
+      // Re-enable selectable, then simulate 403 managed lock on save.
+      host.channelSelectable = true;
+      await tester.tap(find.byTooltip('Check for updates'));
+      await tester.pumpAndSettle();
+      expect(find.byTooltip('Change update channel'), findsOneWidget);
+      await tester.tap(find.byTooltip('Change update channel'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Main (Every commit)'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Stable').last);
+      await tester.pumpAndSettle();
+      host.channelPostError = const DashboardHttpException(
+        403,
+        'hermes/update/channel',
+        responseDetail: 'Update channel is managed and cannot be changed.',
+      );
+      await tester.tap(find.byTooltip('Save update channel'));
+      await tester.pumpAndSettle();
+      expect(
+        find.text('Update channel is managed and cannot be changed.'),
+        findsWidgets,
+      );
+      await tester.tap(find.byTooltip('Cancel'));
+      await tester.pumpAndSettle();
+      expect(find.text('Channel: main'), findsOneWidget);
+    },
+  );
 
   testWidgets('closing an unverified channel editor retires its held read', (
     tester,
@@ -2129,124 +2227,6 @@ void main() {
     await openConfirmation(tester);
     expect(find.text('Update backend on Production host?'), findsOneWidget);
     expect(tester.takeException(), isNull);
-  });
-
-  testWidgets(
-    'GitHub fallback populates commit count and Changes screen without extra requests on open',
-    (tester) async {
-      final host = _UpdateHost()..checkResponse = {..._available, 'behind': -1};
-      host.source.identityOverrides['origin'] =
-          'https://github.com/NousResearch/hermes-agent.git';
-      var compareCalls = 0;
-      final controller = BackendUpdateController(
-        host.gateway,
-        store: host.source.updates,
-        compareCommits: (repo, base, target) async {
-          compareCalls++;
-          return BackendUpdateComparison(
-            behind: 423,
-            commits: [
-              for (var i = 1; i <= 20; i++)
-                BackendUpdateCommit(
-                  summary: 'Upstream fix #$i',
-                  sha: '750c8${i.toString().padLeft(2, '0')}',
-                  author: 'Ada',
-                  date: DateTime.utc(2026, 12, 11, 1, 25),
-                ),
-            ],
-          );
-        },
-      );
-      addTearDown(controller.dispose);
-      await tester.pumpWidget(
-        MaterialApp(
-          theme: wingTheme(Brightness.dark),
-          home: Scaffold(
-            body: SingleChildScrollView(
-              padding: const EdgeInsets.all(16),
-              child: BackendVersionCard(
-                connectionLabel: 'Claw',
-                updateController: controller,
-              ),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-
-      expect(compareCalls, 1);
-      expect(
-        find.text('Update available · 423 commits behind main'),
-        findsOneWidget,
-      );
-      expect(
-        find.text('Update available · comparison unavailable'),
-        findsNothing,
-      );
-      expect(
-        find.text('Hermes could not compare this installation with upstream.'),
-        findsNothing,
-      );
-
-      final readsBefore = host.reads.length;
-      await tester.tap(find.byTooltip('Changes in this update'));
-      await tester.pumpAndSettle();
-      expect(find.text('Showing 20 of 423 commits'), findsOneWidget);
-      expect(find.text('From GitHub, newest first'), findsOneWidget);
-      expect(find.text('Upstream fix #1'), findsOneWidget);
-      expect(compareCalls, 1);
-      expect(host.reads, hasLength(readsBefore));
-    },
-  );
-
-  testWidgets('release channel with GitHub comparison shows release count', (
-    tester,
-  ) async {
-    final host = _UpdateHost()..checkResponse = {..._available, 'behind': -1};
-    host.source
-      ..channel = 'stable'
-      ..branch = null
-      ..targetVersion = '1.0.1'
-      ..identityOverrides['origin'] =
-          'https://github.com/NousResearch/hermes-agent.git';
-    final controller = BackendUpdateController(
-      host.gateway,
-      store: host.source.updates,
-      compareCommits: (_, _, _) async => BackendUpdateComparison(
-        behind: 12,
-        commits: [
-          BackendUpdateCommit(
-            summary: 'Release highlight',
-            sha: 'abc1234',
-            author: 'Ada',
-            date: DateTime.utc(2026, 12, 11, 1, 0),
-          ),
-        ],
-      ),
-    );
-    addTearDown(controller.dispose);
-    await tester.pumpWidget(
-      MaterialApp(
-        theme: wingTheme(Brightness.light),
-        home: Scaffold(
-          body: SingleChildScrollView(
-            padding: const EdgeInsets.all(16),
-            child: BackendVersionCard(
-              connectionLabel: 'Claw',
-              updateController: controller,
-            ),
-          ),
-        ),
-      ),
-    );
-    await tester.pumpAndSettle();
-
-    expect(find.text('Release update available · 12 commits'), findsOneWidget);
-    await tester.tap(find.byTooltip('Changes in this update'));
-    await tester.pumpAndSettle();
-    expect(find.text('Showing 1 of 12 commits'), findsOneWidget);
-    expect(find.text('From GitHub, newest first'), findsOneWidget);
-    expect(find.text('Release highlight'), findsOneWidget);
   });
 
   testWidgets(

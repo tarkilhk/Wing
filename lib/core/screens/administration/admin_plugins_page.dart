@@ -158,6 +158,20 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     if (!mounted) {
       return;
     }
+    if (!enabled) {
+      final refusal = _session.state.remoteProfileRefusal;
+      if (refusal != null) {
+        await confirmForceDisablePlugin(
+          context: context,
+          session: _session,
+          plugin: row,
+          refusal: refusal,
+        );
+        if (!mounted) {
+          return;
+        }
+      }
+    }
     final state = _session.state;
     if (state.error == null && state.acknowledgement?.restartRequired == true) {
       adminMessage(
@@ -293,13 +307,22 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     }
     final refreshed = _session.state.pluginByKey(plugin.key);
     final resolvedVersion = refreshed?.version ?? plugin.version;
+    final activation = outcome.activation;
+    final detail =
+        activation != null &&
+            activation.dashboardApiFailed.isNotEmpty &&
+            !activation.restartRequired
+        ? 'Dashboard API failed to reload (${activation.dashboardApiFailed.join(', ')}); the previous version keeps serving.'
+        : activation?.needsRestart == true
+        ? 'Restart Hermes to finish applying this update.'
+        : activation != null && activation.liveSummaryLines.isNotEmpty
+        ? activation.liveSummaryLines.join(' ')
+        : 'Updated plugin is active on Hermes.';
     _operation.succeed(
       title: resolvedVersion.isNotEmpty
           ? 'Updated ${outcome.name} to v$resolvedVersion'
           : 'Updated ${outcome.name}',
-      detail: outcome.activation?.needsRestart == true
-          ? 'Restart Hermes to finish applying this update.'
-          : 'Updated plugin is active on Hermes.',
+      detail: detail,
       semanticsLabel: 'Updated ${outcome.name}',
     );
   }
@@ -397,6 +420,8 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       initialSelection: choice == _InspectInstallChoice.allProfiles
           ? PluginMultiProfileInitialSelection.all
           : PluginMultiProfileInitialSelection.currentProfile,
+      capabilityConsent: inspected.capabilityConsent,
+      inspectedCapabilities: inspected.capabilities,
     );
   }
 
@@ -404,12 +429,18 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
     PluginDeployTarget target, {
     PluginMultiProfileInitialSelection initialSelection =
         PluginMultiProfileInitialSelection.currentProfile,
+    Map<String, String>? capabilityConsent,
+    PluginCapabilityDisclosure? inspectedCapabilities,
   }) async {
     await adminPush<void>(
       context,
       (_) => AdminPluginDeployPage(
-        createSession: () =>
-            PluginMultiProfileDeploySession.fromProfileSession(_session, target),
+        createSession: () => PluginMultiProfileDeploySession.fromProfileSession(
+          _session,
+          target,
+          capabilityConsent: capabilityConsent,
+          inspectedCapabilities: inspectedCapabilities,
+        ),
         initialSelection: initialSelection,
         openCardsChat: widget.openCardsChat,
       ),
@@ -452,6 +483,8 @@ class _AdminPluginsPageState extends State<AdminPluginsPage> {
       initialSelection: choice == _InspectInstallChoice.allProfiles
           ? PluginMultiProfileInitialSelection.all
           : PluginMultiProfileInitialSelection.currentProfile,
+      capabilityConsent: inspected.capabilityConsent,
+      inspectedCapabilities: inspected.capabilities,
     );
   }
 
@@ -1746,6 +1779,7 @@ class AdminPluginInstallPage extends StatefulWidget {
     this.catalogName,
     this.repo,
     this.inspectedSha,
+    this.capabilityConsent,
     this.openCardsChat,
     this.onRunPluginCommand,
     this.onRunTerminalAction,
@@ -1757,6 +1791,7 @@ class AdminPluginInstallPage extends StatefulWidget {
   final String? catalogName;
   final String? repo;
   final String? inspectedSha;
+  final Map<String, String>? capabilityConsent;
   final ValueChanged<WingCardsChatRequest>? openCardsChat;
   final void Function(WorkspaceScope owner, String prompt)? onRunPluginCommand;
   final ValueChanged<PluginTerminalAction>? onRunTerminalAction;
@@ -1836,6 +1871,7 @@ class _AdminPluginInstallPageState extends State<AdminPluginInstallPage> {
       repo: widget.repo,
       displayName: widget.displayName,
       inspectedSha: widget.inspectedSha,
+      capabilityConsent: widget.capabilityConsent,
       enable: true,
       force: force,
     );
@@ -2419,6 +2455,52 @@ Future<_InspectInstallChoice> _showPluginInspectDialog(
                   Text(
                     'Desktop UI half (${inspected.desktopName ?? 'desktop'}) is skipped on Android — agent half only.',
                     style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ],
+                if (inspected.capabilities case final caps?
+                    when caps.isNotEmpty) ...[
+                  const SizedBox(height: WingSpacing.md),
+                  Container(
+                    key: const ValueKey('plugin-inspect-capabilities'),
+                    padding: const EdgeInsets.all(WingSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: WingTokens.of(context).surface,
+                      borderRadius: WingRadius.control,
+                      border: Border.all(color: WingTokens.of(context).border),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Declared capabilities (${caps.declared.length})',
+                          style: Theme.of(context).textTheme.labelMedium
+                              ?.copyWith(fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: WingSpacing.xs),
+                        for (var i = 0; i < caps.declared.length; i++) ...[
+                          if (i > 0) const SizedBox(height: WingSpacing.xs),
+                          Text(
+                            caps.declared[i],
+                            style: WingTokens.of(context).typography.mono
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                          if (caps.descriptionFor(caps.declared[i])
+                              case final desc when desc.isNotEmpty) ...[
+                            const SizedBox(height: 2),
+                            Text(
+                              desc,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                          ],
+                        ],
+                        const SizedBox(height: WingSpacing.xs),
+                        Text(
+                          'Confirming install grants these declared capabilities.',
+                          style: Theme.of(context).textTheme.bodySmall
+                              ?.copyWith(color: WingTokens.of(context).muted),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
                 if (inspected.insecure) ...[

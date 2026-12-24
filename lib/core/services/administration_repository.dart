@@ -3,6 +3,7 @@ import '../models/app_connections.dart';
 import '../models/hosted_connector_accounts.dart';
 import '../models/messaging_platforms.dart';
 import '../models/provider_access.dart';
+import '../models/provider_inventory.dart';
 import '../models/subscription_quota.dart';
 import 'installed_wing_client_identity.dart';
 import 'profile_model_catalog.dart';
@@ -141,6 +142,11 @@ class AdministrationRepository {
   }
 
   final _inventories = <String, ProfileInventory>{};
+  final _providerCliExtras =
+      <String, Map<String, Map<String, Object?>>>{};
+  final _hostedConnectorStatuses =
+      <String, Map<String, HostedConnectorStatus>>{};
+  final _hostedConnectorPolicies = <String, HostedConnectorPolicy>{};
   final DateTime Function() _inventoryClock;
   ConnectorInventory? _connectorInventory;
   ConnectorInventory get connectorInventory =>
@@ -465,6 +471,9 @@ class AdministrationRepository {
         inventory._dispose();
       }
       _inventories.clear();
+      _providerCliExtras.clear();
+      _hostedConnectorStatuses.clear();
+      _hostedConnectorPolicies.clear();
       _usageAnalytics?.close();
       _connectorInventory?.dispose();
       _closeModelCatalogs();
@@ -601,7 +610,49 @@ class ProfileAdministration {
   Future<Map<String, dynamic>> read(
     String endpoint, [
     Map<String, String> query = const {},
-  ]) => server.read(endpoint, {...query, 'profile': name});
+  ]) async {
+    final result = await server.read(endpoint, {...query, 'profile': name});
+    if (endpoint == 'providers/oauth') {
+      _captureProviderCliExtras(result);
+    }
+    return result;
+  }
+
+  void _captureProviderCliExtras(Map<String, dynamic> response) {
+    final raw = response['providers'];
+    if (raw is! List) return;
+    final byId = <String, Map<String, Object?>>{};
+    for (final row in raw) {
+      if (row is! Map) continue;
+      final id = row['id'];
+      if (id is! String || id.trim().isEmpty) continue;
+      final extras = <String, Object?>{};
+      if (row['cli_missing'] is String &&
+          (row['cli_missing'] as String).trim().isNotEmpty) {
+        extras['cli_missing'] = (row['cli_missing'] as String).trim();
+      }
+      if (row['cli_login'] is Map) {
+        extras['cli_login'] = Map<String, Object?>.unmodifiable({
+          'accounts': (row['cli_login'] as Map)['accounts'] == true,
+        });
+      }
+      if (extras.isNotEmpty) {
+        byId[id] = Map<String, Object?>.unmodifiable(extras);
+      }
+    }
+    if (!server._closed) {
+      server._providerCliExtras[name] = Map.unmodifiable(byId);
+    }
+  }
+
+  Map<String, Object?>? providerCliExtrasFor(String providerId) =>
+      server._providerCliExtras[name]?[providerId];
+
+  Map<String, HostedConnectorStatus>? get cachedHostedConnectorStatuses =>
+      server._hostedConnectorStatuses[name];
+
+  HostedConnectorPolicy? get cachedHostedConnectorPolicy =>
+      server._hostedConnectorPolicies[name];
 
   Future<Map<String, dynamic>?> optionalRead(
     String endpoint, [
@@ -611,15 +662,110 @@ class ProfileAdministration {
   Future<
     ({List<HostedConnector> catalog, List<HostedConnectorAccount> accounts})
   >
-  readHostedAccounts() async {
+  readHostedAccounts({bool includePolicy = true}) async {
     final values = await Future.wait([
       rpc('connectors.catalog'),
       rpc('connectors.accounts'),
     ]);
-    return (
-      catalog: HostedConnector.decode(values[0]),
-      accounts: HostedConnectorAccount.decode(values[1]),
+    final catalog = HostedConnector.decode(values[0]);
+    final accounts = HostedConnectorAccount.decode(values[1]);
+    if (includePolicy && accounts.any((row) => !row.disabled && row.active)) {
+      await _readHostedPolicyBestEffort();
+    }
+    return (catalog: catalog, accounts: accounts);
+  }
+
+  Future<void> _readHostedPolicyBestEffort() async {
+    try {
+      final results = await Future.wait<Object>([
+        readHostedConnectorList(),
+        readHostedConnectorPolicy(),
+      ]);
+      if (server._closed) return;
+      final list = results[0] as HostedConnectorList;
+      final policy = results[1] as HostedConnectorPolicy;
+      if (list.available) {
+        server._hostedConnectorStatuses[name] = list.bySlug;
+      }
+      server._hostedConnectorPolicies[name] = policy;
+    } catch (_) {
+      // Pre-v1.1.0 servers or profiles without connector policy stay usable.
+    }
+  }
+
+  Future<HostedConnectorList> readHostedConnectorList() async {
+    final result = await rpc('connectors.list', {
+      'owner': {'type': 'account'},
+    });
+    final list = HostedConnectorList.decode(result);
+    if (!server._closed && list.available) {
+      server._hostedConnectorStatuses[name] = list.bySlug;
+    }
+    return list;
+  }
+
+  Future<HostedConnectorPolicy> readHostedConnectorPolicy() async {
+    final result = await rpc('connectors.policy.get');
+    final policy = HostedConnectorPolicy.decode(result);
+    if (!server._closed) {
+      server._hostedConnectorPolicies[name] = policy;
+    }
+    return policy;
+  }
+
+  Future<HostedConnectorPolicyUpdate> setHostedConnectorEnabled(
+    String connector, {
+    required bool enabled,
+    required String expectedRevision,
+  }) async {
+    final result = await rpc('connectors.policy.set', {
+      'change': {
+        'type': 'connector',
+        'connector': connector,
+        'enabled': enabled,
+      },
+      'expected_revision': expectedRevision,
+    }, true);
+    final updated = HostedConnectorPolicyUpdate.decode(result);
+    if (!server._closed) {
+      server._hostedConnectorPolicies[name] = HostedConnectorPolicy(
+        revision: updated.revision,
+        effectiveMode: updated.effectiveMode,
+      );
+    }
+    return updated;
+  }
+
+  Future<List<ProviderCliAccount>> readCliLoginAccounts(
+    String providerId,
+  ) async {
+    final result = await read(
+      'providers/oauth/${Uri.encodeComponent(providerId)}/accounts',
     );
+    return ProviderCliAccount.decode(result);
+  }
+
+  Future<void> removeCliLoginAccount(
+    String providerId,
+    String entryId, {
+    required bool Function() canDispatch,
+    required void Function() onDispatched,
+  }) async {
+    await requireProfile();
+    final result = await server.ownedMutation(
+      'DELETE',
+      'providers/oauth/${Uri.encodeComponent(providerId)}/accounts/${Uri.encodeComponent(entryId)}',
+      {'profile': name},
+      {'profile': name},
+      canDispatch,
+      onDispatched,
+    );
+    if (result['ok'] != true) {
+      throw AdministrationFailure.rejected(result);
+    }
+    server.notifyProfileMutation(name, const {
+      ProfileHealthMutation.providerAccess,
+    });
   }
 
   Future<void> requireProfile() async {
