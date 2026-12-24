@@ -118,4 +118,17 @@ void main() {
     status.accessAvailable();
     expect(status.problem, isNull);
   });
+
+  test('failed recovery query is scoped to each profile owner', () {
+    final status = ServerConnectionStatus('Claw');
+    addTearDown(status.dispose);
+    status.failRecovery('work', 'Session unavailable.');
+    expect(status.hasFailedRecovery('work'), isTrue);
+    expect(status.hasFailedRecovery('personal'), isFalse);
+    status.beginRecovery('work');
+    expect(status.hasFailedRecovery('work'), isFalse);
+    status.failRecovery('work', 'Still unavailable.');
+    status.endRecovery('work');
+    expect(status.hasFailedRecovery('work'), isFalse);
+  });
 }

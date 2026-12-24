@@ -62,6 +62,7 @@ class ServerConnectionStatus extends ChangeNotifier {
   bool hasLiveObservation(String owner) => _live.containsKey(owner);
   bool liveAvailable(String owner) =>
       _live[owner] == ConnectionAvailability.available;
+  bool hasFailedRecovery(String owner) => _failedRecoveries.containsKey(owner);
   ServerConnectionPhase get phase {
     if (_recoveries.isNotEmpty) return ServerConnectionPhase.reconnecting;
     if (chatEndpointUnsupported) return ServerConnectionPhase.disconnected;

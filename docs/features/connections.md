@@ -108,11 +108,18 @@ server returns after the first five attempts. A healthy socket alone does not
 finish conversation recovery. Newer live updates can supersede a resume snapshot;
 Wing reads again without treating that race as a connection-settings failure.
 Saved pending chats from a previous app process join this same recovery loop.
-A temporary resume or history failure retries automatically; Retry and foreground
-return immediately reattempt restoration, including chats that have not opened
-yet. A newer live observation triggers a fresh read. Recovery finishes only after
-the saved chat, draft and history are restored; already submitted prompts are
-not sent again. A permanent refusal remains actionable and keeps its saved owner.
+Once the socket and loaded visible conversations are live (and the attempt is
+not retrying a permanent recovery failure for that profile), the connection
+indicator reports Connected and workspace actions remain usable while
+background pending-chat restoration and session-list refresh finish.
+A temporary resume or history failure retries automatically in the background
+without turning a healthy connection indicator back to Reconnecting; Retry and
+foreground return immediately reattempt restoration, including chats that have
+not opened yet. A newer live observation triggers a fresh read. The saved
+pending journal clears only after the chat, draft and history are restored;
+already submitted prompts are not sent again. A permanent refusal remains
+actionable, keeps its saved owner, and shows Reconnecting while explicitly
+retried.
 
 The existing header Wing shows recovery while history and drafts remain usable.
 The icon-only Retry action remains available between automatic attempts and

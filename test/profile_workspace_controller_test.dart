@@ -438,7 +438,8 @@ class Host {
                 'available': liveVoiceAvailable,
                 'auth': liveVoiceAuth,
                 'credentials': {
-                  'subscription': liveVoiceAvailable && liveVoiceAuth != 'api_key',
+                  'subscription':
+                      liveVoiceAvailable && liveVoiceAuth != 'api_key',
                   'api_key': liveVoiceAvailable && liveVoiceAuth == 'api_key',
                   'nous': false,
                 },
@@ -1131,10 +1132,10 @@ void main() {
       expect(submitted.$3['surface'], 'voice-live');
       await session.end();
       await settleVoice();
-      expect(
-        host.calls.where((c) => c.$2 == 'voice.release').single.$3,
-        {'engine': 'gpt-live', 'release_id': 'olg_api'},
-      );
+      expect(host.calls.where((c) => c.$2 == 'voice.release').single.$3, {
+        'engine': 'gpt-live',
+        'release_id': 'olg_api',
+      });
       session.dispose();
 
       host.liveVoiceSessionFailure = const DashboardHttpException(
@@ -1161,28 +1162,33 @@ void main() {
     },
   );
 
-  test('live voice uses stock audio/voice-live contract and profile scope', () async {
-    final chat = await controller.createChat(canDispatch: () => true);
-    final voice = controller.liveVoiceConversation(chat);
-    final result = await voice.negotiate('offer');
-    expect(result['ok'], isTrue);
-    expect(host.voiceEndpoints, [
-      'audio/voice-live/session?profile=${chat.key.workspace.profileName}',
-    ]);
-    final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
-    expect(body['engine'], 'gpt-live');
-    expect(body['sdp'], 'offer');
-    final history = body['history'] as List;
-    expect(history.first['role'], 'developer');
-    expect(
-      ((history.first['content'] as List).single as Map)['text'],
-      contains('Native saved prompt for ${chat.key.workspace.profileName}'),
-    );
-    final reads = host.reads.where((r) => r.$1.contains('voice-live')).toList();
-    expect(reads.single.$1, 'audio/voice-live/status');
-    expect(reads.single.$2, {'profile': chat.key.workspace.profileName});
-    voice.release();
-  });
+  test(
+    'live voice uses stock audio/voice-live contract and profile scope',
+    () async {
+      final chat = await controller.createChat(canDispatch: () => true);
+      final voice = controller.liveVoiceConversation(chat);
+      final result = await voice.negotiate('offer');
+      expect(result['ok'], isTrue);
+      expect(host.voiceEndpoints, [
+        'audio/voice-live/session?profile=${chat.key.workspace.profileName}',
+      ]);
+      final body = host.calls.singleWhere((c) => c.$2 == 'voice.negotiate').$3;
+      expect(body['engine'], 'gpt-live');
+      expect(body['sdp'], 'offer');
+      final history = body['history'] as List;
+      expect(history.first['role'], 'developer');
+      expect(
+        ((history.first['content'] as List).single as Map)['text'],
+        contains('Native saved prompt for ${chat.key.workspace.profileName}'),
+      );
+      final reads = host.reads
+          .where((r) => r.$1.contains('voice-live'))
+          .toList();
+      expect(reads.single.$1, 'audio/voice-live/status');
+      expect(reads.single.$2, {'profile': chat.key.workspace.profileName});
+      voice.release();
+    },
+  );
 
   test(
     'live voice subscription delegates provider text through canonical chat',
@@ -5910,6 +5916,214 @@ void main() {
         isEmpty,
       );
       expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+    },
+  );
+
+  testWidgets(
+    'connection stays connected and interactive while cold-start pending '
+    'restoration resumes and reads history, then drains its queue',
+    (tester) async {
+      await ComposerDraftStore(
+        preferences,
+        connectionIdentity: 'original-settings',
+      ).write(
+        profileName: 'a',
+        sessionId: 'same',
+        text: '',
+        attachments: const [],
+        queuedPrompts: [QueuedPromptDraft(text: 'queued after restore')],
+      );
+      final resumeDelay = Completer<void>();
+      final historyDelay = Completer<void>();
+      host
+        ..running = false
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = resumeDelay
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = historyDelay;
+      final restoring = restorePendingFixture();
+      await host.resumeStarted!.future;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+        reason:
+            'a live cold-start socket must not turn orange during pending resume',
+      );
+      expect(
+        controller.recovering,
+        isFalse,
+        reason:
+            'workspace actions like New chat stay enabled during pending resume',
+      );
+      expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+      resumeDelay.complete();
+      await host.heldHistoryStarted!.future;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+        reason:
+            'a slow pending history read must not hold the connection on Reconnecting',
+      );
+      expect(controller.recovering, isFalse);
+      expect(host.calls.where((call) => call.$2 == 'prompt.submit'), isEmpty);
+      historyDelay.complete();
+      await restoring;
+      for (var i = 0; i < 20; i++) {
+        if (host.calls.any((call) => call.$2 == 'prompt.submit')) break;
+        await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.recovering, isFalse);
+      expect(controller.current!.chats['same']!.reading.messages, isNotEmpty);
+      expect(
+        host.calls.where((call) => call.$2 == 'prompt.submit'),
+        hasLength(1),
+        reason: 'the queued follow-up still drains after pending restoration',
+      );
+    },
+  );
+
+  testWidgets(
+    'post-disconnect reconnect releases connection status before pending '
+    'history finishes, while an unrelated profile failure does not block it',
+    (tester) async {
+      final key = ProfileSessionKey(controller.current!.scope, 'same');
+      await preferences.setStringList('profile_pending_v2_original-settings', [
+        jsonEncode(key.toJson()),
+      ]);
+      final connection = controller.connection;
+      controller.dispose();
+      host
+        ..running = false
+        ..resumeFailures = 1;
+      controller = ProfileWorkspaceController(
+        connectionIdentity: 'original-settings',
+        access: ConnectionAccess(connection: connection, dashboardOAuth: null),
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+      );
+      host.calls.clear();
+      await controller.initialize();
+      expect(controller.initialized, isTrue);
+      // Simulate a real socket drop while the pending chat is still unrestored.
+      host.gateways['a']!.onConnectionChanged!(false);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.reconnecting,
+      );
+      expect(controller.recovering, isTrue);
+      // A failure recorded on another profile must not keep profile 'a' stuck.
+      controller.connectionStatus.failRecovery('b', 'Other profile failed');
+      final historyDelay = Completer<void>();
+      host
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = historyDelay;
+      final reconnecting = controller.reconnect(controller.current!.scope);
+      await host.heldHistoryStarted!.future;
+      expect(
+        controller.connectionStatus.recoveryAttemptInProgress,
+        isFalse,
+        reason: 'profile a cleared its own recovery once the socket connected',
+      );
+      expect(controller.recovering, isFalse);
+      controller.connectionStatus.endRecovery('b');
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      historyDelay.complete();
+      await reconnecting;
+      expect(
+        preferences.getStringList('profile_pending_v2_original-settings'),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'manual retry of a permanently refused pending chat keeps Reconnecting '
+    'visible until restoration settles',
+    (tester) async {
+      host
+        ..running = false
+        ..resumeError = JsonRpcError(
+          'session.resume',
+          'session not found',
+          code: 4007,
+        );
+      await restorePendingFixture();
+      expect(controller.connectionStatus.hasFailedRecovery('a'), isTrue);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.disconnected,
+      );
+      final resumeDelay = Completer<void>();
+      host
+        ..resumeError = null
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = resumeDelay;
+      final retrying = controller.retry();
+      await host.resumeStarted!.future;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.reconnecting,
+      );
+      expect(controller.recovering, isTrue);
+      resumeDelay.complete();
+      await retrying;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.recovering, isFalse);
+      expect(
+        preferences.getStringList('profile_pending_v2_original-settings'),
+        isEmpty,
+      );
+    },
+  );
+
+  testWidgets(
+    'transient pending-history failure schedules background retry without '
+    'turning a live connection orange',
+    (tester) async {
+      final delay = Completer<void>();
+      host
+        ..running = false
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = delay
+        ..heldHistoryFailure = TimeoutException('History unavailable');
+      final restoring = restorePendingFixture();
+      await host.heldHistoryStarted!.future;
+      delay.complete();
+      await restoring;
+      expect(controller.current!.reconnectScheduled, isTrue);
+      expect(
+        controller.connectionStatus.phase,
+        isNot(ServerConnectionPhase.reconnecting),
+      );
+      expect(controller.recovering, isFalse);
+      expect(
+        preferences.getStringList('profile_pending_v2_original-settings'),
+        isNotEmpty,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      await tester.runAsync(() => Future<void>.delayed(Duration.zero));
+      await tester.pump();
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.recovering, isFalse);
+      expect(
+        preferences.getStringList('profile_pending_v2_original-settings'),
+        isEmpty,
+      );
     },
   );
 
