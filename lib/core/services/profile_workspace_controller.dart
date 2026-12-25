@@ -15154,18 +15154,35 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // after the loaded chat has cleared it. Only update known identities;
       // missing/unknown rows are not evidence of completion, and a newer full
       // activity refresh must win over this in-flight reconciliation.
+      var liveActivityChanged = false;
       if (identical(_liveActivity, cachedActivity)) {
         final reported = {
           for (final row in ProfileGateway.records(response['sessions']))
             (row['id'], row['session_key']): row,
         };
-        _liveActivity = List.unmodifiable([
+        final reconciled = List<ProfileLiveActivity>.unmodifiable([
           for (final item in cachedActivity)
             ..._reconciledActivity(
               item,
               reported[(item.runtimeId, item.sessionId)],
             ),
         ]);
+        liveActivityChanged =
+            reconciled.length != cachedActivity.length ||
+            () {
+              for (var i = 0; i < reconciled.length; i++) {
+                final a = reconciled[i];
+                final b = cachedActivity[i];
+                if (a.runtimeId != b.runtimeId ||
+                    a.sessionId != b.sessionId ||
+                    a.state != b.state ||
+                    a.sideTasksRunning != b.sideTasksRunning) {
+                  return true;
+                }
+              }
+              return false;
+            }();
+        _liveActivity = reconciled;
       }
 
       final next = <String, _NotificationSession>{};
@@ -15225,12 +15242,21 @@ class ProfileWorkspaceController extends ChangeNotifier {
           _backgroundChats.remove(entry.key);
         }
       }
-      await _seedNotificationSessionBaselines(
+      final baselineTargets = _notificationSessionBaselineTargets(
         profiles,
-        connectionEpoch,
         activeScope: source.scope,
         initial: previous == null,
       );
+      if (baselineTargets.isNotEmpty) {
+        if (liveActivityChanged) {
+          liveActivityChanged = false;
+          _monitoringChanged();
+        }
+        await _seedNotificationSessionBaselines(
+          baselineTargets,
+          connectionEpoch,
+        );
+      }
       if (_closed || connectionEpoch != _notificationConnectionEpoch) return;
       if (previous == null) return;
       final handledSessions = <ProfileSessionKey>{};
@@ -15291,7 +15317,13 @@ class ProfileWorkspaceController extends ChangeNotifier {
           }
         }
       }
-      if (!_closed && connectionEpoch == _notificationConnectionEpoch) {
+      if (!_closed &&
+          connectionEpoch == _notificationConnectionEpoch &&
+          _pendingNotificationSessionChanges.isNotEmpty) {
+        if (liveActivityChanged) {
+          liveActivityChanged = false;
+          _monitoringChanged();
+        }
         await _reconcileNotificationSessionDeltas(
           profiles: profiles,
           activeRows: activeRows,

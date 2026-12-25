@@ -352,12 +352,11 @@ extension ProfileNotificationState on ProfileWorkspaceController {
     );
   }
 
-  Future<void> _seedNotificationSessionBaselines(
-    ProfileDiscovery profiles,
-    int connectionEpoch, {
+  List<ProfileWorkspaceData> _notificationSessionBaselineTargets(
+    ProfileDiscovery profiles, {
     required WorkspaceScope activeScope,
     required bool initial,
-  }) async {
+  }) {
     final targets = <ProfileWorkspaceData>[];
     for (final profile in profiles.profiles) {
       final resource = _resource(profile.name);
@@ -369,6 +368,13 @@ extension ProfileNotificationState on ProfileWorkspaceController {
               !_notificationBaselineSeeded.containsKey(resource.scope));
       if (needsSeed) targets.add(resource);
     }
+    return targets;
+  }
+
+  Future<void> _seedNotificationSessionBaselines(
+    List<ProfileWorkspaceData> targets,
+    int connectionEpoch,
+  ) async {
     if (targets.isEmpty) return;
     await Future.wait(
       targets.map((resource) async {

@@ -1065,8 +1065,12 @@ void main() {
     fixture.liveSessions['personal']!.single['status'] = 'idle';
     await tester.runAsync(() async {
       final changed = Completer<void>();
+      final target = ProfileSessionKey(owner.scope, 'session-1');
       void complete() {
-        if (!changed.isCompleted) changed.complete();
+        if (controller.reportedActivityFor(target) == null &&
+            !changed.isCompleted) {
+          changed.complete();
+        }
       }
 
       controller.addListener(complete);
