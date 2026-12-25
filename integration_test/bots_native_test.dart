@@ -128,11 +128,6 @@ void main() {
           } else {
             final body = switch (path) {
               '/api/health' => {'ok': true, 'version': '1.2.3'},
-              '/api/profiles' => {
-                'profiles': [
-                  {'name': 'default', 'is_default': true},
-                ],
-              },
               '/api/hermes/update/check' => {
                 'current_version': '1.2.3',
                 'update_available': false,
@@ -291,7 +286,6 @@ void main() {
               find.text('v1.2.3').evaluate().isNotEmpty &&
               versionReads.containsAll({
                 '/api/health',
-                '/api/profiles',
                 '/api/hermes/update/check',
               }),
           'the drawer version from the owned dashboard',
