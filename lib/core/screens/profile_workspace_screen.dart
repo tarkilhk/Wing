@@ -9,7 +9,6 @@ import 'administration/admin_connector_routes.dart';
 import 'administration/admin_health_alerts.dart';
 import 'administration/provider_recovery_routes.dart';
 import '../models/gateway_approval.dart' show GatewayApprovalChoice;
-import '../models/health_alert.dart' show HealthAlertGroup;
 import '../models/reading_snapshot_message.dart' show MessageReplyQuote;
 import '../services/provider_recovery.dart' show normalizeProviderAuthSlug;
 import '../widgets/session_origin_cues.dart' show SessionForkCue;
@@ -5823,50 +5822,27 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     BuildContext context, {
     required bool desktopSplit,
     ProfileChat? chat,
-  }) {
-    final healthScope = HealthAlertsScope.maybeOf(context);
-    return ListenableBuilder(
-      listenable: Listenable.merge([
-        _bots,
-        _bots.groupReads,
-        ?healthScope?.alerts,
-      ]),
-      builder: (_, _) {
-        final unreadBotGroups = [
-          for (final group in _bots.observedGroups)
-            if (_bots.groupReads.unread(group)) group,
-        ];
-        final healthAlerts =
-            healthScope?.alerts.attentionGroups ?? const <HealthAlertGroup>[];
-        return WorkspaceActivityContent(
-          recents: _recents,
-          visible: _appIsActive && _routeIsCurrent,
-          desktopSplit: desktopSplit,
-          selectedIdentity: desktopSplit && chat != null
-              ? RecentConversationKey.chat(chat.key)
-              : null,
-          onNewChat: desktopSplit ? _openWideQuickCompose : null,
-          onOpenGroup: _openRecentGroup,
-          onOpen: (item, displayed) => unawaited(
-            _run(
-              () => _openRecentConversation(
-                item,
-                displayed,
-                stayInActivity: desktopSplit,
-              ),
-            ),
-          ),
-          onOpenRoutines: _openRoutines,
-          onItemSecondaryTap: desktopSplit ? _showRecentItemContextMenu : null,
-          unreadBotGroups: unreadBotGroups,
-          healthAlerts: healthAlerts,
-          onOpenHealthAlert: healthScope == null
-              ? null
-              : (group) => unawaited(healthScope.openAlert(group.lead)),
-        );
-      },
-    );
-  }
+  }) => WorkspaceActivityContent(
+    recents: _recents,
+    visible: _appIsActive && _routeIsCurrent,
+    desktopSplit: desktopSplit,
+    selectedIdentity: desktopSplit && chat != null
+        ? RecentConversationKey.chat(chat.key)
+        : null,
+    onNewChat: desktopSplit ? _openWideQuickCompose : null,
+    onOpenGroup: _openRecentGroup,
+    onOpen: (item, displayed) => unawaited(
+      _run(
+        () => _openRecentConversation(
+          item,
+          displayed,
+          stayInActivity: desktopSplit,
+        ),
+      ),
+    ),
+    onOpenRoutines: _openRoutines,
+    onItemSecondaryTap: desktopSplit ? _showRecentItemContextMenu : null,
+  );
 
   Future<void> _projectDialog(ChatBrowserData browser) {
     final ownerScope = controller.current?.scope;

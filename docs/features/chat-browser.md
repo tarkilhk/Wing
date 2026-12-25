@@ -36,7 +36,7 @@ Feature ID: `chat-browser`.
   Opening it reuses the shared catalog or joins preparation already underway;
   an early visit retains loading feedback until the initial read settles.
   Hidden Recents does not poll, and warm-up does not repeat on every app resume.
-- `chat-browser.inbox` — Find filed scheduled results and cross-surface attention items in Recents under the **All recent**, **Attention** (composing observed waits, failed chats, unread/blocked Bot Groups, and active Health alerts with explicit freshness disclosure), or **Inbox** filter pills (with unread badge count and a dedicated empty state linking to **Routines**). The Hermes
+- `chat-browser.inbox` — Find filed scheduled results in Recents under the **All recent** or **Inbox** filter pills (with unread badge count and a dedicated empty state linking to **Routines**). The Hermes
   Inbox label identifies the run, its age reflects delivery time, and unread
   results stay visible beyond 24 hours. Open the original run with its saved
   history. A finished run accepts replies in that same conversation; Hermes
