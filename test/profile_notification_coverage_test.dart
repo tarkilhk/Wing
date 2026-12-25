@@ -50,6 +50,8 @@ class NotificationCoverageHost {
   final resumeSnapshots = <int, Map<String, dynamic>>{};
   List<Map<String, dynamic>> history = [];
   final historyByProfile = <String, List<Map<String, dynamic>>>{};
+  final historyBySession = <(String, String), List<Map<String, dynamic>>>{};
+  final historyReads = <({String profile, String session})>[];
   final createdSessionIds = <String, String>{};
   bool activeFails = false;
   bool groupFails = false;
@@ -118,22 +120,32 @@ class NotificationCoverageHost {
         }
         if (path == 'sessions') {
           final rows = saved[scope.profileName] ?? const [];
+          final offset = int.parse(query['offset']!);
+          final limit = int.parse(query['limit']!);
           return {
-            'sessions': rows,
-            'offset': int.parse(query['offset']!),
-            'limit': int.parse(query['limit']!),
+            'sessions': rows.skip(offset).take(limit).toList(),
+            'offset': offset,
+            'limit': limit,
             'total': rows.length,
           };
         }
         if (path == 'logs') return {'entries': <Map<String, dynamic>>[]};
+        final historySessionId = Uri.decodeComponent(path.split('/')[1]);
+        historyReads.add((
+          profile: scope.profileName,
+          session: historySessionId,
+        ));
         await historyDelay?.future;
         if (historyFails) throw StateError('history unavailable');
-        final savedHistory = historyByProfile[scope.profileName] ?? history;
+        final savedHistory =
+            historyBySession[(scope.profileName, historySessionId)] ??
+            historyByProfile[scope.profileName] ??
+            history;
         final offset = int.tryParse(query['offset'] ?? '') ?? 0;
         final limit = int.tryParse(query['limit'] ?? '') ?? 50;
         final page = savedHistory.skip(offset).take(limit).toList();
         return {
-          'session_id': path.split('/')[1],
+          'session_id': historySessionId,
           'messages': page,
           'pagination': {
             'offset': offset,
@@ -288,6 +300,35 @@ class NotificationCoverageHost {
 
   void changed() => gateways['a']!.onEvent!(
     StreamEvent(type: 'sessions.changed', data: const {}),
+  );
+
+  void changedDelta({
+    required String profile,
+    required int sequence,
+    List<String> sessionIds = const [],
+    List<String> deletedIds = const [],
+    bool fullRefresh = false,
+    bool treeChanged = false,
+    String epoch = 'epoch-1',
+    String viaProfile = 'a',
+  }) => gateways[viaProfile]!.onEvent!(
+    StreamEvent(
+      type: 'sessions.changed',
+      data: {
+        'profiles': [profile],
+        'changes': [
+          {
+            'profile': profile,
+            'seq': sequence,
+            'full_refresh': fullRefresh,
+            'tree_changed': treeChanged,
+            if (sessionIds.isNotEmpty) 'session_ids': sessionIds,
+            if (deletedIds.isNotEmpty) 'deleted_ids': deletedIds,
+          },
+        ],
+        'broadcast_id': '$epoch:$sequence',
+      },
+    ),
   );
 
   void connection(bool connected) =>
@@ -624,7 +665,10 @@ void main() {
       await waitForReads(host, 2);
       expect(alerts, [(profile: 'a', session: 'outside', input: true)]);
       expect(host.resumeCalls.single['omit_messages'], isTrue);
-      expect(host.resumeCalls.single.containsKey('display_projection'), isFalse);
+      expect(
+        host.resumeCalls.single.containsKey('display_projection'),
+        isFalse,
+      );
       expect(controller.current?.chat, isNull);
       for (var turn = 0; turn < 2; turn++) {
         host.waitingProfiles.clear();

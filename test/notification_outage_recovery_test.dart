@@ -1,6 +1,8 @@
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/models/profile_session_key.dart';
+import 'package:wing/core/services/chat_notification_coordinator.dart';
 import 'package:wing/core/services/connection_access.dart';
+import 'package:wing/core/services/turn_notification_service.dart';
 import 'dart:async';
 import 'dart:convert';
 
@@ -551,4 +553,654 @@ void main() {
       expect(owner.hasActiveChats, isFalse);
     },
   );
+
+  test(
+    'recovers short independent-client turns between snapshots across profiles',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = NotificationCoverageHost();
+      host.saved['a'] = [
+        {
+          'id': 'outside',
+          'title': 'Outside task',
+          'profile': 'a',
+          'message_count': 2,
+          'last_active': 1000.0,
+        },
+      ];
+      host.saved['b'] = [];
+      final notices = <ProfileNotification>[];
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final owner = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'delta-short-turn',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+        onAttention: (notice) async => notices.add(notice),
+      );
+      addTearDown(owner.dispose);
+      await owner.initialize();
+
+      // Independent client completes a short turn on profile 'a' between
+      // snapshots; runtime is already idle and was never observed working.
+      host.saved['a']!.single['message_count'] = 4;
+      host.active = [row('outside-runtime', 'outside', 'idle')];
+      host.historyBySession[('a', 'outside')] = [
+        {'id': 40, 'role': 'user', 'content': 'Quick check'},
+        {'id': 41, 'role': 'assistant', 'content': 'Short turn answer'},
+      ];
+      var reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 1,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+
+      expect(notices, hasLength(1));
+      expect(notices.single.key.workspace.profileName, 'a');
+      expect(notices.single.key.sessionId, 'outside');
+      expect(notices.single.content.preview, 'Short turn answer');
+      expect(notices.single.focus?.kind, 'answer');
+      expect(notices.single.focus?.messageId, 41);
+
+      // Duplicate broadcast_id/seq and title rename with unchanged count do not
+      // re-read history or alert again.
+      final historyCountAfterFirst = host.historyReads.length;
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 1,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      host.saved['a']!.single['title'] = 'Renamed outside task';
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 2,
+        sessionIds: const ['outside'],
+        treeChanged: true,
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, hasLength(1));
+      expect(host.historyReads.length, historyCountAfterFirst);
+
+      // Renaming an older chat on unvisited profile 'b' stays silent.
+      host.active = [];
+      host.saved['b']!.add({
+        'id': 'old-b',
+        'title': 'Old B renamed',
+        'profile': 'b',
+        'message_count': 2,
+        'started_at': 800.0,
+        'last_active': 900.0,
+      });
+      host.historyBySession[('b', 'old-b')] = [
+        {
+          'id': 4,
+          'role': 'assistant',
+          'content': 'Old B reply',
+          'timestamp': 900.0,
+        },
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'b',
+        sequence: 1,
+        sessionIds: const ['old-b'],
+        treeChanged: true,
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, hasLength(1));
+
+      // Brand-new finalized chat on unvisited profile 'b' arrives on profile
+      // 'a's socket with active_list empty.
+      host.saved['b']!.add({
+        'id': 'quick-b',
+        'title': 'Quick B task',
+        'profile': 'b',
+        'message_count': 2,
+        'started_at': 1015.0,
+        'last_active': 1020.0,
+      });
+      host.historyBySession[('b', 'quick-b')] = [
+        {'id': 6, 'role': 'user', 'content': 'Ping B', 'timestamp': 1016.0},
+        {
+          'id': 7,
+          'role': 'assistant',
+          'content': 'Done on B',
+          'timestamp': 1020.0,
+        },
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'b',
+        sequence: 2,
+        sessionIds: const ['quick-b'],
+        treeChanged: true,
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+
+      expect(notices, hasLength(2));
+      expect(notices.last.key.workspace.profileName, 'b');
+      expect(notices.last.key.sessionId, 'quick-b');
+      expect(notices.last.title, 'Quick B task');
+      expect(notices.last.content.preview, 'Done on B');
+      expect(notices.last.focus?.identity, 'answer:durable:quick-b:7');
+      expect(notices.last.focus?.messageId, 7);
+    },
+  );
+
+  test(
+    'recovers completion when a working runtime finalizes before idle with delta',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = NotificationCoverageHost();
+      host.saved['a'] = [
+        {
+          'id': 'outside',
+          'title': 'Outside task',
+          'profile': 'a',
+          'message_count': 2,
+        },
+      ];
+      final notices = <ProfileNotification>[];
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final owner = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'delta-finalized-working',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+        onAttention: (notice) async => notices.add(notice),
+      );
+      addTearDown(owner.dispose);
+      await owner.initialize();
+
+      // Observe runtime as working first.
+      var reads = host.activeReads;
+      host.active = [row('outside-runtime', 'outside', 'working')];
+      host.changed();
+      await waitForReads(host, reads + 1);
+      expect(owner.hasActiveChats, isTrue);
+
+      // Runtime finishes and finalizes before idle is ever observed; server
+      // emits a matching sessions.changed delta.
+      host.active = [];
+      host.saved['a']!.single['message_count'] = 4;
+      host.historyBySession[('a', 'outside')] = [
+        {'id': 54, 'role': 'user', 'content': 'Finish fast'},
+        {'id': 55, 'role': 'assistant', 'content': 'Finalized before idle'},
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 1,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+
+      expect(notices, hasLength(1));
+      expect(notices.single.content.preview, 'Finalized before idle');
+      expect(notices.single.focus?.messageId, 55);
+      expect(owner.hasActiveChats, isFalse);
+    },
+  );
+
+  test(
+    'ignores non-reply mutations, internal/archived sources, and bot exchanges',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = NotificationCoverageHost();
+      host.saved['a'] = [
+        {
+          'id': 'outside',
+          'title': 'Outside task',
+          'profile': 'a',
+          'message_count': 2,
+        },
+      ];
+      final notices = <ProfileNotification>[];
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final owner = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'delta-filters',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+        onAttention: (notice) async => notices.add(notice),
+      );
+      addTearDown(owner.dispose);
+      await owner.initialize();
+
+      // 1) User-only prompt without assistant reply stays silent.
+      host.saved['a']!.single['message_count'] = 3;
+      host.historyBySession[('a', 'outside')] = [
+        {'id': 1, 'role': 'assistant', 'content': 'Earlier reply'},
+        {'id': 2, 'role': 'user', 'content': 'New prompt without reply yet'},
+      ];
+      var reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 1,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, isEmpty);
+
+      // 2) Archived, hidden, automated sources, and bot-exchange replies stay silent.
+      host.saved['a']!.addAll([
+        {
+          'id': 'archived-chat',
+          'title': 'Archived',
+          'profile': 'a',
+          'archived': true,
+          'message_count': 2,
+        },
+        {
+          'id': 'hidden-chat',
+          'title': 'Hidden',
+          'profile': 'a',
+          'hidden': true,
+          'message_count': 2,
+        },
+        {
+          'id': 'cron-chat',
+          'title': 'Cron',
+          'profile': 'a',
+          'source': 'cron',
+          'message_count': 2,
+        },
+        {
+          'id': 'subagent-chat',
+          'title': 'Worker',
+          'profile': 'a',
+          'source': 'subagent',
+          'message_count': 2,
+        },
+        {
+          'id': 'room-chat',
+          'title': 'Room worker',
+          'profile': 'a',
+          'source': 'bot_room',
+          'message_count': 2,
+        },
+        {
+          'id': 'bot-exchange',
+          'title': 'Bot exchange',
+          'profile': 'a',
+          'message_count': 2,
+        },
+      ]);
+      for (final id in [
+        'archived-chat',
+        'hidden-chat',
+        'cron-chat',
+        'subagent-chat',
+        'room-chat',
+      ]) {
+        host.historyBySession[('a', id)] = [
+          {'id': 10, 'role': 'assistant', 'content': 'Should not alert'},
+        ];
+      }
+      host.historyBySession[('a', 'bot-exchange')] = [
+        {
+          'id': 11,
+          'role': 'user',
+          'content': 'Message from Helper (@helper): From peer',
+        },
+        {'id': 12, 'role': 'assistant', 'content': 'Private exchange reply'},
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 2,
+        sessionIds: const [
+          'archived-chat',
+          'hidden-chat',
+          'cron-chat',
+          'subagent-chat',
+          'room-chat',
+          'bot-exchange',
+        ],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, isEmpty);
+
+      // 3) Once 'outside' finishes its assistant reply, it alerts cleanly.
+      host.saved['a']!.first['message_count'] = 4;
+      host.historyBySession[('a', 'outside')] = [
+        {'id': 2, 'role': 'user', 'content': 'New prompt without reply yet'},
+        {'id': 3, 'role': 'assistant', 'content': 'Now answered'},
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 3,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices.map((n) => n.content.preview), ['Now answered']);
+    },
+  );
+
+  test(
+    'preserves safety across unknown states, read failures, full_refresh, disconnects, and overflowed baselines',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = NotificationCoverageHost();
+      // Create >100 sessions so the initial baseline page is truncated (hasMore).
+      host.saved['a'] = [
+        for (var i = 0; i < 105; i++)
+          {
+            'id': 'chat-$i',
+            'title': 'Chat $i',
+            'profile': 'a',
+            'message_count': 2,
+            'last_active': (2000 - i).toDouble(),
+            'started_at': (1900 - i).toDouble(),
+          },
+      ];
+      final notices = <ProfileNotification>[];
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final owner = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'delta-safeguards',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+        onAttention: (notice) async => notices.add(notice),
+      );
+      addTearDown(owner.dispose);
+      await owner.initialize();
+
+      // 1) Renaming an older session outside the 100-row baseline window stays
+      // silent because its latest message timestamp is not newer than cutoff.
+      host.saved['a']![104]['title'] = 'Renamed old chat';
+      host.historyBySession[('a', 'chat-104')] = [
+        {
+          'id': 8,
+          'role': 'assistant',
+          'content': 'Old answer from last month',
+          'timestamp': 1896.0,
+        },
+      ];
+      var reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 1,
+        sessionIds: const ['chat-104'],
+        treeChanged: true,
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, isEmpty);
+
+      // 2) Unknown runtime status in active_list prevents premature delta alert.
+      host.saved['a']![0]['message_count'] = 4;
+      host.active = [row('r0', 'chat-0', 'unknown')];
+      host.historyBySession[('a', 'chat-0')] = [
+        {'id': 20, 'role': 'assistant', 'content': 'Unknown state answer'},
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 2,
+        sessionIds: const ['chat-0'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, isEmpty);
+      host.active = [];
+
+      // 3) Transient history failure does not invent an alert; recovers once
+      // history succeeds.
+      host.historyFails = true;
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 3,
+        sessionIds: const ['chat-0'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, isEmpty);
+      host.historyFails = false;
+      reads = host.activeReads;
+      host.changed();
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices.map((n) => n.content.preview), ['Unknown state answer']);
+
+      // 4) full_refresh clears pending deltas and quietly re-seeds baseline so
+      // pre-existing rows do not alert, while a later turn still alerts.
+      host.saved['a']![1]['message_count'] = 4;
+      host.historyBySession[('a', 'chat-1')] = [
+        {
+          'id': 30,
+          'role': 'assistant',
+          'content': 'Changed before full refresh',
+        },
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 4,
+        sessionIds: const ['chat-1'],
+        fullRefresh: true,
+        treeChanged: true,
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, hasLength(1));
+
+      // 5) Disconnect clears pending deltas so pre-disconnect failures do not
+      // emit false completions after outage.
+      host.saved['a']![2]['message_count'] = 4;
+      host.historyBySession[('a', 'chat-2')] = [
+        {'id': 40, 'role': 'assistant', 'content': 'Before disconnect'},
+      ];
+      host.historyFails = true;
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 5,
+        sessionIds: const ['chat-2'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      owner.networkUnavailable();
+      host.historyFails = false;
+      reads = host.activeReads;
+      host.changed();
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, hasLength(1));
+
+      // 6) Non-existent / cross-profile 404 session ID in delta stays silent.
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'b',
+        sequence: 1,
+        sessionIds: const ['chat-0'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, hasLength(1));
+
+      // 7) A genuinely new reply on an older session outside the 100-row
+      // baseline (timestamp > cutoff) alerts cleanly.
+      host.saved['a']![103]['message_count'] = 4;
+      host.historyBySession[('a', 'chat-103')] = [
+        {
+          'id': 91,
+          'role': 'assistant',
+          'content': 'Fresh reply on old chat',
+          'timestamp': 2500.0,
+        },
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 6,
+        sessionIds: const ['chat-103'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices.last.content.preview, 'Fresh reply on old chat');
+      expect(notices.last.focus?.messageId, 91);
+    },
+  );
+
+  test(
+    'deduplicates coinciding idle + delta completion and clears cleanly on read',
+    () async {
+      SharedPreferences.setMockInitialValues({});
+      final host = NotificationCoverageHost();
+      host.saved['a'] = [
+        {
+          'id': 'outside',
+          'title': 'Outside task',
+          'profile': 'a',
+          'message_count': 2,
+        },
+      ];
+      final preferences = await SharedPreferences.getInstance();
+      final appPreferences = AppPreferences(preferences);
+      addTearDown(appPreferences.dispose);
+      final sink = _RecordingNotificationSink();
+      final coordinator = ChatNotificationCoordinator(
+        preferences,
+        sink,
+        appPreferences: appPreferences,
+      );
+      addTearDown(coordinator.dispose);
+      final notices = <ProfileNotification>[];
+      final owner = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'delta-dedup-read',
+        preferences: preferences,
+        appPreferences: appPreferences,
+        gatewayFactory: host.gateway,
+        notificationResultFor: coordinator.focusFor,
+        onAttention: (notice) async {
+          notices.add(notice);
+          await coordinator.result(
+            chat: jsonEncode(notice.key.toJson()),
+            title: notice.title,
+            scope: notice.connectionLabel,
+            focus: notice.focus!,
+            content: notice.content,
+            alert: notice.alert,
+          );
+        },
+      );
+      addTearDown(owner.dispose);
+      await owner.initialize();
+
+      // Working chat finishes to idle AND delta names the same session in one
+      // reconciliation pass: must alert only once.
+      var reads = host.activeReads;
+      host.active = [row('outside-runtime', 'outside', 'working')];
+      host.changed();
+      await waitForReads(host, reads + 1);
+      host.saved['a']!.single['message_count'] = 4;
+      host.active = [row('outside-runtime', 'outside', 'idle')];
+      host.historyBySession[('a', 'outside')] = [
+        {'id': 61, 'role': 'assistant', 'content': 'Single deduped reply'},
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 1,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+
+      expect(notices, hasLength(1));
+      final chatTarget = jsonEncode(notices.single.key.toJson());
+      expect(coordinator.hasNotice(chatTarget), isTrue);
+
+      // Reading the answer settles the notice cleanly; a later delta without a
+      // newer assistant message cannot revive it.
+      await coordinator.readTarget(
+        notices.single.key,
+        notices.single.focus!.identity,
+      );
+      expect(coordinator.hasNotice(chatTarget), isFalse);
+      host.saved['a']!.single['message_count'] = 5;
+      host.historyBySession[('a', 'outside')] = [
+        {'id': 61, 'role': 'assistant', 'content': 'Single deduped reply'},
+      ];
+      reads = host.activeReads;
+      host.changedDelta(
+        profile: 'a',
+        sequence: 2,
+        sessionIds: const ['outside'],
+      );
+      await waitForReads(host, reads + 1);
+      await _drainObservations();
+      expect(notices, hasLength(1));
+      expect(coordinator.hasNotice(chatTarget), isFalse);
+    },
+  );
+}
+
+class _RecordingNotificationSink implements TurnNotificationSink {
+  final posted = <TurnNotification>[];
+  final cancelled = <int>[];
+
+  @override
+  Future<void> initialize() async {}
+
+  @override
+  Future<bool?> requestPermission() async => true;
+
+  @override
+  Future<bool?> notificationsEnabled() async => true;
+
+  @override
+  Future<void> show(TurnNotification notification) async {
+    posted.add(notification);
+  }
+
+  @override
+  Future<void> cancel(int id) async {
+    cancelled.add(id);
+  }
 }

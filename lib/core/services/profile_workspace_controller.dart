@@ -512,6 +512,22 @@ class _NotificationSession {
   const _NotificationSession(this.chat, this.activity);
 }
 
+typedef _SessionChangeDelta = ({
+  String profile,
+  String epoch,
+  int sequence,
+  bool fullRefresh,
+  bool treeChanged,
+  List<String> sessionIds,
+  List<String> deletedIds,
+});
+
+typedef _NotificationSessionBaseline = ({
+  bool complete,
+  double? cutoff,
+  Set<String> knownSessionIds,
+});
+
 /// A chat with recent messages, optionally enriched with current live work.
 class ProfileRecentChat {
   final ProfileSessionKey key;
@@ -973,6 +989,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
   Map<String, _NotificationSession>? _notificationSnapshot;
   Map<String, ProfileSessionKey> _backgroundChats = const {};
   final _uncertainNotificationRuntimes = <String>{};
+  final _notificationSessionNotices =
+      <String, ({String epoch, int sequence})>{};
+  final _pendingNotificationSessionChanges = <String, Set<String>>{};
+  final _notificationSessionMessageCounts = <ProfileSessionKey, int>{};
+  final _notificationBaselineSeeded =
+      <WorkspaceScope, _NotificationSessionBaseline>{};
+  final _notificationBaselineDirty = <String>{};
+  final _notifiedDeltaAnswerIds = <ProfileSessionKey, int>{};
+  double? _notificationServerClockCutoff;
+  int _notificationConnectionEpoch = 0;
+  static const _maxNotificationDeltaSessions = 64;
   int _pendingNotifications = 0;
   int _pendingCompletions = 0;
   int _pendingPrivateCompletions = 0;
@@ -2308,6 +2335,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 includeArchived: true,
               );
               if (_closed || generation != _recentsGeneration) break;
+              if (offset == 0) {
+                _recordNotificationSessionBaseline(resource.scope, page);
+              }
               var hasRecent = false;
               var unpinnedDescending = true;
               num? lastUnpinnedTime;
@@ -3655,32 +3685,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileWorkspaceData resource,
     Map<String, dynamic> payload,
   ) {
-    final changes = payload['changes'];
-    if (changes is! List) return false;
-    final delta = changes
-        .whereType<Map>()
-        .where((row) => row['profile'] == resource.scope.profileName)
-        .singleOrNull;
-    final sequence = delta?['seq'];
-    final id = payload['broadcast_id'];
-    final split = id is String ? id.lastIndexOf(':') : -1;
-    if (sequence is! int || sequence < 1 || id is! String || split < 1) {
+    final deltas = _parseSessionChangeDeltas(payload);
+    final delta = deltas?[resource.scope.profileName];
+    if (delta == null) {
       resource._projectSessionNotice = null;
       return false;
     }
-    final epoch = id.substring(0, split);
     final previous = resource._projectSessionNotice;
-    if (previous?.epoch == epoch && sequence <= previous!.sequence) {
+    if (previous?.epoch == delta.epoch &&
+        delta.sequence <= previous!.sequence) {
       return true;
     }
-    resource._projectSessionNotice = (epoch: epoch, sequence: sequence);
+    resource._projectSessionNotice = (
+      epoch: delta.epoch,
+      sequence: delta.sequence,
+    );
     // A skipped notice could have changed the tree even when this later
     // notice contains only updated chat content. Refresh the affected scope.
-    return previous?.epoch == epoch &&
-        sequence == previous!.sequence + 1 &&
-        payload['full_refresh'] != true &&
-        delta?['full_refresh'] != true &&
-        delta?['tree_changed'] == false;
+    return previous?.epoch == delta.epoch &&
+        delta.sequence == previous!.sequence + 1 &&
+        !delta.fullRefresh &&
+        !delta.treeChanged;
   }
 
   void _invalidateProjectMembership(ProfileWorkspaceData resource) {
@@ -3789,6 +3814,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (!connected && !_closed) {
           resource._authStatusRequestedForConnection = false;
           _invalidateProjectMembership(resource);
+          _clearNotificationSessionDeltas(
+            profileName: resource == _current ? null : scope.profileName,
+          );
           // Losing transport does not erase work already verified as unfinished.
           _uncertainNotificationRuntimes.addAll(_backgroundChats.keys);
           _detachedWorkGeneration++;
@@ -4028,6 +4056,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return;
     }
     connectionStatus.accessFailed(const SocketException('Network unavailable'));
+    _clearNotificationSessionDeltas();
     _detachedWorkGeneration++;
     _uncertainDetachedWork.addAll(_detachedActivity.keys);
     _changed();
@@ -6813,6 +6842,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     resource._nextSessionOffset = page.nextOffset;
     resource._sessionsPageError = null;
+    if (!resource._archivedOnly && page.offset == 0) {
+      _recordNotificationSessionBaseline(resource.scope, page);
+    }
   }
 
   List<Map<String, dynamic>> _enrichClientNames(
@@ -12763,7 +12795,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
           current.replayEpoch != authority.replayEpoch ||
           resource.gateway.canonical.needsSnapshot(runtime) ||
           current.readOnlyReason != null) {
-        throw StateError('The running turn changed. Review it before steering.');
+        throw StateError(
+          'The running turn changed. Review it before steering.',
+        );
       }
       dispatched = true;
       final result = await resource.gateway.call('session.steer', {
@@ -12951,8 +12985,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
           evidence = receipt.steerEvidence;
         } catch (_) {
           if (error is JsonRpcError) {
-            final detail =
-                '${error.data['detail'] ?? ''} ${error.message}'.toLowerCase();
+            final detail = '${error.data['detail'] ?? ''} ${error.message}'
+                .toLowerCase();
             if (detail.contains('steer_evidence=consumed')) {
               evidence = 'consumed';
             } else if (detail.contains('steer_evidence=needs_confirmation')) {
@@ -13292,7 +13326,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (generation == null ||
         current == null ||
         (!restoredClarify && current.generation != generation) ||
-        (restoredClarify && (generation < 0 || generation > current.generation)) ||
+        (restoredClarify &&
+            (generation < 0 || generation > current.generation)) ||
         gateway.canonical.needsSnapshot(runtime)) {
       throw StateError(
         'Refresh the conversation to review this request before answering.',
@@ -13541,7 +13576,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     );
     final List<int>? validatedInclude = answer?['include'] is List
         ? List<int>.from(answer!['include'] as List)
-        : (include != null && choice != 'deny' && request?.request.hasJobs != true
+        : (include != null &&
+                  choice != 'deny' &&
+                  request?.request.hasJobs != true
               ? (include.toSet().toList()..sort())
               : null);
     final capture = chat._runtime.beginApprovalAnswer(requestId, choice);
@@ -13620,9 +13657,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         sessionId: runtime,
         requestId: requestId,
       );
-      if (_closed ||
-          !_isOwnedChat(chat) ||
-          chat.runtime.runtimeId != runtime) {
+      if (_closed || !_isOwnedChat(chat) || chat.runtime.runtimeId != runtime) {
         return null;
       }
       chat._expiredApprovalRuleStatuses[requestId] = status;
@@ -13652,8 +13687,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return status;
     } on JsonRpcError catch (error) {
       if (!_closed && _isOwnedChat(chat) && chat.runtime.runtimeId == runtime) {
-        chat._expiredApprovalRuleErrors[requestId] = error.code == -32601 ||
-                error.reason == 'method_not_found'
+        chat._expiredApprovalRuleErrors[requestId] =
+            error.code == -32601 || error.reason == 'method_not_found'
             ? 'This Hermes server does not support saving expired approval rules.'
             : (error.message.trim().isNotEmpty
                   ? error.message.trim()
@@ -14019,6 +14054,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
       final sessions = event.type == 'sessions.changed';
       if (sessions && onAttention != null) {
         unawaited(_groupNotifications.refresh());
+        _observeNotificationSessionNotice(event.data);
+        unawaited(_scheduleNotificationReconciliation(resource));
       }
       final names = event.data['profiles'];
       final profile = resource.scope.profileName;
@@ -14026,7 +14063,6 @@ class ProfileWorkspaceController extends ChangeNotifier {
         return;
       }
       if (sessions) {
-        unawaited(_scheduleNotificationReconciliation(resource));
         _scheduleInboxNotificationCheck(resource);
         if (_sessionNoticeKeepsProjectMembership(resource, event.data)) return;
       }
@@ -14204,7 +14240,8 @@ class ProfileWorkspaceController extends ChangeNotifier {
         final rawDisplayKind = event.data['display_kind'] is String
             ? event.data['display_kind'] as String
             : null;
-        final rawMessageUid = event.data['message_uid'] is String &&
+        final rawMessageUid =
+            event.data['message_uid'] is String &&
                 (event.data['message_uid'] as String).trim().isNotEmpty
             ? (event.data['message_uid'] as String).trim()
             : (event.data['turn_id'] is String &&
@@ -14658,15 +14695,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       return;
     }
     if (chat.reading.historyError != null) return;
-    final answer = chat.reading.messages.reversed
-        .takeWhile((row) => row['role'] != 'user')
-        .where(
-          (row) =>
-              row['role'] == 'assistant' &&
-              !isHiddenAnswerMessage(row) &&
-              answerMessageText(row).trim().isNotEmpty,
-        )
-        .firstOrNull;
+    final answer = _latestVisibleAnswer(chat.reading.messages);
     if (answer == null) {
       if (notificationResultFor?.call(chat._key)?.kind == 'answer') return;
       _notify(chat, ChatNotificationContent.updated);
@@ -14727,6 +14756,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (notification.focus != null &&
         notification.content.category != ChatNotificationCategory.inputNeeded) {
       chat.reading.recordNotificationResult(notification.focus);
+      if (notification.focus!.kind == 'answer') {
+        final messageId = notification.focus!.messageId;
+        if (messageId != null) {
+          _recordNotifiedAnswerId(chat._key, messageId);
+        }
+      }
     }
     if (visible &&
         _current?.chat == chat &&
@@ -14743,6 +14778,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
         alert: false,
       );
     }
+    _enqueueAttentionNotification(notification);
+  }
+
+  void _enqueueAttentionNotification(ProfileNotification notification) {
     final callback = onAttention;
     if (callback != null) {
       _pendingNotifications++;
@@ -14910,6 +14949,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileDiscovery? discovery,
   }) async {
     if (_closed || onAttention == null) return;
+    final connectionEpoch = _notificationConnectionEpoch;
     final cachedActivity = _liveActivity;
     final turnGenerations = {
       for (final resource in _resources.values)
@@ -14957,6 +14997,16 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // The stock list is complete and excludes finalized runtimes. Retiring
       // an absent watch does not claim a completed answer or clear a notice.
       // Validate the whole list first; failed/partial reads establish nothing.
+      final retiredWorking = <ProfileSessionKey>{
+        for (final entry in (_notificationSnapshot ?? const {}).entries)
+          if (liveIdentities[entry.key] != entry.value.chat._key.sessionId &&
+              entry.value.activity != _NotificationActivity.idle &&
+              !_hasLoadedNotificationChat(
+                entry.key,
+                entry.value.chat._key.sessionId,
+              ))
+            entry.value.chat._key,
+      };
       _notificationSnapshot?.removeWhere(
         (runtime, entry) => liveIdentities[runtime] != entry.chat.key.sessionId,
       );
@@ -15175,7 +15225,15 @@ class ProfileWorkspaceController extends ChangeNotifier {
           _backgroundChats.remove(entry.key);
         }
       }
+      await _seedNotificationSessionBaselines(
+        profiles,
+        connectionEpoch,
+        activeScope: source.scope,
+        initial: previous == null,
+      );
+      if (_closed || connectionEpoch != _notificationConnectionEpoch) return;
       if (previous == null) return;
+      final handledSessions = <ProfileSessionKey>{};
       for (final entry in next.entries) {
         final before = previous[entry.key];
         final after = entry.value;
@@ -15216,11 +15274,31 @@ class ProfileWorkspaceController extends ChangeNotifier {
           }
           if (!_closed) {
             _notifyRecoveredResult(after.chat);
+            handledSessions.add(after.chat._key);
+            final metadata = ownership
+                .where(
+                  (item) => item.resource.scope == after.chat._key.workspace,
+                )
+                .firstOrNull
+                ?.matches[after.chat._key.sessionId];
+            final messageCount = metadata?['message_count'];
+            if (messageCount is int) {
+              _notificationSessionMessageCounts[after.chat._key] = messageCount;
+            }
             _notificationSnapshot?.remove(entry.key);
             _backgroundChats.remove(entry.key);
             _uncertainNotificationRuntimes.remove(entry.key);
           }
         }
+      }
+      if (!_closed && connectionEpoch == _notificationConnectionEpoch) {
+        await _reconcileNotificationSessionDeltas(
+          profiles: profiles,
+          activeRows: activeRows,
+          retiredWorking: retiredWorking,
+          handledSessions: handledSessions,
+          connectionEpoch: connectionEpoch,
+        );
       }
     } catch (_) {
       // A failed read cannot settle previously verified work. Preserve its
@@ -16170,6 +16248,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
     appPreferences.state.removeListener(_visibilityChanged);
     _profileSelection.removeListener(_selectionChanged);
     _closed = true;
+    _clearNotificationSessionDeltas();
+    _notificationSessionMessageCounts.clear();
+    _notificationBaselineSeeded.clear();
+    _notificationBaselineDirty.clear();
+    _notifiedDeltaAnswerIds.clear();
+    _notificationServerClockCutoff = null;
     _inboxNotificationChecks.clear();
     _inboxNotificationRecheck.clear();
     _processWatchTimer?.cancel();

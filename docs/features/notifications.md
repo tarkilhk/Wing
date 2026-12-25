@@ -20,6 +20,14 @@ Feature ID: `notifications`.
   Initialization alone never starts work monitoring. A validated live-session
   snapshot retires watches for runtimes that have disappeared without inventing
   a completion alert; failed reads retain previously verified work.
+  When Hermes emits structured `sessions.changed` deltas (`changes[].session_ids`
+  with monotonic `seq` and `broadcast_id`), Wing also reconciles unopened chat
+  completions that finish between `session.active_list` snapshots or finalize
+  before their idle state is observed, after verifying exact profile ownership,
+  visible chat eligibility, baseline/message-count advancement, and a newer
+  visible assistant reply. Non-reply mutations, active or unknown states, failed
+  reads, `full_refresh` notices, disconnects, and runtime retirements without a
+  corroborating delta never invent a completion alert.
   Detached child tasks and background processes reported for a connected
   profile also keep monitoring alive, without opening their parent chat.
   The same conversation appears once across live and detached observations.
@@ -92,7 +100,13 @@ Preconditions: use the [shared baseline](../FEATURE_MAP.md#baseline-precondition
   The outage suite also checks that initializing twelve unopened chats and an
   idle loaded chat starts no watch, disappeared/replaced runtimes retire, and
   an unrelated metadata failure cannot retain an absent runtime. Invalid
-  snapshots and unknown states preserve verified work.
+  snapshots and unknown states preserve verified work. It also verifies
+  delta-backed completion recovery for short independent-client turns between
+  snapshots (across profiles and for runtimes finalized before idle), silent
+  filtering of renames, user-only prompts, internal/archived sources and bot
+  exchanges, safeguards across unknown states, read failures, `full_refresh`,
+  disconnects and overflowed baselines, and single-alert deduplication with
+  clean read settlement.
   `test/detached_work_test.dart` covers profile-scoped detached discovery,
   transport reuse, overlap, failed versus empty rosters, metadata isolation,
   late responses and obsolete connection retention. It also opens the

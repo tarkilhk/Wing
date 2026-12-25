@@ -131,8 +131,11 @@ extension ProfileNotificationState on ProfileWorkspaceController {
   ProfileChat? findNotificationChat(ProfileSessionKey key) =>
       _resources[key.workspace]?._chats[key.sessionId];
 
-  bool _isBotExchangeReply(ProfileChat chat) {
-    for (final message in chat.reading.messages.reversed) {
+  bool _isBotExchangeReply(ProfileChat chat) =>
+      _isBotExchangeMessages(chat.reading.messages);
+
+  bool _isBotExchangeMessages(List<Map<String, dynamic>> messages) {
+    for (final message in messages.reversed) {
       if (message['role'] != 'user' || isHiddenAnswerMessage(message)) continue;
       final delivery = transcriptUserDelivery(message);
       if (delivery?.kind == 'agent_message') return true;
@@ -142,6 +145,467 @@ extension ProfileNotificationState on ProfileWorkspaceController {
       return false;
     }
     return false;
+  }
+
+  Map<String, dynamic>? _latestVisibleAnswer(
+    List<Map<String, dynamic>> messages,
+  ) => messages.reversed
+      .takeWhile((row) => row['role'] != 'user')
+      .where(
+        (row) =>
+            row['role'] == 'assistant' &&
+            !isHiddenAnswerMessage(row) &&
+            answerMessageText(row).trim().isNotEmpty,
+      )
+      .firstOrNull;
+
+  Map<String, _SessionChangeDelta>? _parseSessionChangeDeltas(
+    Map<String, dynamic> payload,
+  ) {
+    final changes = payload['changes'];
+    final id = payload['broadcast_id'];
+    final split = id is String ? id.lastIndexOf(':') : -1;
+    if (changes is! List || id is! String || split < 1) return null;
+    final epoch = id.substring(0, split);
+    final payloadFullRefresh = payload['full_refresh'] == true;
+    final parsed = <String, _SessionChangeDelta>{};
+    final duplicated = <String>{};
+    for (final item in changes) {
+      if (item is! Map) continue;
+      final profile = item['profile'];
+      final sequence = item['seq'];
+      if (profile is! String ||
+          profile.isEmpty ||
+          sequence is! int ||
+          sequence < 1) {
+        continue;
+      }
+      if (parsed.containsKey(profile) || duplicated.contains(profile)) {
+        parsed.remove(profile);
+        duplicated.add(profile);
+        continue;
+      }
+      final rawSessionIds = item['session_ids'];
+      final rawDeletedIds = item['deleted_ids'];
+      final sessionIds = <String>[];
+      final deletedIds = <String>[];
+      var validLists = true;
+      if (rawSessionIds != null) {
+        if (rawSessionIds is! List) {
+          validLists = false;
+        } else {
+          for (final entry in rawSessionIds) {
+            if (entry is! String || entry.isEmpty) {
+              validLists = false;
+              break;
+            }
+            sessionIds.add(entry);
+          }
+        }
+      }
+      if (validLists && rawDeletedIds != null) {
+        if (rawDeletedIds is! List) {
+          validLists = false;
+        } else {
+          for (final entry in rawDeletedIds) {
+            if (entry is! String || entry.isEmpty) {
+              validLists = false;
+              break;
+            }
+            deletedIds.add(entry);
+          }
+        }
+      }
+      if (!validLists) continue;
+      parsed[profile] = (
+        profile: profile,
+        epoch: epoch,
+        sequence: sequence,
+        fullRefresh: payloadFullRefresh || item['full_refresh'] == true,
+        treeChanged: item['tree_changed'] != false,
+        sessionIds: sessionIds,
+        deletedIds: deletedIds,
+      );
+    }
+    return parsed;
+  }
+
+  void _clearNotificationSessionDeltas({String? profileName}) {
+    if (profileName == null) {
+      _notificationConnectionEpoch++;
+      _pendingNotificationSessionChanges.clear();
+      _notificationSessionNotices.clear();
+      return;
+    }
+    _pendingNotificationSessionChanges.remove(profileName);
+    _notificationSessionNotices.remove(profileName);
+  }
+
+  void _recordNotifiedAnswerId(ProfileSessionKey key, int messageId) {
+    final previous = _notifiedDeltaAnswerIds[key];
+    if (previous == null || messageId > previous) {
+      _notifiedDeltaAnswerIds[key] = messageId;
+    }
+  }
+
+  void _observeNotificationSessionNotice(Map<String, dynamic> payload) {
+    final deltas = _parseSessionChangeDeltas(payload);
+    if (deltas == null) {
+      if (payload['full_refresh'] == true) {
+        final names = payload['profiles'];
+        final targets = names is List && names.isNotEmpty
+            ? names.whereType<String>().where((name) => name.isNotEmpty)
+            : _notificationBaselineSeeded.keys.map(
+                (scope) => scope.profileName,
+              );
+        for (final name in targets) {
+          _pendingNotificationSessionChanges.remove(name);
+          _notificationBaselineDirty.add(name);
+        }
+      }
+      return;
+    }
+    for (final delta in deltas.values) {
+      final previous = _notificationSessionNotices[delta.profile];
+      if (previous?.epoch == delta.epoch &&
+          delta.sequence <= previous!.sequence) {
+        continue;
+      }
+      _notificationSessionNotices[delta.profile] = (
+        epoch: delta.epoch,
+        sequence: delta.sequence,
+      );
+      if (delta.fullRefresh) {
+        _pendingNotificationSessionChanges.remove(delta.profile);
+        _notificationBaselineDirty.add(delta.profile);
+        continue;
+      }
+      if (delta.deletedIds.isNotEmpty) {
+        final scope = WorkspaceScope(
+          connectionId: connection.id,
+          connectionIdentity: connectionIdentity,
+          profileName: delta.profile,
+        );
+        final pending = _pendingNotificationSessionChanges[delta.profile];
+        for (final id in delta.deletedIds) {
+          pending?.remove(id);
+          _notificationSessionMessageCounts.remove(
+            ProfileSessionKey(scope, id),
+          );
+        }
+        if (pending != null && pending.isEmpty) {
+          _pendingNotificationSessionChanges.remove(delta.profile);
+        }
+      }
+      if (_notificationSnapshot == null || delta.sessionIds.isEmpty) continue;
+      final pending = _pendingNotificationSessionChanges.putIfAbsent(
+        delta.profile,
+        () => <String>{},
+      );
+      pending.addAll(delta.sessionIds);
+      if (pending.length >
+          ProfileWorkspaceController._maxNotificationDeltaSessions) {
+        _pendingNotificationSessionChanges.remove(delta.profile);
+        _notificationBaselineDirty.add(delta.profile);
+      }
+    }
+  }
+
+  void _recordNotificationSessionBaseline(
+    WorkspaceScope scope,
+    ProfileSessionPage page, {
+    bool force = false,
+  }) {
+    final dirty = _notificationBaselineDirty.remove(scope.profileName);
+    if (!force && !dirty && _notificationBaselineSeeded.containsKey(scope)) {
+      return;
+    }
+    final known = <String>{};
+    double? cutoff;
+    for (final row in page.rows) {
+      final id = row['id'];
+      if (id is! String || id.isEmpty) continue;
+      known.add(id);
+      final count = row['message_count'];
+      if (count is int) {
+        _notificationSessionMessageCounts[ProfileSessionKey(scope, id)] = count;
+      }
+      final stamp = row['last_active'] ?? row['started_at'];
+      if (stamp is num && stamp.isFinite) {
+        final value = stamp.toDouble();
+        if (cutoff == null || value > cutoff) cutoff = value;
+      }
+    }
+    final complete =
+        page.offset == 0 &&
+        page.nextOffset == null &&
+        page.rows.length >= page.total;
+    if (cutoff != null &&
+        (_notificationServerClockCutoff == null ||
+            cutoff > _notificationServerClockCutoff!)) {
+      _notificationServerClockCutoff = cutoff;
+    }
+    _notificationBaselineSeeded[scope] = (
+      complete: complete,
+      cutoff: cutoff,
+      knownSessionIds: known,
+    );
+  }
+
+  Future<void> _seedNotificationSessionBaselines(
+    ProfileDiscovery profiles,
+    int connectionEpoch, {
+    required WorkspaceScope activeScope,
+    required bool initial,
+  }) async {
+    final targets = <ProfileWorkspaceData>[];
+    for (final profile in profiles.profiles) {
+      final resource = _resource(profile.name);
+      final dirty = _notificationBaselineDirty.contains(profile.name);
+      final needsSeed =
+          dirty ||
+          (initial &&
+              resource.scope == activeScope &&
+              !_notificationBaselineSeeded.containsKey(resource.scope));
+      if (needsSeed) targets.add(resource);
+    }
+    if (targets.isEmpty) return;
+    await Future.wait(
+      targets.map((resource) async {
+        try {
+          final page = await resource.gateway.sessions(
+            visibility: SessionVisibility.chats,
+            limit: 100,
+          );
+          if (_closed || connectionEpoch != _notificationConnectionEpoch) {
+            return;
+          }
+          _recordNotificationSessionBaseline(resource.scope, page, force: true);
+        } catch (_) {
+          // Keep the profile unseeded/dirty without failing notification
+          // reconciliation or inventing alerts on unverified history.
+        }
+      }),
+    );
+  }
+
+  Future<void> _reconcileNotificationSessionDeltas({
+    required ProfileDiscovery profiles,
+    required List<Map<String, dynamic>> activeRows,
+    required Set<ProfileSessionKey> retiredWorking,
+    required Set<ProfileSessionKey> handledSessions,
+    required int connectionEpoch,
+  }) async {
+    if (_pendingNotificationSessionChanges.isEmpty) return;
+    final profileNames = profiles.profiles.map((p) => p.name).toSet();
+    final activeNonIdleSessionIds = <String>{};
+    final idleRuntimeBySessionId = <String, String?>{};
+    for (final row in activeRows) {
+      final sessionId = row['session_key'] as String;
+      final runtimeId = row['id'] as String;
+      final status = row['status'] as String;
+      final sideTasks = row['side_tasks_running'] as int? ?? 0;
+      if (status != 'idle' || sideTasks > 0) {
+        activeNonIdleSessionIds.add(sessionId);
+        idleRuntimeBySessionId.remove(sessionId);
+      } else if (!activeNonIdleSessionIds.contains(sessionId)) {
+        idleRuntimeBySessionId.update(
+          sessionId,
+          (existing) => existing == runtimeId ? runtimeId : null,
+          ifAbsent: () => runtimeId,
+        );
+      }
+    }
+
+    final work = <String, List<String>>{};
+    for (final entry in _pendingNotificationSessionChanges.entries.toList()) {
+      if (!profileNames.contains(entry.key)) {
+        _pendingNotificationSessionChanges.remove(entry.key);
+        continue;
+      }
+      work[entry.key] = entry.value.toList();
+    }
+
+    for (final MapEntry(key: profileName, value: candidates) in work.entries) {
+      if (_closed || connectionEpoch != _notificationConnectionEpoch) return;
+      final owner = _resource(profileName);
+      for (final sessionId in candidates) {
+        if (_closed || connectionEpoch != _notificationConnectionEpoch) return;
+        final pending = _pendingNotificationSessionChanges[profileName];
+        pending?.remove(sessionId);
+        if (pending != null && pending.isEmpty) {
+          _pendingNotificationSessionChanges.remove(profileName);
+        }
+        final key = ProfileSessionKey(owner.scope, sessionId);
+        if (owner.blocksSession(sessionId) ||
+            handledSessions.contains(key) ||
+            activeNonIdleSessionIds.contains(sessionId) ||
+            _detachedActivity.containsKey(key)) {
+          continue;
+        }
+        final existing = owner._chats[sessionId];
+        if (existing != null &&
+            (!existing.runtime.offline ||
+                existing.runtime.blocksTurnAdmission ||
+                existing.runtime.opening ||
+                existing.runtime.reconnecting ||
+                existing.composer.observation.sending ||
+                _current?.chat == existing)) {
+          continue;
+        }
+
+        final Map<String, dynamic>? metadata;
+        try {
+          metadata = await owner.gateway.sessionMetadata(sessionId);
+        } on FormatException {
+          continue;
+        } catch (_) {
+          if (!_closed && connectionEpoch == _notificationConnectionEpoch) {
+            _pendingNotificationSessionChanges
+                .putIfAbsent(profileName, () => <String>{})
+                .add(sessionId);
+          }
+          continue;
+        }
+        if (_closed || connectionEpoch != _notificationConnectionEpoch) return;
+        if (metadata == null) continue;
+        if (metadata['archived'] == true) continue;
+        final source = metadata['source'] is String
+            ? metadata['source'] as String
+            : null;
+        if (!SessionVisibility.chats.includes(
+          source,
+          hidden: metadata['hidden'] == true,
+        )) {
+          continue;
+        }
+
+        final messageCount = metadata['message_count'];
+        final baseline = _notificationBaselineSeeded[owner.scope];
+        final wasKnownAtBaseline =
+            baseline?.knownSessionIds.contains(sessionId) ?? false;
+        final previousCount = _notificationSessionMessageCounts[key];
+        final wasRetiredWorking = retiredWorking.contains(key);
+        final serverCutoff = baseline?.cutoff ?? _notificationServerClockCutoff;
+        var requireTimestampProof = false;
+        var provenNewActivity = false;
+        if (messageCount is int) {
+          if (previousCount != null) {
+            if (messageCount <= previousCount) continue;
+            provenNewActivity = true;
+          } else if (!wasKnownAtBaseline && (baseline?.complete ?? false)) {
+            if (messageCount <= 0) continue;
+            provenNewActivity = true;
+          } else if (wasRetiredWorking) {
+            if (messageCount <= 0) continue;
+            provenNewActivity = true;
+          } else if (!wasKnownAtBaseline && serverCutoff != null) {
+            final startedAt = metadata['started_at'];
+            if (startedAt is num &&
+                startedAt.isFinite &&
+                startedAt.toDouble() > serverCutoff) {
+              if (messageCount <= 0) continue;
+              provenNewActivity = true;
+            } else {
+              requireTimestampProof = true;
+            }
+          } else {
+            _notificationSessionMessageCounts[key] = messageCount;
+            continue;
+          }
+        } else if (wasRetiredWorking) {
+          provenNewActivity = true;
+        } else {
+          continue;
+        }
+
+        final ProfileHistoryPage history;
+        try {
+          history = await owner.gateway.history(
+            sessionId,
+            limit: 20,
+            inlineImages: false,
+          );
+        } on FormatException {
+          continue;
+        } catch (_) {
+          if (!_closed && connectionEpoch == _notificationConnectionEpoch) {
+            _pendingNotificationSessionChanges
+                .putIfAbsent(profileName, () => <String>{})
+                .add(sessionId);
+          }
+          continue;
+        }
+        if (_closed || connectionEpoch != _notificationConnectionEpoch) return;
+        final currentLoaded = owner._chats[sessionId];
+        if (currentLoaded != null &&
+            (!currentLoaded.runtime.offline ||
+                currentLoaded.runtime.blocksTurnAdmission ||
+                currentLoaded.runtime.opening ||
+                currentLoaded.runtime.reconnecting ||
+                currentLoaded.composer.observation.sending ||
+                _current?.chat == currentLoaded)) {
+          continue;
+        }
+
+        final rows = answerHistoryRows(history.rows);
+        if (messageCount is int) {
+          _notificationSessionMessageCounts[key] = messageCount;
+        }
+        final answer = _latestVisibleAnswer(rows);
+        if (answer == null) continue;
+        final answerId = answer['id'];
+        if (answerId is! int) continue;
+        if (requireTimestampProof) {
+          final stamp = answer['timestamp'];
+          if (stamp is! num ||
+              !stamp.isFinite ||
+              serverCutoff == null ||
+              stamp.toDouble() <= serverCutoff) {
+            _recordNotifiedAnswerId(key, answerId);
+            continue;
+          }
+          provenNewActivity = true;
+        }
+        if (!provenNewActivity) continue;
+        if (_isBotExchangeMessages(rows)) {
+          _recordNotifiedAnswerId(key, answerId);
+          continue;
+        }
+        final lastNotified = _notifiedDeltaAnswerIds[key];
+        final currentLoadedMaxId = currentLoaded?.reading.messages
+            .map((row) => row['id'])
+            .whereType<int>()
+            .fold<int?>(null, (max, id) => max == null || id > max ? id : max);
+        if ((lastNotified != null && answerId <= lastNotified) ||
+            (currentLoadedMaxId != null && answerId <= currentLoadedMaxId) ||
+            notificationResultFor?.call(key)?.messageId == answerId) {
+          _recordNotifiedAnswerId(key, answerId);
+          continue;
+        }
+
+        _recordNotifiedAnswerId(key, answerId);
+        final rawTitle = metadata['title'];
+        final title = rawTitle is String && rawTitle.trim().isNotEmpty
+            ? rawTitle.trim()
+            : 'Hermes session';
+        final focusOwner =
+            idleRuntimeBySessionId[sessionId] ?? 'durable:$sessionId';
+        _enqueueAttentionNotification(
+          ProfileNotification(
+            key: key,
+            title: title,
+            connectionLabel: connection.label,
+            content: ChatNotificationContent.reply(answerMessageText(answer)),
+            focus: NotificationFocus(
+              'answer',
+              '$focusOwner:$answerId',
+              messageId: answerId,
+            ),
+          ),
+        );
+      }
+    }
   }
 
   List<NotificationInput> _notificationInputs(ProfileChat chat) {
