@@ -146,14 +146,32 @@ void main() {
           state.runtime?.forConnector(connector)?.status,
           ConnectorRuntimeStatus.disabled,
         );
-        expect(find.text('wing-qa-disabled'), findsOneWidget);
-        expect(find.textContaining('Cached: Disabled'), findsOneWidget);
+        final connectorsPage = find.byType(AdminConnectorsPage);
+        expect(
+          find.descendant(
+            of: connectorsPage,
+            matching: find.text('wing-qa-disabled'),
+          ),
+          findsOneWidget,
+        );
+        expect(
+          find.descendant(
+            of: connectorsPage,
+            matching: find.textContaining('Cached: Disabled'),
+          ),
+          findsOneWidget,
+        );
       }
 
       verify();
       final initial = session.state.runtime;
       await captureJourney(tester, 'prod-n19-disabled-cached');
-      final connectorScroll = find.byType(Scrollable).first;
+      final connectorScroll = find
+          .descendant(
+            of: find.byType(AdminConnectorsPage),
+            matching: find.byType(Scrollable),
+          )
+          .first;
       await tester.drag(connectorScroll, const Offset(0, 360));
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 220));
