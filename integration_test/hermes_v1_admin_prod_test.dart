@@ -258,10 +258,7 @@ void main() {
           'Profile plugin inventory settles',
         );
         expect(plugins.state.error, isNull);
-        expect(
-          plugins.state.rows.where((row) => row.isWingCompanion),
-          isEmpty,
-        );
+        expect(plugins.state.rows.where((row) => row.isWingCompanion), isEmpty);
         await _tap(tester, find.byKey(const ValueKey('plugins-tab-market')));
         await _until(
           tester,
@@ -589,9 +586,9 @@ Future<void> _visible(WidgetTester tester, Finder target) async {
     if (target.evaluate().isEmpty) {
       await tester.scrollUntilVisible(
         target,
-        220,
+        420,
         scrollable: scrollable().last,
-        maxScrolls: 30,
+        maxScrolls: 70,
       );
     }
   }

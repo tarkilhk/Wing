@@ -213,11 +213,23 @@ void main() {
         final composer = find.byKey(const Key('profile-message-composer'));
         await tapJourneyControl(tester, composer);
         await tester.enterText(composer, draft);
-        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 400));
         await tapJourneyControl(
           tester,
           find.byKey(const Key('chat-intelligence-button')),
         );
+        await tester.pump(const Duration(milliseconds: 400));
+        if (find
+            .text('Chat changed. Choose the model again.')
+            .evaluate()
+            .isNotEmpty) {
+          await tapJourneyControl(tester, find.byIcon(Icons.close));
+          await tester.pump(const Duration(milliseconds: 300));
+          await tapJourneyControl(
+            tester,
+            find.byKey(const Key('chat-intelligence-button')),
+          );
+        }
         await tapJourneyControl(tester, find.byTooltip('More model options'));
         await revealJourneyControl(tester, find.text('Use profile default'));
         await captureJourney(tester, 'prod-n15-profile-default-menu');

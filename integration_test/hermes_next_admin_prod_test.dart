@@ -36,21 +36,32 @@ void main() {
   ) async {
     await _journey(tester, 'n18', (profile) async {
       List<Map> profileOwnedUserPlugins(Map<String, dynamic> response) =>
-          (response['plugins'] as List? ?? const [])
-              .whereType<Map>()
-              .where((row) {
-                final dir = (row['install_dir'] ?? '').toString();
-                return row['source'] == 'user' &&
-                    dir.contains('/${profile.name}/');
-              })
-              .toList();
+          (response['plugins'] as List? ?? const []).whereType<Map>().where((
+            row,
+          ) {
+            final dir = (row['install_dir'] ?? '').toString();
+            return row['source'] == 'user' &&
+                row['catalog_default'] != true &&
+                dir.contains('/${profile.name}/');
+          }).toList();
+
+      Map<String, Object?> pluginInventorySnapshot(
+        Map<String, dynamic> response,
+      ) => {
+        for (final row
+            in (response['plugins'] as List? ?? const []).whereType<Map>())
+          (row['key'] ?? row['name']).toString():
+              '${row['status']}:${row['installed_sha'] ?? row['version']}',
+      };
 
       final before = await profile.rpc('plugins.manage', {'action': 'list'});
       final beforeUserCount = before['user_count'];
+      final beforeSnapshot = pluginInventorySnapshot(before);
       expect(
         profileOwnedUserPlugins(before),
         isEmpty,
-        reason: 'Requires a blank QA profile with no profile-local user plugins',
+        reason:
+            'Requires a blank QA profile with no non-default profile-local user plugins',
       );
       await _tap(tester, find.text('Agent plugins'));
       await _until(
@@ -91,6 +102,7 @@ void main() {
       expect(find.textContaining('0 updated ·'), findsOneWidget);
       final after = await profile.rpc('plugins.manage', {'action': 'list'});
       expect(after['user_count'], beforeUserCount);
+      expect(pluginInventorySnapshot(after), beforeSnapshot);
       expect(profileOwnedUserPlugins(after), isEmpty);
       await captureJourney(tester, 'prod-n18-update-confirmed');
       debugPrint(
@@ -481,9 +493,9 @@ Future<void> _visible(WidgetTester tester, Finder target) async {
     if (target.evaluate().isEmpty) {
       await tester.scrollUntilVisible(
         target,
-        220,
+        420,
         scrollable: scrollable().last,
-        maxScrolls: 30,
+        maxScrolls: 70,
       );
     }
   }

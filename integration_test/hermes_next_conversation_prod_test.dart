@@ -164,6 +164,12 @@ Future<void> _clean(
       expect(metadata['title'], title, reason: 'Cleanup exact QA title');
     }
     await settleParentTurn();
+    final mutationDeadline = DateTime.now().add(const Duration(seconds: 15));
+    while ((owner.current?.mutatingSessions.contains(chat.key.sessionId) ??
+            false) &&
+        DateTime.now().isBefore(mutationDeadline)) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
     receipt['cleanup'] = 'delete requested; result unconfirmed';
     receipt['delete_requested_at'] = DateTime.now().toUtc().toIso8601String();
     await checkpoint();

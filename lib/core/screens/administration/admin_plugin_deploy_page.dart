@@ -603,7 +603,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
       context,
       'Remove ${target.displayName} anyway?',
       '${target.displayName} is currently running $affectedCopy elsewhere. '
-      'Turn it off there first for a clean handoff, or remove it anyway to override the check.',
+          'Turn it off there first for a clean handoff, or remove it anyway to override the check.',
       action: 'Remove anyway',
       actionIcon: Icons.delete_outline,
       destructive: true,
@@ -635,8 +635,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
     final theme = Theme.of(context);
     final tokens = WingTokens.of(context);
     final isRemoveMode = _isRemoveMode;
-    final showModeToggle =
-        target.hasDeployableSource && widget.allowRemoveMode;
+    final showModeToggle = target.hasDeployableSource && widget.allowRemoveMode;
 
     final selectableNames = state.selectableNamesForMode(_mode);
     final selectedValid = _selected.intersection(selectableNames);
@@ -673,9 +672,7 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
 
     final canAct =
         !state.loadingInventory && !state.deploying && selectedCount > 0;
-    final failedNames = {
-      for (final p in state.failedProfiles) p.profile.name,
-    };
+    final failedNames = {for (final p in state.failedProfiles) p.profile.name};
 
     final pageTitle = isRemoveMode
         ? (target.isWingCompanion
@@ -690,489 +687,504 @@ class _AdminPluginDeployPageState extends State<AdminPluginDeployPage> {
         : null;
     final canLeaveWhileDeploying = _coordinator != null;
 
-    return PopScope(
-      canPop: canLeaveWhileDeploying || !state.deploying,
-      onPopInvokedWithResult: (didPop, _) {
-        if (didPop) {
-          _detachFromCoordinatorIfOwned();
-        } else if (state.deploying) {
-          unawaited(_showDeployingBackWarning());
-        }
-      },
-      child: AdminPage(
-        title: pageTitle,
-        scope: _session.connectionLabel,
-        bottomNavigationBar: SafeArea(
-          top: false,
-          child: DecoratedBox(
-            decoration: BoxDecoration(
-              color: tokens.surface,
-              border: Border(top: BorderSide(color: tokens.border)),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(
-                WingSpacing.lg,
-                WingSpacing.sm,
-                WingSpacing.lg,
-                WingSpacing.sm,
+    return ListenableBuilder(
+      listenable: _session,
+      builder: (context, _) => PopScope(
+        canPop: canLeaveWhileDeploying || !state.deploying,
+        onPopInvokedWithResult: (didPop, _) {
+          if (didPop) {
+            _detachFromCoordinatorIfOwned();
+          } else if (state.deploying) {
+            unawaited(_showDeployingBackWarning());
+          }
+        },
+        child: AdminPage(
+          title: pageTitle,
+          scope: _session.connectionLabel,
+          bottomNavigationBar: SafeArea(
+            top: false,
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                color: tokens.surface,
+                border: Border(top: BorderSide(color: tokens.border)),
               ),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: Text(
-                      state.deploying
-                          ? state.cancelling
-                                ? 'Stopping after current profile…'
-                                : '${state.completedCount} of ${state.totalSelectedCount} done'
-                          : state.loadingInventory
-                          ? (selectedCount > 0
-                                ? '$selectedCount selected · Checking profiles…'
-                                : 'Checking profiles…')
-                          : selectedCount == 0
-                          ? (isRemoveMode
-                                ? 'Select profiles to remove'
-                                : 'Select profiles to deploy')
-                          : '$selectedCount of ${selectableNames.length} selected',
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: tokens.muted,
-                        fontFeatures: const [FontFeature.tabularFigures()],
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  WingSpacing.lg,
+                  WingSpacing.sm,
+                  WingSpacing.lg,
+                  WingSpacing.sm,
+                ),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        state.deploying
+                            ? state.cancelling
+                                  ? 'Stopping after current profile…'
+                                  : '${state.completedCount} of ${state.totalSelectedCount} done'
+                            : state.loadingInventory
+                            ? (selectedCount > 0
+                                  ? '$selectedCount selected · Checking profiles…'
+                                  : 'Checking profiles…')
+                            : selectedCount == 0
+                            ? (isRemoveMode
+                                  ? 'Select profiles to remove'
+                                  : 'Select profiles to deploy')
+                            : '$selectedCount of ${selectableNames.length} selected',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                          fontFeatures: const [FontFeature.tabularFigures()],
+                        ),
                       ),
                     ),
-                  ),
-                  if (state.deploying)
-                    StudioButtonPress(
-                      child: IconButton(
-                        key: const ValueKey('plugin-deploy-stop'),
-                        tooltip: 'Stop remaining profiles',
-                        onPressed: state.cancelling
-                            ? null
-                            : _session.cancelRemaining,
-                        icon: const Icon(Icons.stop_circle_outlined),
-                      ),
-                    )
-                  else
-                    StudioFormActions(
-                      cancelKey: const ValueKey('plugin-deploy-close'),
-                      confirmKey: isRemoveMode
-                          ? const ValueKey('plugin-remove-confirm')
-                          : const ValueKey('plugin-deploy-confirm'),
-                      destructive: isRemoveMode,
-                      cancelLabel: 'Close',
-                      confirmLabel: isRemoveMode
-                          ? (selectedCount == 1
-                                ? 'Remove from 1 profile'
-                                : 'Remove from $selectedCount profiles')
-                          : (selectedCount == 1
-                                ? 'Deploy to 1 profile'
-                                : 'Deploy to $selectedCount profiles'),
-                      confirmIcon: isRemoveMode
-                          ? Icons.delete_outline
-                          : Icons.download_outlined,
-                      onCancel: () => Navigator.pop(context),
-                      onConfirm: canAct
-                          ? () => unawaited(
-                              isRemoveMode
-                                  ? _confirmAndRunRemove(
-                                      Set<String>.from(selectedValid),
-                                    )
-                                  : _runDeploy(
-                                      Set<String>.from(selectedValid),
-                                    ),
-                            )
-                          : null,
-                      leadingActions: [
-                        if (state.hasFinishedRun && failedNames.isNotEmpty) ...[
-                          StudioButtonPress(
-                            child: IconButton(
-                              key: const ValueKey('plugin-deploy-retry-failed'),
-                              tooltip: failedNames.length == 1
-                                  ? 'Retry 1 failed profile'
-                                  : 'Retry ${failedNames.length} failed profiles',
-                              onPressed: () => unawaited(
+                    if (state.deploying)
+                      StudioButtonPress(
+                        child: IconButton(
+                          key: const ValueKey('plugin-deploy-stop'),
+                          tooltip: 'Stop remaining profiles',
+                          onPressed: state.cancelling
+                              ? null
+                              : _session.cancelRemaining,
+                          icon: const Icon(Icons.stop_circle_outlined),
+                        ),
+                      )
+                    else
+                      StudioFormActions(
+                        cancelKey: const ValueKey('plugin-deploy-close'),
+                        confirmKey: isRemoveMode
+                            ? const ValueKey('plugin-remove-confirm')
+                            : const ValueKey('plugin-deploy-confirm'),
+                        destructive: isRemoveMode,
+                        cancelLabel: 'Close',
+                        confirmLabel: isRemoveMode
+                            ? (selectedCount == 1
+                                  ? 'Remove from 1 profile'
+                                  : 'Remove from $selectedCount profiles')
+                            : (selectedCount == 1
+                                  ? 'Deploy to 1 profile'
+                                  : 'Deploy to $selectedCount profiles'),
+                        confirmIcon: isRemoveMode
+                            ? Icons.delete_outline
+                            : Icons.download_outlined,
+                        onCancel: () => Navigator.pop(context),
+                        onConfirm: canAct
+                            ? () => unawaited(
                                 isRemoveMode
-                                    ? (_session.remoteProfileRefusals.isNotEmpty &&
-                                              failedNames.any(
-                                                _session
+                                    ? _confirmAndRunRemove(
+                                        Set<String>.from(selectedValid),
+                                      )
+                                    : _runDeploy(
+                                        Set<String>.from(selectedValid),
+                                      ),
+                              )
+                            : null,
+                        leadingActions: [
+                          if (state.hasFinishedRun &&
+                              failedNames.isNotEmpty) ...[
+                            StudioButtonPress(
+                              child: IconButton(
+                                key: const ValueKey(
+                                  'plugin-deploy-retry-failed',
+                                ),
+                                tooltip: failedNames.length == 1
+                                    ? 'Retry 1 failed profile'
+                                    : 'Retry ${failedNames.length} failed profiles',
+                                onPressed: () => unawaited(
+                                  isRemoveMode
+                                      ? (_session
                                                     .remoteProfileRefusals
-                                                    .containsKey,
-                                              )
-                                          ? _promptForceRemoveIfRefused()
-                                          : _confirmAndRunRemove(failedNames))
-                                    : _runDeploy(failedNames),
+                                                    .isNotEmpty &&
+                                                failedNames.any(
+                                                  _session
+                                                      .remoteProfileRefusals
+                                                      .containsKey,
+                                                )
+                                            ? _promptForceRemoveIfRefused()
+                                            : _confirmAndRunRemove(failedNames))
+                                      : _runDeploy(failedNames),
+                                ),
+                                icon: const Icon(Icons.refresh),
                               ),
-                              icon: const Icon(Icons.refresh),
                             ),
-                          ),
-                          const SizedBox(width: WingSpacing.xs),
+                            const SizedBox(width: WingSpacing.xs),
+                          ],
                         ],
-                      ],
-                    ),
-                ],
+                      ),
+                  ],
+                ),
               ),
             ),
           ),
-        ),
-        child: StudioPageLoading(
-          active: state.loadingInventory || state.deploying,
-          label: state.deploying
-              ? (isRemoveMode
-                    ? 'Removing ${target.displayName}'
-                    : 'Deploying ${target.displayName}')
-              : 'Loading profiles',
-          child: StudioRefresh(
-            available: true,
-            enabled: state.canRefresh,
-            label: 'Loading profiles',
-            onRefresh: _refresh,
-            child: ListView(
-              controller: _scrollController,
-              physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.fromLTRB(
-                WingSpacing.lg,
-              WingSpacing.sm,
-              WingSpacing.lg,
-              WingSpacing.lg,
-            ),
-            children: [
-              StudioOperationBanner.controlled(
-                controller: _operation,
-                padding: const EdgeInsets.only(bottom: WingSpacing.md),
-                bannerKey: const ValueKey('plugin-deploy-operation-banner'),
-                pulseBoxKey: const ValueKey('plugin-deploy-pulse-box'),
-                settledBoxKey: const ValueKey('plugin-deploy-settled-box'),
-                successIndicatorKey: const ValueKey(
-                  'plugin-deploy-success-icon',
+          child: StudioPageLoading(
+            active: state.loadingInventory || state.deploying,
+            label: state.deploying
+                ? (isRemoveMode
+                      ? 'Removing ${target.displayName}'
+                      : 'Deploying ${target.displayName}')
+                : 'Loading profiles',
+            child: StudioRefresh(
+              available: true,
+              enabled: state.canRefresh,
+              label: 'Loading profiles',
+              onRefresh: _refresh,
+              child: ListView(
+                controller: _scrollController,
+                physics: const AlwaysScrollableScrollPhysics(),
+                padding: const EdgeInsets.fromLTRB(
+                  WingSpacing.lg,
+                  WingSpacing.sm,
+                  WingSpacing.lg,
+                  WingSpacing.lg,
                 ),
-                dismissKey: const ValueKey('plugin-deploy-dismiss'),
-                dismissTooltip: isRemoveMode
-                    ? 'Dismiss removal status'
-                    : 'Dismiss deploy status',
-              ),
-              if (showModeToggle) ...[
-                LayoutBuilder(
-                  builder: (context, constraints) =>
-                      SegmentedButton<PluginMultiProfileMode>(
-                        key: const ValueKey('plugin-deploy-mode-toggle'),
-                        showSelectedIcon: false,
-                        direction:
-                            constraints.maxWidth <
-                                MediaQuery.textScalerOf(context).scale(240)
-                            ? Axis.vertical
-                            : Axis.horizontal,
-                        segments: const [
-                          ButtonSegment<PluginMultiProfileMode>(
-                            value: PluginMultiProfileMode.deploy,
-                            label: Text('Install / sync'),
-                          ),
-                          ButtonSegment<PluginMultiProfileMode>(
-                            value: PluginMultiProfileMode.remove,
-                            label: Text('Remove'),
-                          ),
-                        ],
-                        selected: {_mode},
-                        onSelectionChanged: state.deploying
-                            ? null
-                            : (selection) {
-                                if (selection.isEmpty) return;
-                                _setMode(selection.first);
-                              },
-                      ),
-                ),
-                const SizedBox(height: WingSpacing.md),
-              ],
-              if (!isRemoveMode && target.isWingCompanion) ...[
-                _DeployWingChannelCard(
-                  selected: target.effectiveWingChannel,
-                  catalogVersion: state.wingCatalogVersion,
-                  githubVersion: state.wingGithubVersion,
-                  enabled: state.canChangeChannel,
-                  onChanged: _selectChannel,
-                ),
-                const SizedBox(height: WingSpacing.lg),
-              ] else if (!isRemoveMode) ...[
-                Text(
-                  target.sourceSummary,
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: tokens.muted,
+                children: [
+                  StudioOperationBanner.controlled(
+                    controller: _operation,
+                    padding: const EdgeInsets.only(bottom: WingSpacing.md),
+                    bannerKey: const ValueKey('plugin-deploy-operation-banner'),
+                    pulseBoxKey: const ValueKey('plugin-deploy-pulse-box'),
+                    settledBoxKey: const ValueKey('plugin-deploy-settled-box'),
+                    successIndicatorKey: const ValueKey(
+                      'plugin-deploy-success-icon',
+                    ),
+                    dismissKey: const ValueKey('plugin-deploy-dismiss'),
+                    dismissTooltip: isRemoveMode
+                        ? 'Dismiss removal status'
+                        : 'Dismiss deploy status',
                   ),
-                ),
-                if (_session.inspectedCapabilities case final caps?
-                    when caps.isNotEmpty) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  Card(
-                    key: const ValueKey('plugin-deploy-capabilities-summary'),
-                    margin: EdgeInsets.zero,
-                    child: Padding(
-                      padding: const EdgeInsets.all(WingSpacing.md),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          Text(
-                            'Approved capabilities (${caps.declared.length})',
-                            style: theme.textTheme.labelMedium?.copyWith(
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const SizedBox(height: WingSpacing.xs),
-                          for (var i = 0; i < caps.declared.length; i++) ...[
-                            if (i > 0) const SizedBox(height: WingSpacing.xs),
-                            Text(
-                              caps.declared[i],
-                              style: tokens.typography.mono.copyWith(
-                                fontWeight: FontWeight.w600,
+                  if (showModeToggle) ...[
+                    LayoutBuilder(
+                      builder: (context, constraints) =>
+                          SegmentedButton<PluginMultiProfileMode>(
+                            key: const ValueKey('plugin-deploy-mode-toggle'),
+                            showSelectedIcon: false,
+                            direction:
+                                constraints.maxWidth <
+                                    MediaQuery.textScalerOf(context).scale(240)
+                                ? Axis.vertical
+                                : Axis.horizontal,
+                            segments: const [
+                              ButtonSegment<PluginMultiProfileMode>(
+                                value: PluginMultiProfileMode.deploy,
+                                label: Text('Install / sync'),
                               ),
-                            ),
-                            if (caps.descriptionFor(caps.declared[i])
-                                case final desc when desc.isNotEmpty) ...[
-                              const SizedBox(height: 2),
-                              Text(desc, style: theme.textTheme.bodySmall),
+                              ButtonSegment<PluginMultiProfileMode>(
+                                value: PluginMultiProfileMode.remove,
+                                label: Text('Remove'),
+                              ),
                             ],
-                          ],
-                        ],
+                            selected: {_mode},
+                            onSelectionChanged: state.deploying
+                                ? null
+                                : (selection) {
+                                    if (selection.isEmpty) return;
+                                    _setMode(selection.first);
+                                  },
+                          ),
+                    ),
+                    const SizedBox(height: WingSpacing.md),
+                  ],
+                  if (!isRemoveMode && target.isWingCompanion) ...[
+                    _DeployWingChannelCard(
+                      selected: target.effectiveWingChannel,
+                      catalogVersion: state.wingCatalogVersion,
+                      githubVersion: state.wingGithubVersion,
+                      enabled: state.canChangeChannel,
+                      onChanged: _selectChannel,
+                    ),
+                    const SizedBox(height: WingSpacing.lg),
+                  ] else if (!isRemoveMode) ...[
+                    Text(
+                      target.sourceSummary,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: tokens.muted,
                       ),
                     ),
-                  ),
-                ],
-                const SizedBox(height: WingSpacing.md),
-              ] else ...[
-                Text(
-                  'Uninstall user copies from selected profiles. Bundled plugins cannot be removed.',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: tokens.muted,
-                  ),
-                ),
-                const SizedBox(height: WingSpacing.md),
-              ],
-              if (state.inventoryError != null && !state.hasProfiles)
-                AdminNotice.error(
-                  state.inventoryError!,
-                  retry: state.canRefresh ? _refresh : null,
-                )
-              else if (!state.hasProfiles && state.loadingInventory)
-                const _DeployProfilesSkeleton()
-              else if (!state.hasProfiles)
-                const AdminNotice('No profiles found on this server.')
-              else ...[
-                Text(
-                  'Profiles',
-                  style: theme.textTheme.titleMedium,
-                ),
-                const SizedBox(height: WingSpacing.sm),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
-                      child: SingleChildScrollView(
-                        key: const ValueKey('plugin-deploy-quick-select'),
-                        scrollDirection: Axis.horizontal,
-                        child: Row(
-                          children: [
-                            if (isRemoveMode) ...[
-                              StudioButtonPress(
-                                child: ChoiceChip(
-                                  key: const ValueKey(
-                                    'plugin-remove-select-all',
-                                  ),
-                                  showCheckmark: false,
-                                  label: Text(
-                                    'All installed (${allQuickSelectNames.length})',
-                                  ),
-                                  selected: allSelected,
-                                  onSelected:
-                                      state.deploying ||
-                                          allQuickSelectNames.isEmpty
-                                      ? null
-                                      : (_) => _applyQuickSelection(
-                                          allQuickSelectNames,
-                                        ),
-                                ),
-                              ),
-                              if (disabledRemovableDistinct) ...[
-                                const SizedBox(width: WingSpacing.xs),
-                                StudioButtonPress(
-                                  child: ChoiceChip(
-                                    key: const ValueKey(
-                                      'plugin-remove-select-disabled',
-                                    ),
-                                    showCheckmark: false,
-                                    label: Text(
-                                      'Disabled (${disabledRemovableNames.length})',
-                                    ),
-                                    selected: disabledRemovableSelected,
-                                    onSelected: state.deploying
-                                        ? null
-                                        : (_) => _applyQuickSelection(
-                                            disabledRemovableNames,
-                                          ),
-                                  ),
-                                ),
-                              ],
-                            ] else ...[
-                              StudioButtonPress(
-                                child: ChoiceChip(
-                                  key: const ValueKey(
-                                    'plugin-deploy-select-all',
-                                  ),
-                                  showCheckmark: false,
-                                  label: Text(
-                                    'All (${allQuickSelectNames.length})',
-                                  ),
-                                  selected: allSelected,
-                                  onSelected:
-                                      state.deploying ||
-                                          allQuickSelectNames.isEmpty
-                                      ? null
-                                      : (_) => _applyQuickSelection(
-                                          allQuickSelectNames,
-                                        ),
-                                ),
-                              ),
-                              if (needsSyncNames.isNotEmpty) ...[
-                                const SizedBox(width: WingSpacing.xs),
-                                StudioButtonPress(
-                                  child: ChoiceChip(
-                                    key: const ValueKey(
-                                      'plugin-deploy-select-needs-sync',
-                                    ),
-                                    showCheckmark: false,
-                                    label: Text(
-                                      target.isWingCompanion
-                                          ? 'Needs sync (${needsSyncNames.length})'
-                                          : 'Needs install or update (${needsSyncNames.length})',
-                                    ),
-                                    selected: needsSyncSelected,
-                                    onSelected: state.deploying
-                                        ? null
-                                        : (_) => _applyQuickSelection(
-                                            needsSyncNames,
-                                          ),
-                                  ),
-                                ),
-                              ],
-                              if (notInstalledDistinct) ...[
-                                const SizedBox(width: WingSpacing.xs),
-                                StudioButtonPress(
-                                  child: ChoiceChip(
-                                    key: const ValueKey(
-                                      'plugin-deploy-select-missing',
-                                    ),
-                                    showCheckmark: false,
-                                    label: Text(
-                                      'Missing (${notInstalledNames.length})',
-                                    ),
-                                    selected: notInstalledSelected,
-                                    onSelected: state.deploying
-                                        ? null
-                                        : (_) => _applyQuickSelection(
-                                            notInstalledNames,
-                                          ),
-                                  ),
-                                ),
-                              ],
-                            ],
-                            if (selectedCount > 0) ...[
-                              const SizedBox(width: WingSpacing.xs),
-                              StudioButtonPress(
-                                child: ChoiceChip(
-                                  key: const ValueKey(
-                                    'plugin-deploy-select-clear',
-                                  ),
-                                  showCheckmark: false,
-                                  label: const Text('Clear'),
-                                  selected: false,
-                                  onSelected: state.deploying
-                                      ? null
-                                      : (_) => _applyQuickSelection(const {}),
-                                ),
-                              ),
-                            ],
-                          ],
+                    if (_session.inspectedCapabilities case final caps?
+                        when caps.isNotEmpty) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      Card(
+                        key: const ValueKey(
+                          'plugin-deploy-capabilities-summary',
                         ),
-                      ),
-                    ),
-                    if (batchCardsRequest != null) ...[
-                      const SizedBox(width: WingSpacing.xs),
-                      StudioButtonPress(
-                        child: IconButton(
-                          key: const ValueKey('plugin-deploy-cards-all'),
-                          tooltip:
-                              'Ask default to approve Chat cards for all ${state.needsCardsCount} profiles',
-                          style: IconButton.styleFrom(
-                            minimumSize: const Size.square(48),
-                            fixedSize: const Size.square(48),
-                            backgroundColor: tokens.warning.withValues(
-                              alpha: 0.16,
-                            ),
-                            foregroundColor: tokens.warning,
-                            side: BorderSide(
-                              color: tokens.warning.withValues(alpha: 0.45),
-                            ),
-                            shape: const RoundedRectangleBorder(
-                              borderRadius: WingRadius.control,
-                            ),
+                        margin: EdgeInsets.zero,
+                        child: Padding(
+                          padding: const EdgeInsets.all(WingSpacing.md),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              Text(
+                                'Approved capabilities (${caps.declared.length})',
+                                style: theme.textTheme.labelMedium?.copyWith(
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: WingSpacing.xs),
+                              for (
+                                var i = 0;
+                                i < caps.declared.length;
+                                i++
+                              ) ...[
+                                if (i > 0)
+                                  const SizedBox(height: WingSpacing.xs),
+                                Text(
+                                  caps.declared[i],
+                                  style: tokens.typography.mono.copyWith(
+                                    fontWeight: FontWeight.w600,
+                                  ),
+                                ),
+                                if (caps.descriptionFor(caps.declared[i])
+                                    case final desc when desc.isNotEmpty) ...[
+                                  const SizedBox(height: 2),
+                                  Text(desc, style: theme.textTheme.bodySmall),
+                                ],
+                              ],
+                            ],
                           ),
-                          onPressed: () =>
-                              widget.openCardsChat!(batchCardsRequest),
-                          icon: const Icon(Icons.forum_outlined, size: 20),
                         ),
                       ),
                     ],
-                  ],
-                ),
-                if (!state.loadingInventory &&
-                    !state.deploying &&
-                    !state.hasFinishedRun &&
-                    !isRemoveMode &&
-                    needsSyncNames.isEmpty &&
-                    selectedCount == 0) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  Text(
-                    'All profiles already match. Select any profile to reinstall or sync.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: tokens.muted,
-                    ),
-                  ),
-                ] else if (!state.loadingInventory &&
-                    !state.deploying &&
-                    !state.hasFinishedRun &&
-                    isRemoveMode &&
-                    selectableNames.isEmpty) ...[
-                  const SizedBox(height: WingSpacing.sm),
-                  Text(
-                    'No removable user installations found on this server.',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: tokens.muted,
-                    ),
-                  ),
-                ],
-                const SizedBox(height: WingSpacing.sm),
-                AdminGroup(
-                  children: [
-                    for (final row in state.profiles)
-                      _DeployProfileRow(
-                        row: row,
-                        target: target,
-                        isRemoveMode: isRemoveMode,
-                        selected: selectedValid.contains(row.profile.name),
-                        onToggle:
-                            state.deploying || !row.canSelectForMode(_mode)
-                            ? null
-                            : (value) =>
-                                  _toggleProfile(row.profile.name, value),
-                        onAskCards:
-                            !isRemoveMode &&
-                                !state.deploying &&
-                                row.needsCardsReapproval &&
-                                widget.openCardsChat != null
-                            ? () => widget.openCardsChat!(
-                                _session.singleCardsRequest(row.profile.name),
-                              )
-                            : null,
+                    const SizedBox(height: WingSpacing.md),
+                  ] else ...[
+                    Text(
+                      'Uninstall user copies from selected profiles. Bundled plugins cannot be removed.',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: tokens.muted,
                       ),
+                    ),
+                    const SizedBox(height: WingSpacing.md),
                   ],
-                ),
-              ],
-            ],
+                  if (state.inventoryError != null && !state.hasProfiles)
+                    AdminNotice.error(
+                      state.inventoryError!,
+                      retry: state.canRefresh ? _refresh : null,
+                    )
+                  else if (!state.hasProfiles && state.loadingInventory)
+                    const _DeployProfilesSkeleton()
+                  else if (!state.hasProfiles)
+                    const AdminNotice('No profiles found on this server.')
+                  else ...[
+                    Text('Profiles', style: theme.textTheme.titleMedium),
+                    const SizedBox(height: WingSpacing.sm),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: SingleChildScrollView(
+                            key: const ValueKey('plugin-deploy-quick-select'),
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              children: [
+                                if (isRemoveMode) ...[
+                                  StudioButtonPress(
+                                    child: ChoiceChip(
+                                      key: const ValueKey(
+                                        'plugin-remove-select-all',
+                                      ),
+                                      showCheckmark: false,
+                                      label: Text(
+                                        'All installed (${allQuickSelectNames.length})',
+                                      ),
+                                      selected: allSelected,
+                                      onSelected:
+                                          state.deploying ||
+                                              allQuickSelectNames.isEmpty
+                                          ? null
+                                          : (_) => _applyQuickSelection(
+                                              allQuickSelectNames,
+                                            ),
+                                    ),
+                                  ),
+                                  if (disabledRemovableDistinct) ...[
+                                    const SizedBox(width: WingSpacing.xs),
+                                    StudioButtonPress(
+                                      child: ChoiceChip(
+                                        key: const ValueKey(
+                                          'plugin-remove-select-disabled',
+                                        ),
+                                        showCheckmark: false,
+                                        label: Text(
+                                          'Disabled (${disabledRemovableNames.length})',
+                                        ),
+                                        selected: disabledRemovableSelected,
+                                        onSelected: state.deploying
+                                            ? null
+                                            : (_) => _applyQuickSelection(
+                                                disabledRemovableNames,
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                ] else ...[
+                                  StudioButtonPress(
+                                    child: ChoiceChip(
+                                      key: const ValueKey(
+                                        'plugin-deploy-select-all',
+                                      ),
+                                      showCheckmark: false,
+                                      label: Text(
+                                        'All (${allQuickSelectNames.length})',
+                                      ),
+                                      selected: allSelected,
+                                      onSelected:
+                                          state.deploying ||
+                                              allQuickSelectNames.isEmpty
+                                          ? null
+                                          : (_) => _applyQuickSelection(
+                                              allQuickSelectNames,
+                                            ),
+                                    ),
+                                  ),
+                                  if (needsSyncNames.isNotEmpty) ...[
+                                    const SizedBox(width: WingSpacing.xs),
+                                    StudioButtonPress(
+                                      child: ChoiceChip(
+                                        key: const ValueKey(
+                                          'plugin-deploy-select-needs-sync',
+                                        ),
+                                        showCheckmark: false,
+                                        label: Text(
+                                          target.isWingCompanion
+                                              ? 'Needs sync (${needsSyncNames.length})'
+                                              : 'Needs install or update (${needsSyncNames.length})',
+                                        ),
+                                        selected: needsSyncSelected,
+                                        onSelected: state.deploying
+                                            ? null
+                                            : (_) => _applyQuickSelection(
+                                                needsSyncNames,
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                  if (notInstalledDistinct) ...[
+                                    const SizedBox(width: WingSpacing.xs),
+                                    StudioButtonPress(
+                                      child: ChoiceChip(
+                                        key: const ValueKey(
+                                          'plugin-deploy-select-missing',
+                                        ),
+                                        showCheckmark: false,
+                                        label: Text(
+                                          'Missing (${notInstalledNames.length})',
+                                        ),
+                                        selected: notInstalledSelected,
+                                        onSelected: state.deploying
+                                            ? null
+                                            : (_) => _applyQuickSelection(
+                                                notInstalledNames,
+                                              ),
+                                      ),
+                                    ),
+                                  ],
+                                ],
+                                if (selectedCount > 0) ...[
+                                  const SizedBox(width: WingSpacing.xs),
+                                  StudioButtonPress(
+                                    child: ChoiceChip(
+                                      key: const ValueKey(
+                                        'plugin-deploy-select-clear',
+                                      ),
+                                      showCheckmark: false,
+                                      label: const Text('Clear'),
+                                      selected: false,
+                                      onSelected: state.deploying
+                                          ? null
+                                          : (_) =>
+                                                _applyQuickSelection(const {}),
+                                    ),
+                                  ),
+                                ],
+                              ],
+                            ),
+                          ),
+                        ),
+                        if (batchCardsRequest != null) ...[
+                          const SizedBox(width: WingSpacing.xs),
+                          StudioButtonPress(
+                            child: IconButton(
+                              key: const ValueKey('plugin-deploy-cards-all'),
+                              tooltip:
+                                  'Ask default to approve Chat cards for all ${state.needsCardsCount} profiles',
+                              style: IconButton.styleFrom(
+                                minimumSize: const Size.square(48),
+                                fixedSize: const Size.square(48),
+                                backgroundColor: tokens.warning.withValues(
+                                  alpha: 0.16,
+                                ),
+                                foregroundColor: tokens.warning,
+                                side: BorderSide(
+                                  color: tokens.warning.withValues(alpha: 0.45),
+                                ),
+                                shape: const RoundedRectangleBorder(
+                                  borderRadius: WingRadius.control,
+                                ),
+                              ),
+                              onPressed: () =>
+                                  widget.openCardsChat!(batchCardsRequest),
+                              icon: const Icon(Icons.forum_outlined, size: 20),
+                            ),
+                          ),
+                        ],
+                      ],
+                    ),
+                    if (!state.loadingInventory &&
+                        !state.deploying &&
+                        !state.hasFinishedRun &&
+                        !isRemoveMode &&
+                        needsSyncNames.isEmpty &&
+                        selectedCount == 0) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      Text(
+                        'All profiles already match. Select any profile to reinstall or sync.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ] else if (!state.loadingInventory &&
+                        !state.deploying &&
+                        !state.hasFinishedRun &&
+                        isRemoveMode &&
+                        selectableNames.isEmpty) ...[
+                      const SizedBox(height: WingSpacing.sm),
+                      Text(
+                        'No removable user installations found on this server.',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: tokens.muted,
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: WingSpacing.sm),
+                    AdminGroup(
+                      children: [
+                        for (final row in state.profiles)
+                          _DeployProfileRow(
+                            row: row,
+                            target: target,
+                            isRemoveMode: isRemoveMode,
+                            selected: selectedValid.contains(row.profile.name),
+                            onToggle:
+                                state.deploying || !row.canSelectForMode(_mode)
+                                ? null
+                                : (value) =>
+                                      _toggleProfile(row.profile.name, value),
+                            onAskCards:
+                                !isRemoveMode &&
+                                    !state.deploying &&
+                                    row.needsCardsReapproval &&
+                                    widget.openCardsChat != null
+                                ? () => widget.openCardsChat!(
+                                    _session.singleCardsRequest(
+                                      row.profile.name,
+                                    ),
+                                  )
+                                : null,
+                          ),
+                      ],
+                    ),
+                  ],
+                ],
+              ),
             ),
           ),
         ),
