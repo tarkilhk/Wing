@@ -48,6 +48,48 @@ ROADMAP = frozenset({
     'administration checks edits and update refusal stay scoped',
     'saved answers edit regenerate branch and fork through Hermes',
 })
+# Measured CI durations (seconds) used for greedy LPT shard balancing.
+# Unlisted newly added ROADMAP cases still get assigned deterministically.
+ROADMAP_WEIGHTS = {
+    'teammate waits retain exact targets and stale delivery status': 74,
+    'live tool progress and plan recovery use the production conversation': 56,
+    'Hub skill update checks keep browsing and group updates scoped': 54,
+    'current chat account usage preserves route ownership through refresh and departure': 52,
+    'administration checks edits and update refusal stay scoped': 39,
+    'typed folder and website approvals retain scope and denial feedback': 38,
+    'completed child stays in current work while the parent streams': 35,
+    'subagents goals and background work keep their chat owner': 34,
+    'project discovery review delivery and input jump stay native': 32,
+    'draft model slash find outputs and context use the production chat': 30,
+    'saved answers edit regenerate branch and fork through Hermes': 28,
+    'refused turns retain their text through settlement and reopening': 28,
+    'Git review opens from chat and retains draft through held reads': 22,
+    'activity approvals and queued work keep their chat owner': 17,
+    'drawer settings profiles chats and projects work at large text': 16,
+    'native clarification answers from the composer with its captured generation': 11,
+    'a missing staged file restores as removable without sending': 8,
+}
+
+
+def shard_selection(spec: str) -> tuple[frozenset[str], bool]:
+    """Return (selected_cases, run_process_recovery) for a valid shard spec."""
+    if spec == 'critical-recovery':
+        return CRITICAL, True
+    match = re.fullmatch(r'roadmap:(\d+)/(\d+)', spec)
+    if not match:
+        raise ValueError('Shard must be "critical-recovery" or "roadmap:INDEX/TOTAL"')
+    index, total = int(match.group(1)), int(match.group(2))
+    if total < 2 or index < 1 or index > total:
+        raise ValueError('Roadmap shard must satisfy 1 <= INDEX <= TOTAL and TOTAL >= 2')
+    buckets: list[list[str]] = [[] for _ in range(total)]
+    loads = [0] * total
+    for name in sorted(ROADMAP, key=lambda item: (-ROADMAP_WEIGHTS.get(item, 30), item)):
+        target = min(range(total), key=lambda i: (loads[i], i))
+        buckets[target].append(name)
+        loads[target] += ROADMAP_WEIGHTS.get(name, 30)
+    return frozenset(buckets[index - 1]), False
+
+
 SUITES = (
     ('critical', 'integration_test/critical_journeys_test.dart', CRITICAL),
     ('roadmap', 'integration_test/roadmap_emulator_test.dart', ROADMAP),
@@ -191,10 +233,24 @@ def main() -> int:
                         help='Export production Flutter frames from journey capture points before retiring the emulator')
     parser.add_argument('--case', action='append',
                         help='Exact registered critical or roadmap case; repeat for focused acceptance')
+    parser.add_argument('--shard',
+                        help='Run one deterministic CI shard: "critical-recovery" or "roadmap:INDEX/TOTAL"')
     args = parser.parse_args()
-    selected = frozenset(args.case) if args.case else CRITICAL | ROADMAP
-    if not selected <= CRITICAL | ROADMAP:
-        parser.error('--case must name an exact registered critical or roadmap case')
+    if args.case and args.shard:
+        parser.error('--shard cannot be combined with --case')
+    if args.shard:
+        try:
+            selected, run_recovery = shard_selection(args.shard)
+        except ValueError as error:
+            parser.error(str(error))
+    elif args.case:
+        selected = frozenset(args.case)
+        run_recovery = False
+        if not selected <= CRITICAL | ROADMAP:
+            parser.error('--case must name an exact registered critical or roadmap case')
+    else:
+        selected = CRITICAL | ROADMAP
+        run_recovery = True
     suites = [(name, target, expected & selected) for name, target, expected in SUITES
               if expected & selected]
     os.chdir(ROOT)
@@ -204,8 +260,10 @@ def main() -> int:
     output.mkdir(parents=True, exist_ok=True, mode=0o700)
     android.OUTPUT = output
     before = fingerprint()
-    result = {'passed': False, 'scope': 'focused' if args.case else 'full',
+    result = {'passed': False, 'scope': 'shard' if args.shard else ('focused' if args.case else 'full'),
               'selected_cases': sorted(selected), 'source_before': before, 'suites': {}}
+    if args.shard:
+        result['shard'] = args.shard
     try:
         with nullcontext(args.device) if args.device else android.owned_emulator() as device:
             android.require_emulator(device)
@@ -218,7 +276,7 @@ def main() -> int:
             for name, target, expected in suites:
                 command = ['flutter', 'test', '--no-pub', '--no-uninstall', '-d', device,
                            '--reporter=json', target]
-                if args.case:
+                if args.case or (args.shard and name == 'roadmap'):
                     command.extend(['--name', '^(?:' + '|'.join(
                         re.escape(case) for case in sorted(expected)) + ')$'])
                 if args.capture_frames:
@@ -251,7 +309,7 @@ def main() -> int:
                 if not suite['passed']:
                     break
             else:
-                if args.case:
+                if not run_recovery:
                     result['passed'] = True
                 else:
                     result['process_recovery'] = process_recovery.run(device, output / 'process-recovery')

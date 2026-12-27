@@ -45,6 +45,8 @@ const _notificationFixtureCommand =
     'python3 tools/architecture/native_notification/prove_boundary.py';
 const _notificationDeviceCommand = 'python3 tools/qa/run_notification_gate.py';
 const _androidJourneyCommand = 'python3 scripts/test_journeys.py';
+const _shardedAndroidJourneyCommand =
+    r'python3 scripts/test_journeys.py --shard "${{ matrix.shard }}"';
 const _declarationBoundaryCommand =
     'python3 tools/architecture/native_notification/retired_declaration.py';
 const _declarationFixtureCommand =
@@ -162,6 +164,12 @@ List<String> checkRequiredQualityGates(Directory root) {
                       _runsFinalCommand(
                         entry.$2['run'],
                         _shardedChangedTestsCommand,
+                      )) ||
+                  (gate.$2 == _androidJourneyCommand &&
+                      _hasCompleteJourneyShardMatrix(candidate.job) &&
+                      _runsFinalCommand(
+                        entry.$2['run'],
+                        _shardedAndroidJourneyCommand,
                       ));
               if (!_hardFailure(entry.$2['continue-on-error']) ||
                   !_mandatory(entry.$2['if']) ||
@@ -256,6 +264,24 @@ bool _hasCompleteShardMatrix(Map job) {
   final actual = shards.map((e) => e.toString()).toList();
   return actual.length == expected.length &&
       actual.indexed.every((e) => e.$2 == expected[e.$1]);
+}
+
+bool _hasCompleteJourneyShardMatrix(Map job) {
+  final strategy = job['strategy'];
+  if (strategy is! Map || strategy['fail-fast'] != false) return false;
+  final matrix = strategy['matrix'];
+  if (matrix is! Map) return false;
+  final shards = matrix['shard'];
+  if (shards is! List || shards.length < 3) return false;
+  final values = shards.map((e) => e.toString()).toSet();
+  if (values.length != shards.length) return false;
+  if (!values.contains('critical-recovery')) return false;
+  final total = shards.length - 1;
+  final expected = {
+    'critical-recovery',
+    for (var i = 1; i <= total; i++) 'roadmap:$i/$total',
+  };
+  return values.length == expected.length && values.containsAll(expected);
 }
 
 /// Collect the required status-check job and (for `quality`) any mandatory,
