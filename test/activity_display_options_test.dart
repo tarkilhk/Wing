@@ -16,6 +16,8 @@ import 'package:wing/core/widgets/profile_live_execution.dart';
 import 'package:wing/core/widgets/profile_tool_call.dart';
 import 'package:wing/core/widgets/studio_error.dart';
 
+import 'helpers/pump_markdown_widget.dart';
+
 void main() {
   ToolCallPresentation readFileCall() => ToolCallPresentation.live(
     GatewayToolActivity.fromGatewayEvent('tool.complete', {
@@ -183,7 +185,56 @@ void main() {
       await tester.tap(find.byKey(const ValueKey('live-activity-toggle')));
       await tester.pumpAndSettle();
       expect(find.text('Inspecting workspace'), findsOneWidget);
-      expect(find.text('2 tools'), findsWidgets);
+      expect(find.byType(ProfileToolCall), findsNWidgets(2));
+      expect(
+        find.byKey(const ValueKey('live-activity-minimal-collapse')),
+        findsOneWidget,
+      );
+
+      // Tapping Focus Card header inside expanded Minimal opens reasoning
+      // without collapsing the entire Minimal view.
+      await tester.tap(find.byKey(const ValueKey('live-activity-toggle')));
+      await tester.pumpAndSettle();
+      await tester.settleMarkdown();
+      expect(find.text('Details.', findRichText: true), findsOneWidget);
+      expect(find.byType(ProfileToolCall), findsNWidgets(2));
+
+      // Tapping the dedicated Minimal collapse toggle collapses back to 1 row.
+      await tester.tap(
+        find.byKey(const ValueKey('live-activity-minimal-collapse')),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Activity · 2 tools'), findsOneWidget);
+      expect(find.text('Inspecting workspace'), findsNothing);
+
+      // Minimal + collapseLiveThinking still allows expanding active reasoning.
+      await tester.pumpWidget(
+        frame(
+          ProfileLiveExecution(
+            key: const ValueKey('minimal-plus-quiet-thinking'),
+            entries: [
+              liveReasoning('r1', '## Deep check\n\nHidden body.'),
+              liveTool('t1'),
+            ],
+            running: true,
+          ),
+          options: const ActivityDisplayOptions(
+            detailStyle: ActivityDetailStyle.minimal,
+            collapseLiveThinking: true,
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('Activity · 1 tool'), findsOneWidget);
+      await tester.tap(find.byKey(const ValueKey('live-activity-toggle')));
+      await tester.pumpAndSettle();
+      expect(find.text('Thinking'), findsOneWidget);
+      expect(find.text('Deep check'), findsNothing);
+      await tester.tap(find.byKey(const ValueKey('live-activity-toggle')));
+      await tester.pumpAndSettle();
+      await tester.settleMarkdown();
+      expect(find.text('Deep check'), findsWidgets);
+      expect(find.text('Hidden body.', findRichText: true), findsOneWidget);
 
       // Single tool singular grammar
       await tester.pumpWidget(
@@ -234,12 +285,14 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('Thinking'), findsOneWidget);
       expect(find.text('Deep analysis'), findsNothing);
-      expect(find.text('1 tool'), findsOneWidget);
+      expect(find.text('Body text.'), findsNothing);
+      expect(find.byType(ProfileToolCall), findsOneWidget);
 
       await tester.tap(find.byKey(const ValueKey('live-activity-toggle')));
       await tester.pumpAndSettle();
-      expect(find.text('Reasoning'), findsOneWidget);
-      expect(find.text('Deep analysis'), findsOneWidget);
+      await tester.settleMarkdown();
+      expect(find.text('Deep analysis'), findsWidgets);
+      expect(find.text('Body text.', findRichText: true), findsOneWidget);
     },
   );
 

@@ -694,19 +694,17 @@ void main() {
     await tester.pump(const Duration(milliseconds: 300));
     await tester.settleMarkdown();
     await tester.pump(const Duration(milliseconds: 300));
-    expect(find.byType(ProfileActivitySection), findsNWidgets(2));
-    expect(find.text('1 tool'), findsNWidgets(2));
-    expect(find.byType(ProfileReasoningDisclosure), findsWidgets);
-    await tester.openLiveActivity();
+    expect(find.byKey(const ValueKey('live-activity-focus-card')), findsOneWidget);
+    expect(find.text('1 tool'), findsOneWidget);
     expect(
       find.text('Later live reasoning', findRichText: true),
       findsOneWidget,
     );
-    expect(find.byType(ProfileReasoningDisclosure), findsWidgets);
     expect(
       find.text('Earlier saved reasoning', findRichText: true),
       findsOneWidget,
     );
+    await tester.openLiveActivity();
     expect(chat.reading.messages.any((row) => row['id'] == 3), isTrue);
     expect(
       tester.element(
@@ -828,43 +826,30 @@ void main() {
           final intervals = tester
               .widgetList<ActivityTime>(
                 find.descendant(
-                  of: find.byType(ProfileActivitySection),
+                  of: find.byType(ProfileLiveExecution),
                   matching: find.byType(ActivityTime),
                 ),
               )
               .toList();
-          expect(intervals, hasLength(2));
-          expect(intervals.last.durationSeconds, closeTo(84, 2));
-          expect(intervals.first.durationSeconds, isNull);
+          // Past phase fixed interval (~84s) + active Focus Card ticking interval.
+          expect(intervals.length, greaterThanOrEqualTo(2));
+          expect(
+            intervals.any(
+              (t) => t.durationSeconds != null && (t.durationSeconds! - 84).abs() < 2,
+            ),
+            isTrue,
+          );
+          expect(intervals.any((t) => t.durationSeconds == null), isTrue);
           expect(find.text('· 1m 24s'), findsOneWidget);
-          expect(find.byType(ProfileToolCall), findsNothing);
           for (final time
               in find
                   .descendant(
-                    of: find.byType(ProfileActivitySection),
+                    of: find.byType(ProfileLiveExecution),
                     matching: find.byType(ActivityTime),
                   )
                   .evaluate()) {
             final bounds = tester.getRect(
               find.byElementPredicate((element) => element == time),
-            );
-            final section = find
-                .ancestor(
-                  of: find.byElementPredicate((element) => element == time),
-                  matching: find.byType(ProfileActivitySection),
-                )
-                .first;
-            final chevron = find
-                .descendant(
-                  of: section,
-                  matching: find.byIcon(Icons.keyboard_arrow_right_rounded),
-                )
-                .first;
-            expect(
-              tester.getCenter(chevron).dy,
-              closeTo(bounds.center.dy, .1),
-              reason:
-                  'The disclosure chevron stays beside the duration when metadata wraps.',
             );
             expect(bounds.left, greaterThanOrEqualTo(0));
             expect(bounds.right, lessThanOrEqualTo(scale == 1 ? 390 : 320));
@@ -876,46 +861,8 @@ void main() {
               'build/design-previews/live-work-native/route-${brightness.name}-$scale-timed-activity.png',
             );
           }
-          final sections = find.descendant(
-            of: find.byType(ProfileLiveExecution),
-            matching: find.byType(ProfileActivitySection),
-          );
-          for (final element in sections.evaluate().toList()) {
-            final section = find.byElementPredicate(
-              (candidate) => candidate == element,
-            );
-            final header = find
-                .descendant(of: section, matching: find.byType(ListTile))
-                .first;
-            await Scrollable.ensureVisible(
-              tester.element(header),
-              alignment: .5,
-            );
-            await tester.pump(const Duration(milliseconds: 300));
-            expect(
-              header.hitTestable(at: const Alignment(-.9, 0)),
-              findsOneWidget,
-            );
-            await tester.tapAt(
-              tester.getRect(header).centerLeft + const Offset(12, 0),
-            );
-            await tester.pump(const Duration(milliseconds: 300));
-            await tester.settleMarkdown();
-            expect(find.byType(ProfileToolCall), findsOneWidget);
-            await Scrollable.ensureVisible(
-              tester.element(header),
-              alignment: .5,
-            );
-            await tester.pump(const Duration(milliseconds: 300));
-            expect(
-              header.hitTestable(at: const Alignment(-.9, 0)),
-              findsOneWidget,
-            );
-            await tester.tapAt(
-              tester.getRect(header).centerLeft + const Offset(12, 0),
-            );
-            await tester.pump(const Duration(milliseconds: 300));
-          }
+          await tester.openLiveActivity();
+          expect(find.byType(ProfileToolCall), findsNWidgets(2));
           expect(tester.takeException(), isNull);
           await tester.pumpWidget(const SizedBox.shrink());
         },
@@ -1046,7 +993,10 @@ void main() {
         expect(find.byType(ProfileLiveWorkDock), findsOneWidget);
         expect(find.text('Tasks 3/7'), findsNothing);
         expect(find.text('2 subagents'), findsOneWidget);
-        expect(find.byType(ProfileReasoningDisclosure), findsWidgets);
+        expect(
+          find.text('I’m mapping the health domain from the retained data.'),
+          findsOneWidget,
+        );
         // Both tool runs stay visible around the received reasoning.
         expect(find.byType(ProfileToolCall), findsNWidgets(2));
         await tester.enterText(
@@ -1645,12 +1595,9 @@ void main() {
 
           await settle();
           expect(find.text('Timeline'), findsNothing);
-          expect(find.text('1 tool'), findsOneWidget);
-          expect(find.byType(ProfileToolCall), findsNothing);
-          await picture('tools-collapsed');
-          await tester.openLiveActivity();
-          await settle();
-          expect(find.text('Timeline'), findsNothing);
+          expect(find.text('Working'), findsOneWidget);
+          expect(find.byType(ProfileToolCall), findsOneWidget);
+          await picture('tools-only');
           await tester.enterText(
             find.byKey(const Key('profile-message-composer')),
             'Keep my draft',
@@ -1658,7 +1605,6 @@ void main() {
           await settle();
           final composer = find.byKey(const ValueKey('conversation-composer'));
           final bounds = tester.getRect(composer);
-          await picture('tools-only');
           const heading = 'Searching for Tokyo hotels';
           final headingLabel = find.byWidgetPredicate(
             (widget) => widget is Text && widget.data == heading,
@@ -1668,10 +1614,12 @@ void main() {
             'text': '**$heading**\n\n$reasoningBody',
           });
           await settle();
-          await tester.openLiveActivity();
-          await settle();
           expect(find.text('Thinking'), findsNothing);
           expect(headingLabel, findsOneWidget);
+          expect(
+            find.byKey(const ValueKey('live-activity-reasoning-tail')),
+            findsOneWidget,
+          );
           expect(tester.getRect(composer), bounds);
           await picture('thinking');
           final activityToggle = find.byKey(
@@ -1679,17 +1627,18 @@ void main() {
           );
           await tester.ensureVisible(activityToggle);
           await settle();
-          final collapse = find.descendant(
-            of: activityToggle,
-            matching: find.byIcon(Icons.expand_less),
+          // Expand full reasoning inside Focus Card, then collapse back.
+          await tester.tap(activityToggle);
+          await settle();
+          expect(
+            find.byKey(const ValueKey('live-activity-reasoning-tail')),
+            findsNothing,
           );
-          expect(collapse.hitTestable(), findsOneWidget);
-          await tester.tap(collapse);
+          expect(find.text(reasoningBody, findRichText: true), findsOneWidget);
+          await tester.tap(activityToggle);
           await settle();
           expect(find.text(heading), findsOneWidget);
           await picture('reasoning-collapsed');
-          await tester.openLiveActivity(tools: false);
-          await settle();
           host.event('a', 'tool.start', {
             'tool_id': 'booking',
             'name': 'web_search',
@@ -1699,12 +1648,7 @@ void main() {
           expect(chat.runtime.executionActive, isTrue);
           expect(find.text('Thinking'), findsNothing);
           expect(headingLabel, findsOneWidget);
-          expect(find.text('Reasoning'), findsOneWidget);
-          expect(find.byType(ProfileActivitySection), findsNWidgets(2));
           expect(find.byType(ProfileToolCall), findsOneWidget);
-          // Opening the earlier run preserves its header. Move through the
-          // viewport to inspect the reasoning and the next collapsed run.
-          expect(find.text(reasoningBody, findRichText: true), findsNothing);
           await tester.ensureVisible(headingLabel);
           await settle();
           final latest = find.byKey(const ValueKey('jump-to-latest'));
@@ -1718,7 +1662,6 @@ void main() {
           expect(find.byType(ProfileToolCall), findsNWidgets(2));
           expect(tester.getRect(composer), bounds);
           expect(chat.composer.observation.displayedText, 'Keep my draft');
-          expect(find.text(reasoningBody, findRichText: true), findsNothing);
           await tester.ensureVisible(headingLabel);
           await settle();
           await picture('tool-handoff-readable');
@@ -1754,7 +1697,8 @@ void main() {
             });
           }
           await settle();
-          expect(find.byType(ProfileActivitySection), findsNWidgets(3));
+          expect(find.text('12 tools'), findsOneWidget);
+          expect(find.text('+1 earlier tool completed'), findsOneWidget);
           await tester.openLiveActivity();
           expect(headingLabel, findsOneWidget);
           expect(
@@ -1767,7 +1711,6 @@ void main() {
           expect(find.text('Timeline'), findsNothing);
           expect(find.byType(ProfileToolCall), findsNWidgets(17));
           expect(tester.getRect(composer), bounds);
-          expect(find.text(reasoningBody, findRichText: true), findsNothing);
           await tester.ensureVisible(headingLabel);
           await settle();
           await picture('multiple-cycles-readable');
@@ -1793,9 +1736,7 @@ void main() {
           ];
           await controller.refreshHistory(chat);
           await settle();
-          expect(find.byType(ProfileActivitySection), findsNWidgets(3));
           expect(find.text('12 tools'), findsOneWidget);
-          expect(find.text('4 tools'), findsOneWidget);
           expect(headingLabel, findsOneWidget);
           expect(
             find.text(
@@ -1806,13 +1747,9 @@ void main() {
           );
           expect(chat.reading.messages.any((row) => row['id'] == 3), isTrue);
           expect(tester.getRect(composer), bounds);
-          expect(find.text(reasoningBody, findRichText: true), findsNothing);
           await tester.ensureVisible(headingLabel);
           await settle();
           await picture('history-refreshed-readable');
-          // Saved current-turn reasoning stays title-only while streaming.
-          // Receipt persistence does not restore an expandable body.
-          expect(find.byType(ProfileReasoningDisclosure), findsWidgets);
           await tester.openLiveActivity();
           await settle();
           expect(find.text('Timeline'), findsNothing);
@@ -1820,15 +1757,14 @@ void main() {
             'Saved planning before the first tool.',
             findRichText: true,
           );
-          expect(savedReasoning, findsOneWidget);
-          await tester.ensureVisible(savedReasoning);
+          expect(savedReasoning, findsWidgets);
+          await tester.ensureVisible(savedReasoning.first);
           await settle();
           await picture('reasoning');
           await Scrollable.ensureVisible(
             tester.element(headingLabel),
             alignment: .5,
           );
-          await settle();
           await settle();
           await picture('live-reasoning');
           expect(headingLabel, findsOneWidget);

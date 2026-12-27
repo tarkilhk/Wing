@@ -23,7 +23,7 @@ import 'package:wing/core/models/user_message_content.dart';
 import 'dart:async';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/studio_error.dart';
-import 'package:wing/core/widgets/profile_tool_activity.dart';
+import 'package:wing/core/widgets/profile_tool_call.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/services/bots_session.dart';
 import 'package:wing/core/widgets/subagent_timeline.dart';
@@ -1373,24 +1373,13 @@ void main() {
     await tester.tap(find.text('Inspect the release'));
     await until(
       tester,
-      () => find.text('12 tools').evaluate().isNotEmpty,
+      () => find.text('+9 earlier tools completed').evaluate().isNotEmpty,
       'the child timeline with saved and live tools',
     );
-    expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('live-activity-toggle')),
-        matching: find.text('12 tools'),
-      ),
-      findsOneWidget,
-      reason: tester
-          .widgetList<Text>(find.byType(Text))
-          .map((w) => w.data)
-          .whereType<String>()
-          .join(' | '),
-    );
+    expect(find.text('Check saved evidence'), findsOneWidget);
     expect(find.byType(ProfileLiveExecution), findsOneWidget);
     await tester.openLiveActivity();
-    expect(find.byType(ProfileActivitySection), findsOneWidget);
+    expect(find.byType(ProfileToolCall), findsNWidgets(12));
     fixture.childEvents.add({
       'session_id': 'child-session',
       'seq': 3,
@@ -1401,17 +1390,14 @@ void main() {
     await tester.pump();
     await tester.pumpAndSettle();
     expect(
-      find.descendant(
-        of: find.byKey(const ValueKey('live-activity-toggle')),
-        matching: find.text('12 tools'),
-      ),
+      find.text('Check saved evidence'),
       findsOneWidget,
       reason:
           'Saved work and the retained final replay must stay in one reply Activity',
     );
     expect(find.byType(ProfileLiveExecution), findsOneWidget);
     await tester.openLiveActivity();
-    expect(find.byType(ProfileActivitySection), findsOneWidget);
+    expect(find.byType(ProfileToolCall), findsNWidgets(12));
     await tester.tap(find.byTooltip('Close subagent activity'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));

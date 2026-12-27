@@ -1711,31 +1711,33 @@ void main() {
       find.text('The native response.', findRichText: true),
       findsOneWidget,
     );
-    // Opening the compact stack reveals newest-first reasoning and tool runs.
-    await tester.openLiveActivity(tools: false);
-    expect(find.text('1 tool'), findsNWidgets(2));
+    // Live work opens chronologically: past reasoning on the rail above the
+    // active Focus Card.
     expect(find.text('Inspect the contract.'), findsOneWidget);
     expect(find.text('Compare the results.'), findsOneWidget);
-    expect(find.byType(ProfileToolCall), findsNothing);
+    expect(find.text('1 tool'), findsOneWidget);
+    // Past phase is collapsed by default while its running tool auto-expands
+    // on phase promotion; expanding live activity reveals all tools in order.
     await tester.openLiveActivity();
-    expect(find.byType(ProfileReasoningDisclosure), findsNWidgets(2));
     final first = find.byWidgetPredicate(
       (widget) => widget is ProfileToolCall && widget.call.callId == 'first',
     );
     final second = find.byWidgetPredicate(
       (widget) => widget is ProfileToolCall && widget.call.callId == 'second',
     );
+    expect(first, findsOneWidget);
+    expect(second, findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Inspect the contract.')).dy,
-      greaterThan(tester.getTopLeft(first).dy),
+      tester.getTopLeft(find.text('Inspect the contract.').first).dy,
+      lessThan(tester.getTopLeft(first).dy),
     );
     expect(
       tester.getTopLeft(first).dy,
-      greaterThan(tester.getTopLeft(find.text('Compare the results.')).dy),
+      lessThan(tester.getTopLeft(find.text('Compare the results.').first).dy),
     );
     expect(
-      tester.getTopLeft(find.text('Compare the results.')).dy,
-      greaterThan(tester.getTopLeft(second).dy),
+      tester.getTopLeft(find.text('Compare the results.').first).dy,
+      lessThan(tester.getTopLeft(second).dy),
     );
     expect(find.text('Timeline'), findsNothing);
     expect(tester.takeException(), isNull);

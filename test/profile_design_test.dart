@@ -356,7 +356,7 @@ void main() {
       expect(
         find.descendant(
           of: find.byType(ProfileLiveExecution),
-          matching: find.byType(ProfileActivitySection),
+          matching: find.byKey(const ValueKey('live-activity-focus-card')),
         ),
         findsOneWidget,
       );

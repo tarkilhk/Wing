@@ -6,6 +6,7 @@ import 'package:wing/core/widgets/studio_loading.dart';
 import '../widgets/recent_conversations/conversation_gestures.dart';
 import '../widgets/recent_conversations/conversation_route_scope.dart';
 import '../models/chat_output.dart';
+import '../models/git_review.dart';
 import '../services/server_connection_status.dart';
 import '../models/notification_focus.dart';
 import '../models/transcript_timeline.dart' as timeline_facts;
@@ -1018,11 +1019,16 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
     final growingRow =
         _rows[_streamingPresentationId]?.currentContext?.findRenderObject()
             as TranscriptAnchorBox?;
+    final liveEntriesChanged =
+        widget.activity?.live == true &&
+        (widget.activity?.entries.isNotEmpty ?? false) &&
+        !listEquals(oldWidget.activity?.entries, widget.activity?.entries);
     if (!atBottom &&
         !segmentChanged &&
         ((_newestId != null && newest != null && newest != _newestId) ||
             (widget.presentation.streaming.isNotEmpty &&
-                widget.presentation.streaming != _streaming))) {
+                widget.presentation.streaming != _streaming) ||
+            liveEntriesChanged)) {
       _hasNewContent = true;
     }
     if (segmentChanged ||
@@ -1133,6 +1139,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
 
   Object? _liveExecutionInputs;
   List<ChatActivityEntry>? _liveExecutionEntries;
+  List<GitReviewWorktree>? _liveExecutionWorktrees;
   Widget? _liveExecutionView;
 
   // Callbacks borrow the current route configuration. Replacing an equivalent
@@ -1145,6 +1152,7 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         (activity.entries.isEmpty && _joinedLiveActivity == null)) {
       _liveExecutionInputs = null;
       _liveExecutionEntries = null;
+      _liveExecutionWorktrees = null;
       _liveExecutionView = null;
       return null;
     }
@@ -1157,17 +1165,23 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
       activity.beforeMessagePresentationId,
       timing,
       activity.live,
+      activity.runtime.mainActivity == ChatMainActivity.writing,
       activity.indicatorRevision,
+      activity.goal,
+      activity.activeSubagentCount,
+      activity.hasSavedLiveActivity,
       widget.loadImage,
       widget.onOpenResource,
       widget.onShareResource,
     );
     if (_liveExecutionInputs == inputs &&
-        listEquals(_liveExecutionEntries, activity.entries)) {
+        listEquals(_liveExecutionEntries, activity.entries) &&
+        listEquals(_liveExecutionWorktrees, activity.worktrees)) {
       return _liveExecutionView;
     }
     _liveExecutionInputs = inputs;
     _liveExecutionEntries = List.of(activity.entries);
+    _liveExecutionWorktrees = List.of(activity.worktrees);
     return _liveExecutionView = activity.liveExecution(
       savedActivity: _joinedLiveActivity,
       startedAt: timing.start,
@@ -1206,7 +1220,9 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
         ? widget.presentation.timeline
         : widget.presentation.timeline.through(_readingThrough!);
     _rebuildTimelineRailIndex(timeline);
-    _joinedLiveActivity = widget.activity?.live == true
+    _joinedLiveActivity =
+        (widget.activity?.live == true ||
+            widget.activity?.hasFailedExecution == true)
         ? timeline.adjacentLiveActivity
         : null;
     final rows = timeline.sections.reversed
@@ -1489,8 +1505,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                     onHeightChanged: (row, height) =>
                         _recordRowHeight(_executionRow, row, height),
                     child: Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: WingSpacing.lg,
+                      padding: EdgeInsets.symmetric(
+                        horizontal: BotConversationScope.maybeOf(context) == null
+                            ? WingSpacing.lg
+                            : 12,
                       ),
                       child: _liveExecution!,
                     ),
@@ -1507,8 +1525,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                   final clearActivity =
                       !section.isActivity &&
                       ProfileMessage.usesBotFrame(context, row.message) &&
-                      rowIndex + 1 < rows.length &&
-                      rows[rowIndex + 1].isActivity;
+                      ((executionIndex != null &&
+                              contentIndex + 1 == executionIndex) ||
+                          (rowIndex + 1 < rows.length &&
+                              rows[rowIndex + 1].isActivity));
                   return TranscriptScrollAnchor(
                     key: keys[rowIndex],
                     initialHeight: _rowHeights[keys[rowIndex]] ?? 0,

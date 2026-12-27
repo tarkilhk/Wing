@@ -27,6 +27,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:wing/core/models/gateway_sensitive_prompt.dart';
 import 'package:wing/core/models/gateway_activity.dart';
+import 'package:wing/core/models/session_control.dart';
 import 'package:wing/core/widgets/profile_execution_activity.dart';
 import 'package:wing/core/widgets/profile_activity_tabs.dart';
 import 'package:wing/core/widgets/profile_tool_activity.dart';
@@ -975,7 +976,7 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
       );
       await tester.pumpAndSettle();
       final activity = find.byKey(const ValueKey('live-activity-toggle'));
-      expect(find.text('2 tools'), findsOneWidget);
+      expect(find.text('Activity · 2 tools'), findsOneWidget);
       final answer = find.text('The received final answer.');
       expect(activity, findsOneWidget);
       expect(
@@ -989,7 +990,7 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
           .toList();
       expect(
         calls.map((widget) => widget.call.callId ?? widget.call.requestId),
-        ['after', 'decision', 'before'],
+        ['before', 'decision', 'after'],
       );
       expect(
         find.descendant(
@@ -2257,6 +2258,212 @@ void main({Future<void> Function(WidgetTester, String)? capture}) {
       await tester.pumpAndSettle();
       expect(chat.reading.historyError, isNull);
       expect(chat.reading.messages.length, greaterThanOrEqualTo(100));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'live entry growth shows New activity when scrolled up and goal updates refresh retained execution',
+    (tester) async {
+      final inspection = ProfileSupervisionSession(
+        controller: controller,
+        chat: chat,
+      );
+      addTearDown(inspection.dispose);
+      final rows = [
+        for (var i = 1; i <= 30; i++)
+          {'id': i, 'role': i.isOdd ? 'user' : 'assistant', 'content': 'Msg $i'},
+      ];
+      runtime.beginTurn(submitting: false);
+      runtime.observeReasoning('reasoning.delta', {'text': 'Checking logs'});
+
+      Future<void> pumpTranscript({SessionGoal? goal}) async {
+        final projection = ChatTranscriptProjection(
+          savedRows: rows,
+          streamingMessage: null,
+          runtime: runtime.observation,
+          presentationId: (row) => row['id']!,
+          liveAnswering: true,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Scaffold(
+              body: ProfileTranscript(
+                presentation: TranscriptPresentation.capture(
+                  identity: chat.key,
+                  reader: chat.reading,
+                  timeline: projection.timeline,
+                  needsInput: false,
+                  turnAdmissionBlocked: false,
+                ),
+                onRefreshHistory: () async {},
+                messageBuilder: (entry) => Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 16),
+                  child: Text(entry.message.text),
+                ),
+                tail: const [],
+                activity: ConversationActivity(
+                  runtime: runtime.observation,
+                  entries: projection.activity,
+                  todos: const [],
+                  inspection: inspection,
+                  agentsBuilder: () => const SizedBox.shrink(),
+                  live: true,
+                  taskCount: 0,
+                  agentCount: 0,
+                  goal: goal,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      await pumpTranscript();
+      expect(find.text('Checking logs'), findsOneWidget);
+
+      // Metadata-only goal update must invalidate retained live execution cache.
+      await pumpTranscript(
+        goal: const SessionGoal(
+          title: 'Ship release',
+          status: SessionGoalStatus.active,
+          turnsUsed: 2,
+          maxTurns: 8,
+          contract: SessionGoalContract(
+            outcome: 'Done',
+            verification: 'Pass',
+            constraints: 'Stock',
+            boundaries: 'Client',
+            stopWhen: 'Green',
+          ),
+          subgoals: [],
+          gates: [],
+        ),
+      );
+      expect(find.text('Ship release · 2/8 turns'), findsOneWidget);
+
+      // Scroll away from latest: initially shows Latest, then New activity on new live tool.
+      final scroll = tester.widget<ListView>(list).controller!;
+      scroll.jumpTo(300);
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+      expect(find.byTooltip('Latest'), findsOneWidget);
+
+      runtime.observeTool('tool.start', {
+        'tool_id': 'live-check',
+        'name': 'read_file',
+      });
+      await pumpTranscript(
+        goal: const SessionGoal(
+          title: 'Ship release',
+          status: SessionGoalStatus.active,
+          turnsUsed: 2,
+          maxTurns: 8,
+          contract: SessionGoalContract(
+            outcome: 'Done',
+            verification: 'Pass',
+            constraints: 'Stock',
+            boundaries: 'Client',
+            stopWhen: 'Green',
+          ),
+          subgoals: [],
+          gates: [],
+        ),
+      );
+      await tester.pump();
+      expect(find.byTooltip('New activity'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'terminal runtime failure retains danger Focus Card through ConversationActivity until history reconciles',
+    (tester) async {
+      final inspection = ProfileSupervisionSession(
+        controller: controller,
+        chat: chat,
+      );
+      addTearDown(inspection.dispose);
+      final rows = [
+        {'id': 1, 'role': 'user', 'content': 'Run failing command'},
+      ];
+      runtime.beginTurn(submitting: false);
+      runtime.observeReasoning('reasoning.delta', {'text': 'Running check'});
+      runtime.observeTool('tool.complete', {
+        'tool_id': 'bad-cmd',
+        'name': 'terminal',
+        'result': '{"exit_code":1,"error":"Permission denied"}',
+      });
+      runtime.completeTurn(
+        failed: true,
+        cancelled: false,
+        error: 'Execution failed',
+      );
+      expect(runtime.observation.execution, facts.ChatExecution.failed);
+      expect(runtime.observation.executionActive, isFalse);
+
+      Future<void> pumpFailed({required bool live}) async {
+        final projection = ChatTranscriptProjection(
+          savedRows: rows,
+          streamingMessage: null,
+          runtime: runtime.observation,
+          presentationId: (row) => row['id']!,
+          liveAnswering: live,
+        );
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: wingTheme(Brightness.dark),
+            home: Scaffold(
+              body: ProfileTranscript(
+                presentation: TranscriptPresentation.capture(
+                  identity: chat.key,
+                  reader: chat.reading,
+                  timeline: projection.timeline,
+                  needsInput: false,
+                  turnAdmissionBlocked: false,
+                ),
+                onRefreshHistory: () async {},
+                messageBuilder: (entry) => Text(entry.message.text),
+                tail: const [],
+                activity: ConversationActivity(
+                  runtime: runtime.observation,
+                  entries: projection.activity,
+                  beforeMessagePresentationId:
+                      projection.retainedActivityBeforePresentationId,
+                  todos: const [],
+                  inspection: inspection,
+                  agentsBuilder: () => const SizedBox.shrink(),
+                  live: live,
+                  taskCount: 0,
+                  agentCount: 0,
+                ),
+              ),
+            ),
+          ),
+        );
+        await tester.pump(const Duration(milliseconds: 300));
+      }
+
+      // Production passes live: false once executionActive is false on failure.
+      await pumpFailed(live: false);
+      final cardFinder = find.byKey(const ValueKey('live-activity-focus-card'));
+      expect(cardFinder, findsOneWidget);
+      final card = tester.widget<Container>(cardFinder);
+      final border = (card.decoration! as BoxDecoration).border! as Border;
+      expect(
+        border.top.color,
+        wingTheme(Brightness.dark).extension<WingTokens>()!.danger,
+      );
+      expect(find.byTooltip('Failed'), findsOneWidget);
+      expect(find.byTooltip('Working'), findsNothing);
+      expect(find.text('Running check'), findsOneWidget);
+
+      // Once saved history reconciles and clears native entries, the failed Focus Card retires.
+      runtime.reconcileHistoricalActivity();
+      await pumpFailed(live: false);
+      expect(cardFinder, findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

@@ -148,6 +148,7 @@ class _SubagentTimelineState extends State<SubagentTimeline> {
         inspection: session,
         agentsBuilder: () => widget.agentsBuilder(session),
         live: session.liveAnswering,
+        hasSavedLiveActivity: projection.timeline.adjacentLiveActivity != null,
         taskCount: session.todos.length,
         agentCount: session.state.subagents.length,
       );

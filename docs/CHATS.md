@@ -53,8 +53,9 @@ Search follows the same visibility choice.
 
 Create a chat, choose a profile and send a message. Replies stream into the conversation with code, tables and available tool activity. Your draft and attached files stay in place if you navigate away.
 
-While a reply streams, Activity contains tool calls. Reasoning appears directly
-in the conversation between tool runs. The compact bar above your draft shows
+While a reply streams, live work appears chronologically with earlier steps on a
+quiet rail above the active Focus Card showing current reasoning and tool calls,
+then folds into saved Activity when the reply finishes. The compact bar above your draft shows
 subagents and completed/total tasks. Tap either side to open its drawer, then
 swipe left or right to switch. Swiping up on either bar opens its category at
 compact height; swipe up again to maximize. Swipe anywhere in the panel up to

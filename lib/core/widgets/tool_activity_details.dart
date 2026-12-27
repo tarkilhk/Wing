@@ -28,6 +28,29 @@ const _toolInsets = EdgeInsets.all(WingSpacing.sm);
 const _toolHorizontalInsets = EdgeInsets.only(left: WingSpacing.sm);
 const _toolVerticalInsets = EdgeInsets.symmetric(vertical: WingSpacing.sm);
 
+/// Signals that an [ActivityDetailsCard] is already hosted inside an elevated
+/// Studio surface (such as the live Focus Card) so it renders flush without
+/// double borders.
+class ActivityCardSurfaceScope extends InheritedWidget {
+  const ActivityCardSurfaceScope({
+    super.key,
+    required this.embedded,
+    required super.child,
+  });
+
+  final bool embedded;
+
+  static bool isEmbedded(BuildContext context) =>
+      context
+          .dependOnInheritedWidgetOfExactType<ActivityCardSurfaceScope>()
+          ?.embedded ??
+      false;
+
+  @override
+  bool updateShouldNotify(ActivityCardSurfaceScope oldWidget) =>
+      oldWidget.embedded != embedded;
+}
+
 /// The accepted activity surface. Content renderers never add another frame.
 class ActivityDetailsCard extends StatelessWidget {
   const ActivityDetailsCard({super.key, required this.children});
@@ -36,13 +59,22 @@ class ActivityDetailsCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final colors = WingTokens.of(context);
+    final embedded = ActivityCardSurfaceScope.isEmbedded(context);
     return Container(
       margin: const EdgeInsets.symmetric(vertical: WingSpacing.xs),
-      decoration: BoxDecoration(
-        color: colors.raised,
-        border: Border.all(color: colors.border),
-        borderRadius: WingRadius.card,
-      ),
+      decoration: embedded
+          ? BoxDecoration(
+              color: colors.surface,
+              border: Border.symmetric(
+                horizontal: BorderSide(color: colors.border),
+              ),
+              borderRadius: WingRadius.control,
+            )
+          : BoxDecoration(
+              color: colors.raised,
+              border: Border.all(color: colors.border),
+              borderRadius: WingRadius.card,
+            ),
       clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,

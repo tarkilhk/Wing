@@ -43,11 +43,16 @@ extension PumpMarkdownWidget on WidgetTester {
       await pump();
       await pump(const Duration(milliseconds: 300));
     }
+    final focusCard = find.descendant(
+      of: section,
+      matching: find.byKey(const ValueKey('live-activity-focus-card')),
+    );
     final toggle = find.descendant(
       of: section,
       matching: find.byKey(const ValueKey('live-activity-toggle')),
     );
-    if (toggle.evaluate().isNotEmpty &&
+    if (focusCard.evaluate().isEmpty &&
+        toggle.evaluate().isNotEmpty &&
         find
             .descendant(of: toggle, matching: find.byIcon(Icons.chevron_right))
             .evaluate()
@@ -64,6 +69,76 @@ extension PumpMarkdownWidget on WidgetTester {
       await pump(const Duration(milliseconds: 300));
     }
     if (!tools) return;
+    final earlierSteps = find.descendant(
+      of: section,
+      matching: find.byKey(const ValueKey('live-activity-earlier-steps')),
+    );
+    if (earlierSteps.evaluate().isNotEmpty &&
+        find
+            .descendant(
+              of: earlierSteps,
+              matching: find.byIcon(Icons.chevron_right),
+            )
+            .evaluate()
+            .isNotEmpty) {
+      await Scrollable.ensureVisible(element(earlierSteps), alignment: .5);
+      await pump(const Duration(milliseconds: 300));
+      await tapAt(getRect(earlierSteps).centerLeft + const Offset(12, 0));
+      await pump();
+      await pump(const Duration(milliseconds: 300));
+    }
+    final pastSteps = find.descendant(
+      of: section,
+      matching: find.byWidgetPredicate((widget) {
+        final key = widget.key;
+        return key is ValueKey &&
+            key.value is (String, Object) &&
+            (key.value as (String, Object)).$1 == 'live-past-step';
+      }),
+    );
+    for (final element in pastSteps.evaluate().toList()) {
+      final step = find.byElementPredicate((candidate) => candidate == element);
+      final stepToggle = find
+          .descendant(of: step, matching: find.byType(InkWell))
+          .first;
+      if (find
+          .descendant(
+            of: stepToggle,
+            matching: find.byIcon(Icons.chevron_right),
+          )
+          .evaluate()
+          .isEmpty) {
+        continue;
+      }
+      await Scrollable.ensureVisible(this.element(stepToggle), alignment: .5);
+      await pump(const Duration(milliseconds: 300));
+      await tapAt(getRect(stepToggle).centerLeft + const Offset(12, 0));
+      await pump();
+      await pump(const Duration(milliseconds: 300));
+      await settleMarkdown();
+      await pump();
+    }
+    final toolsOverflow = find.descendant(
+      of: section,
+      matching: find.byKey(const ValueKey('live-activity-tools-overflow')),
+    );
+    if (toolsOverflow.evaluate().isNotEmpty &&
+        find
+            .descendant(
+              of: toolsOverflow,
+              matching: find.byIcon(Icons.chevron_right),
+            )
+            .evaluate()
+            .isNotEmpty) {
+      await Scrollable.ensureVisible(
+        element(toolsOverflow),
+        alignment: .5,
+      );
+      await pump(const Duration(milliseconds: 300));
+      await tapAt(getRect(toolsOverflow).centerLeft + const Offset(12, 0));
+      await pump();
+      await pump(const Duration(milliseconds: 300));
+    }
     final disclosures = find.descendant(
       of: section,
       matching: find.byType(ProfileActivitySection),

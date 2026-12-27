@@ -1,14 +1,23 @@
 # Tool activity
 
-While a reply is streaming, one compact row shows the latest reasoning heading
-and tool count. Tap it to open **Reasoning**. Newest work appears at the top and
-oldest at the bottom. Tools appear above the reasoning that preceded them; a
-late result updates its existing tool row without moving it.
+While a reply is streaming, Wing shows the active work chronologically: earlier
+completed steps sit above on a quiet vertical rail (heading, tool count,
+duration, and any running or failed badge), and the current step sits in one
+Focus Card with its heading, elapsed clock, a short 3-line reasoning preview,
+and live tool rows directly inside.
 
-Reasoning rows show only their title while streaming. Expand an **X tools** row
-to inspect its tools and results. Open details and your reading position remain stable as newer
-work arrives. Partial saved history joins the same stack. When the reply ends,
-the stack folds; saved answers retain their ordinary historical Activity labels, tabs and expandable reasoning details.
+Tap the active Focus Card header or any past step on the rail to expand its full
+reasoning and tool results. When a new reasoning step starts, any tool detail
+you already opened stays open on the past rail; late tool completions update
+their existing row in place without moving it. Long turns automatically fold
+older completed steps (`+N earlier steps`) and tool bursts (`+N earlier tools
+completed`) while keeping running, failed, and open rows visible. Partial saved
+history joins the same timeline. When the reply finishes, the live Focus Stage
+folds into Wing's standard saved **Activity** row with its Timeline, Tasks, and
+Agents tabs. Under **App settings → Chat → Activity display**, **Minimal**
+starts live work as one compact collapsed row until tapped, and **Keep live
+thinking collapsed** hides unsolicited reasoning text behind quiet `Thinking` /
+`Thought` labels until tapped.
 
 Use the compact **Subagents / Tasks / Background** bar above your draft. It remains available while Hermes waits for subagents and after
 the parent response finishes. Tap a side to open its drawer, swipe left/right to
@@ -151,9 +160,9 @@ Reference documents appear when Hermes provides a valid file listing. Their
 content may carry a truncation notice. Available profile activity counts and
 read-request counts describe different things; missing records stay unknown.
 
-Activity starts collapsed, including while a reply streams. New reasoning and
-tool events do not open it automatically; expand it whenever you want to read
-the details.
+Saved Activity starts collapsed for past answers; while a reply streams, live
+work opens in the chronological Focus Stage unless **Activity display** is set
+to **Minimal**.
 
 Tasks start individually collapsed with a short preview and status. Use each
 task's chevron to expand its full selectable text. Live updates and reordering

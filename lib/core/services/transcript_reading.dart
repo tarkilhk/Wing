@@ -1143,6 +1143,7 @@ final class TranscriptReading implements TranscriptReader {
           ? preview['_reply_offset']
           : _replyDisplayedOffset,
       if (wireSealed) '_reply_sealed': true,
+      '_reply_interim': interim,
       'timestamp': DateTime.now().millisecondsSinceEpoch / 1000,
       if (reasoning.isNotEmpty) '_gateway_reasoning': reasoning,
     });

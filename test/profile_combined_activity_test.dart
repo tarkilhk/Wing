@@ -467,13 +467,13 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    expect(find.byKey(const ValueKey('live-activity-toggle')), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-activity-focus-card')), findsOneWidget);
     expect(find.text('Tool activity'), findsNothing);
-    expect(find.text('68 tools'), findsOneWidget);
+    expect(find.text('+65 earlier tools completed'), findsOneWidget);
     expect(find.text('Activity · 1 tool'), findsNothing);
     expect(find.text('Timeline'), findsNothing);
-    expect(find.text('Running command'), findsNothing);
-    expect(find.text('Search'), findsNothing);
+    expect(find.text('Running command'), findsOneWidget);
+    expect(find.text('Search'), findsNWidgets(2));
     await tester.openLiveActivity();
     await tester.pumpAndSettle();
     expect(find.text('Search'), findsNWidgets(67));
@@ -485,11 +485,11 @@ void main() {
     await tester.pump();
     expect(find.text('Search'), findsNWidgets(67));
     await Scrollable.ensureVisible(
-      tester.element(find.text('Search').first),
+      tester.element(find.text('Search').last),
       alignment: 0.3,
     );
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Search').first);
+    await tester.tap(find.text('Search').last);
     await tester.pumpAndSettle();
     expect(find.text('Result 68'), findsOneWidget);
     expect(tester.takeException(), isNull);

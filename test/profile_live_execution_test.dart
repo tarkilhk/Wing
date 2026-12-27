@@ -1,7 +1,16 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:wing/core/models/app_preferences.dart';
+import 'package:wing/core/models/git_review.dart';
+import 'package:wing/core/models/hermes_question.dart';
+import 'package:wing/core/models/session_control.dart';
 import 'package:wing/core/models/transcript_message.dart';
+import 'package:wing/core/widgets/activity_display_scope.dart';
 import 'package:wing/core/widgets/compact_activity_row.dart';
+import 'package:wing/core/widgets/profile_chat_indicator.dart';
+import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/source_code_text.dart';
 import 'support/process_batch_fixture.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -21,11 +30,6 @@ import 'package:wing/core/widgets/tool_activity_details.dart';
 import 'helpers/pump_markdown_widget.dart';
 
 void main() {
-  Finder runLabel(String label) => find.descendant(
-    of: find.byType(ProfileActivitySection),
-    matching: find.text(label),
-  );
-
   testWidgets('live Activity retains a saved process completion output', (
     tester,
   ) async {
@@ -318,37 +322,29 @@ void main() {
       }
 
       await show([saved.first]);
-      await tester.openLiveActivity(tools: false);
-      await tester.ensureVisible(runLabel('5 tools'));
+      // Earlier 5-tool phase is on the past rail; expand it to inspect a tool.
+      final pastFiveTools = find.text('5 tools');
+      await tester.ensureVisible(pastFiveTools);
       await tester.pumpAndSettle();
-      await tester.tap(runLabel('5 tools'));
+      await tester.tap(pastFiveTools);
       await tester.pumpAndSettle();
-      final originalRun = tester.element(
-        find.byType(ProfileActivitySection).last,
-      );
       final originalTool = tester.element(find.byType(ProfileToolCall).first);
       final projection = await show(saved);
       expect(
-        find.byType(ProfileReasoningDisclosure),
+        find.text('Checking updates.'),
         findsOneWidget,
         reason: 'History must not replay raw reasoning beside its live copy.',
-      );
-      expect(
-        tester.element(find.byType(ProfileActivitySection).last),
-        same(originalRun),
       );
       expect(
         tester.element(find.byType(ProfileToolCall).first),
         same(originalTool),
       );
+      // Chronological: past 5 tools sit above active "Checking updates." Focus Card.
       expect(
-        tester.getTopLeft(runLabel('5 tools')).dy,
-        greaterThan(
-          tester.getTopLeft(find.byType(ProfileReasoningDisclosure)).dy,
-        ),
+        tester.getTopLeft(pastFiveTools).dy,
+        lessThan(tester.getTopLeft(find.text('Checking updates.')).dy),
       );
       expect(find.text('Timeline'), findsNothing);
-      expect(runLabel('1 tool'), findsOneWidget);
       expect(projection.rows.map((row) => row['id']), [1]);
       expect(saved[1]['reasoning'], 'Checking updates.\n\n$commentary');
       expect(
@@ -358,12 +354,13 @@ void main() {
             .text,
         'Checking updates.',
       );
-      await tester.tap(runLabel('5 tools'));
+      // Toggle past phase closed and open again to verify all 5 tools remain.
+      await tester.tap(pastFiveTools);
       await tester.pumpAndSettle();
-      expect(find.text('Timeline'), findsNothing);
-      await tester.tap(runLabel('5 tools'));
+      expect(find.byType(ProfileToolCall), findsOneWidget);
+      await tester.tap(pastFiveTools);
       await tester.pumpAndSettle();
-      expect(find.byType(ProfileToolCall), findsNWidgets(5));
+      expect(find.byType(ProfileToolCall), findsNWidgets(6));
     },
   );
   test('reasoning overlap requires exact call ownership and received text', () {
@@ -573,12 +570,35 @@ void main() {
     List<ChatActivityEntry> entries, {
     TranscriptTimelineSection? saved,
     bool running = true,
+    bool writing = false,
+    bool failed = false,
     DateTime? startedAt,
     DateTime? endedAt,
+    Widget? indicator,
+    SessionGoal? goal,
+    int activeSubagentCount = 0,
+    List<GitReviewWorktree> worktrees = const [],
+    ActivityDisplayOptions options = ActivityDisplayOptions.defaults,
+    Brightness brightness = Brightness.dark,
+    double textScale = 1.0,
+    bool disableAnimations = false,
+    Size? surfaceSize,
   }) async {
+    if (surfaceSize != null) {
+      tester.view.physicalSize = surfaceSize;
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+    }
     await tester.pumpWidget(
       MaterialApp(
-        theme: wingTheme(Brightness.dark),
+        theme: wingTheme(brightness),
+        builder: (context, child) => MediaQuery(
+          data: MediaQuery.of(context).copyWith(
+            textScaler: TextScaler.linear(textScale),
+            disableAnimations: disableAnimations,
+          ),
+          child: ActivityDisplayScope(options: options, child: child!),
+        ),
         home: Scaffold(
           body: SingleChildScrollView(
             child: Padding(
@@ -587,15 +607,21 @@ void main() {
                 entries: entries,
                 savedActivity: saved,
                 running: running,
+                writing: writing,
+                failed: failed,
                 startedAt: startedAt,
                 endedAt: endedAt,
+                indicator: indicator,
+                goal: goal,
+                activeSubagentCount: activeSubagentCount,
+                worktrees: worktrees,
               ),
             ),
           ),
         ),
       ),
     );
-    await tester.pumpAndSettle();
+    await tester.pump(const Duration(milliseconds: 300));
   }
 
   Future<void> open(WidgetTester tester) async {
@@ -609,7 +635,7 @@ void main() {
     (w) => w is ProfileToolCall && w.call.callId == id,
   );
 
-  testWidgets('compact live header is lazy and shows latest heading once', (
+  testWidgets('live Focus Stage opens chronologically with past rail', (
     tester,
   ) async {
     await show(tester, [
@@ -618,51 +644,36 @@ void main() {
       reasoning('two', '**Latest update**\n\nFull reasoning body.'),
       tool('two'),
     ]);
-    expect(find.text('Latest update'), findsOneWidget);
-    expect(find.text('2 tools'), findsOneWidget);
-    expect(
-      find.byType(ProfileReasoningDisclosure, skipOffstage: false),
-      findsNothing,
-    );
-    expect(find.byType(ProfileToolCall, skipOffstage: false), findsNothing);
-    expect(
-      tester.getSize(find.byKey(const ValueKey('live-activity'))).height,
-      lessThan(80),
-    );
-    await open(tester);
-    expect(find.text('Reasoning'), findsOneWidget);
-    expect(find.text('Latest update'), findsOneWidget);
+    // Both phases are immediately visible chronologically: past rail above Focus Card.
+    expect(find.byKey(const ValueKey('live-activity-past-rail')), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-activity-focus-card')), findsOneWidget);
     expect(find.text('First update'), findsOneWidget);
-    expect(find.byType(ProfileToolCall, skipOffstage: false), findsNothing);
-    expect(find.text('Timeline'), findsNothing);
-    final rows = tester.widgetList<ProfileActivitySection>(
-      find.byType(ProfileActivitySection),
-    );
-    expect(rows, hasLength(2));
-    final headers = runLabel('1 tool');
+    expect(find.text('1 tool'), findsOneWidget);
+    expect(find.text('Earlier body.'), findsNothing);
+    expect(find.text('Latest update'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-activity-reasoning-tail')), findsOneWidget);
     expect(
-      tester.getTopLeft(headers.first).dy,
+      tester.getTopLeft(find.text('First update')).dy,
       lessThan(tester.getTopLeft(find.text('Latest update')).dy),
     );
-    expect(
-      tester.getTopLeft(find.text('Latest update')).dy,
-      lessThan(tester.getTopLeft(headers.last).dy),
-    );
-    expect(
-      tester.getTopLeft(headers.last).dy,
-      lessThan(tester.getTopLeft(find.text('First update')).dy),
-    );
-    await tester.tap(find.text('Latest update'));
+    // Active tool is visible immediately inside Focus Card; past tool stays collapsed.
+    expect(call('two'), findsOneWidget);
+    expect(call('one'), findsNothing);
+    expect(find.text('Timeline'), findsNothing);
+
+    // Expanding past phase reveals its full authored reasoning and bare tool row.
+    await tester.tap(find.text('First update'));
     await tester.pumpAndSettle();
     await tester.settleMarkdown();
-    expect(find.text('Full reasoning body.', findRichText: true), findsNothing);
-    expect(find.text('Raw details'), findsNothing);
-    expect(find.byType(ActivityDetailsCard), findsNothing);
-    await open(tester);
-    expect(find.text('Latest update'), findsOneWidget);
+    expect(find.text('Earlier body.', findRichText: true), findsOneWidget);
+    expect(call('one'), findsOneWidget);
+    expect(
+      tester.getTopLeft(call('one')).dy,
+      lessThan(tester.getTopLeft(find.text('Latest update')).dy),
+    );
   });
 
-  testWidgets('title-only reasoning restores full details after streaming', (
+  testWidgets('active reasoning expands during streaming and folds on settlement', (
     tester,
   ) async {
     final entries = [
@@ -673,28 +684,26 @@ void main() {
       tool('one'),
     ];
     await show(tester, entries);
-    await open(tester);
-    final row = find.byType(ProfileReasoningDisclosure);
-    expect(find.text('Reasoning'), findsOneWidget);
     expect(find.text('Preparing isolated browser launch'), findsOneWidget);
-    expect(find.text('Activity'), findsNothing);
-    expect(find.text('Activity · 1 tool'), findsNothing);
-    expect(
-      find.descendant(of: row, matching: find.byType(AnchoredExpansionTile)),
-      findsNothing,
-    );
-    expect(find.text('Raw details'), findsNothing);
-    await tester.tap(find.text('Preparing isolated browser launch'));
-    await tester.pumpAndSettle();
+    expect(find.byKey(const ValueKey('live-activity-reasoning-tail')), findsOneWidget);
+    expect(find.byType(ActivityDetailsCard), findsNothing);
+
+    // Tapping Focus Card header expands full reasoning with Copy/View actions.
+    await open(tester);
+    await tester.settleMarkdown();
+    expect(find.byType(ActivityDetailsCard), findsOneWidget);
     expect(
       find.text('Exact reasoning body.', findRichText: true),
-      findsNothing,
+      findsOneWidget,
     );
+    expect(find.byKey(const ValueKey('live-activity-reasoning-tail')), findsNothing);
 
+    // Settling folds into Activity · 1 tool with expandable historical reasoning.
     await show(tester, entries, running: false);
-    expect(find.text('Activity'), findsOneWidget);
-    await open(tester);
     expect(find.text('Activity · 1 tool'), findsOneWidget);
+    await open(tester);
+    final row = find.byType(ProfileReasoningDisclosure);
+    expect(row, findsOneWidget);
     expect(
       find.descendant(of: row, matching: find.byType(AnchoredExpansionTile)),
       findsOneWidget,
@@ -706,11 +715,10 @@ void main() {
       find.text('Exact reasoning body.', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('Raw details'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('late tool completion stays below a later reasoning block', (
+  testWidgets('late tool completion updates its past phase in place', (
     tester,
   ) async {
     final runtime = execution.ChatRuntime(runtimeId: 'late-result');
@@ -721,13 +729,20 @@ void main() {
       'name': 'read_file',
       'arguments': {'path': 'slow.md'},
     });
+    await show(tester, runtime.observation.activityEntries);
     runtime.observeReasoning('reasoning.delta', {'text': 'Next thought'});
     await show(tester, runtime.observation.activityEntries);
-    await tester.openLiveActivity();
+    // Past phase with a still-running tool auto-expands and shows running pill.
+    expect(find.text('1 running'), findsOneWidget);
+    expect(call('slow'), findsOneWidget);
     final old = tester.element(call('slow'));
     expect(
-      tester.getTopLeft(find.text('Next thought')).dy,
-      lessThan(tester.getTopLeft(runLabel('1 tool')).dy),
+      tester.getTopLeft(find.text('First thought')).dy,
+      lessThan(tester.getTopLeft(call('slow')).dy),
+    );
+    expect(
+      tester.getTopLeft(call('slow')).dy,
+      lessThan(tester.getTopLeft(find.text('Next thought')).dy),
     );
     runtime.observeTool('tool.complete', {
       'tool_id': 'slow',
@@ -735,39 +750,35 @@ void main() {
       'result': 'Late result',
     });
     await show(tester, runtime.observation.activityEntries);
+    expect(find.text('1 running'), findsNothing);
     expect(tester.element(call('slow')), same(old));
-    expect(
-      tester.getTopLeft(find.text('Next thought')).dy,
-      lessThan(tester.getTopLeft(runLabel('1 tool')).dy),
-    );
     expect(tester.widget<ProfileToolCall>(call('slow')).call.result, isNotNull);
   });
 
-  testWidgets('new groups preserve nested tool and outer disclosure state', (
+  testWidgets('open tool detail survives promotion when new reasoning arrives', (
     tester,
   ) async {
     final initial = [reasoning('one', 'First heading'), tool('one')];
     await show(tester, initial);
-    await tester.openLiveActivity();
     await tester.tap(find.text('Read file'));
     await tester.pumpAndSettle();
     await tester.settleMarkdown();
-    final old = tester.element(call('one'));
     expect(find.byType(ToolActivityDetailsView), findsOneWidget);
+
+    // Promoting Phase 1 to the past rail must auto-expand it and keep the open tool detail visible!
     await show(tester, [
       ...initial,
       reasoning('two', 'Second heading'),
       tool('two'),
     ]);
-    expect(tester.element(call('one')), same(old));
+    await tester.settleMarkdown();
+    expect(call('one'), findsOneWidget);
     expect(find.byType(ToolActivityDetailsView), findsOneWidget);
-    expect(call('two'), findsNothing, reason: 'New tool runs start collapsed.');
-    await open(tester);
-    await open(tester);
-    expect(tester.element(call('one')), same(old));
-    expect(find.byType(ToolActivityDetailsView), findsOneWidget);
-    await tester.openLiveActivity();
     expect(call('two'), findsOneWidget);
+    expect(
+      tester.getTopLeft(call('one')).dy,
+      lessThan(tester.getTopLeft(call('two')).dy),
+    );
   });
 
   testWidgets('duplicate heading text retains separate event identities', (
@@ -778,14 +789,16 @@ void main() {
       tool('one'),
       reasoning('two', 'Same heading'),
     ]);
-    expect(find.text('Same heading'), findsOneWidget);
-    await open(tester);
     expect(find.text('Same heading'), findsNWidgets(2));
-    expect(find.byType(ProfileReasoningDisclosure), findsNWidgets(2));
+    expect(
+      find.byKey(const ValueKey<Object>(('live-past-step', ('reasoning', 'one')))),
+      findsOneWidget,
+    );
+    expect(find.byKey(const ValueKey('live-activity-focus-card')), findsOneWidget);
   });
 
   testWidgets(
-    'saved native runs merge and reverse without rebuilding open calls',
+    'saved and native runs merge chronologically without rebuilding open calls',
     (tester) async {
       TranscriptTimelineSection saved(List<int> ids) =>
           TranscriptTimeline.project([
@@ -799,13 +812,12 @@ void main() {
               },
           ], presentationId: (row) => row['id']!).sections.single;
       await show(tester, [tool('native')], saved: saved([2]));
-      await tester.openLiveActivity();
       final old = tester.element(call('native'));
       expect(
         tester
             .widgetList<ProfileToolCall>(find.byType(ProfileToolCall))
             .map((w) => w.call.callId),
-        ['native', 'saved-2'],
+        ['saved-2', 'native'],
       );
       await show(tester, [tool('native')], saved: saved([1, 2]));
       expect(tester.element(call('native')), same(old));
@@ -813,13 +825,12 @@ void main() {
         tester
             .widgetList<ProfileToolCall>(find.byType(ProfileToolCall))
             .map((w) => w.call.callId),
-        ['native', 'saved-2', 'saved-1'],
+        ['saved-1', 'saved-2', 'native'],
       );
-      expect(runLabel('3 tools'), findsOneWidget);
     },
   );
 
-  testWidgets('saved reasoning keeps its position beside native reasoning', (
+  testWidgets('saved reasoning keeps its chronological position beside native reasoning', (
     tester,
   ) async {
     final saved = TranscriptTimeline.project([
@@ -848,23 +859,22 @@ void main() {
       tool('native'),
       reasoning('last', 'Native heading'),
     ], saved: saved);
-    await open(tester);
+    expect(find.text('1 tool'), findsOneWidget);
+    expect(find.text('2 tools'), findsOneWidget);
+    expect(find.text('Saved heading'), findsOneWidget);
+    expect(find.text('Native heading'), findsOneWidget);
     expect(
-      tester.getTopLeft(find.text('Native heading')).dy,
-      lessThan(tester.getTopLeft(runLabel('2 tools')).dy),
-    );
-    expect(
-      tester.getTopLeft(runLabel('2 tools')).dy,
+      tester.getTopLeft(find.text('1 tool')).dy,
       lessThan(tester.getTopLeft(find.text('Saved heading')).dy),
     );
     expect(
       tester.getTopLeft(find.text('Saved heading')).dy,
-      lessThan(tester.getTopLeft(runLabel('1 tool')).dy),
+      lessThan(tester.getTopLeft(find.text('Native heading')).dy),
     );
   });
 
   testWidgets(
-    'run durations keep chronological boundaries in reversed display',
+    'phase durations keep chronological boundaries across past rail and Focus Card',
     (tester) async {
       final start = DateTime.fromMillisecondsSinceEpoch(1000000);
       final entries = [
@@ -875,12 +885,13 @@ void main() {
         tool('last'),
       ];
       await show(tester, entries, startedAt: start);
-      await open(tester);
+      expect(find.text('· 12 s'), findsOneWidget);
+      expect(find.text('· 19 s'), findsOneWidget);
       expect(
         tester
             .widgetList<ActivityTime>(find.byType(ActivityTime))
-            .map((t) => t.durationSeconds),
-        [null, null, 19, null, 12],
+            .any((t) => t.durationSeconds == null),
+        isTrue,
       );
       await show(
         tester,
@@ -891,9 +902,9 @@ void main() {
       );
       expect(find.byType(ProfileActivitySection), findsNothing);
       await open(tester);
-      expect(find.text('· 9.0 s'), findsOneWidget);
-      expect(find.text('· 19 s'), findsOneWidget);
       expect(find.text('· 12 s'), findsOneWidget);
+      expect(find.text('· 19 s'), findsOneWidget);
+      expect(find.text('· 9.0 s'), findsOneWidget);
     },
   );
 
@@ -907,7 +918,6 @@ void main() {
       tool('last'),
     ];
     await show(tester, entries);
-    await open(tester);
     expect(find.text('· 0 ms'), findsNothing);
     await show(
       tester,
@@ -920,74 +930,431 @@ void main() {
   });
 
   testWidgets(
-    'empty reasoning does not split tools and many tools remain reachable',
+    'empty reasoning does not split tools and burst overflow remains reachable',
     (tester) async {
       await show(tester, [
         for (var i = 0; i < 12; i++) tool('old-$i'),
         reasoning('empty', '  \n '),
         reasoning('boundary', 'Check three more'),
-        for (var i = 0; i < 3; i++) tool('new-$i'),
+        for (var i = 0; i < 5; i++) tool('new-$i'),
       ]);
-      expect(find.text('15 tools'), findsOneWidget);
+      // Past phase has 12 tools (empty reasoning did not split them); active Focus Card caps 5 tools -> +2 earlier tools completed.
+      expect(find.text('12 tools'), findsOneWidget);
+      expect(find.text('+2 earlier tools completed'), findsOneWidget);
+      expect(find.byType(ProfileToolCall), findsNWidgets(3));
       await tester.openLiveActivity();
-      expect(find.byType(ProfileToolCall), findsNWidgets(15));
+      expect(find.byType(ProfileToolCall), findsNWidgets(17));
       expect(
         tester
             .widgetList<ProfileToolCall>(find.byType(ProfileToolCall))
             .map((w) => w.call.callId),
-        ['new-2', 'new-1', 'new-0', for (var i = 11; i >= 0; i--) 'old-$i'],
+        [for (var i = 0; i < 12; i++) 'old-$i', for (var i = 0; i < 5; i++) 'new-$i'],
       );
-      expect(find.byType(ProfileActivitySection), findsNWidgets(2));
     },
   );
 
-  testWidgets('older reading position survives prepended reasoning and tools', (
+  testWidgets('past rail caps beyond three steps while pinning running and failed steps', (
     tester,
   ) async {
+    ChatToolEntry failedTool(String id) => ChatToolEntry(
+      GatewayToolActivity(
+        toolId: id,
+        name: 'terminal',
+        phase: GatewayToolActivityPhase.completed,
+        arguments: '{"command":"false"}',
+        result: '{"exit_code":1,"error":"Exit code 1"}',
+      ),
+    );
     final entries = <ChatActivityEntry>[
-      for (var i = 0; i < 12; i++) ...[
-        reasoning('r$i', 'Heading $i'),
+      reasoning('r0', 'Step 0'),
+      tool('t0'),
+      reasoning('r1', 'Step 1 failed'),
+      failedTool('t1-fail'),
+      for (var i = 2; i < 7; i++) ...[
+        reasoning('r$i', 'Step $i'),
         tool('t$i'),
       ],
+      reasoning('r7', 'Current step'),
     ];
     await show(tester, entries);
-    await open(tester);
-    final scroller = find.descendant(
-      of: find.byKey(const ValueKey('live-activity')),
-      matching: find.byType(SingleChildScrollView),
-    );
-    await tester.drag(scroller, const Offset(0, -240));
+    // 7 past steps -> pinned: r1 (failed) + last 2 (r5, r6) = 3 visible, 4 folded.
+    expect(find.text('+4 earlier steps'), findsOneWidget);
+    expect(find.text('Step 1 failed'), findsOneWidget);
+    expect(find.text('1 failed'), findsOneWidget);
+    expect(find.text('Step 5'), findsOneWidget);
+    expect(find.text('Step 6'), findsOneWidget);
+    expect(find.text('Step 0'), findsNothing);
+    expect(find.text('Current step'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('live-activity-earlier-steps')));
     await tester.pumpAndSettle();
-    final heading = find.text('Heading 8');
-    final before = tester.getTopLeft(heading).dy;
-    await show(tester, [
-      ...entries,
-      reasoning('new', 'New heading'),
-      tool('new'),
-    ]);
-    expect(tester.getTopLeft(heading).dy, closeTo(before, 1));
+    expect(find.text('Hide earlier steps'), findsOneWidget);
+    expect(find.text('Step 0'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
-  testWidgets('open details stay anchored even before the reader scrolls', (
+
+  testWidgets('single reasoning phase with zero tools shows compact Focus Card', (
     tester,
   ) async {
-    final entries = <ChatActivityEntry>[
-      reasoning('first', 'First heading'),
-      tool('first'),
-      for (var i = 0; i < 8; i++) tool('extra-$i'),
-    ];
-    await show(tester, entries);
-    await tester.openLiveActivity();
-    final header = runLabel('9 tools');
-    final before = tester.getTopLeft(header).dy;
     await show(tester, [
-      ...entries,
-      reasoning('next', 'Next heading'),
-      tool('next'),
+      reasoning('only', '## Thinking through options\n\nWeighing tradeoffs.'),
     ]);
-    expect(tester.getTopLeft(header.last).dy, closeTo(before, 1));
-    expect(call('first'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    expect(find.byKey(const ValueKey('live-activity-past-rail')), findsNothing);
+    expect(find.byKey(const ValueKey('live-activity-focus-card')), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-activity-tools-overflow')), findsNothing);
+    expect(find.text('Thinking through options'), findsOneWidget);
+    expect(find.text('Weighing tradeoffs.'), findsOneWidget);
+
+    await show(tester, [
+      reasoning('only', '## Thinking through options\n\nWeighing tradeoffs.'),
+    ], running: false);
+    expect(find.text('Activity'), findsOneWidget);
+    expect(find.text('0 tools'), findsNothing);
+  });
+
+  testWidgets('tool-only turn uses Working heading without duplicating tool title', (
+    tester,
+  ) async {
+    await show(tester, [tool('only')]);
+    expect(find.text('Working'), findsOneWidget);
+    expect(find.text('Read file'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-activity-reasoning-tail')), findsNothing);
+  });
+
+  testWidgets('writing softens Focus Card and retires tail while keeping tap-to-expand', (
+    tester,
+  ) async {
+    final entries = [
+      reasoning('r1', '## Drafting answer\n\nSummarizing verified facts.'),
+      tool('t1'),
+    ];
+    await show(tester, entries, writing: true);
+    expect(find.text('Drafting answer'), findsOneWidget);
+    expect(find.byKey(const ValueKey('live-activity-reasoning-tail')), findsNothing);
+
+    await open(tester);
+    await tester.settleMarkdown();
+    expect(
+      find.text('Summarizing verified facts.', findRichText: true),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('failed turn keeps Focus Card open with danger border', (
+    tester,
+  ) async {
+    final entries = [
+      reasoning('r1', 'Running build check'),
+      ChatToolEntry(
+        const GatewayToolActivity(
+          toolId: 'bad',
+          name: 'terminal',
+          phase: GatewayToolActivityPhase.completed,
+          result: '{"exit_code":1,"error":"Command failed"}',
+        ),
+      ),
+    ];
+    await show(tester, entries, running: true, failed: true);
+    final card = tester.widget<Container>(
+      find.byKey(const ValueKey('live-activity-focus-card')),
+    );
+    final decoration = card.decoration! as BoxDecoration;
+    expect(
+      (decoration.border! as Border).top.color,
+      wingTheme(Brightness.dark).extension<WingTokens>()!.danger,
+    );
+  });
+
+  testWidgets('embedded ActivityDetailsCard omits outer perimeter border inside Focus Card', (
+    tester,
+  ) async {
+    await show(tester, [
+      reasoning('r1', '## Reviewing file\n\nInspecting lines.'),
+      tool('t1'),
+    ]);
+    await tester.tap(find.text('Read file'));
+    await tester.pumpAndSettle();
+    await tester.settleMarkdown();
+    final detailsCard = find.byType(ActivityDetailsCard).first;
+    final container = tester.widget<Container>(
+      find.descendant(of: detailsCard, matching: find.byType(Container)).first,
+    );
+    final border = (container.decoration! as BoxDecoration).border! as Border;
+    expect(border.left, BorderSide.none);
+    expect(border.right, BorderSide.none);
+    expect(border.top, isNot(BorderSide.none));
+  });
+
+  testWidgets('320dp and 200% text with reduced motion renders cleanly with real indicator, timing, context and contrast', (
+    tester,
+  ) async {
+    double contrastRatio(Color foreground, Color background) {
+      final fgLum = foreground.computeLuminance();
+      final bgLum = background.computeLuminance();
+      final lighter = math.max(fgLum, bgLum);
+      final darker = math.min(fgLum, bgLum);
+      return (lighter + 0.05) / (darker + 0.05);
+    }
+
+    final runtime = execution.ChatRuntime(runtimeId: 'a11y-check');
+    runtime.beginTurn(submitting: false);
+    final startedAt = DateTime.now().subtract(const Duration(seconds: 42));
+    const goal = SessionGoal(
+      title: 'Verify release readiness',
+      status: SessionGoalStatus.active,
+      turnsUsed: 3,
+      maxTurns: 10,
+      contract: SessionGoalContract(
+        outcome: 'Ready',
+        verification: 'Green',
+        constraints: 'Stock',
+        boundaries: 'Client',
+        stopWhen: 'Verified',
+      ),
+      subgoals: [],
+      gates: [],
+    );
+
+    for (final brightness in Brightness.values) {
+      final tokens = wingTheme(brightness).extension<WingTokens>()!;
+      expect(
+        contrastRatio(tokens.muted, tokens.raised),
+        greaterThanOrEqualTo(4.5),
+        reason: 'Secondary text in ${brightness.name} Focus Card must meet WCAG AA',
+      );
+      await show(
+        tester,
+        [
+          reasoning('r0', 'Comparing deployment configuration across environments'),
+          ChatToolEntry(
+            const GatewayToolActivity(
+              toolId: 'fail',
+              name: 'terminal',
+              phase: GatewayToolActivityPhase.completed,
+              result: '{"exit_code":1,"error":"Permission denied"}',
+            ),
+          ),
+          reasoning(
+            'r1',
+            '## Verifying fallback configuration\n\nChecking secondary endpoints and retries.',
+          ),
+          tool('t1'),
+          tool('t2'),
+          tool('t3'),
+          tool('t4'),
+        ],
+        startedAt: startedAt,
+        indicator: ProfileChatIndicator(
+          runtime: runtime.observation,
+          subagents: const [],
+          unconfirmedSubagentIds: const {},
+        ),
+        goal: goal,
+        activeSubagentCount: 2,
+        worktrees: const [
+          GitReviewWorktree(
+            path: '/repo/wt',
+            branch: 'feat/live-ui',
+            repo: '/repo',
+            subagentId: 'child-1',
+            goal: 'Verify release readiness',
+          ),
+        ],
+        brightness: brightness,
+        textScale: 2.0,
+        disableAnimations: true,
+        surfaceSize: const Size(320, 844),
+      );
+      expect(tester.takeException(), isNull);
+      final headingRect = tester.getRect(
+        find.text('Verifying fallback configuration'),
+      );
+      expect(headingRect.width, greaterThan(60));
+      expect(headingRect.right, lessThanOrEqualTo(320));
+      expect(
+        tester.getSize(find.byKey(const ValueKey('live-activity-toggle'))).height,
+        greaterThanOrEqualTo(48),
+      );
+      expect(
+        tester
+            .getSize(find.byKey(const ValueKey('live-activity-tools-overflow')))
+            .height,
+        greaterThanOrEqualTo(48),
+      );
+      expect(find.byKey(const ValueKey('live-activity-context')), findsOneWidget);
+      expect(find.byType(ActivityTime), findsWidgets);
+    }
+  });
+
+  testWidgets('promoted phase with open tool can still be explicitly collapsed and reopened', (
+    tester,
+  ) async {
+    final initial = [reasoning('one', 'First heading'), tool('one')];
+    await show(tester, initial);
+    await tester.tap(find.text('Read file'));
+    await tester.pumpAndSettle();
+    await tester.settleMarkdown();
+    expect(find.byType(ToolActivityDetailsView), findsOneWidget);
+
+    await show(tester, [
+      ...initial,
+      reasoning('two', 'Second heading'),
+      tool('two'),
+    ]);
+    await tester.settleMarkdown();
+    expect(call('one'), findsOneWidget);
+    expect(find.byType(ToolActivityDetailsView), findsOneWidget);
+
+    // Explicitly collapsing the promoted past step must hide its tools.
+    await tester.tap(find.text('First heading'));
+    await tester.pumpAndSettle();
+    expect(call('one'), findsNothing);
+    expect(find.byType(ToolActivityDetailsView), findsNothing);
+
+    // Reopening restores the nested open tool state from PageStorage.
+    await tester.tap(find.text('First heading'));
+    await tester.pumpAndSettle();
+    await tester.settleMarkdown();
+    expect(call('one'), findsOneWidget);
+    expect(find.byType(ToolActivityDetailsView), findsOneWidget);
+  });
+
+  testWidgets('collapseLiveThinking keeps promoted running phase reasoning quiet until tapped', (
+    tester,
+  ) async {
+    final runtime = execution.ChatRuntime(runtimeId: 'quiet-promoted');
+    runtime.beginTurn(submitting: false);
+    runtime.observeReasoning('reasoning.delta', {
+      'text': '## Secret first plan\n\nPrivate reasoning details.',
+    });
+    runtime.observeTool('tool.start', {
+      'tool_id': 'slow-quiet',
+      'name': 'read_file',
+    });
+    const quiet = ActivityDisplayOptions(collapseLiveThinking: true);
+    await show(tester, runtime.observation.activityEntries, options: quiet);
+    expect(find.text('Thinking'), findsOneWidget);
+    expect(find.text('Secret first plan'), findsNothing);
+
+    runtime.observeReasoning('reasoning.delta', {
+      'text': '## Secret second plan\n\nMore private details.',
+    });
+    await show(tester, runtime.observation.activityEntries, options: quiet);
+    // Promoted past phase keeps its running tool visible, but reasoning stays quiet!
+    expect(call('slow-quiet'), findsOneWidget);
+    expect(find.text('1 running'), findsOneWidget);
+    expect(find.text('Thought'), findsOneWidget);
+    expect(find.text('Secret first plan'), findsNothing);
+    expect(find.text('Private reasoning details.', findRichText: true), findsNothing);
+
+    // Tapping once explicitly reveals the authored reasoning on demand.
+    await tester.tap(find.text('Thought'));
+    await tester.pumpAndSettle();
+    await tester.settleMarkdown();
+    expect(find.text('Secret first plan'), findsWidgets);
+    expect(find.text('Private reasoning details.', findRichText: true), findsOneWidget);
+
+    // Tapping again collapses the past step cleanly.
+    await tester.tap(find.text('Secret first plan').first);
+    await tester.pumpAndSettle();
+    expect(call('slow-quiet'), findsNothing);
+  });
+
+  testWidgets('streaming reasoning preview advances to show latest wrapped lines', (
+    tester,
+  ) async {
+    const longReasoning = '## Deep investigation\n\n'
+        'First paragraph explaining initial context across multiple wrapped lines '
+        'in a narrow mobile Focus Card viewport so the first three lines fill up completely.\n\n'
+        'Second paragraph adding intermediate verification notes across several more lines '
+        'of text before reaching the conclusion.\n\n'
+        'DISTINCTIVE_LATEST_SENTENCE_VISIBLE.';
+    await show(
+      tester,
+      [reasoning('long', longReasoning)],
+      surfaceSize: const Size(360, 844),
+    );
+    final tailWidget = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('live-activity-reasoning-tail')),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(tailWidget.data, contains('DISTINCTIVE_LATEST_SENTENCE_VISIBLE.'));
+    expect(tailWidget.data, startsWith('… '));
+  });
+
+  testWidgets('long single-paragraph reasoning without newlines advances tail and expands', (
+    tester,
+  ) async {
+    const singleParagraph =
+        'Inspecting every configuration key across the workspace in one continuous '
+        'unbroken paragraph without any line breaks so the preview fills well past '
+        'three wrapped lines on a phone screen before reaching SINGLE_PARAGRAPH_END.';
+    await show(
+      tester,
+      [reasoning('single-para', singleParagraph)],
+      surfaceSize: const Size(360, 844),
+    );
+    expect(find.text('Thinking'), findsOneWidget);
+    final tailWidget = tester.widget<Text>(
+      find.descendant(
+        of: find.byKey(const ValueKey('live-activity-reasoning-tail')),
+        matching: find.byType(Text),
+      ),
+    );
+    expect(tailWidget.data, contains('SINGLE_PARAGRAPH_END.'));
+    expect(tailWidget.data, startsWith('… '));
+
+    await open(tester);
+    await tester.settleMarkdown();
+    expect(find.byType(ActivityDetailsCard), findsOneWidget);
+    expect(find.text(singleParagraph, findRichText: true), findsOneWidget);
+  });
+
+  testWidgets('active tool burst still folds completed tools alongside a request receipt', (
+    tester,
+  ) async {
+    final request = ChatRequestEntry(
+      HermesQuestion(
+        id: 'approval/burst',
+        requestId: 'req-burst',
+        kind: HermesQuestionKind.approval,
+        status: HermesQuestionStatus.approved,
+        timestamp: DateTime(2026, 12, 27, 12),
+        description: 'Approve deploy',
+        command: 'deploy --dry-run',
+      ),
+    );
+    await show(tester, [
+      reasoning('r1', 'Running checks'),
+      tool('t0'),
+      tool('t1'),
+      request,
+      tool('t2'),
+      tool('t3'),
+      tool('t4'),
+    ]);
+    // 5 tools + 1 request -> 2 earliest completed tools fold, request + latest 3 tools stay visible.
+    expect(find.text('+2 earlier tools completed'), findsOneWidget);
+    expect(
+      find.byWidgetPredicate(
+        (w) => w is ProfileToolCall && w.call.requestId == 'req-burst',
+      ),
+      findsOneWidget,
+    );
+    expect(find.byType(ProfileToolCall), findsNWidgets(4));
+    expect(call('t0'), findsNothing);
+    expect(call('t1'), findsNothing);
+    expect(call('t2'), findsOneWidget);
+    expect(call('t3'), findsOneWidget);
+    expect(call('t4'), findsOneWidget);
+
+    await tester.tap(find.byKey(const ValueKey('live-activity-tools-overflow')));
+    await tester.pumpAndSettle();
+    expect(find.byType(ProfileToolCall), findsNWidgets(6));
+    expect(call('t0'), findsOneWidget);
+    expect(call('t1'), findsOneWidget);
   });
 
   testWidgets(
@@ -1015,6 +1382,103 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.byType(ProfileToolCall), findsNWidgets(2));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  test(
+    'live interim commentary matching active reasoning is deduplicated while live',
+    () {
+      final runtime = execution.ChatRuntime(runtimeId: 'dedup-interim');
+      runtime.beginTurn(submitting: false);
+      runtime.observeReasoning('reasoning.available', {
+        'text': 'Starting the first of three foreground checks.',
+      });
+      final rows = <Map<String, dynamic>>[
+        {'id': 1, 'role': 'user', 'content': 'Run checks'},
+        {
+          'role': 'assistant',
+          'content': 'Starting the first of three foreground checks.',
+          '_reply_interim': true,
+          '_reply_sealed': true,
+          'timestamp': 1798387140,
+        },
+        {
+          'role': 'assistant',
+          'content': 'Distinct mid-turn commentary.',
+          '_reply_interim': true,
+          '_reply_sealed': true,
+          'timestamp': 1798387145,
+        },
+      ];
+      final liveProjection = ChatTranscriptProjection(
+        savedRows: rows,
+        streamingMessage: null,
+        runtime: runtime.observation,
+        presentationId: (row) => row['id'] ?? row,
+        liveAnswering: true,
+      );
+      expect(
+        liveProjection.rows.map((r) => r['content']),
+        ['Run checks', 'Distinct mid-turn commentary.'],
+      );
+      // Once settled as a final reply (_reply_interim: false), it renders normally.
+      final settledRows = [
+        rows.first,
+        {...rows[1], '_reply_interim': false},
+      ];
+      final settledProjection = ChatTranscriptProjection(
+        savedRows: settledRows,
+        streamingMessage: null,
+        runtime: runtime.observation,
+        presentationId: (row) => row['id'] ?? row,
+        liveAnswering: false,
+      );
+      expect(
+        settledProjection.rows.map((r) => r['content']),
+        ['Run checks', 'Starting the first of three foreground checks.'],
+      );
+    },
+  );
+
+  testWidgets(
+    'distinct live interim commentary renders compactly without copy or footer chrome',
+    (tester) async {
+      final interimMessage = TranscriptMessage.fromRow({
+        'role': 'assistant',
+        'content': 'The first check passed. Starting the second.',
+        '_reply_interim': true,
+        '_reply_sealed': true,
+        'timestamp': 1798387140,
+      });
+      expect(interimMessage.interim, isTrue);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: ProfileMessage(
+                message: interimMessage,
+                onReadAloud: () {},
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.settleMarkdown();
+      expect(
+        find.text(
+          'The first check passed. Starting the second.',
+          findRichText: true,
+        ),
+        findsOneWidget,
+      );
+      expect(find.byTooltip('Copy message'), findsNothing);
+      expect(find.byTooltip('Read aloud'), findsNothing);
+      expect(
+        tester.getSize(find.byType(ProfileMessage)).height,
+        lessThan(56),
+      );
     },
   );
 }

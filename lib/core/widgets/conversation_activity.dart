@@ -35,6 +35,7 @@ final class ConversationActivity {
     this.goal,
     this.activeSubagentCount = 0,
     this.worktrees = const [],
+    this.hasSavedLiveActivity = false,
   });
   final ChatRuntimeObservation runtime;
   final List<ChatActivityEntry> entries;
@@ -48,23 +49,27 @@ final class ConversationActivity {
   final SessionGoal? goal;
   final int activeSubagentCount;
   final List<GitReviewWorktree> worktrees;
+  final bool hasSavedLiveActivity;
   // A received native suffix receipt establishes this conversation boundary
   // while the earlier tool history is still being backfilled.
   final Object? beforeMessagePresentationId;
+  bool get hasFailedExecution =>
+      runtime.execution == ChatExecution.failed && entries.isNotEmpty;
   bool get hasPositionedExecution =>
-      live || beforeMessagePresentationId != null;
+      live || hasFailedExecution || beforeMessagePresentationId != null;
   // Null means the source has not observed this category yet.
   final int? taskCount;
   final int? agentCount;
 
   bool get _hasVisibleLiveExecution =>
       live &&
-      entries.any(
-        (entry) => switch (entry) {
-          ChatReasoningEntry() => entry.text.trim().isNotEmpty,
-          ChatToolEntry() || ChatRequestEntry() => true,
-        },
-      );
+      (hasSavedLiveActivity ||
+          entries.any(
+            (entry) => switch (entry) {
+              ChatReasoningEntry() => entry.text.trim().isNotEmpty,
+              ChatToolEntry() || ChatRequestEntry() => true,
+            },
+          ));
 
   // Only facts that change the shared work indicator invalidate its retained
   // transcript presentation; growing answer text does not.
@@ -112,15 +117,23 @@ final class ConversationActivity {
           startedAt: startedAt,
           endedAt: endedAt,
           running: live,
+          writing: live && runtime.mainActivity == ChatMainActivity.writing,
+          failed: runtime.execution == ChatExecution.failed,
           goal: goal,
           activeSubagentCount: hasDock && (agentCount ?? 0) > 0
               ? 0
               : activeSubagentCount,
           worktrees: worktrees,
-          indicator: _hasVisibleLiveExecution
+          indicator:
+              (live || hasFailedExecution) &&
+                  (_hasVisibleLiveExecution ||
+                      savedActivity != null ||
+                      hasFailedExecution)
               ? ProfileChatIndicator(
                   runtime: runtime,
-                  subagents: inspection.state.subagents,
+                  subagents: !live && hasFailedExecution
+                      ? const []
+                      : inspection.state.subagents,
                   unconfirmedSubagentIds:
                       inspection.state.unconfirmedSubagentIds,
                 )

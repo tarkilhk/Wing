@@ -985,8 +985,12 @@ class ProfileMessage extends StatelessWidget {
       videoThumbnailScope: videoThumbnailScope,
       deliverables: true,
     );
+    final compactInterim =
+        message.interim && !streaming && message.attachments.isEmpty;
     return Padding(
-      padding: const EdgeInsets.only(bottom: WingSpacing.md),
+      padding: EdgeInsets.only(
+        bottom: compactInterim ? WingSpacing.sm : WingSpacing.md,
+      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
@@ -995,9 +999,10 @@ class ProfileMessage extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Expanded(child: answer),
-                streaming
-                    ? const SizedBox(width: 44, height: 48)
-                    : copyAction(context, message),
+                if (!compactInterim)
+                  streaming
+                      ? const SizedBox(width: 44, height: 48)
+                      : copyAction(context, message),
               ],
             ),
           if (!showCopyHeader && content.isNotEmpty)
@@ -1019,10 +1024,11 @@ class ProfileMessage extends StatelessWidget {
                 videoThumbnailScope: videoThumbnailScope,
               ),
             ),
-          Padding(
-            padding: const EdgeInsets.only(right: 12),
-            child: _footer(context, timestamp, user),
-          ),
+          if (!compactInterim)
+            Padding(
+              padding: const EdgeInsets.only(right: 12),
+              child: _footer(context, timestamp, user),
+            ),
         ],
       ),
     );

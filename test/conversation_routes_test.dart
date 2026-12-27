@@ -28,14 +28,11 @@ import 'package:wing/core/widgets/background_markdown_content.dart';
 import 'package:wing/core/widgets/markdown_message_content.dart';
 import 'package:wing/core/widgets/profile_message.dart';
 import 'package:wing/core/widgets/profile_live_execution.dart';
-import 'package:wing/core/widgets/profile_execution_activity.dart';
-import 'package:wing/core/widgets/profile_tool_activity.dart';
 import 'package:wing/core/widgets/profile_tool_call.dart';
 import 'package:wing/core/widgets/chat_inline_image.dart';
 import 'package:wing/core/widgets/studio_loading.dart';
 import 'package:wing/core/widgets/wing_app_bar.dart';
 
-import 'helpers/pump_markdown_widget.dart';
 import 'support/bots_fixture.dart';
 import 'support/composer_fixture.dart';
 import 'support/profile_browser_fixture.dart';
@@ -66,16 +63,19 @@ final _imageReceipt = {
   },
 };
 
-void _expectCollapsedActivity() {
+void _expectLiveFocusCard({int expectedTools = 0}) {
   final live = find.byType(ProfileLiveExecution);
   expect(live, findsOneWidget);
   expect(
     find.descendant(
       of: live,
-      matching: find.byType(ProfileToolCall, skipOffstage: false),
-      skipOffstage: false,
+      matching: find.byKey(const ValueKey('live-activity-focus-card')),
     ),
-    findsNothing,
+    findsOneWidget,
+  );
+  expect(
+    find.descendant(of: live, matching: find.byType(ProfileToolCall)),
+    findsNWidgets(expectedTools),
   );
   expect(
     find.descendant(
@@ -93,20 +93,6 @@ Future<void> _inspectLiveImage(
   String name,
 ) async {
   final live = find.byType(ProfileLiveExecution);
-  await tester.openLiveActivity(tools: false);
-  final sectionFinder = find.descendant(
-    of: live,
-    matching: find.byType(ProfileActivitySection),
-  );
-  final section = tester.widget<ProfileActivitySection>(sectionFinder);
-  final header = find.descendant(
-    of: sectionFinder,
-    matching: find.text(section.label),
-  );
-  await Scrollable.ensureVisible(tester.element(header), alignment: 0.5);
-  await _frames(tester);
-  await tester.tap(header);
-  await _frames(tester);
   final call = find.descendant(
     of: live,
     matching: find.byType(ProfileToolCall),
@@ -140,9 +126,9 @@ Future<void> _inspectLiveImage(
   await tester.tap(find.byTooltip('Back').hitTestable());
   await _frames(tester);
   await tester.pump(const Duration(milliseconds: 600));
-  await Scrollable.ensureVisible(tester.element(header), alignment: 0.5);
+  await Scrollable.ensureVisible(tester.element(title), alignment: 0.5);
   await _frames(tester);
-  await tester.tap(header);
+  await tester.tap(title);
   await _frames(tester);
   expect(find.byType(ChatInlineImage), findsNothing);
   final latest = find.byKey(const ValueKey('jump-to-latest'));
@@ -401,17 +387,17 @@ void main() {
             'text': 'Inspect the received image.',
           });
           await _frames(tester);
-          _expectCollapsedActivity();
+          _expectLiveFocusCard(expectedTools: 0);
           emitChatEvent(controller, chat, 'tool.complete', _imageReceipt);
           await _frames(tester);
-          _expectCollapsedActivity();
+          _expectLiveFocusCard(expectedTools: 1);
           await _render(
             tester,
             frame,
             'canonical-streaming-collapsed-$variant',
           );
           await _inspectLiveImage(tester, frame, 'canonical-$variant');
-          final liveRun = tester.element(find.byType(ProfileActivitySection));
+          final liveTool = tester.element(find.byType(ProfileToolCall));
           browser.messages.add({
             'id': 2,
             'role': 'assistant',
@@ -429,18 +415,16 @@ void main() {
           });
           await controller.refreshHistory(chat);
           await _frames(tester);
-          expect(find.byType(ProfileReasoningDisclosure), findsOneWidget);
-          expect(
-            tester.element(find.byType(ProfileActivitySection)),
-            same(liveRun),
-          );
-          // A visited, collapsed run retains its offstage tool/viewer state.
-          expect(find.byType(ProfileToolCall), findsNothing);
+          expect(find.text('Inspect the received image.'), findsOneWidget);
+          expect(tester.element(find.byType(ProfileToolCall)), same(liveTool));
+          expect(find.byType(ChatInlineImage), findsNothing);
           await _render(tester, frame, 'canonical-history-reasoning-$variant');
           emitChatEvent(controller, chat, 'reasoning.delta', {
             'text': 'Continue the review.',
           });
           await _frames(tester);
+          expect(find.text('Inspect the received image.'), findsOneWidget);
+          expect(find.text('Continue the review.'), findsOneWidget);
           expect(find.byType(ProfileToolCall), findsNothing);
 
           browser.messages.add({

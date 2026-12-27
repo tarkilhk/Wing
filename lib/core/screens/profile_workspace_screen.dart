@@ -3612,6 +3612,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       entries: projection.activity,
       beforeMessagePresentationId:
           projection.retainedActivityBeforePresentationId,
+      hasSavedLiveActivity: timeline.adjacentLiveActivity != null,
     );
     final focus = _readingFocus(chat);
     List<Widget> buildWorkPanels() => [
@@ -3887,7 +3888,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                   style: Theme.of(context).textTheme.labelMedium,
                 ),
               )
-            : (context, constraints) => _composerPanel(chat, constraints),
+            : (context, constraints) => _composerPanel(
+                chat,
+                constraints,
+                hasSavedLiveActivity: timeline.adjacentLiveActivity != null,
+              ),
       ),
     );
     return LiveVoiceChatLocation(
@@ -3946,10 +3951,12 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     ProfileChat chat, {
     List<ChatActivityEntry>? entries,
     Object? beforeMessagePresentationId,
+    bool hasSavedLiveActivity = false,
   }) => ConversationActivity(
     runtime: chat.runtime,
     entries: entries ?? chat.runtime.activityEntries,
     beforeMessagePresentationId: beforeMessagePresentationId,
+    hasSavedLiveActivity: hasSavedLiveActivity,
     goal: chat.sessionControl?.goal,
     activeSubagentCount: chat.currentSubagents
         .where(
@@ -4326,8 +4333,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
 
   Widget _composerPanel(
     ProfileChat chat,
-    BoxConstraints constraints,
-  ) => ListenableBuilder(
+    BoxConstraints constraints, {
+    bool hasSavedLiveActivity = false,
+  }) => ListenableBuilder(
     listenable: controller.composerChanges,
     builder: (context, _) {
       _syncComposer(chat);
@@ -4398,7 +4406,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              _conversationActivity(chat).status(
+              _conversationActivity(
+                chat,
+                hasSavedLiveActivity: hasSavedLiveActivity,
+              ).status(
                 key: const ValueKey('profile-activity-status'),
                 saving: chat.composer.observation.saving,
               ),

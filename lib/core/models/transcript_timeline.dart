@@ -921,12 +921,26 @@ final class ChatTranscriptProjection {
           );
     }
 
+    bool isDuplicateLiveInterim(Map<String, dynamic> row) {
+      if (!liveAnswering ||
+          row['role'] != 'assistant' ||
+          row['id'] != null ||
+          row['_reply_interim'] != true) {
+        return false;
+      }
+      final text = (row['display_content'] ?? row['content'] ?? '')
+          .toString()
+          .trim();
+      return text.isNotEmpty && activeReasoning.contains(text);
+    }
+
     rows = List.unmodifiable(
       captured.where(
         (row) =>
             (row['role'] != 'tool' ||
                 !currentCalls.contains(row['tool_call_id'])) &&
-            !isLiveReasoningReceipt(row),
+            !isLiveReasoningReceipt(row) &&
+            !isDuplicateLiveInterim(row),
       ),
     );
     timeline = TranscriptTimeline.project(

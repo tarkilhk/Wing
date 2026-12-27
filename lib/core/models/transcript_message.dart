@@ -32,6 +32,7 @@ final class TranscriptMessage {
     required this.role,
     required this.id,
     required this.streaming,
+    this.interim = false,
     this.text = '',
     this.copyText = '',
     this.noticeResult,
@@ -62,6 +63,7 @@ final class TranscriptMessage {
   /// Presentation role, not authority to replay or modify the saved row.
   final String role;
   final bool streaming;
+  final bool interim;
   final Object? id;
   final String text;
   final String copyText;
@@ -257,6 +259,7 @@ final class TranscriptMessage {
     }
     return TranscriptMessage._(
       streaming: streaming,
+      interim: role == 'assistant' && id == null && row['_reply_interim'] == true,
       kind: TranscriptMessageKind.dialogue,
       role: role,
       id: id,

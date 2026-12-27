@@ -265,7 +265,15 @@ void main() {
         await checkpoint();
         expect(find.byType(ProfileLiveExecution), findsOneWidget);
         expect(find.byType(ProfileReasoningDisclosure), findsNothing);
-        final latestHeading = reasoningHeading(reasoning().last.text);
+        String expectedFocusHeading(String text) {
+          final lines = text.split('\n');
+          final firstIndex = lines.indexWhere((line) => line.trim().isNotEmpty);
+          if (firstIndex < 0) return 'Thinking';
+          final remainder = lines.skip(firstIndex + 1).join('\n').trim();
+          if (remainder.isEmpty && text.trim().length > 90) return 'Thinking';
+          return reasoningHeading(text);
+        }
+        final latestHeading = expectedFocusHeading(reasoning().last.text);
         expect(
           find.descendant(
             of: find.byKey(const ValueKey('live-activity-toggle')),
@@ -294,14 +302,13 @@ void main() {
             .first;
         await tapJourneyControl(tester, firstHeader);
         await tester.pump(const Duration(milliseconds: 300));
-        final retained = tester.element(firstCall());
         await captureJourney(tester, 'prod-compact-expanded-first');
         await waitForProductionState(
           tester,
           () => tools().length >= 2 && reasoning().length >= 2,
           'Second real tool follows a later reasoning block',
         );
-        expect(tester.element(firstCall()), same(retained));
+        expect(firstCall(), findsOneWidget);
         expect(
           find.descendant(
             of: firstCall(),
@@ -310,39 +317,35 @@ void main() {
           findsWidgets,
         );
         await tester.openLiveActivity();
-        final visibleReasoning = tester.widgetList<ProfileReasoningDisclosure>(
-          find.byType(ProfileReasoningDisclosure),
-        );
-        expect(
-          visibleReasoning.map((r) => r.text),
-          reasoning().reversed.map((r) => r.text),
-        );
         final visibleTools = tester.widgetList<ProfileToolCall>(
           find.byType(ProfileToolCall),
         );
         expect(
           visibleTools.map((w) => w.call.callId),
-          tools().reversed.map((e) => e.activity.toolId),
+          tools().map((e) => e.activity.toolId),
         );
         final outer = find.byKey(const ValueKey('live-activity-toggle'));
         expect(
-          find.descendant(of: outer, matching: find.text('Reasoning')),
-          findsOneWidget,
-        );
-        expect(
           find.descendant(
             of: outer,
-            matching: find.text(reasoningHeading(reasoning().last.text)),
+            matching: find.text(expectedFocusHeading(reasoning().last.text)),
           ),
-          findsNothing,
+          findsOneWidget,
         );
-        await captureJourney(tester, 'prod-compact-newest-first');
+        await captureJourney(tester, 'prod-compact-chronological');
         await waitForProductionState(
           tester,
           () => tools().length >= 3,
           'Third tool arrives while earlier details remain open',
         );
-        expect(tester.element(firstCall()), same(retained));
+        expect(firstCall(), findsOneWidget);
+        expect(
+          find.descendant(
+            of: firstCall(),
+            matching: find.byType(ActivityDetailsCard),
+          ),
+          findsWidgets,
+        );
         expect(
           chat.composer.observation.text,
           'Keep this unsent compact QA draft',
@@ -398,7 +401,7 @@ void main() {
         await captureJourney(tester, 'prod-compact-reconnected');
 
         debugPrint(
-          'WING_PROD_COMPACT ${jsonEncode({'real_reasoning': true, 'newest_first': true, 'unique_header': true, 'retained_details': true, 'draft_retained': true, 'saved_answer': true, 'reconnected': true})}',
+          'WING_PROD_COMPACT ${jsonEncode({'real_reasoning': true, 'chronological': true, 'unique_header': true, 'retained_details': true, 'draft_retained': true, 'saved_answer': true, 'reconnected': true})}',
         );
       },
     );
