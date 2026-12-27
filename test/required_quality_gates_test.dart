@@ -879,6 +879,56 @@ $base
       );
     },
   );
+
+  test(
+    'sharded Android journeys require critical-recovery and contiguous roadmap shards',
+    () {
+      _writeWorkflows(root);
+      final file = File('${root.path}/.github/workflows/pr-quality.yml');
+      final original = file.readAsStringSync();
+      final sharded = original.replaceFirst(
+        '  quality:\n',
+        '''  android-journeys:
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ['critical-recovery', 'roadmap:1/3', 'roadmap:2/3', 'roadmap:3/3']
+    steps:
+      - name: Journeys
+        run: python3 scripts/test_journeys.py --shard "\${{ matrix.shard }}"
+  quality:
+    needs: [android-journeys]
+''',
+      ).replaceFirst(
+        '      - name: Native guard\n        run: $androidJourneyCommand\n',
+        '',
+      );
+      file.writeAsStringSync(sharded);
+      expect(checkRequiredQualityGates(root), isEmpty);
+
+      file.writeAsStringSync(
+        sharded.replaceFirst(
+          "'critical-recovery', 'roadmap:1/3', 'roadmap:2/3', 'roadmap:3/3'",
+          "'roadmap:1/3', 'roadmap:2/3', 'roadmap:3/3'",
+        ),
+      );
+      expect(
+        checkRequiredQualityGates(root),
+        contains(contains('android-journeys')),
+      );
+
+      file.writeAsStringSync(
+        sharded.replaceFirst(
+          "'critical-recovery', 'roadmap:1/3', 'roadmap:2/3', 'roadmap:3/3'",
+          "'critical-recovery', 'roadmap:1/3', 'roadmap:3/3'",
+        ),
+      );
+      expect(
+        checkRequiredQualityGates(root),
+        contains(contains('android-journeys')),
+      );
+    },
+  );
 }
 
 const gradleCacheReadOnly =

@@ -410,3 +410,27 @@ class RequiredProcessRecovery(unittest.TestCase):
         self.assertEqual(code, 1)
         self.assertFalse(receipt['passed'])
         self.assertEqual(receipt['error'], 'device stopped')
+
+    def test_journey_shards_partition_every_case_and_recovery_exactly_once(self):
+        cases, recovery = test_journeys.shard_selection('critical-recovery')
+        self.assertEqual(cases, CRITICAL)
+        self.assertTrue(recovery)
+        roadmap_seen = []
+        for idx in (1, 2, 3):
+            shard_cases, shard_recovery = test_journeys.shard_selection(f'roadmap:{idx}/3')
+            self.assertFalse(shard_recovery)
+            self.assertTrue(shard_cases)
+            roadmap_seen.extend(shard_cases)
+        self.assertEqual(len(roadmap_seen), len(ROADMAP))
+        self.assertEqual(frozenset(roadmap_seen), ROADMAP)
+        for bad in ('critical', 'roadmap:0/3', 'roadmap:4/3', 'roadmap:1/1', 'unknown'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                test_journeys.shard_selection(bad)
+
+    def test_shard_execution_runs_only_its_partition_and_rejects_mixing_with_case(self):
+        with patch.object(test_journeys.sys, 'argv',
+                          ['test_journeys.py', '--shard', 'critical-recovery', '--case', sorted(CRITICAL)[0]]), \
+             contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit) as ctx:
+                test_journeys.main()
+        self.assertEqual(ctx.exception.code, 2)
