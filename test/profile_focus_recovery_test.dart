@@ -996,4 +996,104 @@ void main() {
       );
     },
   );
+
+  test(
+    'post-disconnect reconnect releases connection status before slow session resume completes',
+    () async {
+      host.gateways['a']!.onConnectionChanged!(false);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.reconnecting,
+      );
+
+      final resumeDelay = Completer<void>();
+      addTearDown(() {
+        if (!resumeDelay.isCompleted) resumeDelay.complete();
+      });
+      host
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = resumeDelay;
+
+      final reconnecting = controller.reconnect(chat.key.workspace);
+      await host.resumeStarted!.future;
+
+      expect(
+        controller.connectionStatus.access,
+        ConnectionAvailability.available,
+      );
+      expect(
+        controller.connectionStatus.live,
+        ConnectionAvailability.available,
+      );
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+        reason:
+            'Once the socket and handshake are live, a slow session.resume '
+            'must not hold the connection indicator on Reconnecting',
+      );
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+
+      resumeDelay.complete();
+      await reconnecting;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+    },
+  );
+
+  test(
+    'workspace refresh on a live connection keeps connection status connected',
+    () async {
+      final phases = <ServerConnectionPhase>[];
+      void observe() => phases.add(controller.connectionStatus.phase);
+      controller.connectionStatus.addListener(observe);
+      addTearDown(() => controller.connectionStatus.removeListener(observe));
+
+      final resumeDelay = Completer<void>();
+      addTearDown(() {
+        if (!resumeDelay.isCompleted) resumeDelay.complete();
+      });
+      host
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = resumeDelay;
+
+      final refreshing = controller.refresh();
+      await host.resumeStarted!.future;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+
+      resumeDelay.complete();
+      await refreshing;
+      expect(phases, isNot(contains(ServerConnectionPhase.reconnecting)));
+    },
+  );
+
+  test('slow RPC request_timeout does not disconnect a live socket', () async {
+    final disconnects = host.disconnectCalls;
+    host.activeListDelay = Completer<void>();
+    final failed = expectLater(
+      host.gateways['a']!.call('session.active_list'),
+      throwsA(
+        isA<JsonRpcError>().having(
+          (error) => error.reason,
+          'reason',
+          'request_timeout',
+        ),
+      ),
+    );
+    host.activeListDelay!.completeError(
+      JsonRpcError('session.active_list', 'Timeout', reason: 'request_timeout'),
+    );
+    await failed;
+    host.activeListDelay = null;
+
+    expect(host.disconnectCalls, disconnects);
+    expect(controller.connectionStatus.liveAvailable('a'), isTrue);
+    expect(controller.connectionStatus.phase, ServerConnectionPhase.connected);
+  });
 }

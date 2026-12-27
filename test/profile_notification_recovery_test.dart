@@ -554,9 +554,34 @@ void main() {
   );
 
   test(
+    'opening a notification on an already-live connection stays connected',
+    () async {
+      final phases = <ServerConnectionPhase>[];
+      void observe() => phases.add(controller.connectionStatus.phase);
+      controller.connectionStatus.addListener(observe);
+      addTearDown(() => controller.connectionStatus.removeListener(observe));
+
+      host.resumeDelay = Completer<void>();
+      final opening = controller.openNotification(chat.key);
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+
+      host.resumeDelay!.complete();
+      await opening;
+      expect(phases, isNot(contains(ServerConnectionPhase.reconnecting)));
+      expect(controller.notificationChat, isNull);
+    },
+  );
+
+  test(
     'notification opening becoming non-current releases its recovery lock',
     () async {
       var current = true;
+      controller.connectionStatus.liveChanged('a', false);
       host.resumeDelay = Completer<void>();
       final opening = controller.openNotification(
         chat.key,

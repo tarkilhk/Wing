@@ -22,8 +22,13 @@ typedef ProfileControllerFactory =
 /// Retained turns keep their original clients. Editing a connection creates a
 /// separate owner; it never retargets sockets, drafts, or pending recovery.
 class ProfileWorkspaceRegistry extends ChangeNotifier {
+  /// Short background trips (camera, photo picker, permission dialogs) keep
+  /// healthy live sockets untouched instead of bursting multi-profile resumes.
+  static const briefBackgroundThreshold = Duration(seconds: 30);
+
   final ProfileConnectionIdentity identities;
   final ProfileControllerFactory _create;
+  final DateTime Function() _now;
   final _controllers = <String, ProfileWorkspaceController>{};
   final _monitoringBots =
       <
@@ -40,7 +45,15 @@ class ProfileWorkspaceRegistry extends ChangeNotifier {
   int _configurationGeneration = 0;
   Timer? _retirement;
   bool _foreground = true;
+  DateTime? _backgroundedAt;
+  Duration? _lastBackgroundDuration;
   void setForeground(bool value) {
+    if (!value) {
+      _backgroundedAt ??= _now();
+    } else if (_backgroundedAt case final since?) {
+      _lastBackgroundDuration = _now().difference(since);
+      _backgroundedAt = null;
+    }
     _foreground = value;
     for (final controller in _controllers.values) {
       controller.setGroupNotificationsForeground(value);
@@ -108,7 +121,9 @@ class ProfileWorkspaceRegistry extends ChangeNotifier {
   ProfileWorkspaceRegistry({
     required this.identities,
     required ProfileControllerFactory create,
-  }) : _create = create;
+    DateTime Function() now = DateTime.now,
+  }) : _create = create,
+       _now = now;
 
   /// Reconcile the exact saved configuration, independently of notification
   /// lookups. A request for an old chat never makes its owner current again.
@@ -241,6 +256,12 @@ class ProfileWorkspaceRegistry extends ChangeNotifier {
   void _resumeConnections({required bool networkChanged}) {
     if (_closed) return;
     _retireSettledOwners();
+    final backgroundDuration = networkChanged ? null : _lastBackgroundDuration;
+    if (!networkChanged) _lastBackgroundDuration = null;
+    final briefBackground =
+        !networkChanged &&
+        backgroundDuration != null &&
+        backgroundDuration < briefBackgroundThreshold;
     for (final owner in _controllers.values) {
       final eligible =
           owner.initialized ||
@@ -258,10 +279,16 @@ class ProfileWorkspaceRegistry extends ChangeNotifier {
           'recovering': owner.recovering,
           'mounted': owner.hasMountedRoutes,
           'eligible': eligible,
+          if (!networkChanged) 'brief_background': briefBackground,
         },
       );
       if (eligible) {
-        unawaited(owner.resumeConnection(networkChanged: networkChanged));
+        unawaited(
+          owner.resumeConnection(
+            networkChanged: networkChanged,
+            skipHealthyLive: briefBackground,
+          ),
+        );
       }
     }
   }

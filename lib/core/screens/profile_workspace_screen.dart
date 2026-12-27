@@ -1292,6 +1292,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       await openTaskInvestigation(request);
       return;
     }
+    if (controller.notificationChat != null) {
+      unawaited(controller.resumeConnection());
+    }
     if (!controller.initialized && controller.notificationChat == null) {
       await controller.initialize();
     }
@@ -2237,7 +2240,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     void deleteChat() => unawaited(
       _run(() async {
         _composerFocus.unfocus();
-        final isBorrowed = RecentConversationRouteScope.maybeOf(context) != null;
+        final isBorrowed =
+            RecentConversationRouteScope.maybeOf(context) != null;
         final browser = ChatBrowserData(controller);
         try {
           final issued = browser.chatActionsFor(chat.key);
@@ -2447,12 +2451,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               parentSessionId: parentSessionId,
               forkAfterRowId: forkAfterRowId,
               onTap: (parentId, forkRowId) => unawaited(
-                _run(
-                  () => _openParentChat(
-                    chat,
-                    forkAfterRowId: forkRowId,
-                  ),
-                ),
+                _run(() => _openParentChat(chat, forkAfterRowId: forkRowId)),
               ),
             ),
           ),
@@ -2489,10 +2488,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
               } else if (action == 'parent') {
                 unawaited(
                   _run(
-                    () => _openParentChat(
-                      chat,
-                      forkAfterRowId: forkAfterRowId,
-                    ),
+                    () => _openParentChat(chat, forkAfterRowId: forkAfterRowId),
                   ),
                 );
               } else if (action == 'delete') {
@@ -2731,16 +2727,16 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                       final health =
                           (targetProvider != null && targetProvider.isNotEmpty
                               ? stale
-                                  .where(
-                                    (item) =>
-                                        normalizeProviderAuthSlug(
-                                          item.provider,
-                                        ) ==
-                                        normalizeProviderAuthSlug(
-                                          targetProvider,
-                                        ),
-                                  )
-                                  .firstOrNull
+                                    .where(
+                                      (item) =>
+                                          normalizeProviderAuthSlug(
+                                            item.provider,
+                                          ) ==
+                                          normalizeProviderAuthSlug(
+                                            targetProvider,
+                                          ),
+                                    )
+                                    .firstOrNull
                               : null) ??
                           stale.first;
                       return Padding(
@@ -3164,20 +3160,13 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     );
   }
 
-  Future<void> _openParentChat(
-    ProfileChat chat, {
-    int? forkAfterRowId,
-  }) async {
+  Future<void> _openParentChat(ProfileChat chat, {int? forkAfterRowId}) async {
     final error = await controller.openParentChat(
       chat,
       forkAfterRowId: forkAfterRowId,
     );
     if (error != null && mounted) {
-      showTransientError(
-        context,
-        error,
-        errorKey: ('parent-jump', chat.key),
-      );
+      showTransientError(context, error, errorKey: ('parent-jump', chat.key));
     }
   }
 
@@ -3191,11 +3180,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       messageId: quote.messageId,
     );
     if (error != null && mounted) {
-      showTransientError(
-        context,
-        error,
-        errorKey: ('reply-jump', chat.key),
-      );
+      showTransientError(context, error, errorKey: ('reply-jump', chat.key));
     }
   }
 
@@ -3625,7 +3610,8 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
             controller.setReplyingTo(chat, quote);
             _composerFocus.requestFocus();
           },
-          onOpenReplyTarget: (quote) => unawaited(_openReplyTarget(chat, quote)),
+          onOpenReplyTarget: (quote) =>
+              unawaited(_openReplyTarget(chat, quote)),
           focusedMessageId: focus?.rowId,
           focusLabel: switch (focus?.origin) {
             ChatReadingOrigin.item => 'Source message',
@@ -3870,7 +3856,11 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
                 builder: (context) {
                   final expired = chat.runtime.expiredApprovalRule!;
                   return ExpiredApprovalRuleCard(
-                    key: ValueKey((chat.key, 'expired-rule', expired.requestId)),
+                    key: ValueKey((
+                      chat.key,
+                      'expired-rule',
+                      expired.requestId,
+                    )),
                     rule: expired,
                     saving: chat.isSavingExpiredApprovalRule(expired.requestId),
                     error: chat.expiredApprovalRuleError(expired.requestId),
@@ -4299,6 +4289,9 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
           _queuedEditErrors.remove(chat.key);
           controller.updateQueuedPromptEdit(chat, value);
           return;
+        }
+        if (_steerError case (final key, null, _) when key == chat.key) {
+          setState(() => _steerError = null);
         }
         unawaited(_saveComposerDraft(chat, value));
       },
@@ -5388,8 +5381,10 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
       if (!await submit()) error = 'Hermes rejected the steering message.';
     } catch (failure) {
       error = switch (failure) {
+        AttachmentDraftException error => error.message,
         StateError error => error.message.toString(),
-        _ => workspaceFailureMessage(failure),
+        FormatException error => error.message,
+        _ => steerFailureMessage(failure),
       };
     }
     if (error != null && mounted && controller.current?.chat == chat) {
@@ -5849,9 +5844,7 @@ class ProfileWorkspaceScreenState extends State<ProfileWorkspaceScreen>
     final availableAgents = [
       for (final profile in browser.creationProfiles) profile.name,
     ];
-    final initialAgents = [
-      if (ownerScope != null) ownerScope.profileName,
-    ];
+    final initialAgents = [if (ownerScope != null) ownerScope.profileName];
     return browser.createProject(
       showEditor: (createFolders, loadDefaultFolder, create) {
         if (!mounted) return Future.value();

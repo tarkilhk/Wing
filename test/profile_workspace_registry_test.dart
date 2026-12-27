@@ -464,4 +464,89 @@ void main() {
       expect(hosts, isEmpty);
     },
   );
+
+  test(
+    'brief background return skips redundant resumes on healthy live profiles while recovering disconnected or long-paused profiles',
+    () async {
+      var now = DateTime.utc(2026, 12, 27, 6, 30, 0);
+      final timedHosts = <String, Host>{};
+      final timedRegistry = ProfileWorkspaceRegistry(
+        identities: ProfileConnectionIdentity(credentialStore: secrets),
+        now: () => now,
+        create: (connection, identity) {
+          final host = timedHosts.putIfAbsent(identity, Host.new);
+          return ProfileWorkspaceController(
+            access: ConnectionAccess(
+              connection: connection,
+              dashboardOAuth: null,
+            ),
+            connectionIdentity: identity,
+            preferences: prefs,
+            appPreferences: appPreferences,
+            gatewayFactory: host.gateway,
+          );
+        },
+      );
+      addTearDown(timedRegistry.dispose);
+
+      final connection = identityTestConnection();
+      await timedRegistry.reconcileConnections([connection]);
+      final owner = await timedRegistry.forConnection(connection);
+      await owner.initialize();
+      await owner.switchProfile('b');
+      await owner.switchProfile('a');
+      await owner.createChat(canDispatch: () => true);
+
+      final host = timedHosts[owner.connectionIdentity]!;
+      final resumesBeforeBrief = host.calls
+          .where((call) => call.$2 == 'session.resume')
+          .length;
+
+      // Brief 4-second pause (e.g., Android camera capture) with healthy sockets.
+      timedRegistry.setForeground(false);
+      now = now.add(const Duration(seconds: 4));
+      timedRegistry.setForeground(true);
+      timedRegistry.resumeConnections();
+      await Future<void>.delayed(Duration.zero);
+      expect(
+        host.calls.where((call) => call.$2 == 'session.resume'),
+        hasLength(resumesBeforeBrief),
+      );
+
+      // Brief pause where the socket actually dropped must still recover immediately.
+      host.gateways['a']!.onConnectionChanged!(false);
+      timedRegistry.setForeground(false);
+      now = now.add(const Duration(seconds: 3));
+      timedRegistry.setForeground(true);
+      timedRegistry.resumeConnections();
+      for (
+        var i = 0;
+        i < 20 && !owner.connectionStatus.liveAvailable('a');
+        i++
+      ) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(owner.connectionStatus.liveAvailable('a'), isTrue);
+      final resumesAfterDrop = host.calls
+          .where((call) => call.$2 == 'session.resume')
+          .length;
+      expect(resumesAfterDrop, greaterThan(resumesBeforeBrief));
+
+      // Long pause (>= 30s) resumes the current profile without hammering idle
+      // healthy background profiles.
+      final connectsB = host.connectsByProfile['b'] ?? 0;
+      timedRegistry.setForeground(false);
+      now = now.add(const Duration(seconds: 45));
+      timedRegistry.setForeground(true);
+      timedRegistry.resumeConnections();
+      for (var i = 0; i < 20; i++) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      expect(
+        host.calls.where((call) => call.$2 == 'session.resume').length,
+        greaterThan(resumesAfterDrop),
+      );
+      expect(host.connectsByProfile['b'] ?? 0, connectsB);
+    },
+  );
 }

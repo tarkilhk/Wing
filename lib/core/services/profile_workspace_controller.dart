@@ -3189,17 +3189,27 @@ class ProfileWorkspaceController extends ChangeNotifier {
     chat._inboxRunActive =
         inboxReading && (_recentInbox[key]?.running ?? false);
     chat._runtime.beginOpening();
-    connectionStatus.beginRecovery('notification');
+    if (_notificationNeedsConnectionIndicator(key)) {
+      connectionStatus.beginRecovery('notification');
+    }
     _changed();
     return _retryNotification();
   }
+
+  bool _notificationNeedsConnectionIndicator(ProfileSessionKey key) =>
+      !_initialized ||
+      !connectionStatus.liveAvailable(key.workspace.profileName) ||
+      connectionStatus.hasFailedRecovery('notification');
 
   Future<void> _resumeNotification() {
     if (_notificationResume case final pending?) return pending;
     final generation = _notificationGeneration;
     // Keep the connection status recovering while an older opening settles and
     // the fresh attempt starts. Concurrent resumes share this recovery.
-    connectionStatus.beginRecovery('notification-resume');
+    final target = _notificationTarget;
+    if (target != null && _notificationNeedsConnectionIndicator(target)) {
+      connectionStatus.beginRecovery('notification-resume');
+    }
     return _notificationResume = _resumeNotificationAfterOpening(generation)
         .whenComplete(() {
           if (generation == _notificationGeneration) {
@@ -3251,7 +3261,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
     final chat = notificationChat!;
     final inboxReading = chat._inboxReading;
     var settled = false;
-    connectionStatus.beginRecovery('notification');
+    if (_notificationNeedsConnectionIndicator(key)) {
+      connectionStatus.beginRecovery('notification');
+    }
     try {
       await _restoreDraft(chat);
       if (!valid()) return;
@@ -4135,14 +4147,47 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _isConnectionLiveForBackgroundRestore(resource) &&
       !_unrestoredPending.any((key) => key.workspace == resource.scope);
 
+  bool _isHealthyForBriefResume(ProfileWorkspaceData resource) =>
+      _isLiveResumeCandidateHealthy(resource) &&
+      connectionStatus.access == ConnectionAvailability.available &&
+      !resource._chats.values.any(
+        (chat) =>
+            !resource.blocksSession(chat._key.sessionId) &&
+            (chat.runtime.openingError != null ||
+                (chat.composer.observation.queue.isNotEmpty &&
+                    !chat.runtime.blocksTurnAdmission)),
+      );
+
+  bool _shouldSkipForegroundResume(
+    ProfileWorkspaceData resource, {
+    required bool networkChanged,
+    required bool skipHealthyLive,
+  }) {
+    if (networkChanged || !_isHealthyForBriefResume(resource)) return false;
+    if (skipHealthyLive) return true;
+    // Healthy idle background profiles keep their live WebSockets without
+    // piling onto the server on every foreground return.
+    return resource != _current &&
+        !resource._chats.values.any(
+          (chat) =>
+              !resource.blocksSession(chat._key.sessionId) &&
+              (chat.runtime.blocksTurnAdmission ||
+                  chat.composer.observation.queue.isNotEmpty),
+        );
+  }
+
   /// Foreground entry also recovers a workspace that never finished loading.
-  Future<void> resumeConnection({bool networkChanged = false}) async {
+  Future<void> resumeConnection({
+    bool networkChanged = false,
+    bool skipHealthyLive = false,
+  }) async {
     if (_closed) return;
     logConnectionDiagnostic(
       'workspace.resume',
       details: {
         'connection': connection.id,
         'network_changed': networkChanged,
+        'skip_healthy_live': skipHealthyLive,
         'initialized': _initialized,
         'recovering': recovering,
         'notification_opening': _notificationTarget != null,
@@ -4154,7 +4199,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _initializationAttempt = 0;
       await initialize();
     } else {
-      final candidates = _resources.values.where(_needsLiveRecovery).toList();
+      final candidates = _resources.values
+          .where(
+            (resource) =>
+                _needsLiveRecovery(resource) &&
+                !_shouldSkipForegroundResume(
+                  resource,
+                  networkChanged: networkChanged,
+                  skipHealthyLive: skipHealthyLive,
+                ),
+          )
+          .toList();
       final current = _current;
       final currentNeedsReconnect =
           current != null &&
@@ -4165,7 +4220,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
         if (_closed) return;
         final others = candidates
             .where(
-              (resource) => resource != current && _needsLiveRecovery(resource),
+              (resource) =>
+                  resource != current &&
+                  _needsLiveRecovery(resource) &&
+                  !_shouldSkipForegroundResume(
+                    resource,
+                    networkChanged: networkChanged,
+                    skipHealthyLive: skipHealthyLive,
+                  ),
             )
             .toList();
         if (others.isNotEmpty) {
@@ -4196,7 +4258,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         connectionStatus.liveAvailable(resource.scope.profileName)) {
       // A default-route change does not retire sockets on a still-working
       // network. Verify the existing socket before restoring its conversations.
-      // The gateway's bounded RPC failure path retires an unresponsive socket.
+      // Retire the socket explicitly if the route probe fails or times out.
       try {
         await resource.gateway.call('session.active_list');
         liveVerified = true;
@@ -4208,8 +4270,14 @@ class ProfileWorkspaceController extends ChangeNotifier {
                 ))) {
           return;
         }
-      } catch (_) {
+      } catch (failure) {
         if (_closed) return;
+        if (isTemporaryWorkspaceFailure(failure) &&
+            connectionStatus.liveAvailable(resource.scope.profileName)) {
+          resource.gateway.disconnect();
+          connectionStatus.liveChanged(resource.scope.profileName, false);
+          resource.gateway.onConnectionChanged?.call(false);
+        }
         // Borrowers of an in-flight restoration must await a fresh pass if its
         // transport stopped responding while it was reading history.
         if (resource._reconnectFuture != null &&
@@ -4522,7 +4590,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     resource._commandCatalogGeneration++;
     resource._commandCatalog = null;
     if (await switchProfile(resource.scope.profileName)) {
-      await reconnect(resource.scope);
+      await _reconnectResource(resource, allowSilent: true);
     }
     if (_unrestoredPending.isNotEmpty) await _restorePending();
   }
@@ -15496,8 +15564,17 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileWorkspaceData resource, {
     bool silent = false,
   }) {
-    if (_closed || resource._retry != null || resource._reconnecting) {
+    if (_closed || resource._reconnecting) {
       return;
+    }
+    if (resource._retry != null) {
+      if (!silent && !resource._recovering) {
+        // Promote a pending silent background retry when transport actually drops.
+        resource._retry!.cancel();
+        resource._retry = null;
+      } else {
+        return;
+      }
     }
     if (!silent) {
       resource._recovering = true;
@@ -15598,6 +15675,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     if (!silent) _changed();
     var retry = false;
     var releasedIndicator = false;
+    var snapshotsRestored = false;
     var liveBackgroundRetry = false;
     final resumedChats = <ProfileChat>[];
     try {
@@ -15605,6 +15683,20 @@ class ProfileWorkspaceController extends ChangeNotifier {
       await resource.gateway.connect();
       if (_closed || resource._restartReconnect) return;
       final liveGeneration = resource._liveConnectionGeneration;
+      // The WebSocket and handshake are live. Slow session.resume RPCs,
+      // paginated transcript history reads, background pending-chat
+      // restoration, and session-list refreshes can take many seconds on a
+      // busy server; they must not hold the connection indicator on
+      // "Reconnecting" while Server access and Live chat are already available.
+      if (!silent &&
+          !retryingFailure &&
+          connectionStatus.liveAvailable(resource.scope.profileName)) {
+        releasedIndicator = true;
+        resource._recovering = false;
+        resource._offlineSnapshot = false;
+        connectionStatus.endRecovery(resource.scope.profileName);
+        _changed();
+      }
       _scheduleProviderAuthStatusRefresh(resource);
       final sessionsRefreshFuture = _refreshSessions(resource);
       sessionsRefreshFuture.ignore();
@@ -15654,7 +15746,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
             rethrow;
           }
         } catch (_) {
-          if (!read.current()) return null;
+          final stayedLive =
+              resource._liveConnectionGeneration == liveGeneration &&
+              connectionStatus.liveAvailable(resource.scope.profileName);
+          if (!read.owned() || (!read.current() && stayedLive)) return null;
           rethrow;
         }
         if (_closed || resource._restartReconnect) return null;
@@ -15727,20 +15822,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
         }
       }
       if (_closed || resource._restartReconnect) return;
-      // The socket and live session resumes are attached. Slow paginated
-      // transcript history reads, background pending-chat restoration, and
-      // session-list refreshes can take many seconds; they must not hold the
-      // connection indicator on "Reconnecting" or keep workspace actions
-      // disabled while recovery continues behind them.
-      if (!silent &&
-          !retryingFailure &&
-          connectionStatus.liveAvailable(resource.scope.profileName)) {
-        releasedIndicator = true;
-        resource._recovering = false;
-        resource._offlineSnapshot = false;
-        connectionStatus.endRecovery(resource.scope.profileName);
-        _changed();
-      }
+      snapshotsRestored = true;
       if (resumedSnapshots.length == 1) {
         await finishResumedHistory(resumedSnapshots.single);
       } else if (resumedSnapshots.length > 1) {
@@ -15818,7 +15900,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       }
       liveBackgroundRetry =
           retry &&
-          (silent || releasedIndicator) &&
+          (silent || (releasedIndicator && snapshotsRestored)) &&
           connectionStatus.liveAvailable(resource.scope.profileName) &&
           resource.chat?.runtime.reconnecting != true;
       resource._recovering = retry && !liveBackgroundRetry;

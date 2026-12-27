@@ -102,6 +102,24 @@ String conversationOpeningFailureMessage(Object error) {
   return 'Couldn’t reopen this chat. Retry to continue.';
 }
 
+String steerFailureMessage(Object error) {
+  if (isUnsupportedChatEndpoint(error) ||
+      error is HandshakeException ||
+      error is TlsException ||
+      error is DashboardHttpException &&
+          {401, 403}.contains(error.statusCode)) {
+    return workspaceFailureMessage(error);
+  }
+  if (error is TimeoutException ||
+      error is JsonRpcError && error.reason == 'request_timeout') {
+    return 'Steering timed out. Try again.';
+  }
+  if (isTemporaryWorkspaceFailure(error)) {
+    return 'Connection interrupted while steering. Try again.';
+  }
+  return 'Couldn’t steer this turn. Try again.';
+}
+
 /// Structured failure metadata for internal diagnostics; server prose and RPC
 /// data can contain chat content or secrets and are deliberately excluded.
 Map<String, Object?> workspaceFailureDiagnostic(Object error) {

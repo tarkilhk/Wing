@@ -780,17 +780,18 @@ class ProfileGateway {
         error: failure,
         stackTrace: stack,
       );
-      final commandTimedOut =
-          command &&
-          (failure is TimeoutException ||
-              failure is JsonRpcError && failure.reason == 'request_timeout');
-      // A slow command is not evidence that its event socket is disconnected.
+      final rpcTimedOut =
+          (command && failure is TimeoutException) ||
+          (failure is JsonRpcError && failure.reason == 'request_timeout');
+      // A slow RPC timeout is not evidence that the shared event socket is
+      // disconnected; RFC 6455 keepalive pings and explicit route probes detect
+      // dead sockets without aborting concurrent uploads or turns.
       // An unsent read during setup owns no admitted transport: its refusal
       // must not close the new socket being prepared by another caller.
       if (!_closed &&
           generation == _connectionGeneration &&
           transportAdmitted &&
-          !commandTimedOut &&
+          !rpcTimedOut &&
           isTemporaryWorkspaceFailure(failure)) {
         disconnect();
         _liveChanged(false);
@@ -1708,10 +1709,7 @@ class ProfileGateway {
   Future<Map<String, dynamic>> uploadChatMedia({
     required String dataUrl,
     required String filename,
-  }) => post('chat/media-upload', {
-    'data_url': dataUrl,
-    'filename': filename,
-  });
+  }) => post('chat/media-upload', {'data_url': dataUrl, 'filename': filename});
 
   /// Stages an inline base64 audio/video clip via `media.attach_bytes`.
   Future<Map<String, dynamic>> attachMediaBytes({
@@ -1735,8 +1733,7 @@ class ProfileGateway {
     Object? goalResume,
   }) async {
     final hasGoalResume =
-        goalResume != null &&
-        (goalResume is! String || goalResume.isNotEmpty);
+        goalResume != null && (goalResume is! String || goalResume.isNotEmpty);
     final result = await call('prompt.submit', {
       'session_id': sessionId,
       'submission_id': submissionId,
@@ -2920,11 +2917,9 @@ class ProfileGateway {
     final id = projectId.trim();
     if (id.isEmpty) throw ArgumentError('Missing project');
     await requireProfile();
-    final result = await _browserCommand(
-      'projects.get',
-      {'id': id},
-      canDispatch ?? () => !_closed,
-    );
+    final result = await _browserCommand('projects.get', {
+      'id': id,
+    }, canDispatch ?? () => !_closed);
     final project = result['project'];
     if (project is! Map || project['id'] != id) {
       throw const FormatException('Missing project');

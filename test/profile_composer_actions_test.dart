@@ -2448,6 +2448,46 @@ void main() {
   });
 
   testWidgets(
+    'transient steer failure reports a steering error instead of workspace setup failure and clears on edit',
+    (tester) async {
+      fixture.steerReply = Completer<Map<String, dynamic>>();
+      final chat = await show(
+        tester,
+        status: ChatExecution.running,
+        draft: 'Keep this draft',
+      );
+      await tester.tap(find.byTooltip('Steer'));
+      await pumpFrames(tester, count: 4);
+      fixture.steerReply!.completeError(
+        JsonRpcError(
+          'image.attach_bytes',
+          'Connection closed',
+          reason: 'connection_closed',
+        ),
+      );
+      await pumpFrames(tester, count: 4);
+      expect(chat.composer.observation.text, 'Keep this draft');
+      expect(find.textContaining('Couldn’t open this workspace'), findsNothing);
+      expect(
+        find.text('Connection interrupted while steering. Try again.'),
+        findsOneWidget,
+      );
+
+      await tester.enterText(
+        find.byKey(const Key('profile-message-composer')),
+        'Updated draft',
+      );
+      await pumpFrames(tester, count: 4);
+      expect(
+        find.text('Connection interrupted while steering. Try again.'),
+        findsNothing,
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
     'queued rows stay bounded with large text and open queue actions',
     (tester) async {
       final chat = await show(
@@ -2598,16 +2638,15 @@ void main() {
         attachments: [image],
       );
 
-      expect(
-        chat.composer.actions().unavailable[ComposerAction.steer],
-        isNull,
-      );
+      expect(chat.composer.actions().unavailable[ComposerAction.steer], isNull);
       await tester.tap(find.byTooltip('Steer'));
-      for (var i = 0;
-          i < 50 &&
-              (fixture.steerRequests.isEmpty ||
-                  chat.composer.observation.steering);
-          i++) {
+      for (
+        var i = 0;
+        i < 50 &&
+            (fixture.steerRequests.isEmpty ||
+                chat.composer.observation.steering);
+        i++
+      ) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 20)),
         );

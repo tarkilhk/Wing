@@ -1,7 +1,9 @@
 import 'support/canonical_gateway_fixture.dart';
 import 'support/wing_client_identity_fixture.dart';
+import 'dart:async';
 import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:wing/core/services/connection_manager.dart';
 import 'package:wing/core/services/ws_client.dart';
 import 'package:wing/core/services/workspace_connection_failure.dart';
 
@@ -93,6 +95,37 @@ void main() {
             .having((error) => error.reason, 'reason', 'request_timeout')
             .having(isTemporaryWorkspaceFailure, 'recoverable', isTrue),
       ),
+    );
+  });
+
+  test('steerFailureMessage reports actionable steering errors', () {
+    expect(
+      steerFailureMessage(
+        JsonRpcError('session.steer', 'Timeout', reason: 'request_timeout'),
+      ),
+      'Steering timed out. Try again.',
+    );
+    expect(
+      steerFailureMessage(TimeoutException('Timed out')),
+      'Steering timed out. Try again.',
+    );
+    expect(
+      steerFailureMessage(
+        JsonRpcError(
+          'image.attach_bytes',
+          'Connection closed',
+          reason: 'connection_closed',
+        ),
+      ),
+      'Connection interrupted while steering. Try again.',
+    );
+    expect(
+      steerFailureMessage(JsonRpcError('session.steer', 'Rejected')),
+      'Couldn’t steer this turn. Try again.',
+    );
+    expect(
+      steerFailureMessage(DashboardHttpException(401, 'Unauthorized')),
+      'Sign-in was rejected. Check this connection’s sign-in settings.',
     );
   });
 }

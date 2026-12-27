@@ -110,14 +110,21 @@ server returns after the first five attempts. A healthy socket alone does not
 finish conversation recovery. Newer live updates can supersede a resume snapshot;
 Wing reads again without treating that race as a connection-settings failure.
 Saved pending chats from a previous app process join this same recovery loop.
-Once the socket and loaded visible session resumes are attached (and the
-attempt is not retrying a permanent recovery failure for that profile), the
-connection indicator reports Connected and workspace actions remain usable
-while transcript history reads, background pending-chat restoration, and
-session-list refresh finish. Live streaming events arriving on the reconnected
-socket clear chat recovery without stranding the chat or looping visible
-reconnection; foreground returns with queued prompts and verified-live network
-route changes also keep a live connection out of Reconnecting.
+Once the socket and handshake are live (and the attempt is not retrying a
+permanent recovery failure for that profile), the connection indicator reports
+Connected and workspace actions remain usable while `session.resume`,
+transcript history reads, background pending-chat restoration, and
+session-list refresh finish. A single slow RPC timeout does not tear down a
+live WebSocket or abort unrelated in-flight uploads; RFC 6455 keepalive pings
+and explicit network-change probes detect unresponsive sockets instead.
+Workspace refreshes, notification opens on an already-live connection, and
+brief foreground returns (such as returning from the camera or photo picker)
+keep healthy live sockets connected without flashing Reconnecting or
+re-running redundant multi-profile resumes. Live streaming events arriving on
+the reconnected socket clear chat recovery without stranding the chat or
+looping visible reconnection; foreground returns with queued prompts and
+verified-live network route changes also keep a live connection out of
+Reconnecting.
 A temporary resume or history failure retries automatically in the background
 without turning a healthy connection indicator back to Reconnecting; Retry and
 foreground return immediately reattempt restoration, including chats that have
