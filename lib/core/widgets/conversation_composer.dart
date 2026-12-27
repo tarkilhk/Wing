@@ -27,7 +27,6 @@ enum ComposerAttachmentSource {
 
 typedef ComposerAttachmentRequest = ({
   ComposerAttachmentSource source,
-  bool multiple,
   List<PickedComposerAttachment> recent,
 });
 
@@ -36,12 +35,8 @@ extension ComposerAttachmentSelection on ComposerAttachmentRequest {
     if (recent.isNotEmpty) return recent;
     return switch (source) {
       ComposerAttachmentSource.photoLibrary =>
-        ComposerAttachmentPicker.pickPhotoLibrary(
-          maxItems: multiple ? maxItems : 1,
-        ),
-      ComposerAttachmentSource.files => ComposerAttachmentPicker.pickFiles(
-        multiple: multiple,
-      ),
+        ComposerAttachmentPicker.pickPhotoLibrary(maxItems: maxItems),
+      ComposerAttachmentSource.files => ComposerAttachmentPicker.pickFiles(),
       ComposerAttachmentSource.camera => throw StateError(
         'Camera requires a draft destination.',
       ),

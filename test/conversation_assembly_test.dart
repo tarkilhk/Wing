@@ -379,8 +379,7 @@ void main() {
       final focus = FocusNode();
       addTearDown(draft.dispose);
       addTearDown(focus.dispose);
-      final selected = <ComposerAttachmentSource>[];
-      final modes = <bool>[];
+      final selected = <ComposerAttachmentRequest>[];
       Future<void> mount({required bool camera, required bool enabled}) =>
           tester.pumpWidget(
             MaterialApp(
@@ -395,8 +394,7 @@ void main() {
                     canCapturePhoto: camera,
                     onAttach: enabled
                         ? (request) async {
-                            selected.add(request.source);
-                            modes.add(request.multiple);
+                            selected.add(request);
                           }
                         : null,
                   ),
@@ -417,16 +415,8 @@ void main() {
         }
         await tester.tap(find.byTooltip(entry.key));
         await tester.pumpAndSettle();
-        expect(selected.last, entry.value);
-        expect(modes.last, isFalse);
-        if (entry.value != ComposerAttachmentSource.camera) {
-          await tester.tap(find.byTooltip('Attach file'));
-          await tester.pumpAndSettle();
-          await tester.longPress(find.byTooltip(entry.key));
-          await tester.pumpAndSettle();
-          expect(selected.last, entry.value);
-          expect(modes.last, isTrue);
-        }
+        expect(selected.last.source, entry.value);
+        expect(selected.last.recent, isEmpty);
         expect(find.byKey(const Key('attachment-tray')), findsNothing);
         expect(draft.text, 'Keep this draft');
       }
@@ -454,7 +444,10 @@ void main() {
       for (final source in ComposerAttachmentSource.values) {
         await slide(source.icon);
       }
-      expect(selected, ComposerAttachmentSource.values);
+      expect(
+        selected.map((request) => request.source),
+        ComposerAttachmentSource.values,
+      );
       await mount(camera: false, enabled: true);
       await slide(Icons.camera_alt_outlined);
 
@@ -470,7 +463,10 @@ void main() {
       );
       await tester.binding.handlePopRoute();
       await tester.pumpAndSettle();
-      expect(selected, ComposerAttachmentSource.values);
+      expect(
+        selected.map((request) => request.source),
+        ComposerAttachmentSource.values,
+      );
       await mount(camera: false, enabled: false);
       expect(
         tester

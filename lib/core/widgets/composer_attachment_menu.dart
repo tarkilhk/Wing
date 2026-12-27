@@ -266,7 +266,7 @@ class _AttachmentMenuState extends State<_AttachmentMenu>
     if (source != null &&
         _enabled(source) &&
         ModalRoute.isCurrentOf(context) != false) {
-      _dispatch((source: source, multiple: false, recent: const []));
+      _dispatch((source: source, recent: const []));
     }
   }
 
@@ -375,7 +375,6 @@ class _AttachmentTrayState extends State<_AttachmentTray>
       if (mounted && ModalRoute.isCurrentOf(context) == true) {
         Navigator.pop(context, (
           source: ComposerAttachmentSource.photoLibrary,
-          multiple: ids.length > 1,
           recent: files,
         ));
       }
@@ -395,31 +394,16 @@ class _AttachmentTrayState extends State<_AttachmentTray>
     final enabled =
         !_copying &&
         (source != ComposerAttachmentSource.camera || widget.canCapture);
-    final picker = source != ComposerAttachmentSource.camera;
-    void choose({required bool multiple}) {
-      Navigator.pop(context, (
-        source: source,
-        multiple: multiple,
-        recent: const <PickedComposerAttachment>[],
-      ));
-    }
-
-    final button = StudioButtonPress(
+    return StudioButtonPress(
       child: IconButton(
         tooltip: source.label,
         icon: icon ?? Icon(source.icon),
-        onPressed: enabled ? () => choose(multiple: false) : null,
-        onLongPress: enabled && picker ? () => choose(multiple: true) : null,
-      ),
-    );
-    if (!picker) return button;
-    return Semantics(
-      hint: 'Tap to choose one item. Hold to choose several.',
-      child: TooltipTheme(
-        data: TooltipTheme.of(
-          context,
-        ).copyWith(triggerMode: TooltipTriggerMode.manual),
-        child: button,
+        onPressed: enabled
+            ? () => Navigator.pop(context, (
+                source: source,
+                recent: const <PickedComposerAttachment>[],
+              ))
+            : null,
       ),
     );
   }

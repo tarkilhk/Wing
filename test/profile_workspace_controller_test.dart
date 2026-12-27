@@ -3981,7 +3981,7 @@ void main() {
         );
         await tester.tap(find.byTooltip('Attach file'));
         await tester.pumpAndSettle();
-        await tester.longPress(
+        await tester.tap(
           find.byTooltip(photos ? 'Photo library' : 'Files'),
         );
         await tester.pump();
@@ -4172,7 +4172,7 @@ void main() {
     );
     await tester.tap(find.byTooltip('Attach file'));
     await tester.pumpAndSettle();
-    await tester.longPress(find.byTooltip('Photo library'));
+    await tester.tap(find.byTooltip('Photo library'));
     await tester.pump();
     for (var attempt = 0; attempt < 400; attempt++) {
       await tester.runAsync(

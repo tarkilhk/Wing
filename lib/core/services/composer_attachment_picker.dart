@@ -96,10 +96,10 @@ class ComposerAttachmentPicker {
     return _pickWithFilePicker(FileType.media, multiple: maxItems > 1);
   }
 
-  /// Opens the general system file picker for arbitrary documents and files.
-  static Future<List<PickedComposerAttachment>> pickFiles({
-    required bool multiple,
-  }) => _pickWithFilePicker(FileType.any, multiple: multiple);
+  /// Opens the general system file picker for arbitrary documents and files,
+  /// allowing single or multiple selection.
+  static Future<List<PickedComposerAttachment>> pickFiles() =>
+      _pickWithFilePicker(FileType.any, multiple: true);
 
   static Future<List<PickedComposerAttachment>> _pickWithFilePicker(
     FileType type, {
