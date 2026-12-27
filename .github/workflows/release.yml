@@ -22,11 +22,11 @@ env:
   RELEASE_TAG: ${{ inputs.release_tag || github.ref_name }}
 
 jobs:
-  build:
-    name: Build and verify APK
+  verify-tooling:
+    name: Verify release tooling, contracts & static analysis
     if: github.event_name == 'push' || github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 25
     env:
       PUB_CACHE: ${{ github.workspace }}/.pub-cache
       RELEASE_TOOLS: ${{ github.workspace }}/release-tools/scripts
@@ -50,49 +50,13 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
 
-      - name: Prepare Android runner storage
-        uses: ./release-tools/.github/actions/prepare-native-runner
-        with:
-          async: 'true'
-
-      - name: Set up Java
-        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
-        with:
-          distribution: 'temurin'
-          java-version: '17'
-
-      - name: Install pinned Android SDK and verification tools
-        timeout-minutes: 15
-        run: python3 "$RELEASE_TOOLS/install_android_sdk.py" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
-
-      - name: Pin the Android emulator
-        timeout-minutes: 7
-        uses: ./release-tools/.github/actions/setup-emulator
-
-      - name: Preserve SDK install diagnostics
-        if: always()
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: sdk-install-release
-          path: source/build/sdk-install/
-          if-no-files-found: warn
-          retention-days: 7
-
-      - name: Allow runner user to accelerate the Android emulator
-        run: sudo chmod a+rw /dev/kvm
-
-      - name: Cache Gradle dependencies and task outputs
-        uses: ./release-tools/.github/actions/setup-gradle
-        with:
-          cache-read-only: true
-
       - name: Set up Flutter
         uses: ./release-tools/.github/actions/setup-flutter
         with:
           flutter-version: '3.47.9'
           channel: 'stable'
           cache: true
-          pub-cache: false # The dedicated dependency cache below owns pub packages.
+          pub-cache: false
 
       - name: Cache Flutter dependencies
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -109,21 +73,6 @@ jobs:
       - name: Install release tooling dependencies
         working-directory: release-tools
         run: flutter pub get --enforce-lockfile
-
-      - name: Make jni native build reproducible (deterministic build-id)
-        run: |
-          # GNU build-ids hash machine-local DWARF; drop them so the F-Droid
-          # rebuild of libdartjni.so is bit-identical.
-          python3 - <<'PY'
-          import os
-          from pathlib import Path
-          p = Path(os.environ["PUB_CACHE"]) / "hosted/pub.dev/jni-1.0.0/src/CMakeLists.txt"
-          t = p.read_text()
-          append = '\nif (ANDROID)\n\ttarget_link_options(jni PRIVATE "-Wl,--build-id=none")\nendif()\n'
-          if '--build-id=none' not in t:
-              p.write_text(t + append)
-          print('patched', p)
-          PY
 
       - name: Test release tooling
         run: python3 -m unittest discover -s "$RELEASE_TOOLS/tests" -v
@@ -155,6 +104,7 @@ jobs:
         run: dart run tools/architecture/tests/activity_density_test.dart
       - name: Current stock tool event fixtures
         run: dart run tools/architecture/tests/current_tool_events_test.dart
+
       - name: Check authored checkout census
         run: python3 tools/architecture/rules/authored_census.py
 
@@ -175,9 +125,6 @@ jobs:
       - name: Static analysis
         run: flutter analyze --no-pub --fatal-infos
 
-      - name: Run tests
-        run: python3 scripts/test.py --full --skip-linters
-
       - name: Test opt-in performance measurements
         run: flutter test --no-pub --dart-define=WING_PERF_INSTRUMENTATION=true test/performance_instrumentation_test.dart test/markdown_inline_parser_test.dart test/markdown_parse_worker_test.dart test/background_markdown_content_test.dart test/background_markdown_message_test.dart
 
@@ -191,6 +138,317 @@ jobs:
         uses: ./release-tools/.github/actions/test-diagram-preview
         with:
           source-directory: source
+
+  verify-host-tests:
+    name: Verify full host test suite
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.pub-cache
+    defaults:
+      run:
+        working-directory: source
+
+    steps:
+      - name: Checkout workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          persist-credentials: false
+
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          path: source
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: ./release-tools/.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+          pub-cache: false
+
+      - name: Cache Flutter dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.pub-cache
+          key: flutter-${{ runner.os }}-${{ hashFiles('source/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run tests
+        run: python3 scripts/test.py --full --skip-linters
+
+  verify-notification-gate:
+    name: Verify Android notification gate
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.pub-cache
+      RELEASE_TOOLS: ${{ github.workspace }}/release-tools/scripts
+    defaults:
+      run:
+        working-directory: source
+
+    steps:
+      - name: Checkout workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          persist-credentials: false
+
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          path: source
+          persist-credentials: false
+
+      - name: Prepare Android runner storage
+        uses: ./release-tools/.github/actions/prepare-native-runner
+        with:
+          async: 'true'
+
+      - name: Set up Java
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install pinned Android SDK and verification tools
+        timeout-minutes: 15
+        run: python3 "$RELEASE_TOOLS/install_android_sdk.py" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
+
+      - name: Pin the Android emulator
+        timeout-minutes: 7
+        uses: ./release-tools/.github/actions/setup-emulator
+
+      - name: Allow runner user to accelerate the Android emulator
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Cache Gradle dependencies and task outputs
+        uses: ./release-tools/.github/actions/setup-gradle
+        with:
+          cache-read-only: true
+
+      - name: Set up Flutter
+        uses: ./release-tools/.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+          pub-cache: false
+
+      - name: Cache Flutter dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.pub-cache
+          key: flutter-${{ runner.os }}-${{ hashFiles('source/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Test real Android notification taps with blocked history
+        id: notification_device
+        timeout-minutes: 15
+        run: python3 tools/qa/run_notification_gate.py
+
+      - name: Upload notification emulator diagnostics
+        if: failure() && steps.notification_device.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notification-gate-release
+          path: |
+            source/build/notification-gate/*.log
+            source/build/notification-gate/*.txt
+            source/build/notification-gate/*.png
+            source/build/notification-gate/*.zip
+          if-no-files-found: ignore
+
+  verify-journeys:
+    name: Verify Android user journeys & recovery
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.pub-cache
+      RELEASE_TOOLS: ${{ github.workspace }}/release-tools/scripts
+    defaults:
+      run:
+        working-directory: source
+
+    steps:
+      - name: Checkout workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          persist-credentials: false
+
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          path: source
+          persist-credentials: false
+
+      - name: Prepare Android runner storage
+        uses: ./release-tools/.github/actions/prepare-native-runner
+        with:
+          async: 'true'
+
+      - name: Set up Java
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install pinned Android SDK and verification tools
+        timeout-minutes: 15
+        run: python3 "$RELEASE_TOOLS/install_android_sdk.py" "platform-tools" "platforms;android-36" "build-tools;36.0.0" "system-images;android-36;google_apis;x86_64"
+
+      - name: Pin the Android emulator
+        timeout-minutes: 7
+        uses: ./release-tools/.github/actions/setup-emulator
+
+      - name: Allow runner user to accelerate the Android emulator
+        run: sudo chmod a+rw /dev/kvm
+
+      - name: Cache Gradle dependencies and task outputs
+        uses: ./release-tools/.github/actions/setup-gradle
+        with:
+          cache-read-only: true
+
+      - name: Set up Flutter
+        uses: ./release-tools/.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+          pub-cache: false
+
+      - name: Cache Flutter dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.pub-cache
+          key: flutter-${{ runner.os }}-${{ hashFiles('source/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Test Android user journeys and restart recovery
+        id: android_journeys
+        timeout-minutes: 60
+        run: python3 scripts/test_journeys.py
+
+      - name: Upload Android journey diagnostics
+        if: failure() && steps.android_journeys.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-journeys-release
+          path: source/build/android-journeys/
+          if-no-files-found: ignore
+
+  build:
+    name: Build, verify & package signed APKs
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    env:
+      PUB_CACHE: ${{ github.workspace }}/.pub-cache
+      RELEASE_TOOLS: ${{ github.workspace }}/release-tools/scripts
+    defaults:
+      run:
+        working-directory: source
+
+    steps:
+      - name: Checkout workflow tooling
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: release-tools
+          persist-credentials: false
+
+      - name: Checkout release source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ inputs.release_tag || github.ref_name }}
+          path: source
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Verify release tag and source
+        run: |
+          git merge-base --is-ancestor HEAD origin/main
+          python3 "$RELEASE_TOOLS/release.py" check --tag "$RELEASE_TAG"
+
+      - name: Set up Java
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install pinned Android SDK
+        timeout-minutes: 15
+        run: python3 "$RELEASE_TOOLS/install_android_sdk.py" "platforms;android-36" "build-tools;36.0.0"
+
+      - name: Preserve SDK install diagnostics
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sdk-install-release
+          path: source/build/sdk-install/
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Cache Gradle dependencies and task outputs
+        uses: ./release-tools/.github/actions/setup-gradle
+        with:
+          cache-read-only: true
+
+      - name: Set up Flutter
+        uses: ./release-tools/.github/actions/setup-flutter
+        with:
+          flutter-version: '3.47.9'
+          channel: 'stable'
+          cache: true
+          pub-cache: false # The dedicated dependency cache below owns pub packages.
+
+      - name: Cache Flutter dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ github.workspace }}/.pub-cache
+          key: flutter-${{ runner.os }}-${{ hashFiles('source/pubspec.lock') }}
+          restore-keys: flutter-${{ runner.os }}-
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Make jni native build reproducible (deterministic build-id)
+        run: |
+          # GNU build-ids hash machine-local DWARF; drop them so the F-Droid
+          # rebuild of libdartjni.so is bit-identical.
+          python3 - <<'PY'
+          import os
+          from pathlib import Path
+          p = Path(os.environ["PUB_CACHE"]) / "hosted/pub.dev/jni-1.0.0/src/CMakeLists.txt"
+          t = p.read_text()
+          append = '\nif (ANDROID)\n\ttarget_link_options(jni PRIVATE "-Wl,--build-id=none")\nendif()\n'
+          if '--build-id=none' not in t:
+              p.write_text(t + append)
+          print('patched', p)
+          PY
 
       - name: Build signed release APKs
         env:
@@ -219,36 +477,6 @@ jobs:
       - name: Test native Android boundaries on the JVM
         run: ./android/gradlew -p android :app:testDebugUnitTest --no-daemon
 
-      - name: Test real Android notification taps with blocked history
-        id: notification_device
-        timeout-minutes: 15
-        run: python3 tools/qa/run_notification_gate.py
-
-      - name: Test Android user journeys and restart recovery
-        id: android_journeys
-        timeout-minutes: 60
-        run: python3 scripts/test_journeys.py
-
-      - name: Upload Android journey diagnostics
-        if: failure() && steps.android_journeys.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: android-journeys-release
-          path: source/build/android-journeys/
-          if-no-files-found: ignore
-
-      - name: Upload notification emulator diagnostics
-        if: failure() && steps.notification_device.outcome == 'failure'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: notification-gate-release
-          path: |
-            source/build/notification-gate/*.log
-            source/build/notification-gate/*.txt
-            source/build/notification-gate/*.png
-            source/build/notification-gate/*.zip
-          if-no-files-found: ignore
-
       - name: Check native share provider and queue boundaries
         run: python3 tools/architecture/native_share/provider_boundary.py
 
@@ -273,11 +501,6 @@ jobs:
 
       - name: Native voice guard fixtures
         run: python3 tools/architecture/native_voice/prove_boundary.py
-
-      - name: Remove QA APK from distributable output
-        # Emulator gates build this owned debug artifact beside signed splits.
-        # Keep the verifier's exact distributable-set check intact.
-        run: rm -f build/app/outputs/flutter-apk/app-debug.apk
 
       - name: Verify release APKs
         run: python3 "$RELEASE_TOOLS/verify_release_apks.py"
@@ -336,7 +559,12 @@ jobs:
 
   publish:
     name: Publish verified APKs
-    needs: build
+    needs:
+      - verify-tooling
+      - verify-host-tests
+      - verify-notification-gate
+      - verify-journeys
+      - build
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:

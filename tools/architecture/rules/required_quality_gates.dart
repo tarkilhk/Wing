@@ -284,8 +284,9 @@ bool _hasCompleteJourneyShardMatrix(Map job) {
   return values.length == expected.length && values.containsAll(expected);
 }
 
-/// Collect the required status-check job and (for `quality`) any mandatory,
-/// hard-failing parallel upstream jobs enforced by `quality.needs`.
+/// Collect the required status-check job and any mandatory, hard-failing
+/// parallel upstream jobs enforced by `quality.needs` (PR) or `publish.needs`
+/// (release).
 List<_GateJob> _collectGateJobs(Map jobs, String targetName, Map targetJob) {
   if (!_hardFailure(targetJob['continue-on-error']) ||
       !_mandatoryJob(targetJob['if'], targetName)) {
@@ -293,6 +294,46 @@ List<_GateJob> _collectGateJobs(Map jobs, String targetName, Map targetJob) {
   }
   final targetSteps = (targetJob['steps'] as List).whereType<Map>().toList();
   final result = <_GateJob>[_GateJob(targetName, targetJob, targetSteps)];
+  if (targetName == 'build') {
+    final publish = jobs['publish'];
+    if (publish is Map &&
+        _hardFailure(publish['continue-on-error']) &&
+        _mandatory(publish['if'])) {
+      final normalizedPublishIf = publish['if']?.toString().replaceAll(
+        RegExp(r'\s+'),
+        '',
+      );
+      final publishUsesAlways =
+          normalizedPublishIf == 'always()' ||
+          normalizedPublishIf == r'${{always()}}';
+      if (!publishUsesAlways) {
+        final rawNeeds = publish['needs'];
+        final needed = <String>[
+          if (rawNeeds is String) rawNeeds,
+          if (rawNeeds is List) ...rawNeeds.whereType<String>(),
+        ];
+        if (needed.contains('build')) {
+          for (final name in needed) {
+            if (name == 'build') continue;
+            final upstream = jobs[name];
+            if (upstream is! Map || upstream['steps'] is! List) continue;
+            if (!_hardFailure(upstream['continue-on-error']) ||
+                !_mandatoryJob(upstream['if'], 'build')) {
+              continue;
+            }
+            result.add(
+              _GateJob(
+                name,
+                upstream,
+                (upstream['steps'] as List).whereType<Map>().toList(),
+              ),
+            );
+          }
+        }
+      }
+    }
+    return result;
+  }
   if (targetName != 'quality') return result;
   final rawNeeds = targetJob['needs'];
   final needed = <String>[

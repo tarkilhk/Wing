@@ -929,6 +929,52 @@ $base
       );
     },
   );
+
+  test(
+    'parallelized release workflow requires publish.needs to gate every job',
+    () {
+      _writeWorkflows(root);
+      final file = File('${root.path}/.github/workflows/release.yml');
+      final original = file.readAsStringSync();
+      final parallel =
+          '''
+${original.replaceFirst('      - name: Host tests\n        # exhaustive release\n        run: python3 scripts/test.py --full --skip-linters\n', '')}
+  verify-host-tests:
+    if: github.event_name == 'push' || github.ref == 'refs/heads/main'
+    steps:
+      - name: Host tests
+        run: python3 scripts/test.py --full --skip-linters
+  publish:
+    needs: [verify-host-tests, build]
+    steps:
+      - run: echo publish
+''';
+      file.writeAsStringSync(parallel);
+      expect(checkRequiredQualityGates(root), isEmpty);
+
+      file.writeAsStringSync(
+        parallel.replaceFirst(
+          'needs: [verify-host-tests, build]',
+          'needs: [build]',
+        ),
+      );
+      expect(
+        checkRequiredQualityGates(root),
+        contains(contains('release.yml:build:host-tests')),
+      );
+
+      file.writeAsStringSync(
+        parallel.replaceFirst(
+          '  publish:\n',
+          '  publish:\n    if: always()\n',
+        ),
+      );
+      expect(
+        checkRequiredQualityGates(root),
+        contains(contains('release.yml:build:host-tests')),
+      );
+    },
+  );
 }
 
 const gradleCacheReadOnly =
