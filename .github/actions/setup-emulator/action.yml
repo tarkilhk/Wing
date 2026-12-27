@@ -12,8 +12,9 @@ runs:
       run: |
         set -euo pipefail
         # https://developer.android.com/studio/emulator_archive
-        # sdkmanager installs a moving stable release. Native CI uses this
-        # verified archive after SDK provisioning, including its dependencies.
+        # sdkmanager installs a moving stable release. Native CI downloads this
+        # verified archive directly without wasting time installing the moving
+        # emulator package via sdkmanager first.
         staging="$(mktemp -d "$RUNNER_TEMP/wing-emulator.XXXXXX")"
         trap 'rm -rf "$staging"' EXIT
         curl --fail --location --retry 2 --max-time 120 \
@@ -21,17 +22,35 @@ runs:
           --output "$staging/emulator.zip"
         echo "$EMULATOR_SHA256  $staging/emulator.zip" | sha256sum --check --strict
         unzip -q "$staging/emulator.zip" -d "$staging"
-        python3 - "$ANDROID_HOME/emulator/package.xml" "$staging/emulator/package.xml" <<'PY'
+        python3 - "$ANDROID_HOME" "$staging/emulator/package.xml" <<'PY'
         import os, re, sys
         from pathlib import Path
-        # Preserve SDK namespaces and license metadata; replace only the
-        # local package revision, as the official archive instructions require.
-        manifest = Path(sys.argv[1]).read_text()
+        sdk = Path(sys.argv[1])
         major, minor, micro = os.environ['EMULATOR_VERSION'].split('.')
         revision = f'<revision><major>{major}</major><minor>{minor}</minor><micro>{micro}</micro></revision>'
-        manifest, count = re.subn(r'<revision>.*?</revision>', revision, manifest, flags=re.S)
-        if count != 1:
-            raise ValueError('Expected exactly one installed emulator revision')
+        existing = sdk / 'emulator/package.xml'
+        if existing.is_file():
+            # Preserve SDK namespaces and license metadata; replace only the
+            # local package revision, as the official archive instructions require.
+            manifest, count = re.subn(r'<revision>.*?</revision>', revision, existing.read_text(), flags=re.S)
+            if count != 1:
+                raise ValueError('Expected exactly one installed emulator revision')
+        else:
+            # Derive the SDK XML envelope and accepted license metadata from
+            # platform-tools so sdkmanager does not have to download a moving
+            # emulator archive only to delete it immediately.
+            template = (sdk / 'platform-tools/package.xml').read_text()
+            local_package = (
+                '<localPackage path="emulator" obsolete="false">'
+                '<type-details xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:type="ns5:genericDetailsType"/>'
+                f'{revision}'
+                '<display-name>Android Emulator</display-name>'
+                '<uses-license ref="android-sdk-license"/>'
+                '</localPackage>'
+            )
+            manifest, count = re.subn(r'<localPackage\b.*?</localPackage>', local_package, template, flags=re.S)
+            if count != 1:
+                raise ValueError('Expected exactly one localPackage entry in platform-tools/package.xml')
         Path(sys.argv[2]).write_text(manifest)
         PY
         # Match the headless native harness; runners need no GUI libraries.
@@ -40,3 +59,17 @@ runs:
         grep -F "Android emulator version $EMULATOR_VERSION.0 (build_id $EMULATOR_BUILD)" "$staging/version.txt"
         rm -rf "$ANDROID_HOME/emulator"
         mv "$staging/emulator" "$ANDROID_HOME/emulator"
+        if [ -f "$RUNNER_TEMP/wing-reclaim.started" ]; then
+          for _ in $(seq 180); do
+            [ -s "$RUNNER_TEMP/wing-reclaim.status" ] && break
+            sleep 1
+          done
+          cat "$RUNNER_TEMP/wing-reclaim.log" 2>/dev/null || true
+          if [ ! -s "$RUNNER_TEMP/wing-reclaim.status" ]; then
+            echo "::error::Background runner storage reclamation did not finish within 180s"
+            exit 1
+          fi
+          reclaim_code="$(cat "$RUNNER_TEMP/wing-reclaim.status")"
+          rm -f "$RUNNER_TEMP/wing-reclaim.started" "$RUNNER_TEMP/wing-reclaim.status"
+          [ "$reclaim_code" = "0" ] || exit "$reclaim_code"
+        fi
