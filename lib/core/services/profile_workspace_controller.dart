@@ -442,6 +442,7 @@ class ProfileWorkspaceData {
   bool _projectSessionsLoading = false;
   int _projectGeneration = 0;
   int _reconnectAttempt = 0;
+  int _liveConnectionGeneration = 0;
   Timer? _retry;
   bool _reconnecting = false;
   Future<void>? _reconnectFuture;
@@ -3812,6 +3813,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
           return;
         }
         if (!connected && !_closed) {
+          resource._liveConnectionGeneration++;
           resource._authStatusRequestedForConnection = false;
           _invalidateProjectMembership(resource);
           _clearNotificationSessionDeltas(
@@ -4121,10 +4123,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
       !connectionStatus.hasFailedRecovery(resource.scope.profileName) &&
       !resource._chats.values.any(
         (chat) =>
-            chat.runtime.reconnecting ||
-            chat.composer.observation.queue.isNotEmpty ||
-            (chat.runtime.offline &&
-                (chat == resource.chat || chat.runtime.blocksTurnAdmission)),
+            !resource.blocksSession(chat._key.sessionId) &&
+            !_unrestoredPending.contains(chat._key) &&
+            ((chat.runtime.reconnecting && chat == resource.chat) ||
+                (chat.runtime.offline &&
+                    (chat == resource.chat ||
+                        chat.runtime.blocksTurnAdmission))),
       );
 
   bool _isLiveResumeCandidateHealthy(ProfileWorkspaceData resource) =>
@@ -4187,6 +4191,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
     ProfileWorkspaceData resource, {
     required bool networkChanged,
   }) async {
+    var liveVerified = false;
     if (networkChanged &&
         connectionStatus.liveAvailable(resource.scope.profileName)) {
       // A default-route change does not retire sockets on a still-working
@@ -4194,6 +4199,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       // The gateway's bounded RPC failure path retires an unresponsive socket.
       try {
         await resource.gateway.call('session.active_list');
+        liveVerified = true;
         if (_closed ||
             (!resource._recovering &&
                 resource._retry == null &&
@@ -4217,7 +4223,10 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource._restartReconnect = true;
     }
     if (!_closed) {
-      await _reconnectResource(resource, allowSilent: !networkChanged);
+      await _reconnectResource(
+        resource,
+        allowSilent: !networkChanged || liveVerified,
+      );
     }
   }
 
@@ -8994,7 +9003,9 @@ class ProfileWorkspaceController extends ChangeNotifier {
         );
         await _restoreDraft(chat);
       }
-      if (!_closed) await _reconnect(resource);
+      if (!_closed) {
+        await _reconnectResource(resource, allowSilent: true);
+      }
     }
   }
 
@@ -12924,6 +12935,11 @@ class ProfileWorkspaceController extends ChangeNotifier {
       if (!read.current()) return;
       _hydrate(chat, result);
       await refreshHistory(chat);
+      if (read.owned() &&
+          connectionStatus.liveAvailable(resource.scope.profileName) &&
+          chat.runtime.reconnecting) {
+        chat._runtime.recovered();
+      }
     } catch (error) {
       chat._runtime.reportError(
         'Conversation updates were interrupted. Reconnect to reload: $error',
@@ -15588,6 +15604,7 @@ class ProfileWorkspaceController extends ChangeNotifier {
       resource._authStatusRequestedForConnection = false;
       await resource.gateway.connect();
       if (_closed || resource._restartReconnect) return;
+      final liveGeneration = resource._liveConnectionGeneration;
       _scheduleProviderAuthStatusRefresh(resource);
       final sessionsRefreshFuture = _refreshSessions(resource);
       sessionsRefreshFuture.ignore();
@@ -15600,14 +15617,23 @@ class ProfileWorkspaceController extends ChangeNotifier {
                   chat.composer.observation.queue.isNotEmpty))
             chat,
       ];
-      Future<void> resumeOne(ProfileChat chat) async {
+      Future<
+        ({
+          ProfileChat chat,
+          bool wasBusy,
+          bool applied,
+          ({bool Function() owned, bool Function() current}) read,
+          ({bool Function() owned, bool Function() current}) continuation,
+        })?
+      >
+      resumeSnapshot(ProfileChat chat) async {
         final wasBusy = chat.runtime.blocksTurnAdmission;
         final read = _captureResume(resource, chat);
         Map<String, dynamic>? result;
         try {
           result = await resource.gateway.resume(chat._key.sessionId);
         } on JsonRpcError catch (error) {
-          if (!read.owned() || !read.current()) return;
+          if (!read.owned() || !read.current()) return null;
           if (_isDefinitivelyExpiredDraft(chat, error)) {
             await _replaceExpiredDraftRuntime(resource, chat);
           } else if (_isMissingSessionResume(error) &&
@@ -15623,45 +15649,89 @@ class ProfileWorkspaceController extends ChangeNotifier {
               'This conversation is no longer available. Your unsent messages are kept.',
             );
             await chat.composer.saveWork();
-            return;
+            return null;
           } else {
             rethrow;
           }
         } catch (_) {
-          if (!read.current()) return;
+          if (!read.current()) return null;
           rethrow;
         }
-        if (_closed || resource._restartReconnect) return;
-        if (!read.owned()) return;
+        if (_closed || resource._restartReconnect) return null;
+        if (!read.owned()) return null;
         final applied = result != null && read.current();
         if (applied) _hydrate(chat, result);
         final continuation = _captureResume(resource, chat, startRead: false);
+        return (
+          chat: chat,
+          wasBusy: wasBusy,
+          applied: applied,
+          read: read,
+          continuation: continuation,
+        );
+      }
+
+      Future<void> finishResumedHistory(
+        ({
+          ProfileChat chat,
+          bool wasBusy,
+          bool applied,
+          ({bool Function() owned, bool Function() current}) read,
+          ({bool Function() owned, bool Function() current}) continuation,
+        })
+        item,
+      ) async {
+        final chat = item.chat;
         try {
           await refreshHistory(chat, propagateFailure: true);
         } catch (_) {
-          if (!continuation.current()) return;
+          if (!item.continuation.current()) return;
           rethrow;
         }
         if (_closed || resource._restartReconnect) return;
-        if (!continuation.current()) return;
-        if (!chat.runtime.blocksTurnAdmission) chat.reading.updateStreaming('');
+        if (!item.read.owned()) return;
+        final stillCurrent = item.continuation.current();
+        final stayedLive =
+            resource._liveConnectionGeneration == liveGeneration &&
+            connectionStatus.liveAvailable(resource.scope.profileName);
+        if (!stillCurrent && !(stayedLive && chat.runtime.reconnecting)) {
+          return;
+        }
+        if (stillCurrent && !chat.runtime.blocksTurnAdmission) {
+          chat.reading.updateStreaming('');
+        }
         chat._runtime.recovered();
-        if (applied && wasBusy && !chat.runtime.blocksTurnAdmission) {
+        if (item.applied && item.wasBusy && !chat.runtime.blocksTurnAdmission) {
           _notifyRecoveredResult(chat);
         }
-        if (applied) resumedChats.add(chat);
+        if (item.applied) resumedChats.add(chat);
       }
 
+      final resumedSnapshots =
+          <
+            ({
+              ProfileChat chat,
+              bool wasBusy,
+              bool applied,
+              ({bool Function() owned, bool Function() current}) read,
+              ({bool Function() owned, bool Function() current}) continuation,
+            })
+          >[];
       if (chatsToResume.length == 1) {
-        await resumeOne(chatsToResume.single);
+        final snapshot = await resumeSnapshot(chatsToResume.single);
+        if (snapshot != null) resumedSnapshots.add(snapshot);
       } else if (chatsToResume.length > 1) {
-        await Future.wait(chatsToResume.map(resumeOne));
+        final snapshots = await Future.wait(chatsToResume.map(resumeSnapshot));
+        for (final snapshot in snapshots) {
+          if (snapshot != null) resumedSnapshots.add(snapshot);
+        }
       }
       if (_closed || resource._restartReconnect) return;
-      // The socket and loaded/visible chats are live. Restoring background
-      // pending chats and refreshing the session list can take many seconds;
-      // they must not hold the connection indicator on "Reconnecting" or keep
-      // workspace actions disabled while recovery continues behind them.
+      // The socket and live session resumes are attached. Slow paginated
+      // transcript history reads, background pending-chat restoration, and
+      // session-list refreshes can take many seconds; they must not hold the
+      // connection indicator on "Reconnecting" or keep workspace actions
+      // disabled while recovery continues behind them.
       if (!silent &&
           !retryingFailure &&
           connectionStatus.liveAvailable(resource.scope.profileName)) {
@@ -15671,6 +15741,12 @@ class ProfileWorkspaceController extends ChangeNotifier {
         connectionStatus.endRecovery(resource.scope.profileName);
         _changed();
       }
+      if (resumedSnapshots.length == 1) {
+        await finishResumedHistory(resumedSnapshots.single);
+      } else if (resumedSnapshots.length > 1) {
+        await Future.wait(resumedSnapshots.map(finishResumedHistory));
+      }
+      if (_closed || resource._restartReconnect) return;
       resumedChats.addAll(await _restorePendingForResource(resource));
       if (_closed || resource._restartReconnect) return;
       if (_unrestoredPending.any(
@@ -15760,11 +15836,19 @@ class ProfileWorkspaceController extends ChangeNotifier {
       _changed();
       // Idle conversations and the session list also need recovery. A failed
       // connection must not depend on whether a prompt happens to be running.
+      final hasReconnectingChats = resource._chats.values.any(
+        (c) =>
+            !resource.blocksSession(c._key.sessionId) && c.runtime.reconnecting,
+      );
+      final silentFollowUp =
+          liveBackgroundRetry ||
+          (!retry &&
+              hasReconnectingChats &&
+              (silent || releasedIndicator) &&
+              connectionStatus.liveAvailable(resource.scope.profileName));
       if (!resource._restartReconnect &&
-          (retry ||
-              resource._reconnectError == null &&
-                  resource._chats.values.any((c) => c.runtime.reconnecting))) {
-        _scheduleReconnect(resource, silent: liveBackgroundRetry);
+          (retry || resource._reconnectError == null && hasReconnectingChats)) {
+        _scheduleReconnect(resource, silent: silentFollowUp);
       }
     }
   }

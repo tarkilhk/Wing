@@ -5880,10 +5880,25 @@ void main() {
     delay.complete();
     await restoring;
     expect(controller.current!.reconnectScheduled, isTrue);
+    final phases = <ServerConnectionPhase>[];
+    void observe() => phases.add(controller.connectionStatus.phase);
+    controller.connectionStatus.addListener(observe);
+    addTearDown(() => controller.connectionStatus.removeListener(observe));
+    expect(
+      controller.connectionStatus.phase,
+      isNot(ServerConnectionPhase.reconnecting),
+    );
     await tester.pump(const Duration(seconds: 1));
     await tester.runAsync(() => Future<void>.delayed(Duration.zero));
     await tester.pump();
     expect(controller.error, isNull);
+    expect(
+      phases,
+      isNot(contains(ServerConnectionPhase.reconnecting)),
+      reason:
+          'Silent background retry of a superseded pending chat must not '
+          'turn a live connection indicator orange',
+    );
     expect(
       preferences.getStringList('profile_pending_v2_original-settings'),
       isEmpty,

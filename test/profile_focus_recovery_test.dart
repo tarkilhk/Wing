@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'package:wing/core/models/profile_session_key.dart';
 import 'package:wing/core/services/app_preferences.dart';
 import 'package:wing/core/services/connection_access.dart';
 import 'package:wing/core/services/bots_session.dart';
@@ -827,9 +828,172 @@ void main() {
 
       expect(host.connectCalls, calls + 2);
       expect(controller.connectionStatus.liveAvailable('a'), isTrue);
-      expect(controller.connectionStatus.phase, ServerConnectionPhase.connected);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
       expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
       expect(chat.composer.observation.text, 'Keep my draft');
+    },
+  );
+
+  test(
+    'foreground resume with a queued prompt keeps a live connection connected',
+    () async {
+      host.running = true;
+      host.event('a', 'message.start');
+      await controller.updateDraft(chat, 'Queued while busy');
+      await controller.send(chat);
+      expect(chat.composer.observation.queue, isNotEmpty);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+
+      final phases = <ServerConnectionPhase>[];
+      void observe() => phases.add(controller.connectionStatus.phase);
+      controller.connectionStatus.addListener(observe);
+      addTearDown(() => controller.connectionStatus.removeListener(observe));
+
+      final historyDelay = Completer<void>();
+      addTearDown(() {
+        if (!historyDelay.isCompleted) historyDelay.complete();
+      });
+      host
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = historyDelay;
+
+      final resuming = controller.resumeConnection(networkChanged: false);
+      await host.heldHistoryStarted!.future;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+      historyDelay.complete();
+      await resuming;
+
+      expect(phases, isNot(contains(ServerConnectionPhase.reconnecting)));
+    },
+  );
+
+  test(
+    'network route change on a verified live socket stays connected during pending restore',
+    () async {
+      final prefs = await SharedPreferences.getInstance();
+      final pendingKey = ProfileSessionKey(chat.key.workspace, 'pending-live');
+      await prefs.setStringList('profile_pending_v2_focus-recovery', [
+        jsonEncode(pendingKey.toJson()),
+      ]);
+      final localPreferences = AppPreferences(prefs);
+      final localHost = Host()
+        ..running = false
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = (Completer<void>()..complete())
+        ..heldHistoryFailure = TimeoutException('History unavailable');
+      final localController = ProfileWorkspaceController(
+        access: ConnectionAccess(
+          connection: identityTestConnection(),
+          dashboardOAuth: null,
+        ),
+        connectionIdentity: 'focus-recovery',
+        preferences: prefs,
+        appPreferences: localPreferences,
+        gatewayFactory: localHost.gateway,
+      );
+      addTearDown(() {
+        localController.dispose();
+        localPreferences.dispose();
+      });
+
+      // Cold-start pending restore fails history once temporarily and schedules
+      // a silent background retry while the live socket remains connected.
+      await localController.initialize();
+      localHost.heldHistoryFailure = null;
+      localController.connectionStatus.accessAvailable();
+      expect(localController.current!.reconnectScheduled, isTrue);
+      expect(
+        localController.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+
+      final phases = <ServerConnectionPhase>[];
+      void observe() => phases.add(localController.connectionStatus.phase);
+      localController.connectionStatus.addListener(observe);
+      addTearDown(
+        () => localController.connectionStatus.removeListener(observe),
+      );
+
+      final resumeDelay = Completer<void>();
+      addTearDown(() {
+        if (!resumeDelay.isCompleted) resumeDelay.complete();
+      });
+      localHost
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = resumeDelay;
+
+      final networkResume = localController.resumeConnection(
+        networkChanged: true,
+      );
+      await localHost.resumeStarted!.future;
+      expect(
+        localController.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(
+        localController.connectionStatus.recoveryAttemptInProgress,
+        isFalse,
+      );
+      resumeDelay.complete();
+      await networkResume;
+
+      expect(phases, isNot(contains(ServerConnectionPhase.reconnecting)));
+    },
+  );
+
+  test(
+    'post-disconnect reconnect releases connection status before slow chat history finishes',
+    () async {
+      host.gateways['a']!.onConnectionChanged!(false);
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.reconnecting,
+      );
+
+      final historyDelay = Completer<void>();
+      addTearDown(() {
+        if (!historyDelay.isCompleted) historyDelay.complete();
+      });
+      host
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = historyDelay;
+
+      final reconnecting = controller.reconnect(chat.key.workspace);
+      await host.heldHistoryStarted!.future;
+
+      expect(
+        controller.connectionStatus.access,
+        ConnectionAvailability.available,
+      );
+      expect(
+        controller.connectionStatus.live,
+        ConnectionAvailability.available,
+      );
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+        reason:
+            'Once the socket and session resume are live, slow history '
+            'refresh must not hold the connection indicator on Reconnecting',
+      );
+      expect(controller.connectionStatus.recoveryAttemptInProgress, isFalse);
+
+      historyDelay.complete();
+      await reconnecting;
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
     },
   );
 }

@@ -497,4 +497,87 @@ void main() {
       },
     );
   }
+
+  test(
+    'live streaming event during reconnect history clears reconnecting without looping',
+    () async {
+      host.running = true;
+      host.event('a', 'message.start');
+      controller
+          .browserResource(chat.key.workspace.profileName)
+          .gateway
+          .onConnectionChanged!(false);
+      expect(chat.runtime.reconnecting, isTrue);
+
+      final historyDelay = Completer<void>();
+      addTearDown(() {
+        if (!historyDelay.isCompleted) historyDelay.complete();
+      });
+      host
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = historyDelay;
+
+      final recovering = controller.reconnect(chat.key.workspace);
+      await host.heldHistoryStarted!.future;
+
+      // Active turn continues streaming on the live reconnected socket while
+      // transcript history is still being fetched.
+      host.event('a', 'message.delta', {'text': 'Streaming live update'});
+      historyDelay.complete();
+      await recovering;
+
+      expect(chat.runtime.reconnecting, isFalse);
+      expect(chat.reading.streaming, 'Streaming live update');
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.current!.recovering, isFalse);
+      expect(controller.current!.reconnectScheduled, isFalse);
+    },
+  );
+
+  test(
+    'live streaming events during both resume and history clear reconnecting without looping',
+    () async {
+      host.running = true;
+      host.event('a', 'message.start');
+      controller
+          .browserResource(chat.key.workspace.profileName)
+          .gateway
+          .onConnectionChanged!(false);
+      expect(chat.runtime.reconnecting, isTrue);
+
+      final resumeDelay = Completer<void>();
+      final historyDelay = Completer<void>();
+      addTearDown(() {
+        if (!resumeDelay.isCompleted) resumeDelay.complete();
+        if (!historyDelay.isCompleted) historyDelay.complete();
+      });
+      host
+        ..resumeStarted = Completer<void>()
+        ..resumeDelay = resumeDelay
+        ..heldHistoryStarted = Completer<void>()
+        ..heldHistoryDelay = historyDelay;
+
+      final recovering = controller.reconnect(chat.key.workspace);
+      await host.resumeStarted!.future;
+      host.event('a', 'message.delta', {'text': 'Chunk 1'});
+      resumeDelay.complete();
+
+      await host.heldHistoryStarted!.future;
+      host.event('a', 'message.delta', {'text': ' + Chunk 2'});
+      historyDelay.complete();
+      await recovering;
+
+      expect(chat.runtime.reconnecting, isFalse);
+      expect(chat.reading.streaming, 'Chunk 1 + Chunk 2');
+      expect(
+        controller.connectionStatus.phase,
+        ServerConnectionPhase.connected,
+      );
+      expect(controller.current!.recovering, isFalse);
+      expect(controller.current!.reconnectScheduled, isFalse);
+    },
+  );
 }
