@@ -195,9 +195,15 @@ class NativeExecution(unittest.TestCase):
         prebuilt.mkdir()
         apk = prebuilt / 'dev-bootstrap.apk'
         apk.write_bytes(b'PK-fake-apk')
+        keystore = prebuilt / 'debug.keystore'
+        keystore.write_bytes(b'JKS-fake-debug-keystore')
         manifest = {
             'schema': 1,
             'source_fingerprint': 'abc123',
+            'debug_keystore': {
+                'name': 'debug.keystore',
+                'sha256': nightly.sha256_file(keystore),
+            },
             'apks': [{
                 'name': 'dev-bootstrap.apk',
                 'target': 'integration_test/file_transfer_native_test.dart',
@@ -208,7 +214,9 @@ class NativeExecution(unittest.TestCase):
             }],
         }
         (prebuilt / 'manifest.json').write_text(json.dumps(manifest))
+        android_home = self.output / 'android-user-home'
         runner = nightly.Runner(self.output, prebuilt_dir=prebuilt, source_fingerprint='abc123')
+        runner.environment['ANDROID_USER_HOME'] = str(android_home)
         runner.device = 'emulator-5562'
         with patch.object(runner, 'build') as build, \
              patch.object(runner, 'run') as run, \
@@ -217,14 +225,24 @@ class NativeExecution(unittest.TestCase):
         build.assert_not_called()
         run.assert_called_once()
         self.assertEqual(run.call_args.args[1][-1], str(apk))
+        restored_keystore = android_home / 'debug.keystore'
+        self.assertTrue(restored_keystore.is_file())
+        self.assertEqual(restored_keystore.read_bytes(), b'JKS-fake-debug-keystore')
 
         # Stale source fingerprint must fail closed, never install silently.
         stale = nightly.Runner(self.output, prebuilt_dir=prebuilt, source_fingerprint='different')
+        stale.environment['ANDROID_USER_HOME'] = str(android_home)
         stale.device = 'emulator-5562'
         with self.assertRaisesRegex(ValueError, 'fingerprint'):
             stale.install('integration_test/file_transfer_native_test.dart')
 
-        # Checksum mismatch must fail closed.
+        # Tampered debug keystore must fail closed.
+        keystore.write_bytes(b'JKS-tampered')
+        with self.assertRaisesRegex(ValueError, 'checksum'):
+            runner.install('integration_test/file_transfer_native_test.dart')
+        keystore.write_bytes(b'JKS-fake-debug-keystore')
+
+        # Checksum mismatch on APK must fail closed.
         apk.write_bytes(b'PK-tampered')
         with self.assertRaisesRegex(ValueError, 'checksum'):
             runner.install('integration_test/file_transfer_native_test.dart')
@@ -240,6 +258,30 @@ class NativeExecution(unittest.TestCase):
             [s['name'] for s in nightly.needed_shared_apks(nightly.FAMILIES)],
             ['dev-bootstrap.apk', 'notification-revamp-qa.apk'],
         )
+
+    def test_build_shared_apks_bundles_debug_keystore_with_checksum(self):
+        android_home = self.output / 'android-home'
+        android_home.mkdir()
+        keystore = android_home / 'debug.keystore'
+        keystore.write_bytes(b'JKS-built-debug-keystore')
+        fake_root = self.output / 'fake-root'
+        built_apk = fake_root / 'build/app/outputs/flutter-apk/app-debug.apk'
+        built_apk.parent.mkdir(parents=True)
+        built_apk.write_bytes(b'PK-built-apk')
+        out_dir = self.output / 'shared-out'
+        with patch.dict(nightly.os.environ, {'ANDROID_USER_HOME': str(android_home)}), \
+             patch.object(nightly, 'ROOT', fake_root), \
+             patch.object(nightly, 'fingerprint', return_value='fp-123'), \
+             patch.object(nightly.Runner, 'build'):
+            manifest = nightly.build_shared_apks(out_dir, ['backup', 'bots'])
+        self.assertEqual(manifest['source_fingerprint'], 'fp-123')
+        self.assertEqual([a['name'] for a in manifest['apks']], ['dev-bootstrap.apk'])
+        self.assertEqual(manifest['debug_keystore']['name'], 'debug.keystore')
+        self.assertEqual(
+            manifest['debug_keystore']['sha256'],
+            nightly.sha256_file(out_dir / 'debug.keystore'),
+        )
+        self.assertEqual((out_dir / 'debug.keystore').read_bytes(), b'JKS-built-debug-keystore')
 
     def test_skipped_failed_missing_empty_and_nonzero_cannot_pass(self):
         cases = [(events(skipped=True), 0), (events(failed=True), 0),

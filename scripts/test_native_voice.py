@@ -220,9 +220,18 @@ class Driver:
     def granted(self):
         details = self.shell('dumpsys', 'package', PACKAGE)
         matches = re.findall(re.escape(PERMISSION) + r': granted=(true|false)', details)
-        if len(matches) != 1:
-            raise RuntimeError('Could not determine the dev app microphone permission')
-        return matches[0] == 'true'
+        if len(matches) == 1:
+            return matches[0] == 'true'
+        # AOSP omits a runtime permission from `runtime permissions:` when it is
+        # ungranted and all permission flags are zero (e.g. immediately after
+        # `pm revoke` + `pm clear-permission-flags` on a freshly installed APK
+        # before PermissionController stamps USER_SENSITIVE_* flags). Confirm
+        # the dev package is present and still declares RECORD_AUDIO.
+        if (not matches
+                and f'Package [{PACKAGE}]' in details
+                and re.search(r'^\s*' + re.escape(PERMISSION) + r'\s*$', details, re.MULTILINE)):
+            return False
+        raise RuntimeError('Could not determine the dev app microphone permission')
 
     def drive_permission(self, grant):
         label = 'microphone-grant' if grant else 'microphone-deny'

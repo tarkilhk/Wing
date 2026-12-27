@@ -247,6 +247,48 @@ class NativeVoiceAdbdOwnership(unittest.TestCase):
                 self.fail('Physical device admitted')
         self.assertNotIn(('root',), calls)
 
+    def test_granted_handles_explicit_omitted_and_invalid_dumpsys_states(self):
+        from scripts import test_native_voice as voice
+        driver = voice.Driver('emulator-5562', Path('/unused'), 30)
+
+        driver.shell = lambda *_: (
+            'Package [com.tarkilhk.wing.dev] (1234):\n'
+            '  requested permissions:\n'
+            '    android.permission.RECORD_AUDIO\n'
+            '  runtime permissions:\n'
+            '    android.permission.RECORD_AUDIO: granted=true, flags=[ USER_SET ]\n'
+        )
+        self.assertTrue(driver.granted())
+
+        driver.shell = lambda *_: (
+            'Package [com.tarkilhk.wing.dev] (1234):\n'
+            '  requested permissions:\n'
+            '    android.permission.RECORD_AUDIO\n'
+            '  runtime permissions:\n'
+            '    android.permission.RECORD_AUDIO: granted=false, flags=[ USER_SENSITIVE_WHEN_GRANTED ]\n'
+        )
+        self.assertFalse(driver.granted())
+
+        # Omitted from runtime permissions when ungranted with zero flags.
+        driver.shell = lambda *_: (
+            'Package [com.tarkilhk.wing.dev] (1234):\n'
+            '  requested permissions:\n'
+            '    android.permission.RECORD_AUDIO\n'
+            '  runtime permissions:\n'
+            '    android.permission.POST_NOTIFICATIONS: granted=true\n'
+        )
+        self.assertFalse(driver.granted())
+
+        # Missing package or undeclared permission must fail closed.
+        for bad in (
+            '',
+            'Package [com.tarkilhk.wing.dev] (1234):\n  requested permissions:\n    android.permission.INTERNET\n',
+            'android.permission.RECORD_AUDIO: granted=true\nandroid.permission.RECORD_AUDIO: granted=false\n',
+        ):
+            driver.shell = lambda *_, out=bad: out
+            with self.assertRaisesRegex(RuntimeError, 'microphone permission'):
+                driver.granted()
+
 
 class NativeVoiceRecognitionIsolation(unittest.TestCase):
     def driver(self, *, uid='0', baseline='original/Recognizer\n',

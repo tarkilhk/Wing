@@ -72,6 +72,18 @@ def sha256_file(path: Path) -> str:
     return digest.hexdigest()
 
 
+def debug_keystore_path(env=None) -> Path:
+    """Resolve Gradle/AGP's default Android debug keystore location."""
+    mapping = os.environ if env is None else env
+    user_home = mapping.get('ANDROID_USER_HOME', '').strip()
+    if user_home:
+        return Path(user_home) / 'debug.keystore'
+    sdk_home = mapping.get('ANDROID_SDK_HOME', '').strip()
+    if sdk_home:
+        return Path(sdk_home) / '.android' / 'debug.keystore'
+    return Path.home() / '.android' / 'debug.keystore'
+
+
 def build_shared_apks(output_dir: Path, families) -> dict:
     """Build shared x64 debug APKs once and write a source-bound manifest."""
     specs = needed_shared_apks(families)
@@ -97,10 +109,44 @@ def build_shared_apks(output_dir: Path, families) -> dict:
             'native_share_qa': spec['native_share_qa'],
             'sha256': sha256_file(destination),
         })
+    # Downstream matrix runners invoke `flutter test --no-uninstall`, which
+    # rebuilds and upgrades the installed debug package in-place. Share the
+    # ephemeral debug keystore that signed the prebuilt APKs so adb upgrades
+    # succeed without signature-mismatch uninstalls that wipe `-g` permissions.
+    keystore = debug_keystore_path(runner.environment)
+    if not keystore.is_file():
+        raise FileNotFoundError(f'Android debug keystore missing after building shared APKs: {keystore}')
+    keystore_dest = output_dir / 'debug.keystore'
+    shutil.copyfile(keystore, keystore_dest)
+    manifest['debug_keystore'] = {
+        'name': keystore_dest.name,
+        'sha256': sha256_file(keystore_dest),
+    }
     if fingerprint() != source_before:
         raise RuntimeError('Sources changed while building shared native APKs')
     (output_dir / 'manifest.json').write_text(json.dumps(manifest, indent=2) + '\n')
     return manifest
+
+
+def restore_prebuilt_debug_keystore(prebuilt_dir: Path, source_fingerprint: str,
+                                    env=None) -> Path:
+    """Verify and install the run-scoped debug keystore matching prebuilt APKs."""
+    manifest_path = prebuilt_dir / 'manifest.json'
+    manifest = json.loads(manifest_path.read_text())
+    if manifest.get('schema') != 1 or manifest.get('source_fingerprint') != source_fingerprint:
+        raise ValueError('Prebuilt native APK manifest does not match current source fingerprint')
+    entry = manifest.get('debug_keystore')
+    if not isinstance(entry, dict) or not entry.get('name') or not entry.get('sha256'):
+        raise ValueError('Prebuilt native APK manifest is missing debug_keystore metadata')
+    source = prebuilt_dir / entry['name']
+    if not source.is_file():
+        raise FileNotFoundError(f'Missing prebuilt debug keystore declared in manifest: {source}')
+    if sha256_file(source) != entry['sha256']:
+        raise ValueError(f'Prebuilt debug keystore checksum mismatch: {source}')
+    destination = debug_keystore_path(env)
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(source, destination)
+    return destination
 
 
 def resolve_prebuilt_apk(prebuilt_dir: Path | None, source_fingerprint: str,
@@ -265,6 +311,11 @@ class Runner:
                 native_share_qa=self.environment['ORG_GRADLE_PROJECT_nativeShareQa'],
             )
         if prebuilt is not None:
+            restore_prebuilt_debug_keystore(
+                self.prebuilt_dir,
+                self.source_fingerprint,
+                self.environment,
+            )
             self.environment['ORG_GRADLE_PROJECT_notificationQa'] = str(qa).lower()
             self.prepared = (target, qa, tuple(defines), self.environment['ORG_GRADLE_PROJECT_nativeShareQa'])
             apk_path = prebuilt
