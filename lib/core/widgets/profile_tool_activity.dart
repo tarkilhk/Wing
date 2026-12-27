@@ -62,7 +62,20 @@ class _ProfileActivitySectionState extends State<ProfileActivitySection> {
       children: [
         Padding(
           padding: const EdgeInsets.only(right: 12),
-          child: Builder(builder: widget.detailsBuilder),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Builder(builder: widget.detailsBuilder),
+              const SizedBox(height: WingSpacing.sm),
+              Divider(
+                key: const ValueKey('activity-section-bottom-divider'),
+                height: 1,
+                thickness: 1,
+                color: WingTokens.of(context).border.withValues(alpha: 0.55),
+              ),
+              const SizedBox(height: WingSpacing.md),
+            ],
+          ),
         ),
       ],
     ),

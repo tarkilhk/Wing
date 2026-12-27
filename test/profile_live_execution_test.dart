@@ -1481,4 +1481,47 @@ void main() {
       );
     },
   );
+
+  testWidgets(
+    'expanded saved Activity separates its last tool row from the reply below with a divider and gap',
+    (tester) async {
+      final timeline = TranscriptTimeline.project([
+        {
+          'id': 1,
+          'role': 'tool',
+          'tool_call_id': 'c1',
+          'tool_name': 'read_file',
+          'content': 'Done',
+        },
+        {'id': 2, 'role': 'assistant', 'content': 'Reply text right below.'},
+      ], presentationId: (row) => row['id'] as int);
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: wingTheme(Brightness.dark),
+          home: Scaffold(
+            body: SingleChildScrollView(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  ProfileToolActivitySection(
+                    section: timeline.sections.first,
+                    expandedMessageId: 1,
+                  ),
+                  const Text('Reply text right below.'),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        find.byKey(const ValueKey('activity-section-bottom-divider')),
+        findsOneWidget,
+      );
+      final toolBottom = tester.getBottomLeft(find.byType(ProfileToolCall)).dy;
+      final replyTop = tester.getTopLeft(find.text('Reply text right below.')).dy;
+      expect(replyTop - toolBottom, greaterThanOrEqualTo(20));
+    },
+  );
 }

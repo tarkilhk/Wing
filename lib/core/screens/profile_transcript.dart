@@ -1498,6 +1498,10 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                 if (index < tail.length) return tail[index];
                 final contentIndex = index - tail.length;
                 if (executionIndex != null && contentIndex == executionIndex) {
+                  final horizontal =
+                      BotConversationScope.maybeOf(context) == null
+                      ? WingSpacing.lg
+                      : 12.0;
                   return TranscriptScrollAnchor(
                     key: _executionRow,
                     onDetached: _mountedAnchors.remove,
@@ -1505,10 +1509,11 @@ class _ProfileTranscriptState extends State<ProfileTranscript>
                     onHeightChanged: (row, height) =>
                         _recordRowHeight(_executionRow, row, height),
                     child: Padding(
-                      padding: EdgeInsets.symmetric(
-                        horizontal: BotConversationScope.maybeOf(context) == null
-                            ? WingSpacing.lg
-                            : 12,
+                      padding: EdgeInsets.fromLTRB(
+                        horizontal,
+                        0,
+                        horizontal,
+                        WingSpacing.md,
                       ),
                       child: _liveExecution!,
                     ),
